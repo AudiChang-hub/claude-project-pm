@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
@@ -2877,6 +2877,28 @@ test('an agent waiting on its own background work stays running until its final 
   await $.prompt.submit({ text: notice('a1', reply, worktreeOf('a1')), isMeta: true } as never)
   expect(agents()[0]).toMatchObject({ state: 'verify', commit: '0e60de3', endedAt: ended, result: '[done, 0e60de3] Stage track contrast is fixed', tokens: 58000, detail: `${DIR}/reports/agents/a1.md` })
   expect(files.get(`${DIR}/reports/agents/a1.md`)).toBe(`${reply}\n`)
+})
+
+test("a session's own background agent stays in the background through an interim notice, until its final one (T-69)", ZH, async ($, on) => {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  mock.clock(on, { now: NOW })
+  world(on, 'local_open', files)
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { agentId: 'ag1', isAsync: true, status: 'async_launched' } }) as never)
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  await $.session.start(START)
+  const file = () => JSON.parse(files.get(`${DIR}/sessions/local_open.json`)!)
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'c1', description: '跑整合測試', prompt: 'x', subagent_type: 'general-purpose', run_in_background: true } as never)
+  expect(file().background).toEqual([{ id: 'ag1', label: '跑整合測試', at: NOW }])
+  // It stopped while its own tests still run: by the note or by the summary, the session still waits on it.
+  await $.prompt.submit({ text: interimNotice('ag1', 'Waiting for the test notifications.'), isMeta: true } as never)
+  expect(file().background).toEqual([{ id: 'ag1', label: '跑整合測試', at: NOW }])
+  expect(finishedTasks(interimNotice('ag1', 'x', { note: false }))).toEqual([])
+  expect(finishedTasks(interimNotice('ag1', 'x', { summary: false }))).toEqual([])
+  // One killed with the same words has ended; so has the final notice.
+  expect(finishedTasks(interimNotice('ag1', 'x', { status: 'killed' }))).toEqual(['ag1'])
+  await $.prompt.submit({ text: notice('ag1', '[done] all tests pass'), isMeta: true } as never)
+  expect(file().background).toEqual([])
 })
 
 test("the person's closing settles an ended agent only when it came after the end", () => {

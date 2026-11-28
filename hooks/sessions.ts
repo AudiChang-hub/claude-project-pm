@@ -2,7 +2,7 @@
 // who stopped with steps left, and what the PM was asked to keep track of.
 
 import type { AgentRecord, AgentState, BackgroundTask, CiCheck, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
-import { agentName, isSettledAgent } from './agents'
+import { agentName, isInterimNotice, isSettledAgent } from './agents'
 import { MESSAGES, t } from './messages'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
@@ -573,14 +573,17 @@ export function hasReport(track: Track | null | undefined): track is Track {
   return !!track && (track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.report)
 }
 
-/** The background tasks a notification in `text` reports as over: completed, failed, killed or stopped. */
+/**
+ * The background tasks a notification in `text` reports as over: completed, failed, killed or stopped. An agent's
+ * interim notice (it waits on background work of its own, and notifies again) is not over (T-69).
+ */
 export function finishedTasks(text: string): string[] {
   const ids: string[] = []
   for (const m of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
     const body = m[1] ?? ''
     const id = /<task-id>\s*([^<\s]+)\s*<\/task-id>/.exec(body)?.[1]
     const status = /<status>\s*([^<\s]+)\s*<\/status>/.exec(body)?.[1] ?? ''
-    if (id && !/^(running|pending|started|in_progress)$/i.test(status)) ids.push(id)
+    if (id && !/^(running|pending|started|in_progress)$/i.test(status) && !isInterimNotice(body)) ids.push(id)
   }
 
   return ids

@@ -50,6 +50,17 @@ const FAILED = /failed|killed|stopped|error/i
 const INTERIM_NOTE = /stopped with background work of its own still running|the result below may be interim/i
 const INTERIM_SUMMARY = /is waiting on its own background work/i
 
+/**
+ * Whether a notification's body (between its tags) is interim: the agent stopped with background work of its own still
+ * running, and the same task-id notifies again (T-69). By the engine's own words, the note or the summary, not the
+ * agent's result; one that failed or was killed has ended.
+ */
+export function isInterimNotice(block: string): boolean {
+  const status = field(block, 'status')?.trim() ?? ''
+
+  return !FAILED.test(status) && (INTERIM_NOTE.test(field(block, 'note') ?? '') || INTERIM_SUMMARY.test(field(block, 'summary') ?? ''))
+}
+
 /** Every notification in a prompt's text. */
 export function noticesOf(text: string): Notice[] {
   return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap(m => {
@@ -62,19 +73,16 @@ export function noticesOf(text: string): Notice[] {
     }
     const path = field(block, 'worktreePath')?.trim()
     const branch = field(block, 'worktreeBranch')?.trim()
-    const status = field(block, 'status')?.trim() ?? ''
-    // By the engine's own words, the note or the summary, not the agent's result; one that failed or was killed has ended.
-    const isInterim = !FAILED.test(status) && (INTERIM_NOTE.test(field(block, 'note') ?? '') || INTERIM_SUMMARY.test(field(block, 'summary') ?? ''))
 
     return [{
       id,
-      status,
+      status: field(block, 'status')?.trim() ?? '',
       result: field(block, 'result')?.trim() ?? '',
       tokens: number('subagent_tokens'),
       tools: number('tool_uses'),
       durationMs: number('duration_ms'),
       worktree: path && branch ? { path, branch } : undefined,
-      ...(isInterim ? { interim: true as const } : {}),
+      ...(isInterimNotice(block) ? { interim: true as const } : {}),
     }]
   })
 }
