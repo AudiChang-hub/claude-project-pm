@@ -52,13 +52,15 @@ const INTERIM_SUMMARY = /is waiting on its own background work/i
 
 /**
  * Whether a notification's body (between its tags) is interim: the agent stopped with background work of its own still
- * running, and the same task-id notifies again (T-69). By the engine's own words, the note or the summary, not the
- * agent's result; one that failed or was killed has ended.
+ * running, and the same task-id notifies again (T-69). By the engine's own words, the note or the summary, never the
+ * agent's result: everything from its first `<result>` to its last `</result>` is left out, so a reply that quotes the
+ * engine's tags (a report about this very rule) reads as the final one it is. One that failed or was killed has ended.
  */
 export function isInterimNotice(block: string): boolean {
-  const status = field(block, 'status')?.trim() ?? ''
+  const own = block.replace(/<result>[\s\S]*<\/result>/, '')
+  const status = field(own, 'status')?.trim() ?? ''
 
-  return !FAILED.test(status) && (INTERIM_NOTE.test(field(block, 'note') ?? '') || INTERIM_SUMMARY.test(field(block, 'summary') ?? ''))
+  return !FAILED.test(status) && (INTERIM_NOTE.test(field(own, 'note') ?? '') || INTERIM_SUMMARY.test(field(own, 'summary') ?? ''))
 }
 
 /** Every notification in a prompt's text. */

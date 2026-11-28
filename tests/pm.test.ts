@@ -2901,6 +2901,55 @@ test("a session's own background agent stays in the background through an interi
   expect(file().background).toEqual([])
 })
 
+/** A final notice whose reply quotes the engine's interim words (a report about T-69 itself), tags and all. */
+const quotingNotice = (id: string) =>
+  notice(
+    id,
+    '[done, 0e60de3] Interim notices are read apart\nThe engine sends <summary>Agent "x" is waiting on its own background work</summary> and ' +
+      '<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>',
+    worktreeOf(id),
+  )
+
+test("a final notice whose reply quotes the engine's interim note and summary ends the agent and releases the session's task (T-69)", ZH, async ($, on) => {
+  expect(noticesOf(quotingNotice('a1'))[0]!.interim).toBe(undefined)
+  expect(finishedTasks(quotingNotice('ag1'))).toEqual(['ag1'])
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  agentWorld(on, files, settlingGit(new Set(), { '0e60de3': '+ t69-interim' }))
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; endedAt?: number }[]
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-69 interim notices', prompt: 'x', subagent_type: 'general-purpose' } as never)
+  await clock.advance(60_000)
+  await $.prompt.submit({ text: quotingNotice('a1'), isMeta: true } as never)
+  expect(agents()[0]).toMatchObject({ state: 'verify', commit: '0e60de3', endedAt: NOW + 60_000 })
+})
+
+test('an agent whose last notice was interim is not lost while the engine no longer lists it, up to the background window (T-69)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  const w = agentWorld(on, files, settlingGit(new Set(), { '0e60de3': '+ t65-polish' }))
+  // Two whose interim notice came almost, and just over, six hours ago (BACKGROUND_HOURS), and never a final one: their
+  // process ended with the PM's.
+  const waiting = (id: string, waitingSince: number) => ({ id, description: `T-70 ${id}`, item: 70, type: 'general-purpose', isolated: true, state: 'running', startedAt: NOW - 7 * 3600_000, waitingSince, result: 'Waiting for CI.' })
+  files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { agents: [waiting('w1', NOW - 6 * 3600_000 + 80_000), waiting('w2', NOW - 6 * 3600_000 - 1)] })))
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; endedAt?: number }[]
+  const stateOf = (id: string) => agents().find(a => a.id === id)?.state
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-65 track contrast and tag runes', prompt: 'x', subagent_type: 'general-purpose' } as never)
+  await $.prompt.submit({ text: interimNotice('a1', 'Waiting for the test notifications.'), isMeta: true } as never)
+  // The engine lets its finished-looking task go from its list: it still waits on its own background work.
+  w.live.splice(0, 1)
+  await clock.advance(31_000)
+  await clock.advance(31_000)
+  expect([stateOf('a1'), stateOf('w1'), stateOf('w2')]).toEqual(['running', 'running', 'lost'])
+  // It reports at last: it ends as any other.
+  await $.prompt.submit({ text: notice('a1', '[done, 0e60de3] Stage track contrast is fixed', worktreeOf('a1')), isMeta: true } as never)
+  expect(agents().find(a => a.id === 'a1')).toMatchObject({ state: 'verify', commit: '0e60de3' })
+  // The window passes for the other one too: lost.
+  await clock.advance(31_000)
+  expect(stateOf('w1')).toBe('lost')
+})
+
 test("the person's closing settles an ended agent only when it came after the end", () => {
   const one = { id: 'a9', description: 'T-09 x', item: 9, type: 'general-purpose', isolated: true, state: 'verify', startedAt: 100, endedAt: 200 } as const
   const item = (status: string, updatedAt: number, owner = 'agent:a9') => ({ id: 1, text: 'x', owner, status, createdAt: 50, updatedAt }) as never
