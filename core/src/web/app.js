@@ -26,6 +26,7 @@
       criteria: 'How it is checked',
       stage: 'Stage',
       stages: ['Build', 'QA', 'Closed'],
+      readyToClose: 'ready to close',
       note: 'Note',
       untracked: 'No record',
       ago: ms => {
@@ -65,6 +66,7 @@
       criteria: '驗收條件',
       stage: '階段',
       stages: ['開發', '驗收', '結案'],
+      readyToClose: '待結案',
       note: '備註',
       untracked: '無追蹤紀錄',
       ago: ms => {
@@ -1286,9 +1288,9 @@
    */
   const ATTENTION_KINDS = [
     ['ci', /等待 ?CI|waiting on ci/i],
-    ['failed', /fail|失敗|不通過|lost|遺失|失聯|gone|已中斷/i],
+    ['failed', /fail|失敗|不通過|lost|遺失|失聯|gone|已中斷|interrupt/i],
     ['qa', /待 ?QA|awaiting qa|待驗收|verify/i],
-    ['asking', /待回覆|待決定|waiting on you|decide/i],
+    ['asking', /待回覆|待決定|waiting on you|decide|decision/i],
     ['limit', /用量|額度|limit/i],
     ['unreleased', /待發布|not released|PR/i],
   ]
@@ -1337,18 +1339,28 @@
     return 1
   }
 
-  /** The 開發 → 驗收 → 結案 track: three linked cells, the one it stands at lit and named as the current step. */
+  /**
+   * The 開發 → 驗收 → 結案 track: three linked cells, the one it stands at lit and named as the current step. An open
+   * item whose QA passed or was skipped is ready to close, not closed: its QA cell is done and its 結案 cell only
+   * outlined, waiting, and named 待結案; only a done item reaches 結案.
+   */
   function track(item) {
     const stage = stageOf(item)
+    const isReady = stage === 3 && item.status !== 'done'
     const list = el('ol', 'track')
-    list.setAttribute('aria-label', words.stage)
+    list.setAttribute('aria-label', isReady ? `${words.stage}: ${words.readyToClose}` : words.stage)
     words.stages.forEach((word, i) => {
       const isDone = i + 1 < stage || (item.status === 'done' && i + 1 === stage)
-      const step = el('li', isDone ? 'is-past' : i + 1 === stage ? 'is-now' : '')
-      if (i + 1 === stage) step.setAttribute('aria-current', 'step')
+      const isWaiting = isReady && i + 1 === stage
+      const step = el('li', isDone ? 'is-past' : isWaiting ? 'is-ready' : i + 1 === stage ? 'is-now' : '')
+      if (i + 1 === stage && !isWaiting) step.setAttribute('aria-current', 'step')
       const cell = el('i')
       cell.setAttribute('aria-hidden', 'true')
       step.append(cell, document.createTextNode(word))
+      if (isWaiting) {
+        step.title = words.readyToClose
+        step.append(el('span', 'visually-hidden', ` (${words.readyToClose})`))
+      }
       list.append(step)
     })
     return list
