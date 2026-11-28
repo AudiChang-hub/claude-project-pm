@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { setLang } from '../../hooks/messages'
+import { MESSAGES, setLang } from '../../hooks/messages'
 import { RUNES } from '../../hooks/scifi'
 import { STATUS } from '../../hooks/sessions'
 import type { Status } from '../../hooks/sessions'
@@ -347,6 +347,27 @@ describe('the xeno console on the web board (T-63)', () => {
     assert.deepEqual(new Function(`return ${block}`)(), RUNES)
   })
 
+  test('every attention tag picks the same rune in English and in Chinese', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
+    const block = /const ATTENTION_KINDS = (\[[\s\S]*?\n {2}\])\n/.exec(source)?.[1]
+    assert.ok(block, 'app.js has its ATTENTION_KINDS')
+    const kinds = new Function(`return ${block}`)() as [string, RegExp][]
+    // The very classifier the page runs: the first pattern that matches, else open.
+    const kindOf = (tag: string) => (kinds.find(([, re]) => re.test(tag)) || ['open'])[0]
+    // Each board.attention line's tag, as the board writes it: "- [tag] ...", with the limit's {tag} filled in.
+    const tagOf = (lang: 'en' | 'zh-TW', key: string) => {
+      const tag = /^-\s*\[([^\]]+)\]/.exec(MESSAGES[lang][key as keyof (typeof MESSAGES)['en']])?.[1]
+      return tag?.replace('{tag}', MESSAGES[lang]['status.limit.tag'])
+    }
+    const keys = Object.keys(MESSAGES.en).filter(key => key.startsWith('board.attention.') && tagOf('en', key))
+    assert.ok(keys.length >= 15, `only ${keys.length} attention tags`)
+    const differ = keys
+      .map(key => ({ key, en: tagOf('en', key)!, zh: tagOf('zh-TW', key) ?? '' }))
+      .filter(one => kindOf(one.en) !== kindOf(one.zh))
+      .map(one => `${one.key}: "${one.en}" is ${kindOf(one.en)}, "${one.zh}" is ${kindOf(one.zh)}`)
+    assert.deepEqual(differ, [])
+  })
+
   for (const lang of ['en', 'zh-TW'] as const) {
     test(`each card shows its status by rune, word and color, and its steps on a sweep ring, in ${lang}`, async t => {
       const exe = browserPath()
@@ -409,6 +430,70 @@ describe('the xeno console on the web board (T-63)', () => {
       } finally {
         await page.close()
         await done()
+      }
+    })
+  }
+
+  for (const lang of ['en', 'zh-TW'] as const) {
+    test(`an open item whose QA passed or was skipped is ready to close, and only a done one reaches the close, in ${lang}`, async t => {
+      const exe = browserPath()
+      if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+      const w = world(lang)
+      const served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      const page = await openBrowser(exe)
+      try {
+        await pmTool(w.ctx(), { action: 'claim' })
+        for (const text of ['Acme coupon field', 'Acme tax rounding', 'Acme banner copy', 'Acme emails']) await ledgerTool(w.ctx(), { action: 'add', text })
+        await ledgerTool(w.ctx(), { action: 'update', id: 2, qa: 'pass', qa_by: 'agent:qa1' })
+        await ledgerTool(w.ctx(), { action: 'update', id: 3, qa: 'skip', qa_note: 'Acme: copy only' })
+        await ledgerTool(w.ctx(), { action: 'update', id: 4, status: 'done', qa: 'pass', qa_by: 'agent:qa1' })
+        const ref = (await resolveProject(w.repo))!
+        type Track = { code: string; steps: string[]; current: string; label: string; title: string }
+        // Done items show once "Show done and dropped" is ticked.
+        const seen = await page.evaluate<Track[]>(
+          boardAddress(served.info, ref.key),
+          `!!document.getElementById('board') && !document.getElementById('board').hidden && document.querySelectorAll('#items .item').length >= 3`,
+          `(async () => {
+            const box = document.getElementById('done')
+            box.checked = true
+            box.dispatchEvent(new Event('change'))
+            for (let i = 0; i < 100 && document.querySelectorAll('#items .item').length < 4; i++) await new Promise(ok => setTimeout(ok, 50))
+            return [...document.querySelectorAll('#items .item')].map(item => {
+              const track = item.querySelector('.track')
+              return {
+                code: item.querySelector('.item__code').textContent,
+                steps: [...track.querySelectorAll('li')].map(li => li.className),
+                current: track.querySelector('[aria-current="step"]')?.textContent ?? '',
+                label: track.getAttribute('aria-label'),
+                title: track.querySelector('li:last-child').title,
+              }
+            })
+          })()`,
+        )
+        const ready = lang === 'en' ? 'ready to close' : '待結案'
+        const stage = lang === 'en' ? 'Stage' : '階段'
+        const closed = lang === 'en' ? 'Closed' : '結案'
+        const byCode = Object.fromEntries(seen.map(one => [one.code, one]))
+        assert.deepEqual(Object.keys(byCode).sort(), ['T-01', 'T-02', 'T-03', 'T-04'], JSON.stringify(seen))
+        // Still in the making: Build is the current step.
+        assert.deepEqual(byCode['T-01']!.steps, ['is-now', '', ''], JSON.stringify(byCode['T-01']))
+        assert.equal(byCode['T-01']!.label, stage)
+        // QA passed or skipped, still open: QA done, the close outlined and waiting, named ready to close, not current.
+        for (const code of ['T-02', 'T-03']) {
+          const one = byCode[code]!
+          assert.deepEqual(one.steps, ['is-past', 'is-past', 'is-ready'], JSON.stringify(one))
+          assert.equal(one.current, '', JSON.stringify(one))
+          assert.equal(one.label, `${stage}: ${ready}`, JSON.stringify(one))
+          assert.equal(one.title, ready, JSON.stringify(one))
+        }
+        // Done: every step reached, the close among them.
+        assert.deepEqual(byCode['T-04']!.steps, ['is-past', 'is-past', 'is-past'], JSON.stringify(byCode['T-04']))
+        assert.equal(byCode['T-04']!.current, closed)
+        assert.equal(byCode['T-04']!.label, stage)
+      } finally {
+        await page.close()
+        await served.close()
+        w.done()
       }
     })
   }
