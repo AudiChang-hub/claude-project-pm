@@ -35,9 +35,33 @@ export type Notice = {
   tools?: number
   durationMs?: number
   worktree?: { path: string; branch: string }
+  /**
+   * It stopped with background work of its own still running: `completed`, yet the agent may resume and the same
+   * task-id notifies again, so its result may be interim (T-69). Set only then.
+   */
+  interim?: true
 }
 
 const field = (block: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(block)?.[1]
+
+/** A status that ends an agent however its reply reads. */
+const FAILED = /failed|killed|stopped|error/i
+/** What the engine's note and summary say of an agent that stopped while background work of its own still runs. */
+const INTERIM_NOTE = /stopped with background work of its own still running|the result below may be interim/i
+const INTERIM_SUMMARY = /is waiting on its own background work/i
+
+/**
+ * Whether a notification's body (between its tags) is interim: the agent stopped with background work of its own still
+ * running, and the same task-id notifies again (T-69). By the engine's own words, the note or the summary, never the
+ * agent's result: everything from its first `<result>` to its last `</result>` is left out, so a reply that quotes the
+ * engine's tags (a report about this very rule) reads as the final one it is. One that failed or was killed has ended.
+ */
+export function isInterimNotice(block: string): boolean {
+  const own = block.replace(/<result>[\s\S]*<\/result>/, '')
+  const status = field(own, 'status')?.trim() ?? ''
+
+  return !FAILED.test(status) && (INTERIM_NOTE.test(field(own, 'note') ?? '') || INTERIM_SUMMARY.test(field(own, 'summary') ?? ''))
+}
 
 /** Every notification in a prompt's text. */
 export function noticesOf(text: string): Notice[] {
@@ -60,6 +84,7 @@ export function noticesOf(text: string): Notice[] {
       tools: number('tool_uses'),
       durationMs: number('duration_ms'),
       worktree: path && branch ? { path, branch } : undefined,
+      ...(isInterimNotice(block) ? { interim: true as const } : {}),
     }]
   })
 }
@@ -79,7 +104,7 @@ export function commitOfLine(line: string): string | undefined {
  * blocked); to verify (it committed in a worktree, for the PM to merge); else done.
  */
 export function stateOf(status: string, line: string, isIsolated: boolean): AgentState {
-  if (/failed|killed|stopped|error/i.test(status)) return 'failed'
+  if (FAILED.test(status)) return 'failed'
   if (/^\[\s*(waiting_user|blocked)\b/i.test(line)) return 'decide'
   if (isIsolated && commitOfLine(line)) return 'verify'
 

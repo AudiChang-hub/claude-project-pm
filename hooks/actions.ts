@@ -19,6 +19,7 @@ import {
   stateOf,
 } from './agents'
 import {
+  BACKGROUND_HOURS,
   boardText,
   betterCi,
   ciTargets,
@@ -1128,7 +1129,8 @@ export async function startAgent($: EngineInterface, input: Record<string, unkno
  * Takes in the notifications of the PM's agents: each one's state, first line, usage and worktree. Its reply beyond the
  * first line goes to a file (unless it wrote the detail file it was asked to), and the text the PM reads keeps the first
  * line and that file's path. A notification of anything else passes as it came; one agent may notify more than once
- * (it was sent a message and ran again), and its record is updated, not added again.
+ * (it was sent a message and ran again), and its record is updated, not added again. An interim notice (it stopped
+ * with background work of its own still running) leaves it running, with its words as progress (T-69).
  */
 export async function takeNotices($: EngineInterface, text: string): Promise<string> {
   const known = Object.fromEntries(agentRecords().map(a => [a.id, a]))
@@ -1139,6 +1141,17 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
   for (const notice of notices) {
     const one = known[notice.id]!
     const line = firstLine(notice.result)
+    const usage = {
+      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
+      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
+      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+    }
+    if (notice.interim) {
+      // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
+      // and nothing saved or committed, until the final notice of the same task-id (T-69).
+      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, waitingSince: now, result: line, ...usage }
+      continue
+    }
     let detail = one.detail && (await $.fs.exists(one.detail)) ? one.detail : undefined
     if (!detail && notice.result.trim() !== line) {
       detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
@@ -1154,13 +1167,12 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
       ...one,
       state: stateOf(notice.status, line, one.isolated),
       endedAt: now,
+      waitingSince: undefined,
       result: line,
       ...(detail ? { detail } : { detail: undefined }),
       ...(commit ? { commit } : {}),
       ...(notice.worktree ? { worktree: notice.worktree } : {}),
-      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
-      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
-      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+      ...usage,
     }
   }
   await changeAgents($, list => list.map(a => updated[a.id] ?? a))
@@ -1168,12 +1180,37 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
   return shortNotices(text, updated)
 }
 
+/** What git answered, its exit code and output; null when it gave no answer (it could not start, or outlasted its time). */
+async function gitAnswer($: EngineInterface, argv: string[], cwd: string): Promise<{ exitCode: number; stdout: string } | null> {
+  try {
+    const out = await $.process.run(argv, { cwd, timeoutMs: GIT_TIMEOUT_MS })
+
+    return { exitCode: out.exitCode, stdout: out.stdout.trim() }
+  } catch {
+    return null
+  }
+}
+
+/** Whether the project's checked-out branch has a commit, as itself or picked over (`git cherry`); null when git did not say. */
+async function isInHead($: EngineInterface, commit: string, cwd: string): Promise<boolean | null> {
+  const ancestor = await gitAnswer($, ['git', 'merge-base', '--is-ancestor', commit, 'HEAD'], cwd)
+  if (ancestor?.exitCode === 0) return true
+  const cherry = await gitAnswer($, ['git', 'cherry', 'HEAD', commit, `${commit}^`], cwd)
+  if (cherry?.exitCode === 0 && cherry.stdout.startsWith('-')) return true
+
+  return ancestor && cherry ? false : null
+}
+
+/** The HEAD each dropped agent's commit was last looked for in (by agent and commit): asked again once HEAD moves. */
+const droppedLookedAt = new Map<string, string>()
+
 /**
  * Checks the agents still open. One marked running that the engine no longer runs ended with the PM's process (a
  * reload keeps agents running; a restart does not): lost. One to verify is done once the PM has merged its commit into
- * the project's checked-out branch, as itself or picked over (`git cherry`); dropped once that commit is gone or on no
- * branch (its worktree and branch deleted unmerged). And an ended one whose work items the person closed after it
- * ended takes their word: done, or dropped (settledAgentState).
+ * the project's checked-out branch, as itself or picked over (`git cherry`); dropped once git says that commit is gone
+ * or on no branch (its worktree and branch deleted unmerged). A git that gives no answer (too slow on a busy machine)
+ * says neither, and the next round asks again (T-68). One dropped whose commit turns up in HEAD after all is done. And
+ * an ended one whose work items the person closed after it ended takes their word: done, or dropped (settledAgentState).
  */
 export async function checkAgents($: EngineInterface) {
   const list = agentRecords()
@@ -1183,26 +1220,41 @@ export async function checkAgents($: EngineInterface) {
   if (list.some(a => a.state === 'running')) {
     try {
       const live = new Set((await $.agent.list()).map(a => a.id))
-      for (const one of list) if (one.state === 'running' && !live.has(one.id)) changes[one.id] = { state: 'lost', endedAt: now }
+      // One whose last notice was interim waits on background work of its own: its task looks finished to the engine,
+      // which may let it go from the list, so it is lost only once BACKGROUND_HOURS have passed with no final notice (T-69).
+      const isWaiting = (one: AgentRecord) => one.waitingSince !== undefined && now - one.waitingSince < BACKGROUND_HOURS * 3600000
+      for (const one of list) if (one.state === 'running' && !live.has(one.id) && !isWaiting(one)) changes[one.id] = { state: 'lost', endedAt: now }
     } catch {
       // The engine could not say: nothing is concluded.
     }
   }
   const cwd = (await read($, me))?.projectPath
   if (cwd) {
+    const head = list.some(a => a.state === 'dropped' && a.commit) ? await headOf($, cwd) : null
     for (const one of list) {
-      if (one.state !== 'verify' || !one.commit) continue
-      const isMerged =
-        (await run($, ['git', 'merge-base', '--is-ancestor', one.commit, 'HEAD'], cwd, GIT_TIMEOUT_MS)) !== null ||
-        ((await run($, ['git', 'cherry', 'HEAD', one.commit, `${one.commit}^`], cwd, GIT_TIMEOUT_MS)) ?? '').startsWith('-')
-      if (isMerged) {
+      if (!one.commit) continue
+      if (one.state === 'dropped') {
+        // Let go, yet its commit may land later (dropped on a check git could not answer): done once HEAD has it.
+        // Asked once per HEAD it is not in, and again only when git did not say.
+        const key = `${one.id}@${one.commit}`
+        if (!head || droppedLookedAt.get(key) === head) continue
+        const isMerged = await isInHead($, one.commit, cwd)
+        if (isMerged) changes[one.id] = { state: 'done' }
+        else if (isMerged === false) droppedLookedAt.set(key, head)
+        continue
+      }
+      if (one.state !== 'verify') continue
+      if (await isInHead($, one.commit, cwd)) {
         changes[one.id] = { state: 'done' }
         continue
       }
-      // Its worktree and branch deleted without a merge: the commit is gone, or no branch holds it any more.
-      const isThere = (await run($, ['git', 'rev-parse', '--verify', '--quiet', `${one.commit}^{commit}`], cwd, GIT_TIMEOUT_MS)) !== null
-      const holders = isThere ? await run($, ['git', 'branch', '--all', '--contains', one.commit], cwd, GIT_TIMEOUT_MS) : ''
-      if (!isThere || holders?.trim() === '') changes[one.id] = { state: 'dropped' }
+      // Its worktree and branch deleted without a merge: git says the commit is gone, or no branch holds it any more (a
+      // branch checked out in another worktree, `+`, still holds it). No answer (git too slow) says neither (T-68).
+      const found = await gitAnswer($, ['git', 'rev-parse', '--verify', '--quiet', `${one.commit}^{commit}`], cwd)
+      if (!found) continue
+      const isGone = found.exitCode === 1
+      const holders = isGone ? '' : await run($, ['git', 'branch', '--all', '--contains', one.commit], cwd, GIT_TIMEOUT_MS)
+      if (isGone || holders?.trim() === '') changes[one.id] = { state: 'dropped' }
     }
   }
   // The person's word on its work items, closed after it ended, settles it either way.
