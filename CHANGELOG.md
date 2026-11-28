@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-11-29
+
 ### Fixed
 - An agent waiting to be verified is no longer marked dropped when git is too slow to answer (for example while another agent's tests keep the machine busy); it is dropped only when git says its commit is gone or no branch holds it, and a branch checked out in another worktree still counts. An agent already marked dropped becomes done once its commit is merged into the project's branch, so its work item can be closed (T-68).
 - An agent that stops while background work of its own still runs (the engine says it "is waiting on its own background work", and its result may be interim) now stays running on the board, with its words so far as its progress (for up to six hours even when the engine no longer lists it), instead of showing as finished before its result arrives; it ends, with its commit and the time it ended, on the final notice. Likewise, a session whose own background agent is in that state still shows as running in the background until the final notice (T-69).
