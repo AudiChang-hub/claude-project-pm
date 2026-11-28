@@ -2,10 +2,12 @@
 # Usage, from the repository root:  pwsh docs/demo/capture.ps1 [image names…]   (no names: every image)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
+# PROJECT_PM_BROWSER first, as the core's browser tests take it.
 $browser = @(
+  $env:PROJECT_PM_BROWSER,
   "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
   "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $browser) { throw 'Needs Microsoft Edge or Google Chrome.' }
 $userData = Join-Path ([IO.Path]::GetTempPath()) 'project-pm-capture'
 $demo = 'file:///' + ($root -replace '\\', '/') + '/docs/demo'

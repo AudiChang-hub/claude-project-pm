@@ -7,6 +7,21 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-28
+
+### Added
+- The PM's core, at the top of the web board and the desktop pane (T-58): a turning shell of neurons around the progress dial, every session the board keeps in sight (active, with a caveat or an open PR, or owning open work) a glowing node on its orbit, and every agent a diamond skimming the dial. Each session status keeps the pane's hue and moves its own way, on its node and on its card's mark: running sends data down its link, waiting on you beacons, CI failed crackles, waiting on CI sweeps like radar, not released streams outward, a usage limit drains, unfinished turns a broken ring. On the web board a pulse runs down a session's link when its status changes, its card flares once, and pointing at a card lights its node. In the pane the core is a picture that scales down to a narrow pane, and the percent stays the pane's own text.
+- A switch for the web board's motion in the top bar, **Motion** (動態), remembered per browser (T-58). It starts off when the system asks for reduced motion, and the switch outranks the system either way. Off, the canvases hold one still frame and no CSS moves. The canvases draw at most 15 (field) and 24 (core) frames a second, and only while the tab is in sight and the core on screen. After a minute with no pointer, key or scroll the field draws a quarter as often and the core half as often; a new board wakes them for a few seconds only when a session or agent on the core changed, not when only the times changed. Nothing is loaded from outside, and the fonts are the system's own.
+- A rune for every session status, on the web board and in the desktop pane (T-63): its shape, its word and its color each tell the status, so it reads without color too. Running turns, waiting on you beats, CI failed crackles, a usage limit turns its hourglass, waiting on CI sweeps, not released rises, unfinished circles round; ended and idle are still. The rune leads each card's status, each work item's owner and each *Needs attention* tile.
+- A sweep ring on every session and agent card in place of the step bar (T-63): one arc per step round a dial with "3/7" in it, a hand sweeping while the session runs; with no task list the dial holds the session's rune, and an agent's holds its diamond.
+- Each work item on the web board shows where it stands, 開發 → 驗收 → 結案 (Build → QA → Closed), its current step named for screen readers (T-63).
+
+### Changed
+- The web board has a new look: the inside of an AI's mind (T-58). Neurons drift and fire across the page behind the panels; the panels are glass with lit edges, the counters decode to a new value and the percent counts to it. Every word still sits on a near-opaque panel and meets WCAG AA in light and dark (a new browser test measures each one); the dark-mode project list keeps its 1.2.1 fix.
+- The desktop pane takes the same look as far as the pane can draw it (T-58): the cards and figures are edged in their status colors, each session card's status mark moves the way its node does, and section names carry a lit glyph. The pane has no canvas, page background or fonts of its own, so the moving field and the glass panels are the web board's alone; the pictures stop moving under the system's reduce motion.
+- The web board and the pane take the look of an alien console (T-63): monoline panels with a faint hex lattice etched in, two cut corners and two rivets; the three figures in a honeycomb of hexagons; lime as the accent, with the core's cyan kept for what is live and for links, and the status colors as they were. Strips of a made-up script stand beside the section titles (decoration only: hidden from screen readers, the real words unchanged), and one stream of them runs down the hero; it holds while the tab is hidden or the board is calm. The animated field and the PM's core are as they were. In the pane, each rune, ring and honeycomb cell sits on a dark face of its own, as the core's orb does, so it reads on the light and the dark theme alike; the figures stay the pane's own text.
+- The READMEs' overview shows v1.3 and its new pieces, and their pictures of the boards are drawn again with the new look; how-it-works describes the core. The desktop mod and the core are 1.3.0.
+
 ## [1.2.3] - 2026-11-28
 
 ### Fixed

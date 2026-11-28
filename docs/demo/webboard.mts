@@ -209,7 +209,9 @@ const run = async (argv: string[]) => {
 
 // ── The browser, over the DevTools protocol ──
 
+// PROJECT_PM_BROWSER first, as the core's browser tests take it (core/test/browser.ts).
 const browserPath = [
+  process.env.PROJECT_PM_BROWSER ?? '',
   join(process.env['ProgramFiles(x86)'] ?? '', 'Microsoft/Edge/Application/msedge.exe'),
   join(process.env.ProgramFiles ?? '', 'Google/Chrome/Application/chrome.exe'),
 ].find(p => existsSync(p))

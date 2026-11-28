@@ -1,22 +1,38 @@
 /*
- * Project PM web board: the desktop pane's look (hooks/view.tsx), spread out wide. The same warm neutrals, the same
- * status colors by the same theme names (STATUS in hooks/sessions.ts), the same marks: the progress ring, a dot per
- * session (pulsing while it runs), a diamond per agent, a bar per step. Text in a status color is darkened (light) or
- * lightened (dark) from the pane's hue until it meets WCAG AA on its surface; the marks keep the pane's own hues.
+ * Project PM web board, T-58: the inside of an AI's mind. A living field of neurons drifts behind everything (canvas
+ * #field); the PM is a core at the top of the page, with every session a glowing node on its orbit and every agent a
+ * diamond close in (canvas #core). Each session status keeps the pane's own hue (STATUS in hooks/sessions.ts) and gets
+ * its own motion, so the states read at a glance: running flows, waiting on you beacons, CI failed glitches, waiting on
+ * CI scans, not released streams outward, a usage limit drains, unfinished turns a broken ring.
+ *
+ * T-63, the xeno console: the panels are monoline decks with a faint hex lattice etched in, two cut corners and two
+ * rivets; the figures sit in a honeycomb; every status has a rune (shape, word and color, so it reads without color);
+ * a session's steps run round a sweep ring with "3/7" in it; each work item shows its 開發 → 驗收 → 結案 track; glyph
+ * strips in a made-up script stand beside the titles (decoration, aria-hidden), and one stream of them runs down the
+ * hero. Only small icons and that stream move; the stream holds while the tab is hidden or the board is calm.
+ *
+ * Readability first: every word sits on a near-opaque glass panel (its base color is what the contrast test composites),
+ * every text color meets WCAG AA on it in light and dark, and the animation only ever draws behind or around the words.
+ * Motion stops for prefers-reduced-motion and for the page's own switch (html[data-motion]); the canvases stop drawing
+ * while the tab is hidden. Nothing is loaded from outside: the fonts are the system's own.
  */
 :root {
-  --page: #f4f1ea;
-  --surface: #fbfaf7;
-  --surface-2: #f1eee6;
-  --ink: #1c1b18;
-  --ink-2: #3d3a34;
-  --muted: #67635a;
-  --line: rgba(28, 27, 24, 0.13);
-  --line-strong: rgba(28, 27, 24, 0.26);
-  --btn: rgba(28, 27, 24, 0.06);
-  --focus: #b3502d;
+  --void: #dde4f1;
+  --page: #e8edf6;
+  --panel: rgba(255, 255, 255, 0.88);
+  --panel-solid: #fbfcfe;
+  --panel-2: rgba(240, 244, 251, 0.94);
+  --ink: #0a1222;
+  --ink-2: #25314a;
+  --muted: #4b5772;
+  --line: rgba(28, 48, 110, 0.14);
+  --line-strong: rgba(28, 48, 110, 0.3);
+  --btn: rgba(28, 48, 110, 0.05);
+  --focus: #0e7490;
+  --c-accent: #0b6a86;
+  --top: rgba(246, 248, 252, 0.94);
 
-  /* Text in the pane's theme colors (AA on --surface). */
+  /* Text in the pane's theme colors (AA on the panels). */
   --c-claude: #ad4b29;
   --c-success: #17703d;
   --c-warning: #8a5300;
@@ -24,66 +40,130 @@
   --c-permission: #6a46cc;
   --c-suggestion: #2a62c9;
   --c-planMode: #0d6b64;
-  --c-inactive: #63676f;
-  --c-subtle: #63676f;
+  --c-inactive: #5d626b;
+  --c-subtle: #5d626b;
 
-  /* Marks: the pane's own hues (hooks/sessions.ts LOOK). */
+  /* Marks: the pane's own hues. */
   --m-claude: #d97757;
-  --m-track: #9ca3af;
+  --m-track: #8f99ab;
+
+  /* The field and the core (read by the page's script for its canvases too). */
+  --fx-a: #0a8fb5;
+  --fx-b: #6b3fe0;
+  --fx-c: #c0369a;
+  --fx-line: rgba(40, 70, 150, 0.32);
+  --fx-dot: rgba(30, 60, 140, 0.55);
+  --fx-blend: source-over;
+  --fx-glow: 0.55;
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 10px 30px -18px rgba(20, 40, 100, 0.35);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 42%);
+
+  /* The xeno console (T-63): monoline decks on a faint hex lattice, lime as the accent; the core's cyan stays for live
+     things and links. */
+  --deck: rgba(249, 251, 253, 0.93);
+  --deck-2: rgba(236, 242, 240, 0.96);
+  --rim: rgba(52, 72, 20, 0.34);
+  --xeno: #3f5c00;
+  --xeno-2: #6a46cc;
+  --lattice: rgba(63, 92, 0, 0.1);
+  --stream: #5b6b44;
 
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  --font-tech: 'Bahnschrift', 'DIN Alternate', 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  --font-narrow: 'Bahnschrift SemiCondensed', 'Bahnschrift', 'DIN Condensed', 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
   --mono: 'Cascadia Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
-  --radius: 12px;
+  --radius: 8px;
   --gutter: 16px;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --page: #1d1c19;
-    --surface: #262522;
-    --surface-2: #2d2c28;
-    --ink: #f3f1ea;
-    --ink-2: #d9d6cd;
-    --muted: #aaa69b;
-    --line: rgba(243, 241, 234, 0.13);
-    --line-strong: rgba(243, 241, 234, 0.28);
-    --btn: rgba(243, 241, 234, 0.08);
-    --focus: #e08a68;
-    --c-claude: #e8957a;
-    --c-success: #4cc27a;
-    --c-warning: #f0a83a;
-    --c-error: #f27c7c;
-    --c-permission: #b39dfb;
-    --c-suggestion: #7fadff;
-    --c-planMode: #2dd4bf;
-    --c-inactive: #a9aeb6;
-    --c-subtle: #a9aeb6;
+    --void: #03050b;
+    --page: #050912;
+    --panel: rgba(9, 14, 28, 0.88);
+    --panel-solid: #0b1120;
+    --panel-2: rgba(15, 23, 42, 0.92);
+    --ink: #eaf0ff;
+    --ink-2: #c6d0e9;
+    --muted: #97a4c4;
+    --line: rgba(130, 165, 255, 0.16);
+    --line-strong: rgba(130, 165, 255, 0.36);
+    --btn: rgba(130, 165, 255, 0.08);
+    --focus: #67e8f9;
+    --c-accent: #67e8f9;
+    --top: rgba(5, 9, 18, 0.94);
+    --c-claude: #f0a088;
+    --c-success: #4cd387;
+    --c-warning: #f5b44a;
+    --c-error: #ff8a8a;
+    --c-permission: #bba6ff;
+    --c-suggestion: #8cb6ff;
+    --c-planMode: #3ee0c8;
+    --c-inactive: #a9b1c2;
+    --c-subtle: #a9b1c2;
+    --m-track: #6b7899;
+    --fx-a: #3fe0ff;
+    --fx-b: #9b7dff;
+    --fx-c: #ff6bd6;
+    --fx-line: rgba(110, 180, 255, 0.36);
+    --fx-dot: rgba(150, 210, 255, 0.75);
+    --fx-blend: lighter;
+    --fx-glow: 1;
+    --shadow: 0 1px 0 rgba(160, 200, 255, 0.08) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.9);
+    --sheen: linear-gradient(180deg, rgba(150, 190, 255, 0.07), rgba(150, 190, 255, 0) 40%);
+    --deck: rgba(7, 12, 16, 0.88);
+    --deck-2: rgba(12, 20, 24, 0.94);
+    --rim: rgba(196, 245, 80, 0.3);
+    --xeno: #c4f550;
+    --xeno-2: #bba6ff;
+    --lattice: rgba(196, 245, 80, 0.07);
+    --stream: #8fa36a;
     color-scheme: dark;
   }
 }
 
 :root[data-theme='dark'] {
-  --page: #1d1c19;
-  --surface: #262522;
-  --surface-2: #2d2c28;
-  --ink: #f3f1ea;
-  --ink-2: #d9d6cd;
-  --muted: #aaa69b;
-  --line: rgba(243, 241, 234, 0.13);
-  --line-strong: rgba(243, 241, 234, 0.28);
-  --btn: rgba(243, 241, 234, 0.08);
-  --focus: #e08a68;
-  --c-claude: #e8957a;
-  --c-success: #4cc27a;
-  --c-warning: #f0a83a;
-  --c-error: #f27c7c;
-  --c-permission: #b39dfb;
-  --c-suggestion: #7fadff;
-  --c-planMode: #2dd4bf;
-  --c-inactive: #a9aeb6;
-  --c-subtle: #a9aeb6;
+  --void: #03050b;
+  --page: #050912;
+  --panel: rgba(9, 14, 28, 0.88);
+  --panel-solid: #0b1120;
+  --panel-2: rgba(15, 23, 42, 0.92);
+  --ink: #eaf0ff;
+  --ink-2: #c6d0e9;
+  --muted: #97a4c4;
+  --line: rgba(130, 165, 255, 0.16);
+  --line-strong: rgba(130, 165, 255, 0.36);
+  --btn: rgba(130, 165, 255, 0.08);
+  --focus: #67e8f9;
+  --c-accent: #67e8f9;
+  --top: rgba(5, 9, 18, 0.94);
+  --c-claude: #f0a088;
+  --c-success: #4cd387;
+  --c-warning: #f5b44a;
+  --c-error: #ff8a8a;
+  --c-permission: #bba6ff;
+  --c-suggestion: #8cb6ff;
+  --c-planMode: #3ee0c8;
+  --c-inactive: #a9b1c2;
+  --c-subtle: #a9b1c2;
+  --m-track: #6b7899;
+  --fx-a: #3fe0ff;
+  --fx-b: #9b7dff;
+  --fx-c: #ff6bd6;
+  --fx-line: rgba(110, 180, 255, 0.36);
+  --fx-dot: rgba(150, 210, 255, 0.75);
+  --fx-blend: lighter;
+  --fx-glow: 1;
+  --shadow: 0 1px 0 rgba(160, 200, 255, 0.08) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.9);
+  --sheen: linear-gradient(180deg, rgba(150, 190, 255, 0.07), rgba(150, 190, 255, 0) 40%);
+  --deck: rgba(7, 12, 16, 0.88);
+  --deck-2: rgba(12, 20, 24, 0.94);
+  --rim: rgba(196, 245, 80, 0.3);
+  --xeno: #c4f550;
+  --xeno-2: #bba6ff;
+  --lattice: rgba(196, 245, 80, 0.07);
+  --stream: #8fa36a;
   color-scheme: dark;
 }
 
@@ -93,15 +173,60 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  background: var(--page);
 }
 
+/* The body draws no background of its own, so the fixed layers below it (z-index -2 and -1) show over the page's. */
 body {
   margin: 0;
-  background: var(--page);
+  min-height: 100vh;
   color: var(--ink);
   font: 400 15px/1.55 var(--font);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  position: relative;
+}
+
+/* The still part of the background: two nebulae and a faint lattice, fixed; the moving neurons are drawn over it. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(60vmax 40vmax at 12% -6%, color-mix(in srgb, var(--fx-a) 16%, transparent), transparent 70%),
+    radial-gradient(55vmax 45vmax at 92% 8%, color-mix(in srgb, var(--fx-b) 16%, transparent), transparent 70%),
+    radial-gradient(70vmax 40vmax at 50% 110%, color-mix(in srgb, var(--fx-c) 8%, transparent), transparent 70%),
+    var(--page);
+}
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  opacity: 0.35;
+  -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 20%, #000 10%, transparent 75%);
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 20%, #000 10%, transparent 75%);
+}
+
+.field {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+.field.is-on {
+  opacity: 1;
 }
 
 p,
@@ -141,8 +266,8 @@ ol {
   top: -48px;
   padding: 8px 12px;
   background: var(--ink);
-  color: var(--surface);
-  border-radius: 8px;
+  color: var(--panel-solid);
+  border-radius: 6px;
   z-index: 10;
 }
 .skip:focus {
@@ -158,16 +283,288 @@ ol {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── The deck: a monoline panel with a faint hex lattice etched in, two cut corners (top left, bottom right) whose
+   edges the frame follows, and a rivet in each of the other two (T-63). Its base color is its own, so the contrast
+   test composites what the words really sit on. ── */
+
+.deck {
+  --cut: 10px;
+  --edge: var(--rim);
+  position: relative;
+  background-color: var(--deck);
+  border: 1px solid var(--edge);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  isolation: isolate;
+}
+.deck::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--lattice);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M14 0L28 8.08V24.25L14 32.33L0 24.25V8.08ZM14 32.33V48.5' fill='none' stroke='%23000' stroke-width='1'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M14 0L28 8.08V24.25L14 32.33L0 24.25V8.08ZM14 32.33V48.5' fill='none' stroke='%23000' stroke-width='1'/%3E%3C/svg%3E");
+  -webkit-mask-size: 28px 48.5px;
+  mask-size: 28px 48.5px;
+}
+/* The cut corners' edges, and the two rivets. */
+.deck::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(135deg, transparent calc(50% - 0.9px), var(--edge) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.9px)) top left / calc(var(--cut) + 1px) calc(var(--cut) + 1px) no-repeat,
+    linear-gradient(135deg, transparent calc(50% - 0.9px), var(--edge) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.9px)) bottom right / calc(var(--cut) + 1px) calc(var(--cut) + 1px) no-repeat,
+    radial-gradient(circle, var(--xeno) 0 2px, transparent 2.6px) top 1px right 1px / 9px 9px no-repeat,
+    radial-gradient(circle, var(--xeno) 0 2px, transparent 2.6px) bottom 1px left 1px / 9px 9px no-repeat;
+}
+
+/* ── Glyph strips: a made-up script beside the titles (decoration, aria-hidden; the words beside them are the real ones) ── */
+
+.glyphs {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  overflow: visible;
+}
+.glyphs path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.glyphs circle {
+  fill: currentColor;
+}
+.glyphs-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--stream);
+}
+
+/* ── Runes: one per status, in its text color; their moving strokes are a layer of their own, turned whole ── */
+
+.rune {
+  --rune-tone: var(--muted);
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--tone, var(--rune-tone));
+}
+.rune svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rune .is-fill {
+  fill: currentColor;
+  stroke: none;
+}
+.rune.is-running {
+  --rune-tone: var(--c-success);
+}
+.rune.is-asking,
+.rune.is-limit,
+.rune.is-qa {
+  --rune-tone: var(--c-warning);
+}
+.rune.is-failed {
+  --rune-tone: var(--c-error);
+}
+.rune.is-open {
+  --rune-tone: var(--c-claude);
+}
+.rune.is-unreleased {
+  --rune-tone: var(--c-planMode);
+}
+.rune.is-ci {
+  --rune-tone: var(--c-permission);
+}
+.rune.is-waiting {
+  --rune-tone: var(--c-suggestion);
+}
+.rune.is-done,
+.rune.is-stale {
+  --rune-tone: var(--c-inactive);
+}
+.rune__move.is-spin {
+  animation: spin 6s linear infinite;
+}
+.rune__move.is-turn {
+  animation: spin 9s linear infinite;
+}
+.rune__move.is-fast {
+  animation: spin 1.6s linear infinite;
+}
+.rune__move.is-beat {
+  animation: beat 1.2s ease-in-out infinite;
+}
+.rune__move.is-glitch {
+  animation: glitch 2.8s steps(1) infinite;
+}
+.rune__move.is-flip {
+  animation: flip 4s ease-in-out infinite;
+}
+.rune__move.is-rise {
+  animation: lift 1.6s ease-out infinite;
+}
+@keyframes beat {
+  50% {
+    transform: scale(0.7);
+    opacity: 0.5;
+  }
+}
+@keyframes glitch {
+  0%,
+  84%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+  86% {
+    opacity: 0.3;
+    transform: translateX(1px);
+  }
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  93% {
+    opacity: 0.45;
+    transform: translateX(-1px);
+  }
+}
+@keyframes flip {
+  0%,
+  40% {
+    transform: rotate(0deg);
+  }
+  50%,
+  90% {
+    transform: rotate(180deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes lift {
+  0% {
+    transform: translateY(2px);
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-2px);
+    opacity: 0.35;
+  }
+}
+
+/* ── The sweep ring: a session's steps round a dial, "3/7" in it; a hand sweeps while it runs ── */
+
+.sweep {
+  --hue: var(--m-track);
+  /* The hue darkened toward the ink in light, lightened in dark, so the arcs hold 3:1 on the deck either way. */
+  --hue-ink: color-mix(in srgb, var(--hue) 72%, var(--ink));
+  position: relative;
+  flex: none;
+  width: 58px;
+  height: 58px;
+  align-self: start;
+}
+.sweep svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sweep__inner {
+  fill: none;
+  stroke: var(--rim);
+  stroke-dasharray: 1 3;
+}
+.sweep__seg {
+  fill: none;
+  stroke-width: 4.5;
+}
+.sweep__seg.is-completed {
+  stroke: var(--hue-ink);
+}
+.sweep__seg.is-in_progress {
+  stroke: color-mix(in srgb, var(--hue-ink) 55%, transparent);
+}
+.sweep__seg.is-pending {
+  stroke: color-mix(in srgb, var(--m-track) 40%, transparent);
+}
+.sweep__hand {
+  animation: spin 4s linear infinite;
+}
+.sweep__hand path {
+  stroke: var(--hue-ink);
+  stroke-width: 1.5;
+}
+.sweep__hand circle {
+  fill: var(--hue-ink);
+}
+.sweep__n {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 600 13.5px/1 var(--font-tech);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.sweep__n .rune {
+  width: 18px;
+  height: 18px;
+}
+.sweep__agent {
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: var(--hue-ink);
+}
+
 /* ── Top bar ── */
 
 .top {
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--top);
+  border-bottom: 1px solid var(--rim);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+}
+.top::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--xeno) 30%, var(--xeno-2) 70%, transparent);
+  opacity: 0.45;
 }
 .top__inner {
   max-width: 1360px;
   margin: 0 auto;
-  padding: 10px var(--gutter);
+  padding: 9px var(--gutter);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -177,16 +574,33 @@ ol {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 600;
-  font-size: 14px;
+  font: 600 14px/1 var(--font-tech);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
+/* The brand glyph: a hex cell with a triangle in it. */
 .brand__mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 3px solid var(--m-claude);
-  border-right-color: color-mix(in srgb, var(--m-track) 35%, transparent);
-  transform: rotate(-45deg);
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 21px;
+}
+.brand__mark::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--xeno);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%, 25% 0, 30% 8%, 7% 50%, 30% 92%, 70% 92%, 93% 50%, 70% 8%, 30% 8%);
+}
+.brand__core {
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  width: 10px;
+  height: 9px;
+  background: var(--xeno-2);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 .top__tools {
   display: flex;
@@ -194,34 +608,66 @@ ol {
   gap: 8px;
   min-width: 0;
 }
+
+/* Buttons: squared, monoline, a lime underline on hover; never pills. */
 .picker select,
 .theme,
+.motion,
 .retry {
   font: 500 13px/1 var(--font);
   color: var(--ink);
-  background: var(--btn);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  background: var(--deck-2);
+  border: 1px solid var(--rim);
+  border-radius: 2px;
   padding: 8px 11px;
   min-height: 36px;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.2s ease;
 }
 .picker select {
-  max-width: 44vw;
+  max-width: 40vw;
 }
 /* The open list is the browser's own window: it paints each option's background or, where that is transparent, the
    select's, flattened onto white. The translucent --btn so left dark mode's light text on a near-white list (T-56).
    Each option gets the surface it sits on, opaque, in the page's theme; the browser still marks the highlighted one. */
 .picker option {
-  background-color: var(--surface);
+  background-color: var(--panel-solid);
   color: var(--ink);
 }
 .picker select:hover,
 .theme:hover,
+.motion:hover,
 .retry:hover {
-  border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--btn) 100%, var(--ink) 4%);
+  border-color: var(--xeno);
+  box-shadow: inset 0 -2px 0 var(--xeno);
+}
+.picker select:active,
+.theme:active,
+.motion:active,
+.retry:active {
+  transform: translateY(1px);
+}
+
+/* The motion switch: a hex lamp, lit while the page moves, and the word for its state beside it. */
+.motion {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.motion__lamp {
+  flex: none;
+  width: 14px;
+  height: 12px;
+  background: color-mix(in srgb, var(--m-track) 55%, transparent);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  transition: background-color 0.2s ease;
+}
+.motion[aria-pressed='true'] .motion__lamp {
+  background: var(--xeno);
+}
+.motion__state {
+  color: var(--muted);
+  font-weight: 600;
 }
 
 /* ── Page ── */
@@ -229,130 +675,346 @@ ol {
 .page {
   max-width: 1360px;
   margin: 0 auto;
-  padding: 24px var(--gutter) 56px;
+  padding: 22px var(--gutter) 56px;
+  position: relative;
 }
 .page:focus {
   outline: none;
 }
 
+/* ── The hero: a deck with the project and its figures in a honeycomb, a glyph stream down its edge; the core beside ── */
+
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.hero__deck {
+  --cut: 16px;
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  padding: 22px 46px 20px 22px;
+  min-width: 0;
+}
+
+/* The one data stream: glyphs running down the deck's right edge. */
+.stream {
+  position: absolute;
+  right: 12px;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  overflow: hidden;
+  color: var(--stream);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.stream__col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: stream 30s linear infinite;
+}
+.stream .glyphs {
+  transform: rotate(90deg);
+  margin: 11px 0;
+}
+@keyframes stream {
+  to {
+    transform: translateY(-50%);
+  }
+}
+/* Calm (no pointer, key or scroll for a minute): the stream holds, as the canvases slow, and so do the runes and the
+   rings' hands; a pointer, key or scroll sets them going again. */
+:root[data-calm] .stream__col,
+:root[data-calm] .rune__move,
+:root[data-calm] .sweep__hand {
+  animation-play-state: paused;
+}
+
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 10px 16px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .head__titles {
   min-width: 0;
 }
 .eyebrow {
-  color: var(--c-claude);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--xeno);
+  font: 600 12.5px/1.3 var(--font-tech);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
 }
 .head__name {
-  font: 600 clamp(26px, 4.2vw, 38px) / 1.15 var(--font-display);
-  letter-spacing: -0.015em;
+  font: 600 clamp(30px, 5vw, 50px) / 1.08 var(--font-tech);
+  letter-spacing: 0.01em;
   overflow-wrap: anywhere;
-  margin-top: 2px;
+  margin-top: 6px;
 }
 .head__meta {
   color: var(--muted);
-  font-size: 13px;
-  margin-top: 4px;
+  font-size: 13.5px;
+  margin-top: 6px;
   overflow-wrap: anywhere;
 }
 .head__meta .sep {
-  margin: 0 8px;
+  display: inline-block;
+  width: 10px;
+  height: 9px;
+  margin: 0 9px;
+  vertical-align: -0.5px;
+  background: var(--xeno);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%, 25% 0, 32% 14%, 13% 50%, 32% 86%, 68% 86%, 87% 50%, 68% 14%, 32% 14%);
 }
 
+/* The live link: a signal that beats while the board answers. */
 .live {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 13px;
+  font: 500 12.5px/1.3 var(--font-tech);
+  letter-spacing: 0.04em;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
 }
 .live__dot {
+  position: relative;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5);
-  animation: live 2.4s ease-out infinite;
+  animation: live 2.4s ease-in-out infinite;
+}
+/* Its ring, sent out with each beat: transform and opacity only, so the browser composites it without repainting. */
+.live__dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid #22c55e;
+  animation: pulse 2.4s ease-out infinite;
 }
 .live.is-stale .live__dot {
   background: var(--c-error);
   animation: none;
 }
+.live.is-stale .live__dot::after {
+  display: none;
+}
 .live.is-stale {
   color: var(--c-error);
+  border-color: color-mix(in srgb, var(--c-error) 40%, transparent);
 }
 @keyframes live {
-  0% {
-    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
-  }
-  80%,
+  0%,
   100% {
-    box-shadow: 0 0 0 7px rgba(34, 197, 94, 0);
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
   }
 }
 
-/* ── Cards ── */
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+/* On the deck, the live signal needs no plate of its own. */
+.live {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
 }
 
-/* The progress card: the pane's ring, its figure and caption, the open items by kind, and the three figures. */
-.kpi {
-  margin-top: 20px;
-  padding: 18px 20px;
+/* The core: the PM, drawn on #core around the progress dial; the dial's face is solid so its figure always reads. */
+.core {
+  grid-area: core;
+  position: relative;
+  height: 270px;
+  margin: 4px -22px 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-}
-.kpi__progress {
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  place-items: center;
   min-width: 0;
 }
+.core__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.dial {
+  position: relative;
+  width: 164px;
+  height: 164px;
+  display: grid;
+  place-items: center;
+}
+.dial::before {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, var(--panel-2), var(--panel-solid) 70%);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 0 40px -6px color-mix(in srgb, var(--fx-a) calc(var(--fx-glow) * 55%), transparent);
+}
 .ring {
-  flex: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 .ring__track {
   fill: none;
   stroke: var(--m-track);
-  stroke-opacity: 0.22;
-  stroke-width: 4;
+  stroke-opacity: 0.45;
+  stroke-width: 2.2;
+  stroke-dasharray: 0.7 1.42;
 }
 .ring__arc {
   fill: none;
-  stroke: var(--m-claude);
-  stroke-width: 4;
+  stroke: url(#ring-grad);
+  stroke-width: 2.6;
   stroke-linecap: round;
-  transition: stroke-dasharray 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition: stroke-dasharray 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+  filter: drop-shadow(0 0 1.2px var(--fx-a));
 }
-.kpi__text {
-  min-width: 0;
+.ring__orbit {
+  fill: none;
+  stroke: var(--fx-b);
+  stroke-opacity: 0.55;
+  stroke-width: 0.35;
+  stroke-dasharray: 5 3 1 3;
+}
+.ring__stop-a {
+  stop-color: var(--fx-a);
+}
+.ring__stop-b {
+  stop-color: var(--fx-b);
+}
+.dial__text {
+  position: relative;
+  text-align: center;
+  max-width: 118px;
 }
 .kpi__percent {
-  font: 600 28px/1.1 var(--font-display);
-  letter-spacing: -0.01em;
+  font: 600 36px/1 var(--font-tech);
+  letter-spacing: 0.01em;
+  color: var(--ink);
 }
 .kpi__caption {
   color: var(--muted);
-  font-size: 13px;
-  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  margin-top: 5px;
+}
+
+/* The core sits beside the deck (below it on a phone), on the page's own field. */
+.core {
+  grid-area: auto;
+  height: 280px;
+  margin: 0 calc(var(--gutter) * -1);
+}
+
+/* The figures: a honeycomb of three cells, the middle one set down half a cell; then the open items by kind. */
+.kpi {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.kpi__metrics {
+  display: flex;
+  justify-content: flex-start;
+}
+.metric {
+  --tone: var(--c-accent);
+  --hex-hue: var(--m-track);
+  position: relative;
+  flex: none;
+  width: 136px;
+  height: 118px;
+  margin-right: -34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  text-align: center;
+  isolation: isolate;
+}
+.metric:nth-child(2) {
+  margin-top: 59px;
+}
+.metric:last-child {
+  margin-right: 0;
+}
+/* Its cell: a solid hex face, and over it the hex's monoline edge with a dashed one inside. */
+.metric::before,
+.metric::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.metric::before {
+  background: var(--deck-2);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+.metric::after {
+  background: color-mix(in srgb, var(--hex-hue) 60%, var(--rim));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 118' preserveAspectRatio='none'%3E%3Cpath d='M34 1H102L135 59L102 117H34L1 59Z' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M38 8H98L127 59L98 110H38L9 59Z' fill='none' stroke='%23000' stroke-opacity='.55' stroke-dasharray='2 4'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 136 118' preserveAspectRatio='none'%3E%3Cpath d='M34 1H102L135 59L102 117H34L1 59Z' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M38 8H98L127 59L98 110H38L9 59Z' fill='none' stroke='%23000' stroke-opacity='.55' stroke-dasharray='2 4'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+}
+.metric dd {
+  order: -1;
+  font: 600 36px/1 var(--font-tech);
+  color: var(--tone);
+}
+.metric dt {
+  max-width: 94px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.metric__sub {
+  max-width: 94px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--tone);
+}
+.metric.is-success {
+  --tone: var(--c-success);
+  --hex-hue: #22c55e;
+}
+.metric.is-warning {
+  --tone: var(--c-warning);
+  --hex-hue: #f59e0b;
+}
+.metric.is-claude {
+  --tone: var(--c-claude);
+  --hex-hue: #d97757;
+}
+.metric.is-zero {
+  --tone: var(--muted);
+  --hex-hue: var(--m-track);
 }
 .kpi__breakdown {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--muted);
-  margin-top: 2px;
 }
 .kpi__breakdown .is-qaFailed {
   color: var(--c-error);
@@ -363,58 +1025,36 @@ ol {
   color: var(--c-warning);
   font-weight: 600;
 }
-.kpi__metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.metric {
-  display: flex;
-  flex-direction: column;
-  padding: 0 4px;
-  min-width: 0;
-}
-.metric dd {
-  order: -1;
-  font: 600 28px/1.15 var(--font-display);
-}
-.metric dt {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.35;
-}
-.metric__sub {
-  font-size: 12px;
-  font-weight: 500;
-}
-.metric.is-success dd,
-.metric.is-success .metric__sub {
-  color: var(--c-success);
-}
-.metric.is-warning dd {
-  color: var(--c-warning);
-}
-.metric.is-claude dd {
-  color: var(--c-claude);
-}
-.metric.is-zero dd {
-  color: var(--muted);
-  opacity: 0.7;
+
+@media (min-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.95fr);
+    gap: 0 28px;
+  }
+  .core {
+    height: auto;
+    min-height: 360px;
+    margin: 0;
+  }
+  .dial {
+    width: 184px;
+    height: 184px;
+  }
+  .dial__text {
+    max-width: 132px;
+  }
+  .kpi__percent {
+    font-size: 42px;
+  }
 }
 
-/* ── Layout: one column on a phone, two from a tablet across ── */
+/* ── Layout: one column on a phone, two from a laptop across ── */
 
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px 32px;
-  margin-top: 8px;
-}
-@media (min-width: 760px) {
-  .kpi {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    align-items: center;
-  }
+  gap: 0 28px;
+  margin-top: 4px;
 }
 @media (min-width: 1040px) {
   .grid {
@@ -423,126 +1063,292 @@ ol {
   }
   .grid__side {
     position: sticky;
-    top: 16px;
+    top: 72px;
   }
 }
 
 .block {
-  margin-top: 24px;
+  margin-top: 30px;
 }
+/* A section's head: a hex cell, the name, its glyphs, a trace running out to its count. */
 .block__head {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 10px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+.block__head::after {
+  content: '';
+  order: 2;
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 1px;
+  background: var(--rim);
+}
+.block__head .glyphs-slot {
+  order: 1;
 }
 .block__title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font: 600 14px/1.3 var(--font-tech);
+  letter-spacing: 0.16em;
+  color: var(--ink);
   text-transform: uppercase;
+}
+.block__title::before {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 12px;
+  background: var(--xeno);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%, 25% 0, 30% 12%, 13% 50%, 30% 88%, 70% 88%, 87% 50%, 70% 12%, 30% 12%);
 }
 .block__meta,
 .block__note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+.block__meta {
+  order: 3;
+  font: 600 12.5px/1 var(--font-tech);
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.block__meta:not(:empty) {
+  padding: 6px 14px;
+  background: var(--deck-2);
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
 }
 .block__note {
   margin-top: 8px;
 }
 
-/* ── Needs attention ── */
+/* ── Needs attention: decks on the lattice, each led by its rune in a hex cell ── */
 
 .attention {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
-.attention li {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 16px 12px 18px;
+@media (min-width: 700px) {
+  .attention {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.att {
+  --hue: #d97757;
+  --tone: var(--c-claude);
+  --edge: color-mix(in srgb, var(--hue) 45%, var(--rim));
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px 14px 12px;
+  min-width: 0;
+}
+.att.is-failed {
+  --hue: #ef4444;
+  --tone: var(--c-error);
+}
+.att.is-asking,
+.att.is-qa {
+  --hue: #f59e0b;
+  --tone: var(--c-warning);
+}
+.att.is-limit {
+  --hue: #ea580c;
+  --tone: var(--c-warning);
+}
+.att.is-ci {
+  --hue: #8b5cf6;
+  --tone: var(--c-permission);
+}
+.att.is-unreleased {
+  --hue: #0d9488;
+  --tone: var(--c-planMode);
+}
+.att__rune {
   position: relative;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  color: var(--ink-2);
+  width: 46px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
 }
-.attention li::before {
+.att__rune::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent, #f59e0b);
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--hue) 16%, transparent);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
 }
-.attention .tag {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tag, var(--c-warning));
-  margin-bottom: 2px;
+.att__rune .rune {
+  width: 22px;
+  height: 22px;
 }
-.attention li.is-failed {
-  --accent: #ef4444;
-  --tag: var(--c-error);
+.att__body {
+  min-width: 0;
 }
-.attention li.is-quiet {
-  --accent: var(--m-track);
-  --tag: var(--muted);
+.att .tag {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font: 600 14px/1.4 var(--font-tech);
+  letter-spacing: 0.05em;
+  color: var(--tone);
+}
+.att .tag .glyphs-slot {
+  color: color-mix(in srgb, var(--tone) 55%, var(--stream));
+}
+.att__text {
+  margin-top: 2px;
+  font-size: 14.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
-/* ── Work items: the pane's rows ── */
+/* ── Work items: rows on the lattice; the code in a hex cell; where it stands as three linked cells ── */
 
 .toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--muted);
-  margin-bottom: 6px;
+  margin-bottom: 10px;
+  min-height: 34px;
+  padding: 2px 12px 2px 8px;
+  background: var(--deck);
+  border: 1px solid var(--rim);
   cursor: pointer;
-  min-height: 32px;
+}
+.toggle:hover {
+  color: var(--ink);
+  border-color: var(--xeno);
 }
 .toggle input {
   width: 16px;
   height: 16px;
-  accent-color: var(--m-claude);
+  accent-color: var(--xeno);
 }
 .items {
-  border-top: 1px solid var(--line);
+  --cut: 14px;
+  padding: 4px 0;
 }
 .item {
+  position: relative;
   display: grid;
-  grid-template-columns: 3.6em minmax(0, 1fr);
-  gap: 2px 12px;
-  padding: 12px 2px;
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 4px 14px;
+  padding: 14px 18px 14px 14px;
+  transition: background-color 0.2s ease;
 }
+.item + .item {
+  border-top: 1px solid var(--rim);
+}
+.item:hover {
+  background: color-mix(in srgb, var(--xeno) 5%, transparent);
+}
+/* The item's code in a hex cell. */
 .item__code {
-  font: 500 12px/1.9 var(--mono);
+  align-self: start;
+  justify-self: start;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 32px;
+  font: 600 13.5px/1 var(--font-narrow);
+  letter-spacing: 0.04em;
+  color: var(--xeno);
+  background: color-mix(in srgb, var(--xeno) 12%, var(--panel-solid));
+  clip-path: polygon(11px 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 11px 100%, 0 50%);
+}
+.item.is-closed .item__code {
   color: var(--muted);
+  background: color-mix(in srgb, var(--m-track) 14%, var(--panel-solid));
+}
+.item__body {
+  min-width: 0;
+}
+.item__top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
 }
 .item__text {
-  font-size: 15px;
+  flex: 1 1 14em;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .item.is-closed .item__text {
   color: var(--muted);
+  font-weight: 500;
+}
+/* The track: 開發 → 驗收 → 結案, the step it stands at lit and in bold. */
+.track {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.track li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.track li + li::before {
+  content: '';
+  width: 12px;
+  height: 1px;
+  margin-right: 1px;
+  background: var(--rim);
+}
+.track i {
+  width: 11px;
+  height: 10px;
+  background: var(--rim);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+.track .is-past i {
+  background: color-mix(in srgb, var(--xeno) 60%, transparent);
+}
+.track .is-now {
+  color: var(--ink);
+  font-weight: 600;
+}
+.track .is-now i {
+  width: 14px;
+  height: 12px;
+  background: var(--xeno);
 }
 .item__owner,
 .item__qa,
 .item__state {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: 13.5px;
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: 3px;
   overflow-wrap: anywhere;
+}
+.item__owner .rune {
+  width: 15px;
+  height: 15px;
+}
+.item__qa {
+  font-weight: 600;
 }
 .item__owner.is-warning {
   color: var(--c-warning);
@@ -557,39 +1363,83 @@ ol {
   color: var(--c-warning);
 }
 .item details {
-  margin-top: 6px;
-  font-size: 13px;
+  margin-top: 5px;
+  font-size: 13.5px;
 }
 .item summary {
   cursor: pointer;
-  color: var(--c-claude);
+  color: var(--c-accent);
   width: max-content;
   max-width: 100%;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.item summary::-webkit-details-marker {
+  display: none;
+}
+.item summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transition: transform 0.2s ease;
+}
+.item details[open] summary::before {
+  transform: rotate(90deg);
+}
+.item summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .item details p {
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--ink-2);
   overflow-wrap: anywhere;
+  padding: 4px 12px;
+  border-left: 2px solid var(--rim);
 }
 
-/* ── Session and agent cards ── */
+/* ── Session and agent cards: decks led by a sweep ring (the steps) and a rune (the status) ── */
 
 .cards {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 .scard {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 16px;
+  --hue: var(--m-track);
+  --edge: color-mix(in srgb, var(--hue) 38%, var(--rim));
   display: grid;
-  gap: 4px;
-  transition: border-color 0.15s ease;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 14px 16px 14px 12px;
   min-width: 0;
+  transition: box-shadow 0.2s ease;
 }
-.scard:hover {
-  border-color: var(--hue, var(--line-strong));
+.scard:hover,
+.scard.is-lit {
+  --edge: var(--hue);
+  border-color: var(--hue);
+  box-shadow: inset 0 0 26px -14px var(--hue);
+}
+/* A card whose status just changed flares once (inside its frame: the cut corners clip what is outside). */
+.scard.is-changed {
+  animation: flare 1.6s ease-out;
+}
+@keyframes flare {
+  0% {
+    box-shadow: inset 0 0 0 2px var(--hue), inset 0 0 40px -6px var(--hue);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 transparent, inset 0 0 0 0 transparent;
+  }
+}
+.scard__body {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
 }
 .scard__head {
   display: flex;
@@ -601,7 +1451,7 @@ ol {
   flex: 1 1 auto;
   min-width: 0;
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -609,23 +1459,38 @@ ol {
 .card__time {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font: 500 12.5px/1.3 var(--font-tech);
+  letter-spacing: 0.03em;
 }
 .scard__status {
-  font-size: 12.5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+/* The status: its rune and its word, in its color. */
 .scard__status .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--tone, var(--muted));
-  font-weight: 600;
+  font: 600 13.5px/1.2 var(--font-tech);
+  letter-spacing: 0.05em;
 }
 .scard__status .meta::before {
-  content: '·';
-  margin: 0 7px;
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin: 0 9px 2px;
+  background: var(--rim);
+  transform: rotate(45deg);
 }
 .scard__line {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--muted);
   overflow: hidden;
   display: -webkit-box;
@@ -635,7 +1500,7 @@ ol {
   overflow-wrap: anywhere;
 }
 .scard__context {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -643,7 +1508,7 @@ ol {
   white-space: nowrap;
 }
 .scard__current {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -653,7 +1518,7 @@ ol {
   color: var(--c-claude);
 }
 .scard__caveat {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -663,87 +1528,8 @@ ol {
   margin-right: 8px;
 }
 .scard__usage {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
-}
-
-/* The pane's step bar: one segment per step, done in the status hue, current at half, the rest as track. */
-.steps {
-  display: flex;
-  gap: 3px;
-  margin: 3px 0 1px;
-}
-.steps span {
-  flex: 1 1 0;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--m-track);
-  opacity: 0.22;
-}
-.steps span.is-completed {
-  background: var(--hue);
-  opacity: 1;
-}
-.steps span.is-in_progress {
-  background: var(--hue);
-  opacity: 0.5;
-}
-.steps.is-dense {
-  gap: 1px;
-}
-
-/* Marks: a dot per session, a diamond per agent, in the pane's hues; pulsing while it runs. */
-.mark {
-  position: relative;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  display: inline-grid;
-  place-items: center;
-}
-.mark::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--hue);
-}
-.mark.is-agent::before {
-  border-radius: 1px;
-  width: 5.2px;
-  height: 5.2px;
-  transform: rotate(45deg);
-}
-.mark.is-running::after {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  border: 1.2px solid var(--hue);
-  animation: pulse 1.8s ease-out infinite;
-}
-.mark.is-agent.is-running::after {
-  border-radius: 1px;
-  transform: rotate(45deg);
-  animation-name: pulse-diamond;
-}
-@keyframes pulse {
-  from {
-    transform: scale(1);
-    opacity: 0.9;
-  }
-  to {
-    transform: scale(1.9);
-    opacity: 0;
-  }
-}
-@keyframes pulse-diamond {
-  from {
-    opacity: 0.9;
-  }
-  to {
-    opacity: 0;
-  }
 }
 
 /* The ended sessions, folded as in the pane. */
@@ -753,26 +1539,49 @@ ol {
 .ended summary {
   cursor: pointer;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 13.5px;
   width: max-content;
   max-width: 100%;
-  min-height: 32px;
+  min-height: 34px;
   display: flex;
   align-items: center;
+  gap: 8px;
+  padding: 2px 12px;
+  background: var(--deck);
+  border: 1px solid var(--rim);
+  list-style: none;
+}
+.ended summary::-webkit-details-marker {
+  display: none;
+}
+.ended summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transition: transform 0.2s ease;
+}
+.ended[open] summary::before {
+  transform: rotate(90deg);
 }
 .ended summary:hover {
   color: var(--ink);
+  border-color: var(--xeno);
 }
 .rows {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 .rows li {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 16px;
+  padding: 8px 14px;
   font-size: 13.5px;
   min-width: 0;
+}
+.rows li + li {
+  border-top: 1px solid var(--rim);
 }
 .rows .row__title {
   flex: 1 1 auto;
@@ -783,9 +1592,8 @@ ol {
 }
 
 .empty {
-  background: var(--surface);
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius);
+  background: var(--deck);
+  border: 1px dashed var(--rim);
   padding: 16px;
   color: var(--muted);
   font-size: 14px;
@@ -796,33 +1604,31 @@ ol {
   font-weight: 600;
   margin-bottom: 2px;
 }
-.attention .empty {
-  padding-left: 16px;
+.items .empty {
+  border: 0;
 }
-.attention .empty::before {
-  display: none;
+.attention .empty {
+  grid-column: 1 / -1;
 }
 
 .readonly {
-  margin-top: 24px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin-top: 26px;
+  padding: 12px 16px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 /* ── Loading, errors, no token ── */
 
 .state {
-  max-width: 560px;
+  --cut: 14px;
+  max-width: 580px;
   margin: 12vh auto 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 28px 28px 24px;
+  padding: 30px 30px 26px;
 }
 .state h1 {
-  font: 600 22px/1.25 var(--font-display);
+  font: 600 23px/1.25 var(--font-tech);
+  letter-spacing: 0.01em;
   margin-bottom: 8px;
 }
 .state p {
@@ -832,9 +1638,9 @@ ol {
   display: block;
   margin-top: 14px;
   padding: 10px 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--rim);
+  border-left: 3px solid var(--xeno);
   font: 500 14px/1.4 var(--mono);
   overflow-x: auto;
 }
@@ -842,20 +1648,22 @@ ol {
   margin-top: 16px;
 }
 .state.is-error {
-  border-color: color-mix(in srgb, var(--c-error) 45%, transparent);
+  --edge: color-mix(in srgb, var(--c-error) 55%, transparent);
 }
 .state.is-error h1 {
   color: var(--c-error);
 }
 .state .spinner {
+  position: relative;
   display: inline-block;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   margin-right: 10px;
-  vertical-align: -2px;
+  vertical-align: -3px;
   border-radius: 50%;
-  border: 2px solid var(--line-strong);
-  border-top-color: var(--m-claude);
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--fx-a);
+  border-bottom-color: var(--fx-b);
   animation: spin 0.9s linear infinite;
 }
 @keyframes spin {
@@ -864,32 +1672,106 @@ ol {
   }
 }
 
-@media (max-width: 520px) {
-  .page {
-    padding-top: 18px;
-  }
-  .kpi {
-    padding: 16px;
-  }
-  .metric dd {
-    font-size: 24px;
-  }
-  .metric dt {
-    font-size: 12px;
-  }
-  .brand span + * {
-    display: none;
-  }
-  .theme {
-    padding: 8px 9px;
+/* The first draw: the panels rise in, one after another. */
+.is-booting .hero,
+.is-booting .block,
+.is-booting .readonly {
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.is-booting .grid__main .block:first-child {
+  animation-delay: 70ms;
+}
+.is-booting .grid__main .block + .block,
+.is-booting .grid__side .block:first-child {
+  animation-delay: 140ms;
+}
+.is-booting .grid__side .block + .block {
+  animation-delay: 210ms;
+}
+.is-booting .readonly {
+  animation-delay: 280ms;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
 }
 
+@media (max-width: 520px) {
+  .page {
+    padding-top: 14px;
+  }
+  .hero__deck {
+    padding: 18px 40px 16px 16px;
+  }
+  .core {
+    height: 250px;
+  }
+  .kpi__metrics {
+    justify-content: center;
+  }
+  .metric {
+    width: 112px;
+    height: 97px;
+    margin-right: -28px;
+  }
+  .metric:nth-child(2) {
+    margin-top: 49px;
+  }
+  .metric dd {
+    font-size: 30px;
+  }
+  .metric dt {
+    max-width: 78px;
+    font-size: 12.5px;
+  }
+  .metric__sub {
+    max-width: 78px;
+    font-size: 11.5px;
+  }
+  .brand__name {
+    display: none;
+  }
+  .theme,
+  .motion {
+    padding: 8px 9px;
+  }
+  .item {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+  }
+  .scard {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 0 12px;
+  }
+  .sweep {
+    width: 48px;
+    height: 48px;
+  }
+  .sweep__n {
+    font-size: 12.5px;
+  }
+}
+
+/* No motion: for prefers-reduced-motion (unless the switch was turned on here) and whenever the switch is off. The
+   canvases then hold one still frame. The tab out of sight pauses what is left. */
+:root[data-motion='off'] *,
+:root[data-motion='off'] *::before,
+:root[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :root:not([data-motion='on']) *,
+  :root:not([data-motion='on']) *::before,
+  :root:not([data-motion='on']) *::after {
     animation: none !important;
     transition: none !important;
   }
+}
+:root[data-hidden] *,
+:root[data-hidden] *::before,
+:root[data-hidden] *::after {
+  animation-play-state: paused !important;
 }

@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.2.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.2, set up and remove in one click from the desktop board, and setup that finds the desktop app's own Claude Code; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.3.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.3, boards that move, with the PM as a core and its sessions on an orbit, a motion for every status, and a switch for motion; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -22,13 +22,13 @@ With several sessions open on one project, work slips: a question waits an hour 
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
 
-## New in v1.2
+## New in v1.3
 
-- **Set up in one click.** Install the mod, then press **Set up** (設定) on the board. Nothing to download or type: the mod gets the core from this project's GitHub release, checks it against the release's SHA-256 list, and shows what will change before it changes anything.
-- **Remove it in one click.** **Remove setup** (移除設定) puts every file back as it was.
-- **Setup finds your Claude Code.** It now sees the Claude Code the desktop app ships with, and the version of the mod you really run.
+- **A board that moves.** Neurons drift behind the web board, and the PM is a core: every active session is a node on its orbit, every agent a diamond. The desktop pane opens with the same core.
+- **Every status, its own motion.** Running sends data, waiting on you beacons, a failed CI crackles, on the core and on each card. When a status changes, a pulse runs to its node.
+- **A switch for motion.** **Motion** (動態) in the web board's top bar. It starts off when your system asks for reduced motion; off, the board holds one still frame. Every word still meets WCAG AA contrast, light and dark.
 
-v1.1 (one ledger for both apps, a clearer board, the web board from the pane) and earlier: [CHANGELOG](CHANGELOG.md)
+v1.2 (one-click setup and removal from the desktop board) and earlier: [CHANGELOG](CHANGELOG.md)
 
 ## Install
 
@@ -70,7 +70,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 
-As of v1.2. Updated with every release.
+As of v1.3. Updated with every release.
 
 ## What the PM guards
 
