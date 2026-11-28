@@ -4372,6 +4372,98 @@ test('T-48: a hand-over the app would not start is started at the person\'s next
   expect((await sections()).some(s => s.id === 'project-pm:pending-handoffs')).toBe(false)
 })
 
+// ── T-60: a hand-over waiting to start knows where it comes from, and leaves once it is settled ──
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  const words =
+    lang === 'zh-TW'
+      ? { title: 'T-12 匯出', prompt: '交接：先讀 C:/notes/t12-handover.md，再做剩下的匯出。', report: '[交接, abc1234] 筆記在 C:/notes/t12-handover.md。', coupon: '優惠清理第二輪', invoices: 'T-09 發票第二輪', old: '報表搬家第二輪' }
+      : { title: 'T-12 export', prompt: 'Hand-over: read C:/notes/t12-handover.md first, then finish the export.', report: '[handover, abc1234] Notes at C:/notes/t12-handover.md.', coupon: 'Coupon cleanup, round 2', invoices: 'T-09 invoices, round 2', old: 'Old reports, round 2' }
+  const pendingLine = (title: string) => {
+    const was = getLang()
+    setLang(lang)
+    try {
+      return t('board.attention.handoffPending', { title })
+    } finally {
+      setLang(was)
+    }
+  }
+  const boardOf = async ($: Parameters<TestBody>[0]) => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+
+  test(`a hand-over that records the session it comes from is not started by that session's own activity; another of its title still starts it (T-60, ${lang})`, () => {
+    const at = NOW - 2 * HOUR
+    const session = (id: string, minutesAgo: number) => ({ id, title: words.title, cwd: PROJECT, isRunning: false, lastActivityAt: new Date(NOW - minutesAgo * 60_000).toISOString(), isPinned: false, hasOpenPr: false })
+    const board = (list: ReturnType<typeof session>[]) => {
+      const pm = { ...track('local_pm', { title: 'PM' }), pendingHandoffs: [{ title: words.title, prompt: words.prompt, at, from: 'local_t12' }] }
+      const was = getLang()
+      setLang(lang)
+      try {
+        return boardText({ project: { name: 'Acme 商店後台', path: PROJECT }, sessions: list, tracks: { local_pm: pm as never }, words: {}, ledger: [], now: NOW, isIncludingDone: false, pmId: 'local_pm' })
+      } finally {
+        setLang(was)
+      }
+    }
+    // The source kept working on its notes after the hand-over was held: still to start.
+    expect(board([session('local_t12', 30)])).toContain(pendingLine(words.title))
+    // A new session of its title did something since: started.
+    expect(board([session('local_t12', 30), session('local_t12b', 20)])).not.toContain(pendingLine(words.title))
+  })
+
+  test(`a refused start records the session the hand-over comes from, and that session's activity keeps it waiting (T-60, ${lang})`, { options: { language: lang } }, async ($, on) => {
+    const files: Files = new Map()
+    // The source shares the hand-over's title, reported its hand-over, and is active after the start was refused.
+    const sessions = [...WITH_PM, { sessionId: 'local_t12', title: words.title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW + 10 * 60_000).toISOString() }]
+    files.set(`${DIR}/sessions/local_t12.json`, JSON.stringify(track('local_t12', { title: words.title, report: { status: 'in_progress', summary: words.report }, reportAt: NOW - 60_000 })))
+    const { clock, mine } = quotaWorld($, on, 'local_pm', files, { sessions })
+    on('tool.call', { tool: 'mcp__ccd_session__start_session' }, () => ({ result: 'Not started: this turn was started by another session\'s message; only a proposal is possible.', isError: true }))
+    await $.session.start(START)
+    await clock.advance(1000)
+    await $.tool.call({ tool: 'mcp__ccd_session__start_session', title: words.title, prompt: words.prompt } as never)
+    expect(mine().pendingHandoffs).toEqual([expect.objectContaining({ title: words.title, from: 'local_t12' })])
+    await clock.advance(31_000)
+    expect(mine().pendingHandoffs?.length).toBe(1)
+    expect(await boardOf($)).toContain(pendingLine(words.title))
+  })
+
+  test(`a hand-over already started some other way, or held past the limit, leaves the PM's track; a real one stays (T-60, ${lang})`, { options: { language: lang } }, async ($, on) => {
+    const files: Files = new Map()
+    const held = (title: string, at: number) => ({ title, prompt: `${words.prompt} (${title})`, at })
+    // Entries written before T-60, without a source: judged as before.
+    const pending = [held(words.coupon, NOW - 2 * HOUR), held(words.old, NOW - 8 * 24 * HOUR), held(words.invoices, NOW - 2 * HOUR)]
+    files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify({ ...track('local_pm', { title: 'Acme 商店後台 · PM' }), pendingHandoffs: pending }))
+    const sessions = [...WITH_PM, { sessionId: 'local_coupon2', title: words.coupon, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - HOUR).toISOString() }]
+    const { clock, mine, sections } = quotaWorld($, on, 'local_pm', files, { sessions })
+    await $.session.start(START)
+    await clock.advance(31_000)
+    expect((mine().pendingHandoffs ?? []).map((one: { title: string }) => one.title)).toEqual([words.invoices])
+    await $.prompt.submit({ text: lang === 'zh-TW' ? '進度如何？' : 'How is it going?' } as never)
+    const told = (await sections()).find(s => s.id === 'project-pm:pending-handoffs')?.text ?? ''
+    expect(told).toContain(words.invoices)
+    expect(told).not.toContain(words.coupon)
+    expect(told).not.toContain(words.old)
+  })
+
+  test(`a start that went through without a local id holds no hand-over, and clears the one it was; a proposal still waits (T-60, ${lang})`, { options: { language: lang } }, async ($, on) => {
+    const files: Files = new Map()
+    const { clock, mine } = quotaWorld($, on, 'local_pm', files, { sessions: WITH_PM })
+    let answer: { result: string; isError: true } | { result: string } = { result: 'Not started: this turn was started by another session\'s message; only a proposal is possible.', isError: true }
+    on('tool.call', { tool: 'mcp__ccd_session__start_session' }, () => answer)
+    await $.session.start(START)
+    await clock.advance(1000)
+    const start = () => $.tool.call({ tool: 'mcp__ccd_session__start_session', title: words.title, prompt: words.prompt } as never)
+    await start()
+    expect(mine().pendingHandoffs?.length).toBe(1)
+    // Started in the cloud: its id is not a local one, but it runs.
+    answer = { result: `Started in the cloud: session_01AbCdEfGh (${words.title}).` }
+    await start()
+    expect(mine().pendingHandoffs).toBeUndefined()
+    // Only proposed: nothing runs until someone starts it.
+    answer = { result: 'Proposed as task_ab12cd34: it starts once the user starts it.' }
+    await start()
+    expect(mine().pendingHandoffs?.length).toBe(1)
+  })
+}
+
 test('T-48: the PM\'s SendMessage to a costly idle session waits once', ZH, async ($, on) => {
   const files: Files = new Map()
   const old = new Date(NOW - 2 * HOUR).toISOString()

@@ -22,6 +22,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The web board and the pane take the look of an alien console (T-63): monoline panels with a faint hex lattice etched in, two cut corners and two rivets; the three figures in a honeycomb of hexagons; lime as the accent, with the core's cyan kept for what is live and for links, and the status colors as they were. Strips of a made-up script stand beside the section titles (decoration only: hidden from screen readers, the real words unchanged), and one stream of them runs down the hero; it holds while the tab is hidden or the board is calm. The animated field and the PM's core are as they were. In the pane, each rune, ring and honeycomb cell sits on a dark face of its own, as the core's orb does, so it reads on the light and the dark theme alike; the figures stay the pane's own text.
 - The READMEs' overview shows v1.3 and its new pieces, and their pictures of the boards are drawn again with the new look; how-it-works describes the core. The desktop mod and the core are 1.3.0.
 
+### Fixed
+- The PM's list of hand-overs to start no longer keeps ones already started some other way, ones whose work items are closed, or ones waiting for 7 days or longer, and a start that went through without a local id (a cloud session) is no longer held as one (T-60). Each hand-over now records the session it comes from when the PM can tell which one it is, so that session's own activity no longer counts as the new session being started.
+
 ## [1.2.3] - 2026-11-28
 
 ### Fixed

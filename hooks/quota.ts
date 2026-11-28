@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Me, ProjectFile, Session, Sessions, Track } from '../types'
+import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
 import { MGMT, changeMine, claim, dataDir, getMine, identify, loadProject, readJson, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
@@ -18,6 +18,7 @@ import {
   idleOf,
   idleText,
   isHandoverBrief,
+  isUnstartedAnswer,
   isUserPrompt,
   needsHandoff,
   pmHandoverPath,
@@ -31,7 +32,8 @@ import {
   withoutAutoCompact,
 } from './context'
 import type { ContextMark, UsageLike } from './context'
-import { clip, projectKey, sessionName } from './sessions'
+import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName } from './sessions'
+import type { BoardInput } from './sessions'
 import { t } from './messages'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -221,7 +223,9 @@ export async function quotaSections($: EngineInterface): Promise<Section[]> {
       await changeMine($, track => (track.selfHandoff ? { ...track, selfHandoff: { ...track.selfHandoff, shownAt: now } } : track))
     }
   }
-  const pending = mine.pendingHandoffs ?? []
+  // One started some other way since, or held too long, is not asked for again (T-60).
+  await prunePendingHandoffs($, self)
+  const pending = getMine()?.pendingHandoffs ?? []
   if (pending.length) {
     const list = pending.map(one => t('context.pendingItem', { title: one.title, prompt: clip(one.prompt, 600) })).join('\n')
     out.push({ id: 'project-pm:pending-handoffs', text: t('context.pending', { list }), scope: 'session' })
@@ -275,6 +279,7 @@ export async function quotaRound($: EngineInterface) {
     }
   }
   if (!sameJson(held, live)) await update($, liveContext, () => live)
+  await prunePendingHandoffs($, self)
   const all = await read($, tracks)
   const project = (await read($, projects))[self.projectKey]
   for (const one of list) {
@@ -352,15 +357,18 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   if (!self?.isPm) return
   const prompt = str(input.prompt) ?? ''
   const title = str(input.title)?.trim() || clip(prompt, 60)
-  const id = result.deny !== undefined || result.isError === true ? null : startedIdOf(answerText(result.result))
+  const isRefused = result.deny !== undefined || result.isError === true
+  const answer = isRefused ? '' : answerText(result.result)
+  const id = isRefused ? null : startedIdOf(answer)
   const isOwn = handoverFromOf(prompt) === self.id
   const now = await $.clock.now()
-  if (id) {
+  // Started, with a local id or without one (a cloud session; T-60): not a hand-over to start again.
+  if (id || (!isRefused && !isUnstartedAnswer(answer))) {
     await changeMine($, track => {
       const pending = (track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt && one.title !== title)
       const next: Track = { ...track, pendingHandoffs: pending }
       if (!pending.length) delete next.pendingHandoffs
-      if (isOwn) next.selfHandoff = { ...(track.selfHandoff ?? { at: now, tokens: track.context?.tokens ?? 0 }), to: id }
+      if (isOwn && id) next.selfHandoff = { ...(track.selfHandoff ?? { at: now, tokens: track.context?.tokens ?? 0 }), to: id }
 
       return next
     })
@@ -368,7 +376,46 @@ export async function afterStartSession($: EngineInterface, input: Record<string
     return
   }
   if (isOwn || !isHandoverBrief(prompt)) return
-  await changeMine($, track => ({ ...track, pendingHandoffs: [...(track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt), { title, prompt, at: now }] }))
+  // The session it comes from, recorded so that its own activity is never taken for the new one's (T-60).
+  const list = (await read($, sessions)).list.filter(one => projectKey(one.cwd) === self.projectKey)
+  const project = (await read($, projects))[self.projectKey]
+  const from = handoverSourceOf({ title, prompt }, list, await read($, tracks), project?.ledger ?? [], getMine()?.handoffAsked, self.id)
+  const entry: PendingHandoff = { title, prompt, at: now, ...(from ? { from } : {}) }
+  await changeMine($, track => ({ ...track, pendingHandoffs: [...(track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt), entry] }))
+}
+
+/** How long a hand-over may wait to start before it is dropped as stale (T-60): its work items stay on the ledger. */
+export const PENDING_HANDOFF_MS = 7 * 24 * 3_600_000
+
+/**
+ * The PM's hand-overs to start, less those settled (isHandoffSettled: the new session was started some other way, or
+ * the work items it names are closed) and those held longer than PENDING_HANDOFF_MS (T-60). Written only on a change.
+ */
+async function prunePendingHandoffs($: EngineInterface, self: Me) {
+  const pending = getMine()?.pendingHandoffs ?? []
+  if (!pending.length) return
+  const everyone = (await read($, sessions)).list
+  const project = (await read($, projects))[self.projectKey]
+  const mine = getMine()!
+  const input: BoardInput = {
+    project: { name: self.projectName, path: self.projectPath },
+    sessions: everyone.filter(one => projectKey(one.cwd) === self.projectKey),
+    everyone,
+    tracks: { ...(await read($, tracks)), [mine.id]: mine },
+    words: {},
+    ledger: project?.ledger ?? [],
+    now: await $.clock.now(),
+    isIncludingDone: false,
+    pmId: self.id,
+  }
+  const dropped = pending.filter(one => input.now - one.at >= PENDING_HANDOFF_MS || isHandoffSettled(one, input))
+  if (!dropped.length) return
+  await changeMine($, track => {
+    const next: Track = { ...track, pendingHandoffs: (track.pendingHandoffs ?? []).filter(one => !dropped.some(d => d.prompt === one.prompt && d.at === one.at)) }
+    if (!next.pendingHandoffs!.length) delete next.pendingHandoffs
+
+    return next
+  })
 }
 
 /**

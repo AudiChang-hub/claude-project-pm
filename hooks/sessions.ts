@@ -1,7 +1,7 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, KeyState, LastWord, LedgerItem, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
+import type { AgentRecord, AgentState, BackgroundTask, CiCheck, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
 import { agentName, isSettledAgent } from './agents'
 import { MESSAGES, t } from './messages'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
@@ -1338,11 +1338,11 @@ export function quotaAttention(input: BoardInput, rows: { one: Session; track: T
  * title and brief name (T-12) are all done or dropped, the last of them after it was held. Otherwise, as when nothing
  * says either, it still waits to start.
  */
-export function isHandoffSettled(one: { title: string; prompt: string; at: number }, input: BoardInput): boolean {
+export function isHandoffSettled(one: PendingHandoff, input: BoardInput): boolean {
   const title = one.title.trim()
   const sessions = [...(input.everyone ?? input.sessions), ...input.sessions, ...(input.archived ?? [])]
-  // The session the hand-over comes from, when its brief names it, is not the new one.
-  const from = handoverFromOf(one.prompt)
+  // The session the hand-over comes from (recorded with it, T-60, or named by a PM's brief) is not the new one.
+  const from = one.from ?? handoverFromOf(one.prompt)
   const isStarted = sessions.some(s => {
     if ((input.pmId && isSameId(s.id, input.pmId)) || (from && isSameId(s.id, from))) return false
     const track = input.tracks[s.id]
@@ -1357,6 +1357,45 @@ export function isHandoffSettled(one: { title: string; prompt: string; at: numbe
 
   // When each was closed, not last edited: one closed before closings kept their time says nothing.
   return items.length > 0 && items.every(item => item.status !== 'open' && item.closedAt !== undefined) && Math.max(...items.map(item => item.closedAt!)) > one.at
+}
+
+/**
+ * The session a hand-over the PM starts comes from (T-60), among its project's sessions (`list`, the PM's own left
+ * out), or null when nothing tells one apart: the PM's own marker (`[project-pm:handover-from …]`); else the one
+ * session the brief names by id; else, among the sessions handing over (a hand-over line in their report or last
+ * answer, or the PM woken to ask them for notes, `asked`), the one of the hand-over's title, the one owning a work
+ * item the title or brief names, or the only one; else the one session of the hand-over's title.
+ */
+export function handoverSourceOf(
+  brief: { title: string; prompt: string },
+  list: Session[],
+  tracks: Record<string, Track>,
+  ledger: LedgerItem[],
+  asked: Record<string, number> = {},
+  pmId?: string | null,
+): string | null {
+  const marker = handoverFromOf(brief.prompt)
+  if (marker) return marker
+  const one = (found: Session[]) => (found.length === 1 ? found[0]!.id : null)
+  const others = list.filter(s => !(pmId && isSameId(s.id, pmId)))
+  const title = brief.title.trim()
+  const isTitled = (s: Session) => [s.title, tracks[s.id]?.title].some(name => !!title && name?.trim() === title)
+  const named = brief.prompt.match(/\blocal_[0-9a-z][\w-]*/gi) ?? []
+  const handing = others.filter(s => {
+    const track = tracks[s.id]
+
+    return Object.keys(asked).some(id => isSameId(id, s.id)) || keyStateOf(track?.report, track?.lastAnswer) === 'handover'
+  })
+  const codes = itemCodesIn(`${brief.title} ${brief.prompt}`)
+  const owning = (s: Session) => ledger.some(item => codes.includes(item.id) && !!item.owner && isSameId(item.owner, s.id))
+
+  return (
+    one(others.filter(s => named.some(id => isSameId(id, s.id)))) ??
+    one(handing.filter(isTitled)) ??
+    one(handing.filter(owning)) ??
+    one(handing) ??
+    one(others.filter(isTitled))
+  )
 }
 
 /** How long a done agent stays on the board before it folds away (include_done shows it). */
