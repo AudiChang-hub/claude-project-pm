@@ -14,7 +14,7 @@
     <a class="skip" href="#main">Skip to the board</a>
     <header class="top">
       <div class="top__inner">
-        <div class="brand" aria-hidden="true"><span class="brand__mark"></span><span class="brand__name">Project PM</span></div>
+        <div class="brand" aria-hidden="true"><span class="brand__mark"><span class="brand__core"></span></span><span class="brand__name">Project PM</span></div>
         <div class="top__tools">
           <label class="picker" hidden>
             <span class="visually-hidden" data-t="project"></span>
@@ -26,16 +26,27 @@
       </div>
     </header>
     <main id="main" class="page" tabindex="-1">
-      <section id="state" class="state" hidden aria-live="polite"></section>
+      <section id="state" class="deck state" hidden aria-live="polite"></section>
       <div id="board" hidden>
         <section class="hero" aria-labelledby="name">
-          <div class="head">
-            <div class="head__titles">
-              <p class="eyebrow" id="eyebrow"></p>
-              <h1 class="head__name" id="name"></h1>
-              <p class="head__meta"><span id="path"></span><span class="sep" aria-hidden="true">·</span><span id="pm"></span></p>
+          <div class="deck hero__deck">
+            <div class="stream" aria-hidden="true"><div class="stream__col" id="stream"></div></div>
+            <div class="head">
+              <div class="head__titles">
+                <p class="eyebrow"><span id="eyebrow"></span><span class="glyphs-slot" data-glyphs="project" data-count="4" aria-hidden="true"></span></p>
+                <h1 class="head__name" id="name"></h1>
+                <p class="head__meta"><span id="path"></span><span class="sep" aria-hidden="true"></span><span id="pm"></span></p>
+              </div>
+              <p class="live" id="live"><span class="live__dot" aria-hidden="true"></span><span id="live-text"></span></p>
             </div>
-            <p class="live" id="live"><span class="live__dot" aria-hidden="true"></span><span id="live-text"></span></p>
+            <div class="kpi" aria-label="Progress">
+              <dl class="kpi__metrics">
+                <div class="metric is-success" id="m-running"><dt></dt><dd></dd><span class="metric__sub"></span></div>
+                <div class="metric is-warning" id="m-asking"><dt></dt><dd></dd></div>
+                <div class="metric is-claude" id="m-open"><dt></dt><dd></dd></div>
+              </dl>
+              <p class="kpi__breakdown" id="breakdown"></p>
+            </div>
           </div>
           <div class="core" id="core-slot">
             <canvas class="core__canvas" id="core" aria-hidden="true"></canvas>
@@ -57,14 +68,6 @@
               </div>
             </div>
           </div>
-          <div class="kpi" aria-label="Progress">
-            <p class="kpi__breakdown" id="breakdown"></p>
-            <dl class="kpi__metrics">
-              <div class="metric is-success" id="m-running"><dt></dt><dd></dd><span class="metric__sub"></span></div>
-              <div class="metric is-warning" id="m-asking"><dt></dt><dd></dd></div>
-              <div class="metric is-claude" id="m-open"><dt></dt><dd></dd></div>
-            </dl>
-          </div>
         </section>
 
         <div class="grid">
@@ -72,6 +75,7 @@
             <section class="block" aria-labelledby="attention-h">
               <div class="block__head">
                 <h2 class="block__title" id="attention-h" data-t="attention"></h2>
+                <span class="glyphs-slot" data-glyphs="attention" aria-hidden="true"></span>
                 <span class="block__meta" id="attention-n"></span>
               </div>
               <ul class="attention" id="attention"></ul>
@@ -79,16 +83,18 @@
             <section class="block" aria-labelledby="items-h">
               <div class="block__head">
                 <h2 class="block__title" id="items-h"></h2>
+                <span class="glyphs-slot" data-glyphs="items" aria-hidden="true"></span>
                 <span class="block__meta" id="items-n"></span>
               </div>
               <label class="toggle"><input type="checkbox" id="done" /><span data-t="showDone"></span></label>
-              <ol class="items" id="items"></ol>
+              <ol class="deck items" id="items"></ol>
             </section>
           </div>
           <aside class="grid__side">
             <section class="block" id="agents-block" hidden aria-labelledby="agents-h">
               <div class="block__head">
                 <h2 class="block__title" id="agents-h"></h2>
+                <span class="glyphs-slot" data-glyphs="agents" aria-hidden="true"></span>
                 <span class="block__meta" id="agents-n"></span>
               </div>
               <ul class="cards" id="agents"></ul>
@@ -97,15 +103,16 @@
             <section class="block" aria-labelledby="sessions-h">
               <div class="block__head">
                 <h2 class="block__title" id="sessions-h"></h2>
+                <span class="glyphs-slot" data-glyphs="sessions" aria-hidden="true"></span>
                 <span class="block__meta" id="sessions-n"></span>
               </div>
               <ul class="cards" id="sessions"></ul>
               <details class="ended" id="ended" hidden>
                 <summary id="ended-toggle"></summary>
-                <ul class="rows" id="ended-list"></ul>
+                <ul class="deck rows" id="ended-list"></ul>
               </details>
             </section>
-            <p class="readonly" data-t="readonly"></p>
+            <p class="deck readonly" data-t="readonly"></p>
           </aside>
         </div>
       </div>

@@ -4,11 +4,15 @@
  * PROJECT_PM_BROWSER names); without one the test is skipped and says so. Acme data in a temporary home only.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { setLang } from '../../hooks/messages'
+import { RUNES } from '../../hooks/scifi'
+import { STATUS } from '../../hooks/sessions'
+import type { Status } from '../../hooks/sessions'
 import type { Served } from '../src/http'
 import { boardAddress, serve } from '../src/http'
 import { resolveProject } from '../src/project'
@@ -301,6 +305,221 @@ describe('the web board in a browser (T-43)', () => {
       }
     } finally {
       await page.close()
+    }
+  })
+})
+
+/**
+ * T-63, the xeno console: a rune per status (shape, word and color), a sweep ring per card, a honeycomb, glyph strips
+ * and one glyph stream. Acme data in a temporary home only.
+ */
+describe('the xeno console on the web board (T-63)', () => {
+  const TAX = 'claude-code:2b7e4f19-c3a8-4d65-9f12-8e0b6d3a5c71'
+  const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && document.querySelectorAll('.scard').length >= 3`
+  /** A project with sessions in four statuses, served in `lang`. */
+  async function scene(lang: 'en' | 'zh-TW') {
+    const w = world(lang)
+    const served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+    await pmTool(w.ctx(), { action: 'claim' })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field', owner: DEV })
+    await reportTool(w.ctx(DEV), { status: 'waiting_user', summary: 'Acme: drop the v1 coupon columns?', title: 'Acme coupon' })
+    await reportTool(w.ctx(TAX), { status: 'waiting_ci', summary: 'Acme tax rounding: CI runs', title: 'Acme tax', commit: '8c41d2e' })
+    await reportTool(w.ctx('claude-code:5f9a2c7e-6b1d-4e03-8c4f-1d2e7a9b3c85'), { status: 'waiting_release', summary: 'Acme banner merged, not pushed', title: 'Acme banner', commit: 'a3f9c21' })
+    await reportTool(w.ctx('claude-code:9d3c5e1b-7a2f-4c86-b0d9-3e6f1a8c4b27'), { status: 'done', summary: 'Acme emails fixed', title: 'Acme emails' })
+    // The CI session works from a task list of seven, three done: its ring says 3/7.
+    const actor = join(w.env.PROJECT_PM_HOME!, 'actors', `${encodeURIComponent(TAX)}.json`)
+    const plan = ['c', 'c', 'c', 'p', '_', '_', '_'].map((s, i) => ({ content: `Acme step ${i + 1}`, status: s === 'c' ? 'completed' : s === 'p' ? 'in_progress' : 'pending' }))
+    writeFileSync(actor, JSON.stringify({ ...JSON.parse(readFileSync(actor, 'utf8')), plan }))
+    const ref = (await resolveProject(w.repo))!
+    return {
+      url: boardAddress(served.info, ref.key),
+      done: async () => {
+        await served.close()
+        w.done()
+      },
+    }
+  }
+
+  test('the web board draws the very runes the pane does', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
+    const block = /const RUNES = (\{[\s\S]*?\n {2}\})\n/.exec(source)?.[1]
+    assert.ok(block, 'app.js has its RUNES')
+    assert.deepEqual(new Function(`return ${block}`)(), RUNES)
+  })
+
+  for (const lang of ['en', 'zh-TW'] as const) {
+    test(`each card shows its status by rune, word and color, and its steps on a sweep ring, in ${lang}`, async t => {
+      const exe = browserPath()
+      if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+      const { url, done } = await scene(lang)
+      const page = await openBrowser(exe)
+      try {
+        type Card = { title: string; status: string; rune: string; word: string; tone: string; label: string; ring: number; inRing: string }
+        const seen = await page.evaluate<{ cards: Card[]; comb: number; track: string[]; current: string; glyphs: number }>(
+          url,
+          ready,
+          `({
+            cards: [...document.querySelectorAll('#sessions .scard')].map(card => {
+              const label = card.querySelector('.scard__status .label')
+              const rune = label.querySelector('.rune')
+              return {
+                title: card.querySelector('.scard__title').textContent,
+                status: [...card.classList].find(c => c.startsWith('is-') && c !== 'is-lit').slice(3),
+                rune: [...rune.classList].find(c => c.startsWith('is-')).slice(3),
+                word: label.textContent,
+                tone: getComputedStyle(rune).color,
+                label: getComputedStyle(label).color,
+                ring: card.querySelectorAll(':scope > .sweep .sweep__seg').length,
+                inRing: card.querySelector('.sweep__n').textContent || card.querySelector('.sweep__n .rune').className,
+              }
+            }),
+            comb: document.querySelectorAll('.kpi__metrics .metric').length,
+            track: [...document.querySelectorAll('#items .track li')].map(li => li.textContent),
+            current: document.querySelector('#items .track [aria-current="step"]')?.textContent ?? '',
+            glyphs: document.querySelectorAll('[aria-hidden="true"] svg.glyphs, svg.glyphs[aria-hidden="true"]').length,
+          })`,
+          { scheme: 'dark' },
+        )
+        setLang(lang)
+        assert.ok(seen.cards.length >= 3, JSON.stringify(seen))
+        const statuses = new Set<string>()
+        for (const card of seen.cards) {
+          statuses.add(card.status)
+          // The rune is the card's status, in the word's own color, and the word is the status's in this language.
+          assert.equal(card.rune, card.status, JSON.stringify(card))
+          assert.equal(card.tone, card.label, JSON.stringify(card))
+          assert.equal(card.word, STATUS[card.status as Status].label, JSON.stringify(card))
+          // A ring on every card: the CI one's seven steps with 3/7 in it; with no plan, one track arc and the rune in it.
+          if (card.title === 'Acme tax') {
+            assert.equal(card.ring, 7, JSON.stringify(card))
+            assert.equal(card.inRing, '3/7', JSON.stringify(card))
+          } else {
+            assert.equal(card.ring, 1, JSON.stringify(card))
+            assert.match(card.inRing, new RegExp(`\\bis-${card.status}\\b`), JSON.stringify(card))
+          }
+        }
+        assert.ok(seen.cards.some(card => card.title === 'Acme tax'), 'the card with a plan')
+        assert.ok(statuses.has('asking'), [...statuses].join())
+        assert.ok(statuses.size >= 3, [...statuses].join())
+        // The honeycomb's three cells; each work item's track in this language, its current step named.
+        assert.equal(seen.comb, 3)
+        assert.deepEqual(seen.track.slice(0, 3), lang === 'en' ? ['Build', 'QA', 'Closed'] : ['開發', '驗收', '結案'])
+        assert.ok(seen.current, 'a current step')
+        assert.ok(seen.glyphs >= 5, `glyph strips, all hidden from readers: ${seen.glyphs}`)
+      } finally {
+        await page.close()
+        await done()
+      }
+    })
+  }
+
+  test('the new elements read at WCAG AA in light and dark, aria-hidden ones too; runes and ring arcs hold 3:1', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const { url, done } = await scene('en')
+    const measure = `(() => {
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
+      const paint = layers => { pen.clearRect(0, 0, 1, 1); for (const c of layers) { pen.fillStyle = c; pen.fillRect(0, 0, 1, 1) } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+      const lum = rgb => { const [r, g, b] = rgb.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+      const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+      const ground = node => { const chain = []; for (let n = node; n; n = n.parentElement) chain.unshift(getComputedStyle(n).backgroundColor); return ['white', ...chain] }
+      const name = node => (node.tagName || '').toLowerCase() + '.' + [...node.classList].join('.')
+      const poor = []
+      const seen = {}
+      // Words: each of the new elements, hidden from readers or not.
+      for (const [kind, selector] of Object.entries({
+        count: '.sweep__n', metricFigure: '.metric dd', metricWord: '.metric dt', metricSub: '.metric__sub:not([hidden])', status: '.scard__status .label',
+        track: '.track li', tag: '.att .tag', attText: '.att__text', code: '.item__code', meta: '.block__meta:not(:empty)', eyebrow: '.eyebrow',
+      })) {
+        for (const node of document.querySelectorAll(selector)) {
+          if (!node.textContent.trim()) continue
+          const s = getComputedStyle(node)
+          const back = ground(node)
+          const ratio = contrast(paint([...back, s.color]), paint(back))
+          const size = parseFloat(s.fontSize)
+          const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700)
+          seen[kind] = (seen[kind] || 0) + 1
+          if (ratio < (large ? 3 : 4.5)) poor.push(kind + ' ' + name(node) + ' "' + node.textContent.trim().slice(0, 30) + '" ' + ratio.toFixed(2))
+        }
+      }
+      // Graphics: each rune's strokes and each done arc on what they sit on (WCAG 1.4.11, 3:1).
+      for (const node of document.querySelectorAll('.rune')) {
+        const back = ground(node)
+        const ratio = contrast(paint([...back, getComputedStyle(node).color]), paint(back))
+        seen.rune = (seen.rune || 0) + 1
+        if (ratio < 3) poor.push('rune ' + name(node) + ' ' + ratio.toFixed(2))
+      }
+      for (const node of document.querySelectorAll('.sweep__seg.is-completed')) {
+        const back = ground(node.closest('.sweep'))
+        const ratio = contrast(paint([...back, getComputedStyle(node).stroke]), paint(back))
+        seen.arc = (seen.arc || 0) + 1
+        if (ratio < 3) poor.push('arc ' + ratio.toFixed(2))
+      }
+      return { seen, poor }
+    })()`
+    const page = await openBrowser(exe)
+    try {
+      for (const scheme of ['light', 'dark'] as const) {
+        for (const width of [375, 1280]) {
+          const got = await page.evaluate<{ seen: Record<string, number>; poor: string[] }>(url, ready, measure, { scheme, width })
+          for (const kind of ['count', 'metricFigure', 'metricWord', 'status', 'track', 'tag', 'attText', 'code', 'rune', 'arc']) assert.ok(got.seen[kind], `${scheme} ${width}: no ${kind} measured: ${JSON.stringify(got.seen)}`)
+          assert.deepEqual(got.poor, [], `${scheme} ${width}`)
+        }
+      }
+    } finally {
+      await page.close()
+      await done()
+    }
+  })
+
+  test('the glyph stream moves only while the page moves, and holds while the tab is hidden or the board is calm', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const { url, done } = await scene('en')
+    const stream = `getComputedStyle(document.getElementById('stream'))`
+    const read = `({ name: ${stream}.animationName, state: ${stream}.animationPlayState, runes: [...document.querySelectorAll('.rune__move')].map(n => getComputedStyle(n).animationName).filter(n => n !== 'none').length })`
+    const page = await openBrowser(exe)
+    try {
+      type Seen = { name: string; state: string; runes: number }
+      // Moving: it runs, and so do the small icons.
+      const moving = await page.evaluate<Seen>(url, ready, read)
+      assert.equal(moving.name, 'stream')
+      assert.equal(moving.state, 'running')
+      assert.ok(moving.runes > 0, 'the runes of moving statuses move')
+      // The system asks for less motion: it stops, the runes too.
+      const less = await page.evaluate<Seen>(url, ready, read, { reducedMotion: true })
+      assert.deepEqual(less, { name: 'none', state: 'running', runes: 0 })
+      // The switch turned off: it stops; turned on again, it runs (and the next tab remembers the choice).
+      const off = await page.evaluate<Seen>(url, ready, `(() => { document.getElementById('motion').click(); return ${read} })()`)
+      assert.equal(off.name, 'none')
+      assert.equal(off.runes, 0)
+      const on = await page.evaluate<Seen>(url, ready, `(() => { document.getElementById('motion').click(); return ${read} })()`)
+      assert.equal(on.name, 'stream')
+      // The tab hidden (as the browser says it): it holds; calm: it holds, and so do the runes; stirred again: it runs.
+      const held = await page.evaluate<{ hidden: string; back: string; calm: string; calmRune: string; stirred: string }>(
+        url,
+        ready,
+        `(async () => {
+          const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+          const state = () => ${stream}.animationPlayState
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+          document.dispatchEvent(new Event('visibilitychange'))
+          const hidden = state()
+          delete document.hidden
+          document.dispatchEvent(new Event('visibilitychange'))
+          const back = state()
+          document.documentElement.dataset.calm = ''
+          const calm = state()
+          const calmRune = getComputedStyle(document.querySelector('.rune__move.is-beat')).animationPlayState
+          dispatchEvent(new KeyboardEvent('keydown'))
+          await sleep(50)
+          return { hidden, back, calm, calmRune, stirred: state() }
+        })()`,
+      )
+      assert.deepEqual(held, { hidden: 'paused', back: 'running', calm: 'paused', calmRune: 'paused', stirred: 'running' })
+    } finally {
+      await page.close()
+      await done()
     }
   })
 })

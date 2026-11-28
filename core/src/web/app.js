@@ -24,6 +24,8 @@
       noSessions: ['No session has reported yet', 'The sessions you open in Claude Code for this project show up here once they start working.'],
       status: { open: 'open', done: 'done', dropped: 'dropped' },
       criteria: 'How it is checked',
+      stage: 'Stage',
+      stages: ['Build', 'QA', 'Closed'],
       note: 'Note',
       untracked: 'No record',
       ago: ms => {
@@ -61,6 +63,8 @@
       noSessions: ['還沒有 Session 回報', '你在 Claude Code 為這個專案開的對話，開始工作後就會出現在這裡。'],
       status: { open: '進行中', done: '已結案', dropped: '已放棄' },
       criteria: '驗收條件',
+      stage: '階段',
+      stages: ['開發', '驗收', '結案'],
       note: '備註',
       untracked: '無追蹤紀錄',
       ago: ms => {
@@ -94,6 +98,131 @@
   }
   /** A hue from the board, used only as a color: anything else is left out. */
   const hue = value => (/^#[0-9a-f]{3,8}$/i.test(String(value || '')) ? value : '')
+
+  // ── The xeno console's pictures (T-63): a rune per status, a sweep ring per plan, and glyph strips. All SVG elements
+  // made here (no markup from data), every one aria-hidden: the words beside them say the same. ──
+  const SVG = 'http://www.w3.org/2000/svg'
+  const svgNode = (tag, attrs) => {
+    const node = document.createElementNS(SVG, tag)
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, String(value))
+    return node
+  }
+  /**
+   * Each status's rune, the strokes hooks/scifi.ts RUNES draws in the pane (tests/scifi.test.ts keeps the two alike):
+   * the still strokes, the moving ones and how they move. A stroke that starts with * is filled. Shape, word and color
+   * each tell the status, so it reads without color too.
+   */
+  const RUNES = {
+    running: { base: ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0'], move: ['M12 6.2L17 14.9H7Z'], motion: 'spin' },
+    asking: { base: ['M12 2.5L21.5 12L12 21.5L2.5 12Z'], move: ['*M9.4 12a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0 -5.2 0'], motion: 'beat' },
+    failed: { base: ['M12 2.5L20.5 7.4V11.6M20.5 15V16.6L12 21.5L3.5 16.6V7.4L8 4.8'], move: ['M8.6 8.6L15.4 15.4'], motion: 'glitch' },
+    limit: { base: ['M7 3.5H17M7 20.5H17'], move: ['M8 3.5C8 9.5 16 14.5 16 20.5M16 3.5C16 9.5 8 14.5 8 20.5', '*M9.6 19H14.4L12 16.2Z'], motion: 'flip' },
+    open: { base: ['*M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0'], move: ['M19.5 12A7.5 7.5 0 1 1 12 4.5', 'M9.8 2.4L12 4.5L9.8 6.6'], motion: 'turn' },
+    unreleased: { base: ['M12 3L21 19H3Z'], move: ['M12 16V10M9.6 12.4L12 10L14.4 12.4'], motion: 'rise' },
+    ci: { base: ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0', '*M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0'], move: ['M12 12V4.6'], motion: 'fast' },
+    waiting: { base: ['*M9.8 12a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0'], move: ['M12 4A8 8 0 0 1 20 12', 'M12 20A8 8 0 0 1 4 12'], motion: 'spin' },
+    done: { base: ['M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z', 'M8 12.2L11 15.2L16.2 9.2'], move: [], motion: '' },
+    stale: { base: ['M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z', 'M9 9.5H15L9 15H15'], move: [], motion: '' },
+    qa: { base: ['M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z', 'M8.6 11.4a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0', 'M13.4 13.4L16 16'], move: [], motion: '' },
+  }
+  function runeLayer(strokes, cls) {
+    const svg = svgNode('svg', { class: cls, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' })
+    for (const d of strokes) svg.append(svgNode('path', d.startsWith('*') ? { d: d.slice(1), class: 'is-fill' } : { d }))
+    return svg
+  }
+  /** A status's rune in its text color; `isMoving`, its moving strokes move (the whole layer, so it is composited). */
+  function rune(kind, isMoving) {
+    const shape = RUNES[kind] || RUNES.open
+    const box = el('span', `rune is-${RUNES[kind] ? kind : 'open'}`)
+    box.setAttribute('aria-hidden', 'true')
+    box.append(runeLayer(shape.base, 'rune__base'))
+    if (shape.move.length) {
+      const move = runeLayer(shape.move, 'rune__move')
+      if (isMoving && shape.motion) move.classList.add(`is-${shape.motion}`)
+      box.append(move)
+    }
+    return box
+  }
+
+  const STEP_STATES = ['completed', 'in_progress', 'pending']
+  /**
+   * The sweep ring (T-63): a ring cut into one arc per step, done in the status hue, current at half, the rest as
+   * track; a hand sweeps round while it runs. `center` is what sits in it (the steps as "3/7", a rune, a diamond).
+   */
+  function sweep(steps, color, center, isRunning) {
+    const box = el('div', 'sweep')
+    box.setAttribute('aria-hidden', 'true')
+    if (hue(color)) box.style.setProperty('--hue', hue(color))
+    const ring = svgNode('svg', { class: 'sweep__ring', viewBox: '0 0 58 58', focusable: 'false' })
+    ring.append(svgNode('circle', { class: 'sweep__inner', cx: 29, cy: 29, r: 17 }))
+    const r = 23
+    const n = steps.length
+    const state = s => (STEP_STATES.includes(s) ? s : 'pending')
+    if (n <= 1) ring.append(svgNode('circle', { class: `sweep__seg is-${state(steps[0])}`, cx: 29, cy: 29, r }))
+    else {
+      const gap = Math.min(0.16, 1.6 / n)
+      const at = a => `${(29 + Math.cos(a) * r).toFixed(2)} ${(29 + Math.sin(a) * r).toFixed(2)}`
+      steps.forEach((s, i) => {
+        const a0 = (i / n) * 2 * Math.PI - Math.PI / 2 + gap / 2
+        const a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2 - gap / 2
+        ring.append(svgNode('path', { class: `sweep__seg is-${state(s)}`, d: `M${at(a0)}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${at(a1)}` }))
+      })
+    }
+    box.append(ring)
+    if (isRunning) {
+      const hand = svgNode('svg', { class: 'sweep__hand', viewBox: '0 0 58 58', focusable: 'false' })
+      hand.append(svgNode('path', { d: 'M29 29V10' }), svgNode('circle', { cx: 29, cy: 6, r: 2.2 }))
+      box.append(hand)
+    }
+    const middle = el('span', 'sweep__n')
+    middle.append(center)
+    box.append(middle)
+    return box
+  }
+
+  /**
+   * A strip of glyphs in a made-up script (T-63, decoration only): two to four strokes per glyph on a 3×4 lattice,
+   * chosen from `seed`, so the same seed always draws the same glyphs. Always aria-hidden, beside the real word.
+   */
+  function glyphs(seed, count = 3) {
+    let h = 2166136261
+    for (const ch of String(seed)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0
+    let state = h || 1
+    const next = () => ((state = Math.imul(state ^ (state >>> 15), 2246822507) ^ Math.imul(state ^ (state >>> 13), 3266489909)) >>> 0) / 4294967296
+    const points = []
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 3; x++) points.push([1 + x * 4, 1 + y * 4])
+    let d = ''
+    const dots = []
+    for (let i = 0; i < count; i++) {
+      const ox = i * 14
+      let at = Math.floor(next() * points.length)
+      d += `M${points[at][0] + ox} ${points[at][1]}`
+      const strokes = 2 + Math.floor(next() * 3)
+      for (let k = 0; k < strokes; k++) {
+        const [x, y] = [at % 3, Math.floor(at / 3)]
+        const options = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]].map(([dx, dy]) => [x + dx, y + dy]).filter(([a, b]) => a >= 0 && a < 3 && b >= 0 && b < 4)
+        const [nx, ny] = options[Math.floor(next() * options.length)]
+        at = ny * 3 + nx
+        d += `L${points[at][0] + ox} ${points[at][1]}`
+      }
+      if (next() < 0.45) {
+        const p = points[Math.floor(next() * points.length)]
+        dots.push(svgNode('circle', { cx: p[0] + ox, cy: p[1], r: 1.1 }))
+      }
+    }
+    const width = count * 14 - 4
+    const svg = svgNode('svg', { class: 'glyphs', viewBox: `-1 -1 ${width + 2} 16`, width: ((width + 2) * 0.75).toFixed(1), height: 12, 'aria-hidden': 'true', focusable: 'false' })
+    svg.append(svgNode('path', { d }), ...dots)
+    return svg
+  }
+  for (const slot of document.querySelectorAll('[data-glyphs]')) slot.replaceChildren(glyphs(slot.dataset.glyphs, Number(slot.dataset.count) || 3))
+  // The one data stream (T-63): glyphs running down the hero's edge, twice over so the loop has no seam. It moves only
+  // while the page moves, and holds while the tab is hidden or the board is calm (html[data-calm], set by the core's loop).
+  {
+    const seeds = ['acme', 'session', 'agent', 'ledger', 'core', 'orbit', 'neuron', 'signal', 'review', 'sweep']
+    const stream = $('stream')
+    for (let round = 0; round < 2; round++) for (const seed of seeds) stream.append(glyphs(seed, 3))
+  }
 
   let lang = /^zh/i.test(navigator.language || '') ? 'zh-TW' : 'en'
   let words = WORDS[lang]
@@ -168,7 +297,16 @@
     const CALM_FIELD = 4
     const CALM_CORE = 2
     let lastStir = performance.now()
-    const stir = () => (lastStir = performance.now())
+    /** Calm, said on the page (html[data-calm]) for the CSS that holds then: the glyph stream (T-63). */
+    const showCalm = isCalm => {
+      if (isCalm === 'calm' in document.documentElement.dataset) return
+      if (isCalm) document.documentElement.dataset.calm = ''
+      else delete document.documentElement.dataset.calm
+    }
+    const stir = () => {
+      lastStir = performance.now()
+      showCalm(false)
+    }
     /** The field is drawn at half the page's resolution and stretched: its glows are soft anyway, and it costs a quarter. */
     const FIELD_SCALE = 0.5
     const CORE_MS = 41
@@ -721,6 +859,7 @@
       raf = 0
       if (!moving || document.hidden) return
       const isCalm = now - lastStir > CALM_AFTER
+      showCalm(isCalm)
       const fieldMs = FIELD_MS * (isCalm ? CALM_FIELD : 1)
       const coreMs = CORE_MS * (isCalm ? CALM_CORE : 1)
       if (now - lastField >= fieldMs - 6) {
@@ -1016,32 +1155,19 @@
     return box
   }
 
-  /** A session's dot or an agent's diamond, in the pane's hue; it pulses while it runs. */
-  function mark(color, isAgent, isRunning) {
-    const node = el('span', `mark${isAgent ? ' is-agent' : ''}${isRunning ? ' is-running' : ''}`)
-    node.setAttribute('aria-hidden', 'true')
-    if (hue(color)) node.style.setProperty('--hue', hue(color))
-    return node
-  }
-
-  /** The pane's step bar: one segment per step. */
-  function stepsBar(steps, color) {
-    const bar = el('div', `steps${steps.length > 24 ? ' is-dense' : ''}`)
-    bar.setAttribute('aria-hidden', 'true')
-    if (hue(color)) bar.style.setProperty('--hue', hue(color))
-    for (const status of steps) bar.append(el('span', `is-${['completed', 'in_progress', 'pending'].includes(status) ? status : 'pending'}`))
-    return bar
-  }
-
-  /** The lines of a card's status: the label in its color, then each piece of meta after a dot. */
-  function statusLine(label, look, meta) {
+  /** The lines of a card's status: its rune and word in its color, then each piece of meta after a dot. */
+  function statusLine(label, look, meta, kind, isMoving) {
     const line = el('p', 'scard__status')
-    const strong = el('span', 'label', label)
+    const strong = el('span', 'label')
     strong.style.setProperty('--tone', tone(look))
+    strong.append(rune(kind, isMoving), document.createTextNode(label))
     line.append(strong)
     for (const piece of meta.filter(Boolean)) line.append(el('span', 'meta', piece))
     return line
   }
+
+  /** An agent's state as the session status of the same meaning (hooks/sessions.ts AGENT_STATUS), for its rune. */
+  const AGENT_RUNE = { running: 'running', verify: 'unreleased', decide: 'asking', failed: 'failed', lost: 'failed', done: 'done', dropped: 'done' }
 
   // ── Render ──
 
@@ -1154,18 +1280,41 @@
     metric('m-open', pane.kpi.open, pane.words.kpiOpen)
   }
 
+  /**
+   * An attention line's kind, from its tag (the board's own words, either language): it picks the tile's rune, hue and
+   * tag color. Anything not known reads as unfinished work.
+   */
+  const ATTENTION_KINDS = [
+    ['ci', /等待 ?CI|waiting on ci/i],
+    ['failed', /fail|失敗|不通過|lost|遺失|失聯|gone|已中斷/i],
+    ['qa', /待 ?QA|awaiting qa|待驗收|verify/i],
+    ['asking', /待回覆|待決定|waiting on you|decide/i],
+    ['limit', /用量|額度|limit/i],
+    ['unreleased', /待發布|not released|PR/i],
+  ]
+  const attentionKind = tag => (ATTENTION_KINDS.find(([, re]) => re.test(tag)) || ['open'])[0]
+
   function renderAttention(list) {
     const box = $('attention')
     $('attention-n').textContent = list.length ? String(list.length) : ''
     if (!list.length) return box.replaceChildren(empty(words.nothing))
     box.replaceChildren(
       ...list.map(a => {
-        const li = el('li')
         const m = /^-\s*\[([^\]]+)\]\s*(.*)$/s.exec(a.text)
+        const kind = m ? attentionKind(m[1]) : 'open'
+        const li = el('li', `deck att is-${kind}`)
+        const cell = el('span', 'att__rune')
+        cell.append(rune(kind, false))
+        const body = el('div', 'att__body')
         if (m) {
-          li.append(el('span', 'tag', m[1]), document.createTextNode(m[2]))
-          if (/fail|失敗|不通過|lost|遺失|失聯|gone/i.test(m[1])) li.classList.add('is-failed')
-        } else li.textContent = a.text.replace(/^-\s*/, '')
+          const tag = el('p', 'tag', m[1])
+          const strip = el('span', 'glyphs-slot')
+          strip.setAttribute('aria-hidden', 'true')
+          strip.append(glyphs(m[1], 3))
+          tag.append(strip)
+          body.append(tag, el('p', 'att__text', m[2]))
+        } else body.append(el('p', 'att__text', a.text.replace(/^-\s*/, '')))
+        li.append(cell, body)
         return li
       }),
     )
@@ -1180,17 +1329,46 @@
     list.replaceChildren(...data.items.map(itemRow))
   }
 
+  /** Where a work item stands (T-63): in the making (open, nothing delivered), in QA (delivered, or QA failed), at its close (done, or QA passed or skipped and only the closing left). */
+  function stageOf(item) {
+    if (item.status === 'done') return 3
+    if (item.qaShown === 'pass' || item.qaShown === 'skipped') return 3
+    if (item.qaShown === 'awaiting' || item.qaShown === 'fail') return 2
+    return 1
+  }
+
+  /** The 開發 → 驗收 → 結案 track: three linked cells, the one it stands at lit and named as the current step. */
+  function track(item) {
+    const stage = stageOf(item)
+    const list = el('ol', 'track')
+    list.setAttribute('aria-label', words.stage)
+    words.stages.forEach((word, i) => {
+      const isDone = i + 1 < stage || (item.status === 'done' && i + 1 === stage)
+      const step = el('li', isDone ? 'is-past' : i + 1 === stage ? 'is-now' : '')
+      if (i + 1 === stage) step.setAttribute('aria-current', 'step')
+      const cell = el('i')
+      cell.setAttribute('aria-hidden', 'true')
+      step.append(cell, document.createTextNode(word))
+      list.append(step)
+    })
+    return list
+  }
+
   function itemRow(item) {
     const li = el('li', `item${item.status === 'open' ? '' : ' is-closed'}`)
     li.append(el('span', 'item__code', item.code))
-    const body = el('div')
-    body.append(el('p', 'item__text', item.text))
+    const body = el('div', 'item__body')
+    const top = el('div', 'item__top')
+    top.append(el('p', 'item__text', item.text))
+    if (item.status !== 'dropped') top.append(track(item))
+    body.append(top)
     if (item.status !== 'open') body.append(el('p', 'item__state', words.status[item.status] || item.status))
     // An owner missing is something to see to only while the item is open; a closed one keeps a known owner quietly.
     const isOpen = item.status === 'open'
     if (isOpen || item.ownerLook !== 'warning') {
       const owner = el('p', `item__owner${isOpen && item.ownerLook === 'warning' ? ' is-warning' : ''}`)
-      if (item.ownerAgentHex) owner.append(mark(item.ownerAgentHex, true, item.ownerAgentRunning))
+      // The owner's rune: its session's status, or its agent's (T-63).
+      if (item.ownerStatus && RUNES[item.ownerStatus]) owner.append(rune(item.ownerStatus, false))
       owner.append(document.createTextNode(item.ownerLine))
       body.append(owner)
     }
@@ -1221,12 +1399,16 @@
   }
 
   function agentCard(one) {
-    const li = el('li', `scard${/^[a-z]+$/.test(one.state || '') ? ` is-agent-${one.state}` : ''}`)
+    const li = el('li', `deck scard is-agent${/^[a-z]+$/.test(one.state || '') ? ` is-agent-${one.state}` : ''}`)
     if (hue(one.hex)) li.style.setProperty('--hue', hue(one.hex))
+    // Its ring: one arc, sweeping while it runs; in it, the agent's diamond.
+    li.append(sweep([one.isRunning ? 'in_progress' : 'completed'], one.hex, el('span', 'sweep__agent'), one.isRunning))
+    const body = el('div', 'scard__body')
     const head = el('div', 'scard__head')
-    head.append(mark(one.hex, true, one.isRunning), el('span', 'scard__title', one.name), el('span', 'card__time', one.time))
-    li.append(head, statusLine(one.label, one.look, one.meta), el('p', 'scard__line', one.line))
-    if (one.usage) li.append(el('p', 'scard__usage', one.usage))
+    head.append(el('span', 'scard__title', one.name), el('span', 'card__time', one.time))
+    body.append(head, statusLine(one.label, one.look, one.meta, one.status || AGENT_RUNE[one.state] || 'open', one.isRunning), el('p', 'scard__line', one.line))
+    if (one.usage) body.append(el('p', 'scard__usage', one.usage))
+    li.append(body)
     return li
   }
 
@@ -1246,14 +1428,16 @@
     $('ended-list').replaceChildren(
       ...ended.map(one => {
         const li = el('li')
-        li.append(mark(one.hex, false, false), el('span', 'row__title', one.title), el('span', 'card__time', words.ago(Date.now() - one.at)))
+        const mark = rune(one.status, false)
+        mark.style.setProperty('--tone', tone(one.look))
+        li.append(mark, el('span', 'row__title', one.title), el('span', 'card__time', words.ago(Date.now() - one.at)))
         return li
       }),
     )
   }
 
   function sessionCard(one) {
-    const li = el('li', `scard${/^[a-z]+$/.test(one.status || '') ? ` is-${one.status}` : ''}`)
+    const li = el('li', `deck scard${/^[a-z]+$/.test(one.status || '') ? ` is-${one.status}` : ''}`)
     if (hue(one.hex)) li.style.setProperty('--hue', hue(one.hex))
     // Its node in the core lights while the pointer is on the card; a status that just changed flares the card once.
     const key = `s${one.id}`
@@ -1264,20 +1448,26 @@
       li.addEventListener('animationend', () => li.classList.remove('is-changed'), { once: true })
     }
     lastStatus.set(key, one.status)
+    // Its sweep ring (T-63): its steps round the dial and "3/7" in it; with no plan, the dial holds its rune.
+    const steps = one.steps || []
+    const done = steps.filter(s => s === 'completed').length
+    const center = steps.length ? el('span', 'sweep__count', `${done}/${steps.length}`) : rune(one.status, false)
+    li.append(sweep(steps, one.hex, center, one.status === 'running'))
+    const body = el('div', 'scard__body')
     const head = el('div', 'scard__head')
-    head.append(mark(one.hex, false, one.status === 'running'), el('span', 'scard__title', one.title), el('span', 'card__time', words.ago(Date.now() - one.at)))
+    head.append(el('span', 'scard__title', one.title), el('span', 'card__time', words.ago(Date.now() - one.at)))
     const meta = [one.stepsText, one.untracked ? words.untracked : '']
-    li.append(head, statusLine(one.label, one.look, meta))
+    body.append(head, statusLine(one.label, one.look, meta, one.status, one.status !== 'done' && one.status !== 'stale'))
     // Its context, idle time and what waking it costs (T-48); the PM's card, its last compaction too.
-    if (one.context) li.append(el('p', 'scard__context', one.context))
-    if (one.compacted) li.append(el('p', 'scard__context', one.compacted))
-    if (one.steps.length) li.append(stepsBar(one.steps, one.hex))
-    if (one.current) li.append(el('p', `scard__current${one.status === 'open' ? ' is-open' : ''}`, one.current))
+    if (one.context) body.append(el('p', 'scard__context', one.context))
+    if (one.compacted) body.append(el('p', 'scard__context', one.compacted))
+    if (one.current) body.append(el('p', `scard__current${one.status === 'open' ? ' is-open' : ''}`, one.current))
     if (one.caveat) {
       const line = el('p', 'scard__caveat')
       line.append(el('b', '', board ? board.pane.words.caveat : ''), document.createTextNode(one.caveat))
-      li.append(line)
-    } else li.append(el('p', 'scard__line', one.summary))
+      body.append(line)
+    } else body.append(el('p', 'scard__line', one.summary))
+    li.append(body)
     return li
   }
 

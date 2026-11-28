@@ -487,7 +487,8 @@ export type BoardActor = {
   compacted: string | null
 }
 
-export type AgentCard = { id: string; name: string; state: AgentState; label: string; look: string; hex: string; time: string; meta: string[]; line: string; usage: string | null; isRunning: boolean }
+/** `status`: the session status of the same meaning (AGENT_STATUS), whose rune the web board draws for it (T-63). */
+export type AgentCard = { id: string; name: string; state: AgentState; status: Status; label: string; look: string; hex: string; time: string; meta: string[]; line: string; usage: string | null; isRunning: boolean }
 
 export type PaneJson = {
   kpi: Kpi
@@ -687,6 +688,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     id: one.id,
     name: agentName(one),
     state: one.state,
+    status: AGENT_STATUS[one.state],
     label: t(`agent.state.${one.state}` as MessageKey),
     look: STATUS[AGENT_STATUS[one.state]].color,
     hex: STATUS[AGENT_STATUS[one.state]].hex,
@@ -696,16 +698,19 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     usage: one.tokens !== undefined ? t('pane.agentUsage', { tokens: Math.round(one.tokens / 1000), tools: one.tools ?? 0 }) : null,
     isRunning: one.state === 'running',
   })
-  /** A work item's owner as the pane's row says it, with the color it marks it in. */
-  const paneOwner = (owner: string | null): { ownerLine: string; ownerLook: string | null; ownerAgentHex: string | null; ownerAgentRunning: boolean } => {
-    const plain = { ownerAgentHex: null, ownerAgentRunning: false }
+  /**
+   * A work item's owner as the pane's row says it, with the color it marks it in; `ownerStatus`, the status whose rune
+   * the web board draws beside it (T-63): its session's, or its agent's as AGENT_STATUS reads it.
+   */
+  const paneOwner = (owner: string | null): { ownerLine: string; ownerLook: string | null; ownerAgentHex: string | null; ownerAgentRunning: boolean; ownerStatus: Status | null } => {
+    const plain = { ownerAgentHex: null, ownerAgentRunning: false, ownerStatus: null }
     if (!owner) return { ownerLine: t('pane.ownerNone'), ownerLook: 'warning', ...plain }
     if (isAgentId(owner)) {
       const agent = agents.find(a => isSameId(`agent:${a.id}`, owner))
       if (agent) {
         const name = agentName(agent).replace(/^\s*T-\d+\s*/i, '')
 
-        return { ownerLine: t('pane.ownerAgent', { name, status: t(`agent.state.${agent.state}` as MessageKey) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running' }
+        return { ownerLine: t('pane.ownerAgent', { name, status: t(`agent.state.${agent.state}` as MessageKey) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
       }
 
       return { ownerLine: t('pane.ownerGone'), ownerLook: 'warning', ...plain }
@@ -715,7 +720,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     const status = statusById.get(one.id) ?? 'done'
     const elsewhere = found.sessions.some(s => s.id === one.id) ? '' : t('pane.elsewhere')
 
-    return { ownerLine: t('pane.owner', { title: sessionName(one, found.tracks[one.id]), status: statusText(status, status === 'limit' ? limitOf(one, found.tracks[one.id], words[one.id]) : null, 'label'), elsewhere }), ownerLook: null, ...plain }
+    return { ownerLine: t('pane.owner', { title: sessionName(one, found.tracks[one.id]), status: statusText(status, status === 'limit' ? limitOf(one, found.tracks[one.id], words[one.id]) : null, 'label'), elsewhere }), ownerLook: null, ...plain, ownerStatus: status }
   }
   const json: BoardJson = {
     project: { name: ref.name, path: ref.path, key: ref.key, pmId: project.pmId, pmName: project.pmId ? sessionName(pmSession ?? { id: project.pmId, title: pmTrack?.title }, pmTrack) : null },

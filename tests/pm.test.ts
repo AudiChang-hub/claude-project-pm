@@ -266,6 +266,66 @@ for (const language of ['zh-TW', 'en'] as const) {
   })
 }
 
+for (const language of ['zh-TW', 'en'] as const) {
+  test(`the pane shows each card's status by its rune and its steps on a sweep ring, and the figures in a honeycomb (T-63, ${language})`, { options: { language } }, async ($, on) => {
+    const files: Files = new Map()
+    const item = (id: number, owner: string) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
+    files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_ask'), item(2, 'local_run')], nextId: 3 }))
+    // One waits on the person; one runs through a task list of three, one step done.
+    files.set(`${DIR}/sessions/local_ask.json`, JSON.stringify(track('local_ask', { report: { status: 'waiting_user', summary: '要不要刪掉舊的優惠券欄位？' }, reportAt: NOW - 600000 })))
+    const plan = [
+      { content: '寫測試', status: 'completed' },
+      { content: '改排序', status: 'in_progress' },
+      { content: '跑 CI', status: 'pending' },
+    ]
+    files.set(`${DIR}/sessions/local_run.json`, JSON.stringify(track('local_run', { plan, planAt: NOW - 60000 })))
+    const at = new Date(NOW - 60000).toISOString()
+    const sessions = [
+      { sessionId: 'local_ask', title: '優惠券欄位', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600000).toISOString() },
+      { sessionId: 'local_run', title: '搜尋排序', cwd: PROJECT, isArchived: false, isRunning: true, lastActivityAt: at },
+    ]
+    const clock = mock.clock(on, { now: NOW })
+    world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
+    await $.session.start(START)
+    await clock.advance(400)
+
+    const ui = await $.ui.mount({
+      plugin: 'project-pm',
+      surface: 'desktop',
+      component: 'Pane',
+      requestId: 'project-pm',
+      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+    } as never)
+    const svgs = (await ui.findAll({ type: 'Svg' })).map(one => ({ alt: String(one.props.alt), source: String(one.props.source), isInteractive: !!one.props.isInteractive }))
+    // The words to look for, in this test's language.
+    setLang(language)
+    // Each status's rune, said by its label in this language: asking still beats, running turns.
+    const rune = (status: Status) => svgs.find(one => one.alt === t(`status.${status}.label` as MessageKey) && one.source.includes('viewBox="-3 -3 30 30"'))
+    for (const status of ['asking', 'running'] as const) {
+      const found = rune(status)
+      expect(found).toBeDefined()
+      expect(found!.source).toContain(`d="${status === 'asking' ? 'M12 2.5L21.5 12L12 21.5L2.5 12Z' : 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0'}"`)
+      expect(found!.source).toContain('@media (prefers-reduced-motion: reduce)')
+      expect(found!.isInteractive).toBe(true)
+    }
+    // The running card's ring: its three steps, 1/3 in it, its hand sweeping; said as the steps in this language.
+    const ring = svgs.find(one => one.alt === t('pane.steps', { done: 1, total: 3 }))
+    expect(ring).toBeDefined()
+    expect(ring!.source).toContain('>1/3</text>')
+    expect(ring!.source).toContain('class="hand"')
+    expect(ring!.source.match(/A16\.5 16\.5/g)?.length ?? 0).toBe(3)
+    // The asking card has no plan: its ring holds its rune.
+    expect(svgs.some(one => one.alt === t('status.asking.label') && one.source.includes('viewBox="0 0 44 44"'))).toBe(true)
+    // No step bar is drawn any more (T-58's).
+    expect(svgs.some(one => one.source.includes('viewBox="0 0 320 4"'))).toBe(false)
+    // The honeycomb: one Svg, said with its figures; the figures are the pane's Text too.
+    const comb = svgs.find(one => one.source.includes('viewBox="0 0 134 72"'))
+    expect(comb).toBeDefined()
+    expect(comb!.alt).toContain(t('pane.kpiAsking'))
+    await ui.unmount()
+  })
+}
+
 test('task list updates replay as the desktop app sends them', () => {
   const plan = applyPlan([], { items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'pending' }, { content: 'c', status: 'pending' }] })
   const advanced = applyPlan(plan, { advance: true })
