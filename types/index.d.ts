@@ -149,11 +149,6 @@ export type AgentRecord = {
   state: AgentState
   startedAt: number
   endedAt?: number
-  /**
-   * When its last notice was interim (it waits on background work of its own, T-69): the engine may have let its task
-   * go from $.agent.list() meanwhile, so it is not lost for that until BACKGROUND_HOURS have passed. Cleared on its final notice.
-   */
-  waitingSince?: number
   /** Its final reply's first line, clipped. */
   result?: string
   /** The file its full account is in: the one it was asked to write, else its final reply saved by the mod. */

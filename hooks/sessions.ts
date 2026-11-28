@@ -171,7 +171,7 @@ const STALE_DAYS = 3
 /** How far the app's last activity may run ahead of a track's last write before the track has missed a turn. */
 const BEHIND_MS = 2 * 60000
 /** How long a background command counts as running without its notification: a session whose process ended never gets one. */
-export const BACKGROUND_HOURS = 6
+const BACKGROUND_HOURS = 6
 
 /**
  * Words a session leaves when its turn ends but work goes on: a background job, a CI run, a deploy.

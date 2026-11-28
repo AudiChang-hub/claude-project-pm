@@ -2924,30 +2924,74 @@ test("a final notice whose reply quotes the engine's interim note and summary en
   expect(agents()[0]).toMatchObject({ state: 'verify', commit: '0e60de3', endedAt: NOW + 60_000 })
 })
 
-test('an agent whose last notice was interim is not lost while the engine no longer lists it, up to the background window (T-69)', ZH, async ($, on) => {
+test('an agent whose last notice was interim runs on while the engine lists it, and is lost once it no longer does (T-71)', ZH, async ($, on) => {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
-  const w = agentWorld(on, files, settlingGit(new Set(), { '0e60de3': '+ t65-polish' }))
-  // Two whose interim notice came almost, and just over, six hours ago (BACKGROUND_HOURS), and never a final one: their
-  // process ended with the PM's.
-  const waiting = (id: string, waitingSince: number) => ({ id, description: `T-70 ${id}`, item: 70, type: 'general-purpose', isolated: true, state: 'running', startedAt: NOW - 7 * 3600_000, waitingSince, result: 'Waiting for CI.' })
-  files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { agents: [waiting('w1', NOW - 6 * 3600_000 + 80_000), waiting('w2', NOW - 6 * 3600_000 - 1)] })))
+  const w = agentWorld(on, files, settlingGit(new Set(), {}))
   await $.session.start(START)
   const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; endedAt?: number }[]
-  const stateOf = (id: string) => agents().find(a => a.id === id)?.state
   await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-65 track contrast and tag runes', prompt: 'x', subagent_type: 'general-purpose' } as never)
   await $.prompt.submit({ text: interimNotice('a1', 'Waiting for the test notifications.'), isMeta: true } as never)
-  // The engine lets its finished-looking task go from its list: it still waits on its own background work.
+  // The engine keeps it, listed as waiting, while its own background work runs.
+  await clock.advance(31_000)
+  await clock.advance(31_000)
+  expect(agents()[0]).toMatchObject({ state: 'running' })
+  // Gone from the list (its process ended with the PM's), it notifies no more: lost at the next round.
   w.live.splice(0, 1)
   await clock.advance(31_000)
-  await clock.advance(31_000)
-  expect([stateOf('a1'), stateOf('w1'), stateOf('w2')]).toEqual(['running', 'running', 'lost'])
-  // It reports at last: it ends as any other.
+  expect(agents()[0]).toMatchObject({ state: 'lost' })
+  expect(agents()[0]!.endedAt).toBeGreaterThan(NOW + 62_000)
+})
+
+test('after an interim notice, the final one ends the agent with no waiting mark left, and a killed or failed one ends it failed (T-71)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  agentWorld(on, files, settlingGit(new Set(), { '0e60de3': '+ t65-polish' }))
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; endedAt?: number; [k: string]: unknown }[]
+  const one = (id: string) => agents().find(a => a.id === id)!
+  for (const n of [1, 2, 3]) await $.tool.call({ tool: 'Agent', tool_use_id: `call-${n}`, description: `T-6${n} x`, prompt: 'x', subagent_type: 'general-purpose' } as never)
+  for (const id of ['a1', 'a2', 'a3']) await $.prompt.submit({ text: interimNotice(id, 'Waiting for the test notifications.'), isMeta: true } as never)
+  expect(agents().map(a => a.state)).toEqual(['running', 'running', 'running'])
+  await clock.advance(60_000)
+  // The final notice: to verify, ended now, and nothing of its wait kept.
   await $.prompt.submit({ text: notice('a1', '[done, 0e60de3] Stage track contrast is fixed', worktreeOf('a1')), isMeta: true } as never)
-  expect(agents().find(a => a.id === 'a1')).toMatchObject({ state: 'verify', commit: '0e60de3' })
-  // The window passes for the other one too: lost.
-  await clock.advance(31_000)
-  expect(stateOf('w1')).toBe('lost')
+  expect(one('a1')).toMatchObject({ state: 'verify', commit: '0e60de3', endedAt: NOW + 60_000 })
+  expect(one('a1').waitingSince).toBe(undefined)
+  // Killed, or failed, while it waited: it has ended, failed.
+  const ending = (id: string, status: string) =>
+    `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>Agent "x" was stopped</summary>\n<result>Waiting for the test notifications.</result>\n</task-notification>`
+  await $.prompt.submit({ text: ending('a2', 'killed'), isMeta: true } as never)
+  await $.prompt.submit({ text: ending('a3', 'failed'), isMeta: true } as never)
+  for (const id of ['a2', 'a3']) {
+    expect(one(id)).toMatchObject({ state: 'failed', endedAt: NOW + 60_000, result: 'Waiting for the test notifications.' })
+    expect(one(id).waitingSince).toBe(undefined)
+  }
+})
+
+test('an agent reply that writes </result> itself is read in full, to the last </result> (T-71)', ZH, async ($, on) => {
+  const reply = '[done, 0e60de3] Notices read in full\nThe engine closes the reply with </result>, and this line still belongs to it.\nLast line.'
+  expect(noticesOf(notice('a1', reply, worktreeOf('a1')))[0]).toMatchObject({ id: 'a1', status: 'completed', result: reply, tokens: 58000 })
+  expect(noticesOf(interimNotice('a1', 'Waiting on </result> and more.'))[0]).toMatchObject({ result: 'Waiting on </result> and more.', interim: true })
+  // The PM's record of it: its full reply saved.
+  const files: Files = new Map()
+  mock.clock(on, { now: NOW })
+  agentWorld(on, files, settlingGit(new Set(), { '0e60de3': '+ t71-notices' }))
+  await $.session.start(START)
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-71 notices', prompt: 'x', subagent_type: 'general-purpose' } as never)
+  await $.prompt.submit({ text: notice('a1', reply, worktreeOf('a1')), isMeta: true } as never)
+  expect(files.get(`${DIR}/reports/agents/a1.md`)).toBe(`${reply}\n`)
+})
+
+test('a notice whose summary says the agent waits on agents it started is interim too (T-71)', () => {
+  const started = interimNotice('a1', 'x', { note: false }).replace('is waiting on its own background work', 'is waiting on agents it started')
+  expect(started).toContain('<summary>Agent "T-65 track contrast and tag runes" is waiting on agents it started</summary>')
+  expect(noticesOf(started)[0]).toMatchObject({ interim: true })
+  expect(finishedTasks(started)).toEqual([])
+  // Killed, it has ended all the same.
+  const killed = started.replace('<status>completed</status>', '<status>killed</status>')
+  expect(noticesOf(killed)[0]!.interim).toBe(undefined)
+  expect(finishedTasks(killed)).toEqual(['a1'])
 })
 
 test("the person's closing settles an ended agent only when it came after the end", () => {

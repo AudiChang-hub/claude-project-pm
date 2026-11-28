@@ -19,7 +19,6 @@ import {
   stateOf,
 } from './agents'
 import {
-  BACKGROUND_HOURS,
   boardText,
   betterCi,
   ciTargets,
@@ -1149,7 +1148,7 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
     if (notice.interim) {
       // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
       // and nothing saved or committed, until the final notice of the same task-id (T-69).
-      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, waitingSince: now, result: line, ...usage }
+      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
       continue
     }
     let detail = one.detail && (await $.fs.exists(one.detail)) ? one.detail : undefined
@@ -1167,7 +1166,6 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
       ...one,
       state: stateOf(notice.status, line, one.isolated),
       endedAt: now,
-      waitingSince: undefined,
       result: line,
       ...(detail ? { detail } : { detail: undefined }),
       ...(commit ? { commit } : {}),
@@ -1219,11 +1217,10 @@ export async function checkAgents($: EngineInterface) {
   const now = await $.clock.now()
   if (list.some(a => a.state === 'running')) {
     try {
+      // One whose last notice was interim is no exception: while its background work runs the engine keeps it, listed
+      // as waiting, and lets an agent go only once nothing keeps it alive. Gone from the list, it notifies no more (T-71).
       const live = new Set((await $.agent.list()).map(a => a.id))
-      // One whose last notice was interim waits on background work of its own: its task looks finished to the engine,
-      // which may let it go from the list, so it is lost only once BACKGROUND_HOURS have passed with no final notice (T-69).
-      const isWaiting = (one: AgentRecord) => one.waitingSince !== undefined && now - one.waitingSince < BACKGROUND_HOURS * 3600000
-      for (const one of list) if (one.state === 'running' && !live.has(one.id) && !isWaiting(one)) changes[one.id] = { state: 'lost', endedAt: now }
+      for (const one of list) if (one.state === 'running' && !live.has(one.id)) changes[one.id] = { state: 'lost', endedAt: now }
     } catch {
       // The engine could not say: nothing is concluded.
     }

@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- An agent's reply that itself contains the text `</result>` is now kept in full instead of being cut off there, and an agent the engine says "is waiting on agents it started" also stays running until its final notice. An agent waiting on its own background work that the engine no longer lists (its process ended when the PM's restarted) now shows as lost at the next check (about 30 s), instead of as running for up to six hours (T-71).
+
 ## [1.3.2] - 2026-11-29
 
 ### Fixed

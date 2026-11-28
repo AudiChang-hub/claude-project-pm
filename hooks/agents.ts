@@ -43,12 +43,17 @@ export type Notice = {
 }
 
 const field = (block: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(block)?.[1]
+/** The agent's reply: from its first `<result>` to its last `</result>`, so a reply that writes `</result>` itself is whole (T-71). */
+const RESULT = /<result>([\s\S]*)<\/result>/
 
 /** A status that ends an agent however its reply reads. */
 const FAILED = /failed|killed|stopped|error/i
-/** What the engine's note and summary say of an agent that stopped while background work of its own still runs. */
+/**
+ * What the engine's note and summary say of an agent that stopped while background work of its own still runs, or
+ * (should an engine say so) while agents it started still run (T-71).
+ */
 const INTERIM_NOTE = /stopped with background work of its own still running|the result below may be interim/i
-const INTERIM_SUMMARY = /is waiting on its own background work/i
+const INTERIM_SUMMARY = /is waiting on (its own background work|agents it started)/i
 
 /**
  * Whether a notification's body (between its tags) is interim: the agent stopped with background work of its own still
@@ -57,7 +62,7 @@ const INTERIM_SUMMARY = /is waiting on its own background work/i
  * engine's tags (a report about this very rule) reads as the final one it is. One that failed or was killed has ended.
  */
 export function isInterimNotice(block: string): boolean {
-  const own = block.replace(/<result>[\s\S]*<\/result>/, '')
+  const own = block.replace(RESULT, '')
   const status = field(own, 'status')?.trim() ?? ''
 
   return !FAILED.test(status) && (INTERIM_NOTE.test(field(own, 'note') ?? '') || INTERIM_SUMMARY.test(field(own, 'summary') ?? ''))
@@ -79,7 +84,7 @@ export function noticesOf(text: string): Notice[] {
     return [{
       id,
       status: field(block, 'status')?.trim() ?? '',
-      result: field(block, 'result')?.trim() ?? '',
+      result: RESULT.exec(block)?.[1]?.trim() ?? '',
       tokens: number('subagent_tokens'),
       tools: number('tool_uses'),
       durationMs: number('duration_ms'),
