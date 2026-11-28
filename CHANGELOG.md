@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-11-28
+
 ### Fixed
 - On the web board, a work item's reached steps and the line into its ready-to-close cell now stand out at least 3:1 in the light theme as well (T-65). In *Needs attention*, only "PR" as a word marks a tile as not released, so a future tag such as "approve" no longer takes that rune, and a session handing over takes the usage-limit rune, since it has reached its context threshold.
 
