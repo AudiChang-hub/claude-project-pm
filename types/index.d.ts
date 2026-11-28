@@ -31,6 +31,9 @@ export type StepStatus = 'pending' | 'in_progress' | 'completed'
 
 export type Step = { content: string; status: StepStatus }
 
+/** A hand-over the PM holds as one to start (Track.pendingHandoffs). */
+export type PendingHandoff = { title: string; prompt: string; at: number; from?: string }
+
 /** What a session writes about itself after each change: its task list, its last recap and question. */
 export type Track = {
   id: string
@@ -95,8 +98,11 @@ export type Track = {
   autoCompactSet?: { path: string; before: string | null; at: number }
   /** The sessions the PM was woken to ask for hand-over notes, and when (once each). */
   handoffAsked?: Record<string, number>
-  /** Hand-overs the app would not start in the turn they came up in: started at the user's next message. */
-  pendingHandoffs?: { title: string; prompt: string; at: number }[]
+  /**
+   * Hand-overs the app would not start in the turn they came up in: started at the user's next message. `from`: the
+   * session the hand-over comes from, when it could be told (T-60); absent in an entry an older mod wrote.
+   */
+  pendingHandoffs?: PendingHandoff[]
 }
 
 /**

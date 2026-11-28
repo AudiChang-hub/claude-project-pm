@@ -267,6 +267,15 @@ export function startedIdOf(text: string): string | null {
   return /\blocal_[0-9a-z][\w-]*/i.exec(text)?.[0] ?? null
 }
 
+/**
+ * Whether a start_session answer that is no error, and names no local_… session, still started nothing (T-60): a
+ * proposal card (`task_…`) waiting for someone to start it, or words saying it was not started. Any other such answer
+ * (a cloud session's id, say) is a start.
+ */
+export function isUnstartedAnswer(text: string): boolean {
+  return /\btask_[0-9a-z]|\bpropos|\bnot started\b|\brefused\b/i.test(text)
+}
+
 /** Whether a brief hands work over: it says so, in either language. */
 export function isHandoverBrief(prompt: string): boolean {
   return /hand-?over|交接/i.test(prompt)
