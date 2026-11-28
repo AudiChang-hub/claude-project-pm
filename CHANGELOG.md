@@ -12,6 +12,14 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The desktop pane takes the same look, as far as the pane can draw it (T-58): its progress card opens with the PM's core, an animated picture of the shell of neurons, the progress arc, every active session as a node on its orbit in its status hue and motion, and the agents as diamonds circling it; each session card's status mark moves its own way (the same motions as the web board), the cards and figures are edged in their status colors, and section names carry a lit glyph. The pane has no canvas, page background or fonts of its own, so the moving field and the glass panels are the web board's alone; the pictures stop moving under the system's reduce motion. The percent stays as the pane's own text.
 - The web board's motion has a switch in the top bar, **Motion** (動態), remembered per browser. It starts off when the system asks for reduced motion, and the switch outranks the system either way. Off, the canvases hold one still frame and no CSS moves. The canvases draw at most 15 (field) and 24 (core) frames a second, half that after a minute with no pointer, key or scroll, and only while the tab is in sight and the core on screen; nothing is loaded from outside, the fonts are the system's own.
 
+## [1.2.3] - 2026-11-28
+
+### Fixed
+- A demo or test that gives the core a temporary home (USERPROFILE or HOME) in its environment no longer reads a desktop PM's session list from the real `~/.claude/project-pm`, nor, without PROJECT_PM_HOME, keeps its data in the real `~/.project-pm` (T-54). With nothing set, data stays where it was.
+- `~` in the guidelines path of your own `config.json` now means the same home folder the core finds `config.json` in, as the desktop mod reads it (T-54).
+- On WSL, Linux or macOS with USERPROFILE exported, the core now keeps its data in `$USERPROFILE/.project-pm`, the folder the desktop mod already used, rather than `~/.project-pm` (T-54). If your data seems gone after upgrading, move `~/.project-pm` there, or set PROJECT_PM_HOME to the old folder.
+- The board no longer counts archived sessions, or sessions whose work items were all closed after they last spoke, as waiting on you or unfinished, and no longer lists a hand-over to start whose new session was already started or whose work items are done (T-59). The ledger now records when each item was closed, and the web board, the board tool and the desktop pane give the same counts.
+
 ## [1.2.2] - 2026-11-28
 
 ### Changed
