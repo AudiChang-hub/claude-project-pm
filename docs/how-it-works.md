@@ -7,7 +7,7 @@ The details behind the README: what each status means, how the PM decides whethe
 ## Features
 
 
-**One board per project.** A pane that lists the project's sessions, most urgent first, each with a status mark, a step-by-step progress bar, the step it is on, and its latest recap or question.
+**One board per project.** A pane that lists the project's sessions, most urgent first, each with a status mark that moves its own way, a step-by-step progress bar, the step it is on, and its latest recap or question.
 
 | Status | Shown when |
 | --- | --- |

@@ -21,7 +21,9 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   the core's PM gets too); it shows no other number.
 - `board.html` is the PM's pane for a made-up project ("Acme Storefront"). Its marks (ring, status
   dots, agent diamonds, step bars) and colors are copied from `hooks/view.tsx` and
-  `hooks/sessions.ts`, its words from `hooks/messages.ts` (only the keys the pane uses), and its
+  `hooks/sessions.ts` (T-58: the core, the status marks and the agent diamonds are `hooks/scifi.ts`
+  itself, compiled with `npx esbuild ../hooks/scifi.ts --format=esm` from `core/` and pasted between the
+  page's `scifi:begin` and `scifi:end` markers), its words from `hooks/messages.ts` (only the keys the pane uses), and its
   layout follows `renderPane()`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in

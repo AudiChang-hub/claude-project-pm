@@ -10,15 +10,17 @@
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
+    <canvas class="field" id="field" aria-hidden="true"></canvas>
     <a class="skip" href="#main">Skip to the board</a>
     <header class="top">
       <div class="top__inner">
-        <div class="brand" aria-hidden="true"><span class="brand__mark"></span>Project PM</div>
+        <div class="brand" aria-hidden="true"><span class="brand__mark"></span><span class="brand__name">Project PM</span></div>
         <div class="top__tools">
           <label class="picker" hidden>
             <span class="visually-hidden" data-t="project"></span>
             <select id="project"></select>
           </label>
+          <button type="button" class="motion" id="motion" aria-pressed="true"><span class="motion__lamp" aria-hidden="true"></span><span id="motion-text"></span></button>
           <button type="button" class="theme" id="theme" aria-live="polite"></button>
         </div>
       </div>
@@ -26,32 +28,43 @@
     <main id="main" class="page" tabindex="-1">
       <section id="state" class="state" hidden aria-live="polite"></section>
       <div id="board" hidden>
-        <section class="head" aria-labelledby="name">
-          <div class="head__titles">
-            <p class="eyebrow" id="eyebrow"></p>
-            <h1 class="head__name" id="name"></h1>
-            <p class="head__meta"><span id="path"></span><span class="sep" aria-hidden="true">·</span><span id="pm"></span></p>
+        <section class="hero" aria-labelledby="name">
+          <div class="head">
+            <div class="head__titles">
+              <p class="eyebrow" id="eyebrow"></p>
+              <h1 class="head__name" id="name"></h1>
+              <p class="head__meta"><span id="path"></span><span class="sep" aria-hidden="true">·</span><span id="pm"></span></p>
+            </div>
+            <p class="live" id="live"><span class="live__dot" aria-hidden="true"></span><span id="live-text"></span></p>
           </div>
-          <p class="live" id="live"><span class="live__dot" aria-hidden="true"></span><span id="live-text"></span></p>
-        </section>
-
-        <section class="kpi card" aria-label="Progress">
-          <div class="kpi__progress">
-            <svg class="ring" id="ring" viewBox="0 0 42 42" width="56" height="56" role="img">
-              <circle class="ring__track" cx="21" cy="21" r="17" />
-              <circle class="ring__arc" id="ring-arc" cx="21" cy="21" r="17" transform="rotate(-90 21 21)" />
-            </svg>
-            <div class="kpi__text">
-              <p class="kpi__percent" id="percent"></p>
-              <p class="kpi__caption" id="ratio-caption"></p>
-              <p class="kpi__breakdown" id="breakdown"></p>
+          <div class="core" id="core-slot">
+            <canvas class="core__canvas" id="core" aria-hidden="true"></canvas>
+            <div class="dial">
+              <svg class="ring" id="ring" viewBox="0 0 42 42" role="img">
+                <defs>
+                  <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+                    <stop class="ring__stop-a" offset="0" />
+                    <stop class="ring__stop-b" offset="1" />
+                  </linearGradient>
+                </defs>
+                <circle class="ring__orbit" cx="21" cy="21" r="20.2" />
+                <circle class="ring__track" cx="21" cy="21" r="17" />
+                <circle class="ring__arc" id="ring-arc" cx="21" cy="21" r="17" transform="rotate(-90 21 21)" />
+              </svg>
+              <div class="dial__text">
+                <p class="kpi__percent" id="percent"></p>
+                <p class="kpi__caption" id="ratio-caption"></p>
+              </div>
             </div>
           </div>
-          <dl class="kpi__metrics">
-            <div class="metric is-success" id="m-running"><dt></dt><dd></dd><span class="metric__sub"></span></div>
-            <div class="metric is-warning" id="m-asking"><dt></dt><dd></dd></div>
-            <div class="metric is-claude" id="m-open"><dt></dt><dd></dd></div>
-          </dl>
+          <div class="kpi" aria-label="Progress">
+            <p class="kpi__breakdown" id="breakdown"></p>
+            <dl class="kpi__metrics">
+              <div class="metric is-success" id="m-running"><dt></dt><dd></dd><span class="metric__sub"></span></div>
+              <div class="metric is-warning" id="m-asking"><dt></dt><dd></dd></div>
+              <div class="metric is-claude" id="m-open"><dt></dt><dd></dd></div>
+            </dl>
+          </div>
         </section>
 
         <div class="grid">

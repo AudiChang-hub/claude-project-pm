@@ -16,6 +16,7 @@ import { openWebBoard } from './webboard'
 import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
+import { coreSvg, diamondSvg, isMoving, markSvg } from './scifi'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -43,15 +44,6 @@ const AGENT_LOOK = Object.fromEntries(
   (Object.keys(AGENT_STATUS) as AgentState[]).map(state => [state, { color: STATUS[AGENT_STATUS[state]].color, hex: STATUS[AGENT_STATUS[state]].hex }]),
 ) as Record<AgentState, { color: string; hex: string }>
 
-/** An agent's mark: the session dot's size and hues, as a diamond, so an owner shows which kind it is. */
-function diamondSvg(hex: string, isPulsing: boolean): string {
-  const pulse = isPulsing
-    ? `<rect x="3" y="3" width="6" height="6" fill="none" stroke="${hex}" stroke-width="1.1" transform="rotate(45 6 6)"><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite"/></rect>`
-    : ''
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">${pulse}<rect x="3.4" y="3.4" width="5.2" height="5.2" rx="0.6" fill="${hex}" transform="rotate(45 6 6)"/></svg>`
-}
-
 /** How much of a report's detail file a card shows: the file itself has the rest. */
 const DETAIL_SHOWN = 4000
 
@@ -72,7 +64,6 @@ async function toggleDetail($: EngineInterface, id: string, path: string) {
 }
 
 const TRACK_HEX = '#9ca3af'
-const ACCENT_HEX = '#d97757'
 
 /** A work item's QA by its theme color: passed green, failed red, awaiting amber; skipped dimmed (none). */
 const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: 'error', awaiting: 'warning', skipped: undefined }
@@ -80,23 +71,7 @@ const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: '
 /** An open item's kind by its theme color (T-42): the QA colors, unassigned amber, on track dimmed (none). */
 const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qaAwaiting: 'warning', unassigned: 'warning', normal: undefined }
 
-// ── SVG marks: no text inside, mid-tone hues that read on light and dark ──
-
-function dotSvg(hex: string, isPulsing: boolean): string {
-  const pulse = isPulsing
-    ? `<circle cx="6" cy="6" r="3" fill="none" stroke="${hex}" stroke-width="1.2"><animate attributeName="r" values="3;5.6" dur="1.8s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite"/></circle>`
-    : ''
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">${pulse}<circle cx="6" cy="6" r="3" fill="${hex}"/></svg>`
-}
-
-function ringSvg(ratio: number): string {
-  const r = 17
-  const c = 2 * Math.PI * r
-  const arc = Math.max(0, Math.min(1, ratio)) * c
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" viewBox="0 0 42 42"><circle cx="21" cy="21" r="${r}" fill="none" stroke="${TRACK_HEX}" stroke-opacity="0.22" stroke-width="4"/><circle cx="21" cy="21" r="${r}" fill="none" stroke="${ACCENT_HEX}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 21 21)"/></svg>`
-}
+// ── SVG pictures: the core and the marks are hooks/scifi.ts (T-58); the step bar is here ──
 
 /** One segment per step: done in the status hue, current at half, the rest as track. */
 function stepsSvg(plan: Step[], hex: string): string {
@@ -264,8 +239,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         : t('pane.pmOther')
       : t('pane.pmNone')
 
+  // Each figure on a plate lit in its color (T-58); a zero one stays dim.
   const metric = (key: string, value: number, label: string, color: string, sub?: string) => (
-    <Box key={key} flexDirection="column" width="33%" paddingX="sm">
+    <Box key={key} flexDirection="column" flexGrow={1} flexShrink={1} width="31%" paddingX="sm" paddingY="xs" borderStyle="round" borderColor={value ? color : undefined} borderDimColor>
       <Text size="title" weight="semibold" tabular color={value ? color : undefined} dimColor={!value}>
         {String(value)}
       </Text>
@@ -280,10 +256,21 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     </Box>
   )
 
+  // The PM as a core (T-58): its progress in the orb, its sessions on the orbit, its agents circling it. Where the
+  // surface draws no Svg, the figures alone, as before.
+  const coreNodes = everyone
+    .filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr)
+    .map(one => ({ status: statusOfOne(one), hex: STATUS[statusOfOne(one)].hex }))
+  const coreAgents = shownAgents(myAgents, now, false).map(one => ({ hex: AGENT_LOOK[one.state].hex, isRunning: one.state === 'running' }))
+  const core = svg('core', coreSvg(hasRatio ? ratio : null, coreNodes, coreAgents), hasRatio ? t('pane.ratio', { percent: Math.round(ratio * 100) }) : t('pane.noData'), undefined, true)
   const progress = (
-    <Box key="kpi" flexDirection="column" rowGap="sm" borderStyle="round" borderDimColor paddingX="md" paddingY="sm">
+    <Box key="kpi" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" borderDimColor paddingX="md" paddingY="sm">
+      {core && (
+        <Box key="core" flexDirection="row" justifyContent="center">
+          {core}
+        </Box>
+      )}
       <Box flexDirection="row" alignItems="center" columnGap="md">
-        {svg('ring', ringSvg(ratio), hasRatio ? t('pane.ratio', { percent: Math.round(ratio * 100) }) : t('pane.noData'), { width: 42, height: 42 })}
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text size="title" weight="semibold" tabular>
             {hasRatio ? `${Math.round(ratio * 100)}%` : '—'}
@@ -308,7 +295,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           )}
         </Box>
       </Box>
-      <Box flexDirection="row">
+      <Box flexDirection="row" columnGap="xs">
         {metric('kpi:running', kpi.running, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : undefined)}
         {metric('kpi:asking', kpi.asking, t('pane.kpiAsking'), 'warning')}
         {metric('kpi:open', kpi.open, t('pane.kpiOpen'), 'claude')}
@@ -320,8 +307,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     <Box key="header" flexDirection="column" rowGap="sm">
       <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" columnGap="sm">
         <Box flexDirection="column" flexShrink={1}>
-          <Text size="caption" weight="medium" color="claude">
-            {isAll ? t('pane.portfolio') : t('pane.project')}
+          <Text size="caption" weight="semibold" color="suggestion">
+            {`◇ ${isAll ? t('pane.portfolio') : t('pane.project')}`}
           </Text>
           <Text size="heading" weight="semibold" wrap="truncate-end">
             {isAll ? t('pane.allProjects') : (shown[0]?.name ?? '')}
@@ -343,8 +330,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
 
   const sectionTitle = (key: string, title: string, meta: string) => (
     <Box key={key} flexDirection="row" justifyContent="space-between" alignItems="center" marginTop="md">
-      <Text size="caption" weight="semibold" dimColor>
-        {title}
+      <Text size="caption" weight="semibold">
+        <Text color="suggestion">{'◆　'}</Text>
+        <Text dimColor>{title}</Text>
       </Text>
       <Text size="caption" dimColor tabular>
         {meta}
@@ -352,8 +340,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     </Box>
   )
 
+  // Each status's mark moves its own way (T-58); a still one is drawn as a picture, a moving one in a live frame.
   const mark = (key: string, status: Status) =>
-    svg(key, dotSvg(STATUS[status].hex, status === 'running'), STATUS[status].label, { width: 12, height: 12 }, status === 'running') ?? (
+    svg(key, markSvg(STATUS[status].hex, status), STATUS[status].label, { width: 16, height: 16 }, isMoving(status)) ?? (
       <Text key={key} color={STATUS[status].color}>
         ●
       </Text>
@@ -438,6 +427,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         flexDirection="column"
         rowGap="xs"
         borderStyle="round"
+        borderColor={look.color}
         borderDimColor
         paddingX="md"
         paddingY="sm"
@@ -572,7 +562,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   }
 
   const agentMark = (key: string, state: AgentState) =>
-    svg(key, diamondSvg(AGENT_LOOK[state].hex, state === 'running'), t(`agent.state.${state}`), { width: 12, height: 12 }, state === 'running') ?? (
+    svg(key, diamondSvg(AGENT_LOOK[state].hex, state === 'running'), t(`agent.state.${state}`), { width: 16, height: 16 }, state === 'running') ?? (
       <Text key={key} color={AGENT_LOOK[state].color}>
         ◆
       </Text>
@@ -584,7 +574,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const meta = [one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')]
 
     return (
-      <Box key={`agent:${one.id}`} flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="md" paddingY="sm" hover={{ scope: `agent:${one.id}`, borderColor: look.color, borderDimColor: false }}>
+      <Box key={`agent:${one.id}`} flexDirection="column" rowGap="xs" borderStyle="round" borderColor={look.color} borderDimColor paddingX="md" paddingY="sm" hover={{ scope: `agent:${one.id}`, borderColor: look.color, borderDimColor: false }}>
         <Box flexDirection="row" alignItems="center" columnGap="sm">
           {agentMark(`agentMark:${one.id}`, one.state)}
           <Box flexGrow={1} flexShrink={1}>

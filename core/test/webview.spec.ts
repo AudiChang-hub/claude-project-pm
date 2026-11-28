@@ -150,4 +150,99 @@ describe('the web board in a browser (T-43)', () => {
     const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
     for (const sink of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function']) assert.ok(!source.includes(sink), sink)
   })
+
+  test('the motion switch: off for reduced motion, turned on and off by hand, remembered per browser, and the canvases follow (T-58)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const ref = (await resolveProject(w.repo))!
+    const url = boardAddress(served.info, ref.key)
+    const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden`
+    // What moves: the page's switch, the CSS motion (the live mark) and the canvases' loop (the field's data-fx).
+    const read = `({
+      motion: document.documentElement.dataset.motion,
+      pressed: document.getElementById('motion').getAttribute('aria-pressed'),
+      label: document.getElementById('motion').getAttribute('aria-label'),
+      live: getComputedStyle(document.querySelector('.live__dot')).animationName,
+      fx: document.getElementById('field').dataset.fx,
+      stored: localStorage.getItem('pm-motion'),
+    })`
+    const click = `(() => { document.getElementById('motion').click(); return ${read} })()`
+    type Seen = { motion: string; pressed: string; label: string; live: string; fx: string; stored: string | null }
+    // Each evaluate opens a new tab in the same browser, so what one tab stored the next one reads.
+    const page = await openBrowser(exe)
+    try {
+      // The system asks for less motion and nothing is chosen yet: still.
+      const less = await page.evaluate<Seen>(url, ready, read, { reducedMotion: true })
+      assert.deepEqual(less, { motion: 'off', pressed: 'false', label: 'Animation', live: 'none', fx: 'still', stored: null })
+      // Turned on by hand, it moves even so, and says so.
+      const on = await page.evaluate<Seen>(url, ready, click, { reducedMotion: true })
+      assert.equal(on.motion, 'on')
+      assert.equal(on.pressed, 'true')
+      assert.notEqual(on.live, 'none')
+      assert.equal(on.fx, 'live')
+      assert.equal(on.stored, 'on')
+      // Turned off, everything stops, and a new tab remembers it, whatever the system says.
+      const off = await page.evaluate<Seen>(url, ready, click)
+      assert.deepEqual(off, { motion: 'off', pressed: 'false', label: 'Animation', live: 'none', fx: 'still', stored: 'off' })
+      const again = await page.evaluate<Seen>(url, ready, read)
+      assert.deepEqual(again, off)
+      // A browser that refuses to store anything still switches: the choice just is not kept.
+      const refused = await page.evaluate<Seen>(url, ready, `(() => { Storage.prototype.setItem = () => { throw new Error('denied') }; return ${click} })()`)
+      assert.equal(refused.motion, 'on')
+      assert.equal(refused.fx, 'live')
+      assert.equal(refused.stored, 'off')
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('every word on the board reads at WCAG AA on what it sits on, in light and dark (T-58)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // More statuses than the one waiting on you, so their plates and colors are measured too.
+    await reportTool(w.ctx('claude-code:2b7e4f19-c3a8-4d65-9f12-8e0b6d3a5c71'), { status: 'waiting_ci', summary: 'Acme tax rounding: CI runs', title: 'Acme tax', commit: '8c41d2e' })
+    await reportTool(w.ctx('claude-code:5f9a2c7e-6b1d-4e03-8c4f-1d2e7a9b3c85'), { status: 'waiting_release', summary: 'Acme banner merged, not pushed', title: 'Acme banner', commit: 'a3f9c21' })
+    await reportTool(w.ctx('claude-code:9d3c5e1b-7a2f-4c86-b0d9-3e6f1a8c4b27'), { status: 'done', summary: 'Acme emails fixed', title: 'Acme emails' })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme sitemap' })
+    const ref = (await resolveProject(w.repo))!
+    const url = boardAddress(served.info, ref.key)
+    const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && document.querySelectorAll('.scard').length >= 3`
+    // Each element that holds words, its text color over the backgrounds it sits on, composited from the page down
+    // (as T-56's test does, through a canvas, so any color syntax is measured as painted). Large text needs 3:1.
+    const measure = `(() => {
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
+      const paint = layers => { pen.clearRect(0, 0, 1, 1); for (const c of layers) { pen.fillStyle = c; pen.fillRect(0, 0, 1, 1) } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+      const lum = rgb => { const [r, g, b] = rgb.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+      const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+      const poor = []
+      let checked = 0
+      for (const node of document.querySelectorAll('body *')) {
+        if (!node.getClientRects().length || node.closest('[hidden], [aria-hidden="true"], .visually-hidden, .skip, option')) continue
+        const own = [...node.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim()).map(n => n.nodeValue.trim()).join(' ')
+        if (!own) continue
+        const chain = []
+        for (let n = node; n; n = n.parentElement) chain.unshift(getComputedStyle(n).backgroundColor)
+        const s = getComputedStyle(node)
+        const ground = paint(['white', ...chain])
+        const ratio = contrast(paint(['white', ...chain, s.color]), ground)
+        const size = parseFloat(s.fontSize)
+        const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700)
+        checked++
+        if (ratio < (large ? 3 : 4.5)) poor.push(node.tagName.toLowerCase() + '.' + [...node.classList].join('.') + ' "' + own.slice(0, 40) + '" ' + ratio.toFixed(2))
+      }
+      return { checked, poor }
+    })()`
+    const page = await openBrowser(exe)
+    try {
+      for (const scheme of ['light', 'dark'] as const) {
+        for (const width of [375, 1280]) {
+          const seen = await page.evaluate<{ checked: number; poor: string[] }>(url, ready, measure, { scheme, width })
+          assert.ok(seen.checked > 40, `${scheme} ${width}: only ${seen.checked} texts`)
+          assert.deepEqual(seen.poor, [], `${scheme} ${width}`)
+        }
+      }
+    } finally {
+      await page.close()
+    }
+  })
 })

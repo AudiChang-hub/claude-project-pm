@@ -2,8 +2,9 @@
 <!--
   Offline demo of the Project PM board, used for the README screenshots.
   Fixture data only (a made-up "Acme Storefront" project): nothing here reads a real session.
-  The marks (ring, status dots, agent diamonds, step bars) and colors are copied from hooks/view.tsx
-  and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses); the layout
+  The pictures (the core, the status marks, the agent diamonds) are hooks/scifi.ts compiled to plain
+  JavaScript (T-58: `npx esbuild ../hooks/scifi.ts --format=esm` from core/, pasted between the markers
+  below), the step bars and colors are copied from hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses); the layout
   follows renderPane(). Keep them in step when those files change.
 
   Views:  board.html?lang=en&theme=light   docs/images/board-light.png
@@ -62,7 +63,10 @@
 
   .box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; }
   .kpi { display: flex; flex-direction: column; row-gap: 10px; margin-top: 10px; }
-  .metric { width: 33%; padding: 0 6px; }
+  .metric { flex: 1 1 0; min-width: 0; padding: 5px 8px; border: 1px solid; border-radius: 12px; }
+  .metric.zero { border-color: var(--line); }
+  .core { display: flex; justify-content: center; }
+  .card.box { border-color: color-mix(in srgb, var(--hue) 45%, transparent); }
   .title { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
   .heading { font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
 
@@ -73,7 +77,7 @@
 
   .card { display: flex; flex-direction: column; row-gap: 5px; }
   .card + .card { margin-top: 6px; }
-  .card .head { display: flex; align-items: center; column-gap: 9px; }
+  .card .head { display: flex; align-items: center; column-gap: 8px; }
   .card .head .t { flex: 1 1 auto; font-weight: 600; font-size: 14px; }
   .card svg.steps { width: 100%; height: 4px; display: block; margin: 2px 0; }
   .usage { display: flex; justify-content: space-between; align-items: center; column-gap: 8px; }
@@ -82,27 +86,176 @@
 <body>
 <div class="solo" id="app"></div>
 <script>
-// ── Copied from hooks/view.tsx: the marks ──
+// ── hooks/scifi.ts, compiled (T-58): the core, the status marks, the agent diamonds ──
+// scifi:begin
+const { coreSvg, markSvg, diamondSvg } = (() => {
+const TAU = Math.PI * 2;
+const CYAN = "#22b8d8";
+const VIOLET = "#8b6cf0";
+const LINE = "#6f8fd0";
+const ORB = "#0b1120";
+const ORB_EDGE = "#3fe0ff";
+const STILL = "@media (prefers-reduced-motion: reduce){*{animation:none!important}}";
+const n2 = (v) => (Math.round(v * 100) / 100).toString();
+function shell(count) {
+  const raw = [];
+  for (let i = 0; i < count; i++) {
+    const y = 1 - i / (count - 1) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const th = i * 2.399963;
+    raw.push([Math.cos(th) * r, y, Math.sin(th) * r]);
+  }
+  const tilt = 0.42;
+  const points = raw.map(([x, y, z]) => [x, y * Math.cos(tilt) - z * Math.sin(tilt), y * Math.sin(tilt) + z * Math.cos(tilt)]);
+  const seen = /* @__PURE__ */ new Set();
+  const edges = [];
+  raw.forEach((p, i) => {
+    raw.map((q, j) => [j, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2]).filter(([j]) => j !== i).sort((a, b) => a[1] - b[1]).slice(0, 3).forEach(([j]) => {
+      const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        edges.push([i, j]);
+      }
+    });
+  });
+  return { points, edges };
+}
+const SHELL = shell(56);
+const hueOf = (hex) => /^#[0-9a-f]{3,8}$/i.test(hex) ? hex : "#9ca3af";
+function coreSvg(ratio, nodes, agents) {
+  const W = 340;
+  const H = 132;
+  const cx = W / 2;
+  const cy = H / 2;
+  const orb = 31;
+  const arcR = 37;
+  const rx = 150;
+  const ry = 50;
+  const shellR = 58;
+  const arcLen = TAU * arcR;
+  const done = ratio === null ? 0 : Math.max(0, Math.min(1, ratio)) * arcLen;
+  const pt = (i) => SHELL.points[i];
+  const shellLines = (front) => SHELL.edges.filter(([i, j]) => pt(i)[2] + pt(j)[2] > 0 === front).map(([i, j]) => `M${n2(cx + pt(i)[0] * shellR)} ${n2(cy + pt(i)[1] * shellR)}L${n2(cx + pt(j)[0] * shellR)} ${n2(cy + pt(j)[1] * shellR)}`).join("");
+  const shellDots = SHELL.points.filter((p) => p[2] > -0.1).map((p) => `<circle cx="${n2(cx + p[0] * shellR)}" cy="${n2(cy + p[1] * shellR)}" r="1.1"/>`).join("");
+  const fires = [3, 17, 29, 41, 52, 66].filter((k) => k < SHELL.edges.length).map((k, n) => {
+    const [i, j] = SHELL.edges[k];
+    return `<path class="fire" style="animation-delay:${n * 0.55}s" d="M${n2(cx + pt(i)[0] * shellR)} ${n2(cy + pt(i)[1] * shellR)}L${n2(cx + pt(j)[0] * shellR)} ${n2(cy + pt(j)[1] * shellR)}"/>`;
+  }).join("");
+  const ticks = Array.from({ length: 60 }, (_, k) => {
+    const a = k / 60 * TAU;
+    const r1 = arcR + 5;
+    const r2 = r1 + (k % 5 === 0 ? 4.5 : 2);
+    return `M${n2(cx + Math.cos(a) * r1)} ${n2(cy + Math.sin(a) * r1)}L${n2(cx + Math.cos(a) * r2)} ${n2(cy + Math.sin(a) * r2)}`;
+  }).join("");
+  const shown = nodes.slice(0, 12);
+  const sessionParts = shown.map((node, i) => {
+    const hex = hueOf(node.hex);
+    const a = -Math.PI / 2 + 0.55 + i / Math.max(1, shown.length) * TAU;
+    const x = cx + Math.cos(a) * rx;
+    const y = cy + Math.sin(a) * ry;
+    const phi = Math.atan2(y - cy, x - cx);
+    const sx = cx + Math.cos(phi) * (arcR + 3);
+    const sy = cy + Math.sin(phi) * (arcR + 3);
+    const qx = (sx + x) / 2 - (y - sy) * 0.16;
+    const qy = (sy + y) / 2 + (x - sx) * 0.16;
+    const d = `M${n2(sx)} ${n2(sy)}Q${n2(qx)} ${n2(qy)} ${n2(x)} ${n2(y)}`;
+    const quiet = node.status === "done" || node.status === "stale";
+    const link = `<path d="${d}" fill="none" stroke="${hex}" stroke-width="1.1" stroke-opacity="${quiet ? 0.3 : 0.6}"/>`;
+    const flow = node.status === "running" ? `<path class="flow" d="${d}" fill="none" stroke="${hex}" stroke-width="1.8" stroke-dasharray="3 9"/>` : "";
+    const pulse = quiet ? "" : `<path class="pulse" style="animation-delay:${i * 0.7 % 4}s" d="${d}" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="5 400" stroke-dashoffset="5" pathLength="300"/>`;
+    return `${link}${flow}${pulse}<g transform="translate(${n2(x)} ${n2(y)})">${nodeFx(node.status, hex, phi)}</g>`;
+  }).join("");
+  const agentParts = agents.slice(0, 8).map((one, i) => {
+    const a = i / Math.max(1, agents.length) * TAU + 0.4;
+    const r = arcR + 14;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    return `<rect x="${n2(x - 2.6)}" y="${n2(y - 2.6)}" width="5.2" height="5.2" rx="0.6" fill="${hueOf(one.hex)}" transform="rotate(45 ${n2(x)} ${n2(y)})"${one.isRunning ? ' class="agent"' : ""}/>`;
+  }).join("");
+  const style = [
+    `.spin{transform-origin:${cx}px ${cy}px;animation:spin 90s linear infinite}`,
+    `.spin-r{transform-origin:${cx}px ${cy}px;animation:spin 40s linear infinite reverse}`,
+    `.agents{transform-origin:${cx}px ${cy}px;animation:spin 26s linear infinite}`,
+    ".fire{fill:none;stroke:" + CYAN + ";stroke-width:1.6;opacity:0;animation:fire 3.3s ease-in-out infinite}",
+    ".flow{animation:flow 1.2s linear infinite}",
+    ".pulse{animation:travel 4s ease-in infinite}",
+    ".halo{transform-origin:" + cx + "px " + cy + "px;animation:breathe 5s ease-in-out infinite}",
+    ".agent{animation:blink 1.8s ease-in-out infinite}",
+    "@keyframes spin{to{transform:rotate(360deg)}}",
+    "@keyframes fire{0%,100%{opacity:0}8%{opacity:.95}22%{opacity:0}}",
+    "@keyframes flow{to{stroke-dashoffset:-24}}",
+    "@keyframes travel{0%{stroke-dashoffset:5;opacity:0}10%{opacity:.9}55%{stroke-dashoffset:-300;opacity:.9}56%,100%{stroke-dashoffset:-300;opacity:0}}",
+    "@keyframes breathe{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}}",
+    "@keyframes blink{0%,100%{opacity:1}50%{opacity:.45}}",
+    NODE_STYLE,
+    STILL
+  ].join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${CYAN}" stop-opacity=".45"/><stop offset=".55" stop-color="${VIOLET}" stop-opacity=".16"/><stop offset="1" stop-color="${VIOLET}" stop-opacity="0"/></radialGradient><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${ORB_EDGE}"/><stop offset="1" stop-color="${VIOLET}"/></linearGradient><radialGradient id="o" cx="50%" cy="38%" r="65%"><stop offset="0" stop-color="#18264a"/><stop offset="1" stop-color="${ORB}"/></radialGradient></defs><style>${style}</style><circle class="halo" cx="${cx}" cy="${cy}" r="${shellR + 8}" fill="url(#g)"/><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${LINE}" stroke-opacity=".45" stroke-dasharray="2 5"/><g class="spin"><path d="${shellLines(false)}" fill="none" stroke="${LINE}" stroke-opacity=".28" stroke-width=".8"/><path d="${shellLines(true)}" fill="none" stroke="${LINE}" stroke-opacity=".6" stroke-width=".8"/><g fill="${LINE}" fill-opacity=".85">${shellDots}</g>${fires}</g><g class="spin-r"><path d="${ticks}" stroke="${CYAN}" stroke-opacity=".6" stroke-width="1"/><path d="M${cx + arcR + 18} ${cy}A${arcR + 18} ${arcR + 18} 0 0 1 ${n2(cx + Math.cos(0.8) * (arcR + 18))} ${n2(cy + Math.sin(0.8) * (arcR + 18))}" fill="none" stroke="${VIOLET}" stroke-width="1.4" stroke-opacity=".8"/><path d="M${cx - arcR - 18} ${cy}A${arcR + 18} ${arcR + 18} 0 0 1 ${n2(cx - Math.cos(0.8) * (arcR + 18))} ${n2(cy - Math.sin(0.8) * (arcR + 18))}" fill="none" stroke="${VIOLET}" stroke-width="1.4" stroke-opacity=".8"/></g>` + sessionParts + `<g class="agents">${agentParts}</g><circle cx="${cx}" cy="${cy}" r="${arcR}" fill="none" stroke="#8f99ab" stroke-opacity=".5" stroke-width="2.4" stroke-dasharray="1.2 2.4"/><circle cx="${cx}" cy="${cy}" r="${arcR}" fill="none" stroke="url(#a)" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="${n2(done)} ${n2(arcLen)}" transform="rotate(-90 ${cx} ${cy})"/><circle cx="${cx}" cy="${cy}" r="${orb}" fill="url(#o)" stroke="${ORB_EDGE}" stroke-opacity=".55"/><circle class="halo" cx="${cx}" cy="${cy}" r="${orb - 9}" fill="url(#g)"/><text x="${cx}" y="${cy + 6}" text-anchor="middle" font-family="Bahnschrift, 'Segoe UI', system-ui, sans-serif" font-size="17" font-weight="600" letter-spacing="1.5" fill="#e8f7ff">PM</text></svg>`;
+}
+const NODE_STYLE = [
+  ".ring{animation:ping 1.8s ease-out infinite}",
+  ".ring2{animation:ping 1.1s ease-out infinite}",
+  ".ring2.b{animation-delay:.55s}",
+  ".turn{animation:spin 1.6s linear infinite}",
+  ".turn-slow{animation:spin 6s linear infinite}",
+  ".sweep{animation:spin 1.4s linear infinite}",
+  ".glitch{animation:glitch 2.8s steps(1) infinite}",
+  ".drain{animation:drain 4.5s ease-in-out infinite}",
+  ".out{animation:out 1.4s linear infinite}",
+  ".out.b{animation-delay:.47s}",
+  ".out.c{animation-delay:.93s}",
+  "@keyframes ping{from{transform:scale(1);opacity:.9}to{transform:scale(2.2);opacity:0}}",
+  "@keyframes glitch{0%,84%,100%{opacity:1;transform:none}86%{opacity:.3;transform:translateX(1px)}90%{opacity:1;transform:none}93%{opacity:.45;transform:translateX(-1px)}}",
+  "@keyframes drain{0%,100%{stroke-dashoffset:14}50%{stroke-dashoffset:4}}",
+  "@keyframes out{from{transform:translateX(0);opacity:1}to{transform:translateX(9px);opacity:0}}"
+].join("");
+function nodeFx(status, hex, phi = 0) {
+  const dot = `<circle r="3.4" fill="${hex}"/>`;
+  const glow = `<circle r="7" fill="${hex}" fill-opacity=".22"/>`;
+  const ring = (cls) => `<circle class="${cls}" r="3.4" fill="none" stroke="${hex}" stroke-width="1.2"/>`;
+  const deg = n2(phi * 180 / Math.PI);
+  switch (status) {
+    case "running":
+      return `${glow}${ring("ring")}<g class="turn"><circle cx="6.5" r="1.3" fill="${hex}"/><circle cx="-6.5" r="1.3" fill="${hex}"/></g>${dot}`;
+    case "asking":
+      return `${glow}${ring("ring2")}${ring("ring2 b")}${dot}`;
+    case "failed":
+      return `${glow}<g class="glitch"><path d="M3 -2l2.2 -1.6 0.8 -2.6M-3 -2l-2.2 -1.6 -0.8 -2.6M0 3.5l-1 2 1.4 1.8" fill="none" stroke="${hex}" stroke-width="1"/>${dot}</g>`;
+    case "limit":
+      return `${glow}<circle class="drain" r="5.6" fill="none" stroke="${hex}" stroke-width="1.6" stroke-dasharray="14 40" stroke-dashoffset="8" transform="rotate(-90)" pathLength="35"/>${dot}`;
+    case "open":
+      return `${glow}<g class="turn-slow"><circle r="5.8" fill="none" stroke="${hex}" stroke-width="1.1" stroke-dasharray="2.4 1.8 2.4 1.8 2.4 1.8 2.4 1.8 2.4 1.8 2.4 9"/></g>${dot}`;
+    case "unreleased":
+      return `${glow}<g transform="rotate(${deg})">${["", " b", " c"].map((c) => `<path class="out${c}" d="M4 -2.6L6.4 0 4 2.6" fill="none" stroke="${hex}" stroke-width="1.2"/>`).join("")}</g>${dot}`;
+    case "ci":
+      return `${glow}<circle r="6.4" fill="none" stroke="${hex}" stroke-opacity=".4" stroke-width=".8"/><g class="sweep"><path d="M0 0L6.4 0A6.4 6.4 0 0 0 3.2 -5.54Z" fill="${hex}" fill-opacity=".5"/></g>${dot}`;
+    case "waiting":
+      return `${glow}<g class="turn-slow"><circle cx="6.2" r="1.4" fill="${hex}"/></g>${dot}`;
+    default:
+      return `<circle r="3.4" fill="${hex}" fill-opacity=".75"/>`;
+  }
+}
+const isMoving = (status) => status !== "done" && status !== "stale";
+function markSvg(hex, status) {
+  const motion = isMoving(status) ? `<style>${NODE_STYLE}@keyframes spin{to{transform:rotate(360deg)}}${STILL}</style>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-8 -8 16 16">${motion}${nodeFx(status, hueOf(hex))}</svg>`;
+}
+function diamondSvg(hex, isRunning) {
+  const h = hueOf(hex);
+  const pulse = isRunning ? `<style>.p{animation:p 1.8s ease-out infinite;transform-origin:0 0}@keyframes p{from{opacity:.9;transform:rotate(45deg) scale(1)}to{opacity:0;transform:rotate(45deg) scale(2)}}${STILL}</style><rect class="p" x="-3" y="-3" width="6" height="6" fill="none" stroke="${h}" stroke-width="1.1" transform="rotate(45)"/>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-8 -8 16 16">${pulse}<rect x="-2.8" y="-2.8" width="5.6" height="5.6" rx="0.6" fill="${h}" transform="rotate(45)"/></svg>`;
+}
+{
+  coreSvg,
+  diamondSvg,
+  isMoving,
+  markSvg
+};
+return { coreSvg, markSvg, diamondSvg }
+})()
+// scifi:end
+// ── Copied from hooks/view.tsx: the step bar ──
 const TRACK_HEX = '#9ca3af'
-const ACCENT_HEX = '#d97757'
-function dotSvg(hex, isPulsing) {
-  const pulse = isPulsing
-    ? `<circle cx="6" cy="6" r="3" fill="none" stroke="${hex}" stroke-width="1.2"><animate attributeName="r" values="3;5.6" dur="1.8s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite"/></circle>`
-    : ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">${pulse}<circle cx="6" cy="6" r="3" fill="${hex}"/></svg>`
-}
-function diamondSvg(hex, isPulsing) {
-  const pulse = isPulsing
-    ? `<rect x="3" y="3" width="6" height="6" fill="none" stroke="${hex}" stroke-width="1.1" transform="rotate(45 6 6)"><animate attributeName="opacity" values="0.9;0" dur="1.8s" repeatCount="indefinite"/></rect>`
-    : ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">${pulse}<rect x="3.4" y="3.4" width="5.2" height="5.2" rx="0.6" fill="${hex}" transform="rotate(45 6 6)"/></svg>`
-}
-function ringSvg(ratio) {
-  const r = 17
-  const c = 2 * Math.PI * r
-  const arc = Math.max(0, Math.min(1, ratio)) * c
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" viewBox="0 0 42 42"><circle cx="21" cy="21" r="${r}" fill="none" stroke="${TRACK_HEX}" stroke-opacity="0.22" stroke-width="4"/><circle cx="21" cy="21" r="${r}" fill="none" stroke="${ACCENT_HEX}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 21 21)"/></svg>`
-}
 function stepsSvg(plan, hex) {
   const width = 320
   const gap = plan.length > 24 ? 1 : 3
@@ -395,7 +548,7 @@ const breakdown = () => {
 }
 
 const metric = (value, label, color, sub) => `
-  <div class="metric">
+  <div class="metric${value ? '' : ' zero'}" style="border-color:${value ? `color-mix(in srgb, ${colorVar(color)} 45%, transparent)` : ''}">
     <div class="title tab" style="color:${value ? colorVar(color) : 'var(--ink-3)'}">${value}</div>
     <div class="caption dim trunc">${label}</div>
     ${sub ? `<div class="caption trunc" style="color:${colorVar(color)}">${sub}</div>` : ''}
@@ -425,8 +578,8 @@ const card = s => {
   const meta = [t('pane.steps', { done: s.plan.length - left, total: s.plan.length }), s.pr ? t('pane.prOpen') : ''].filter(Boolean)
   const summary = s.ask ? t('pane.question', { text: s.ask }) : s.summary
   return `
-  <div class="card box">
-    <div class="head">${dotSvg(look.hex, s.status === 'running')}<span class="t trunc">${esc(s.title)}</span><span class="caption dim tab">${ago(s.min)}</span></div>
+  <div class="card box" style="--hue:${colorVar(look.color)}">
+    <div class="head">${markSvg(look.hex, s.status)}<span class="t trunc">${esc(s.title)}</span><span class="caption dim tab">${ago(s.min)}</span></div>
     <div class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${look.label}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></div>
     <div class="footnote dim tab trunc">${contextLine(s)}</div>
     ${stepsSvg(s.plan, look.hex)}
@@ -446,7 +599,7 @@ const agentCard = a => {
   const look = AGENT_LOOK[a.state]
   const meta = [a.type, a.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')]
   return `
-  <div class="card box">
+  <div class="card box" style="--hue:${colorVar(look.color)}">
     <div class="head">${diamondSvg(look.hex, a.state === 'running')}<span class="t trunc">${esc(a.name)}</span><span class="caption dim tab">${agentTime(a)}</span></div>
     <div class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${t(`agent.state.${a.state}`)}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></div>
     <div class="footnote trunc${a.state === 'running' ? ' dim' : ''}">${a.result ? esc(a.result) : t('pane.agentWorking')}</div>
@@ -480,32 +633,32 @@ if (q.get('view') === 'states') {
   <div class="body">
     <div class="row" style="justify-content:space-between;align-items:flex-start;column-gap:8px">
       <div style="min-width:0">
-        <div class="caption medium" style="color:var(--claude);letter-spacing:.04em">${t('pane.project')}</div>
+        <div class="caption semibold" style="color:var(--suggestion);letter-spacing:.04em">◇ ${t('pane.project')}</div>
         <div class="heading trunc">${PROJECT}</div>
         <div class="caption dim tab">${t('pane.sessionsCount', { n: sessions.length + ended, role: t('pane.pmSelf') })}</div>
       </div>
       <div class="row" style="column-gap:6px;flex-shrink:0"><span class="btn primary">${t('pane.scopeProject')}</span><span class="btn">${t('pane.scopeAll')}</span></div>
     </div>
-    <div class="kpi box">
+    <div class="kpi box" style="border-color:color-mix(in srgb, var(--suggestion) 45%, transparent)">
+      <div class="core">${coreSvg(ratio, sessions.map(s => ({ status: s.status, hex: STATUS[s.status].hex })), agents.map(a => ({ hex: AGENT_LOOK[a.state].hex, isRunning: a.state === 'running' })))}</div>
       <div class="row" style="column-gap:14px">
-        ${ringSvg(ratio)}
         <div style="flex:1;min-width:0">
           <div class="title tab">${Math.round(ratio * 100)}%</div>
           <div class="caption dim trunc tab">${t('pane.itemsDone', { done: items.done, total: items.total })}</div>
           <div class="caption tab">${breakdown()}</div>
         </div>
       </div>
-      <div class="row" style="align-items:flex-start">
+      <div class="row" style="align-items:stretch;column-gap:6px">
         ${metric(count('running') + runningAgents, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : '')}
         ${metric(count('asking'), t('pane.kpiAsking'), 'warning')}
         ${metric(count('open') + count('failed') + count('unreleased') + agentCount('verify'), t('pane.kpiOpen'), 'claude')}
       </div>
     </div>
-    <div class="section"><span class="caption semibold dim">${t('pane.items')}</span><span class="caption dim tab">${t('pane.itemsOpen', { n: ledger.length })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.items')}</span></span><span class="caption dim tab">${t('pane.itemsOpen', { n: ledger.length })}</span></div>
     ${ledger.map(ledgerRow).join('')}
-    <div class="section"><span class="caption semibold dim">${t('pane.agents')}</span><span class="caption dim tab">${t('pane.agentsMeta', { running: runningAgents, ended: agents.length - runningAgents })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.agents')}</span></span><span class="caption dim tab">${t('pane.agentsMeta', { running: runningAgents, ended: agents.length - runningAgents })}</span></div>
     ${agents.map(agentCard).join('')}
-    <div class="section"><span class="caption semibold dim">${t('pane.sessions')}</span><span class="caption dim tab">${t('pane.sessionsMeta', { live: sessions.length, ended })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.sessions')}</span></span><span class="caption dim tab">${t('pane.sessionsMeta', { live: sessions.length, ended })}</span></div>
     ${sessions.map(card).join('')}
     <div class="row" style="margin-top:2px"><span class="btn plain">${t('pane.showEnded', { n: ended })}</span></div>
     <div class="row" style="flex-wrap:wrap;column-gap:8px;margin-top:6px"><span class="btn">${t('pane.web')}</span><span class="caption">${t('pane.webHint')}</span></div>
