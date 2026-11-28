@@ -1128,7 +1128,8 @@ export async function startAgent($: EngineInterface, input: Record<string, unkno
  * Takes in the notifications of the PM's agents: each one's state, first line, usage and worktree. Its reply beyond the
  * first line goes to a file (unless it wrote the detail file it was asked to), and the text the PM reads keeps the first
  * line and that file's path. A notification of anything else passes as it came; one agent may notify more than once
- * (it was sent a message and ran again), and its record is updated, not added again.
+ * (it was sent a message and ran again), and its record is updated, not added again. An interim notice (it stopped
+ * with background work of its own still running) leaves it running, with its words as progress (T-69).
  */
 export async function takeNotices($: EngineInterface, text: string): Promise<string> {
   const known = Object.fromEntries(agentRecords().map(a => [a.id, a]))
@@ -1139,6 +1140,17 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
   for (const notice of notices) {
     const one = known[notice.id]!
     const line = firstLine(notice.result)
+    const usage = {
+      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
+      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
+      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+    }
+    if (notice.interim) {
+      // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
+      // and nothing saved or committed, until the final notice of the same task-id (T-69).
+      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
+      continue
+    }
     let detail = one.detail && (await $.fs.exists(one.detail)) ? one.detail : undefined
     if (!detail && notice.result.trim() !== line) {
       detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
@@ -1158,9 +1170,7 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
       ...(detail ? { detail } : { detail: undefined }),
       ...(commit ? { commit } : {}),
       ...(notice.worktree ? { worktree: notice.worktree } : {}),
-      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
-      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
-      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+      ...usage,
     }
   }
   await changeAgents($, list => list.map(a => updated[a.id] ?? a))
