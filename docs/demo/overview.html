@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.2.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.3.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -8,6 +8,8 @@
   board (T-42, T-43, T-44) and the web board opened from the pane (T-45, T-47). T-48 (the PM managing its
   own context) is not on it yet. v1.2 replaces the three pieces with its own: one-click setup from the pane (T-51),
   one-click removal, and init finding the desktop app's Claude Code and the mod version really loaded (T-50).
+  v1.3 replaces them with the boards' new look (T-58): the PM as a core with its sessions on an orbit, a motion
+  for every status, and the web board's motion switch. Neither way in is new, so neither carries a badge.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -150,7 +152,7 @@ const COPY = {
     title: 'You only talk to the PM',
     you: 'You',
     ways: [
-      ['Claude Code desktop', 'The pane · on the core', 'v1.2'],
+      ['Claude Code desktop', 'The pane · on the core', ''],
       ['Claude Code CLI', 'MCP server · hooks', ''],
     ],
     pm: 'One shared core · one ledger for both',
@@ -163,11 +165,11 @@ const COPY = {
       ['Independent QA agent', 'Before each push; sees only the diff'],
       ['No pass, no close', 'The ledger won’t close it; git’s <span class="nowrap">pre-push hook</span> holds the push'],
     ],
-    coreTitle: 'New in v1.2',
+    coreTitle: 'New in v1.3',
     pieces: [
-      ['Set up in one click', 'install the mod · press Set up', 'The mod gets the core from this project’s GitHub release, checks its SHA-256, shows what will change, then sets the project up.'],
-      ['Undo in one click', 'Remove setup', 'Every change is recorded, and Remove setup puts each file back as it was.'],
-      ['Finds your Claude Code', 'the desktop app’s too', 'Setup sees the desktop app’s own Claude Code and the mod version you really run.'],
+      ['A board that moves', 'web board · desktop pane', 'Neurons drift behind the web board. The PM is a core, with each session a node on its orbit and each agent a diamond.'],
+      ['Every status, its own motion', 'running · waiting on you · CI failed', 'Running sends data, waiting on you beacons, a failed CI crackles: on the core and on each card.'],
+      ['A switch for motion', 'Motion, in the top bar', 'Off holds one still frame. It starts off when your system asks for reduced motion.'],
     ],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
@@ -182,7 +184,7 @@ const COPY = {
     title: '你只跟 PM 說話',
     you: '你',
     ways: [
-      ['Claude Code 桌面版', '看板面板 · 改用核心', 'v1.2'],
+      ['Claude Code 桌面版', '看板面板 · 改用核心', ''],
       ['Claude Code CLI', 'MCP server · hook', ''],
     ],
     pm: '共用核心 · 兩邊同一份交辦清單',
@@ -195,11 +197,11 @@ const COPY = {
       ['獨立驗收 Agent', 'push 前派出，只看 diff'],
       ['沒通過不能結案', '交辦清單拒絕結案，git 的 <span class="nowrap">pre-push hook</span> 擋下 push'],
     ],
-    coreTitle: 'v1.2 新增',
+    coreTitle: 'v1.3 新增',
     pieces: [
-      ['一鍵設定', '裝好 mod · 按「設定」', 'mod 從 GitHub 發布頁取得核心、核對 SHA-256、列出會改的地方，再幫專案設定好。'],
-      ['一鍵移除', '按「移除設定」', '每一項改動都有紀錄，按「移除設定」就把每個檔案還原。'],
-      ['認得你的 Claude Code', '桌面版內建的也算', '設定時認得桌面版內建的 Claude Code，也看得到你實際在用的 mod 版本。'],
+      ['會動的看板', '網頁看板 · 桌面面板', '網頁看板背後有神經元流動。PM 是一顆核心，每個 Session 是軌道上的節點，Agent 是菱形。'],
+      ['每種狀態各有動態', '執行中 · 待回覆 · CI 失敗', '執行中會送出資料、待回覆會發出信號、CI 失敗會迸出火花，核心和卡片上都看得到。'],
+      ['動態開關', '頂列的「動態」', '關掉就停在一個畫面。系統要求減少動態時，一開始就是關的。'],
     ],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
@@ -232,10 +234,10 @@ const ICON = {
     '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
   ],
   pieces: [
-    // A download (an arrow into a tray); an arrow turning back; a magnifier.
-    '<path d="M12 3v10M8 9l4 4 4-4"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>',
-    '<path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path>',
-    '<circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.35-4.35"></path>',
+    // A core with nodes on its orbit; a pulse; a switch.
+    '<circle cx="12" cy="12" r="3.5"></circle><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 3"></circle><circle cx="20.5" cy="12" r="1.6"></circle><circle cx="6" cy="6" r="1.6"></circle>',
+    '<path d="M2.5 12h4l2.5-6.5 5 13 2.5-6.5h5"></path>',
+    '<rect x="2.5" y="6.5" width="19" height="11" rx="5.5"></rect><circle cx="16" cy="12" r="3"></circle>',
   ],
   stats: [
     '<circle cx="12" cy="12" r="3"></circle><circle cx="12" cy="12" r="8"></circle>',
@@ -247,7 +249,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.2.0</div>
+      <div class="eyebrow">PROJECT PM · v1.3.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -275,7 +277,7 @@ document.getElementById('poster').innerHTML = `
   </div>
 
   <div class="core">
-    <h2><span class="badge">v1.2</span>${c.coreTitle}</h2>
+    <h2><span class="badge">v1.3</span>${c.coreTitle}</h2>
     <div class="three">${c.pieces.map(([b, code, t], i) => `<div class="piece">${svg(44, '#b49cff', 1.8, ICON.pieces[i])}<b>${b}</b><code>${dot(code)}</code><p>${t}</p></div>`).join('')}</div>
   </div>
 

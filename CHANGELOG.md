@@ -7,10 +7,13 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-28
+
 ### Changed
 - The web board has a new look: the inside of an AI's mind (T-58). Neurons drift and fire across the page behind the panels; at the top the PM is a core, a turning shell of neurons around the progress dial, with every active session a glowing node on its orbit and every agent a diamond skimming the dial. Each session status keeps the pane's hue and moves its own way, on its node and on its card's mark: running sends data down its link, waiting on you beacons, CI failed crackles, waiting on CI sweeps like radar, not released streams outward, a usage limit drains, unfinished turns a broken ring. When a session's status changes, a pulse runs down its link and its card flares once; pointing at a card lights its node. The panels are glass with lit edges, the counters decode to a new value and the percent counts to it. Every word still sits on a near-opaque panel and meets WCAG AA in light and dark (a new browser test measures each one); the dark-mode project list keeps its 1.2.1 fix.
 - The desktop pane takes the same look, as far as the pane can draw it (T-58): its progress card opens with the PM's core, an animated picture of the shell of neurons, the progress arc, every active session as a node on its orbit in its status hue and motion, and the agents as diamonds circling it; each session card's status mark moves its own way (the same motions as the web board), the cards and figures are edged in their status colors, and section names carry a lit glyph. The pane has no canvas, page background or fonts of its own, so the moving field and the glass panels are the web board's alone; the pictures stop moving under the system's reduce motion. The percent stays as the pane's own text.
 - The web board's motion has a switch in the top bar, **Motion** (動態), remembered per browser. It starts off when the system asks for reduced motion, and the switch outranks the system either way. Off, the canvases hold one still frame and no CSS moves. The canvases draw at most 15 (field) and 24 (core) frames a second, half that after a minute with no pointer, key or scroll, and only while the tab is in sight and the core on screen; nothing is loaded from outside, the fonts are the system's own.
+- The READMEs' overview shows v1.3 and its three new pieces; their pictures of the boards are drawn again with the new look. The desktop mod and the core are 1.3.0.
 
 ## [1.2.3] - 2026-11-28
 
