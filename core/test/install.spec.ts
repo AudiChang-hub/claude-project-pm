@@ -487,9 +487,19 @@ describe('deleting the running program once it ends (T-37 QA2 2)', () => {
   beforeEach(() => {
     w = world('en')
   })
-  afterEach(() => {
-    running?.kill()
+  afterEach(async () => {
+    // kill() only asks Windows to end the program and returns at once: until it has exited, its file is still in use and
+    // the world's folder cannot be deleted (EPERM on a busy runner, T-66). So the folder goes only after the exit.
+    const child = running
     running = null
+    if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      const gone = new Promise(resolve => {
+        child.once('exit', resolve)
+        child.once('error', resolve)
+      })
+      child.kill()
+      await gone
+    }
     w.done()
   })
   /** A program in the bin folder, kept running for `seconds` (a copy of Windows' ping, which holds its own file). */
