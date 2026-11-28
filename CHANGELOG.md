@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- An agent waiting to be verified is no longer marked dropped when git is too slow to answer (for example while another agent's tests keep the machine busy); it is dropped only when git says its commit is gone or no branch holds it, and a branch checked out in another worktree still counts. An agent already marked dropped becomes done once its commit is merged into the project's branch, so its work item can be closed (T-68).
+
 ## [1.3.1] - 2026-11-28
 
 ### Fixed

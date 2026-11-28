@@ -2736,6 +2736,96 @@ test("an agent's card settles with its work items, in English", { options: { lan
   await settleAgents($, on, 'en')
 })
 
+test('a commit a branch still holds is not let go when git is too slow to answer, and its merge makes the agent done (T-68)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  const SHA = '0e60de3a53ab2f0d74e1bf86b7dcc8c76f5908c8'
+  let isBusy = false
+  let isMerged = false
+  // The agent committed 0e60de3 on a branch of its own, checked out in its worktree (`+`); its harness branch stayed at
+  // the base, so that one does not hold the commit.
+  agentWorld(on, files, argv => {
+    // A machine under load (another agent's CPU-bound test loops): git outlasts its time and the call rejects.
+    if (isBusy) return null
+    if (argv[1] === 'rev-parse' && argv[2] === '--verify') return { exitCode: 0, stdout: SHA }
+    if (argv[1] === 'rev-parse' && argv[2] === 'HEAD') return { exitCode: 0, stdout: isMerged ? 'b'.repeat(40) : 'a'.repeat(40) }
+    if (argv[1] === 'rev-parse') return { exitCode: 0, stdout: 'true' }
+    if (argv[1] === 'merge-base') return { exitCode: isMerged ? 0 : 1, stdout: '' }
+    if (argv[1] === 'cherry') return { exitCode: 0, stdout: '' }
+    if (argv[1] === 'branch') return { exitCode: 0, stdout: '+ t65-polish' }
+    return null
+  })
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string }[]
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-65 track contrast and tag runes', prompt: 'x', subagent_type: 'general-purpose' } as never)
+  await $.prompt.submit({ text: notice('a1', '[done, 0e60de3] Stage track contrast is fixed', worktreeOf('a1')), isMeta: true } as never)
+  expect(agents()[0]).toMatchObject({ state: 'verify', commit: '0e60de3' })
+
+  // Rounds where git does not answer say nothing about the commit: it waits to be verified.
+  isBusy = true
+  await clock.advance(31_000)
+  await clock.advance(31_000)
+  expect(agents()[0]).toMatchObject({ state: 'verify' })
+  // Git answers: a branch checked out in another worktree still holds the commit.
+  isBusy = false
+  await clock.advance(31_000)
+  expect(agents()[0]).toMatchObject({ state: 'verify' })
+  // The PM merges it: done.
+  isMerged = true
+  await clock.advance(31_000)
+  expect(agents()[0]).toMatchObject({ state: 'done' })
+})
+
+test('an agent let go whose commit later lands in HEAD, as itself or picked over, is done; one whose commit did not stays dropped (T-68)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  const HEAD = 'c'.repeat(40)
+  const asked: string[] = []
+  agentWorld(on, files, argv => {
+    asked.push(argv.slice(1).join(' '))
+    if (argv[1] === 'rev-parse' && argv[2] === 'HEAD') return { exitCode: 0, stdout: HEAD }
+    if (argv[1] === 'rev-parse') return { exitCode: 0, stdout: 'true' }
+    // 0e60de3 merged as itself; 1111111 picked over (its patch is in HEAD under another sha); 2222222 never merged.
+    if (argv[1] === 'merge-base') return { exitCode: argv[3] === '0e60de3' ? 0 : 1, stdout: '' }
+    if (argv[1] === 'cherry') return { exitCode: 0, stdout: argv[3] === '1111111' ? `- ${'1'.repeat(40)}` : argv[3] === '2222222' ? `+ ${'2'.repeat(40)}` : '' }
+    if (argv[1] === 'branch') return { exitCode: 0, stdout: '' }
+    return null
+  })
+  // The record T-65's agent was left with: dropped while a branch held its commit.
+  const record = (id: string, item: number, commit: string) => ({
+    id,
+    description: `T-${item} x`,
+    item,
+    type: 'general-purpose',
+    isolated: true,
+    state: 'dropped',
+    startedAt: NOW - 3_600_000,
+    endedAt: NOW - 3_000_000,
+    result: `[done, ${commit}] x`,
+    worktree: { path: `C:/w/.claude/worktrees/agent-${id}`, branch: `worktree-agent-${id}` },
+    commit,
+  })
+  const seeded = [record('ae84891ac095543c1', 65, '0e60de3'), record('a2', 66, '1111111'), record('a3', 67, '2222222')]
+  files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { agents: seeded })))
+  await $.session.start(START)
+  await clock.advance(31_000)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string }[]
+  expect(agents().map(a => [a.id, a.state])).toEqual([
+    ['ae84891ac095543c1', 'done'],
+    ['a2', 'done'],
+    ['a3', 'dropped'],
+  ])
+  // With HEAD where it was, the one still dropped is not asked about again every round.
+  const before = asked.filter(line => line.includes('2222222')).length
+  await clock.advance(31_000)
+  await clock.advance(31_000)
+  expect(asked.filter(line => line.includes('2222222')).length).toBe(before)
+  // Its work item closes: the agent no longer stands in the way.
+  await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'add', text: 'track contrast', owner: 'agent:ae84891ac095543c1' } as never)
+  const closed = (await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' } as never)) as { result?: unknown }
+  expect(String(closed.result)).toMatch(/^已更新工作項目 T-01/)
+})
+
 test("the person's closing settles an ended agent only when it came after the end", () => {
   const one = { id: 'a9', description: 'T-09 x', item: 9, type: 'general-purpose', isolated: true, state: 'verify', startedAt: 100, endedAt: 200 } as const
   const item = (status: string, updatedAt: number, owner = 'agent:a9') => ({ id: 1, text: 'x', owner, status, createdAt: 50, updatedAt }) as never
