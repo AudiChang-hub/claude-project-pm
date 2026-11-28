@@ -8,7 +8,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [Unreleased]
 
 ### Fixed
-- The PM's list of hand-overs to start no longer keeps ones already started some other way, ones whose work items are closed, or ones waiting for more than 7 days, and a start that went through without a local id (a cloud session) is no longer held as one (T-60). Each hand-over now records the session it comes from, so that session's own activity no longer counts as the new session being started.
+- The PM's list of hand-overs to start no longer keeps ones already started some other way, ones whose work items are closed, or ones waiting for 7 days or longer, and a start that went through without a local id (a cloud session) is no longer held as one (T-60). Each hand-over now records the session it comes from when the PM can tell which one it is, so that session's own activity no longer counts as the new session being started.
 
 ## [1.2.3] - 2026-11-28
 
