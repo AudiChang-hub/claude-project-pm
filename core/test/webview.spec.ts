@@ -333,6 +333,7 @@ describe('the xeno console on the web board (T-63)', () => {
     const ref = (await resolveProject(w.repo))!
     return {
       url: boardAddress(served.info, ref.key),
+      ctx: w.ctx,
       done: async () => {
         await served.close()
         w.done()
@@ -366,6 +367,24 @@ describe('the xeno console on the web board (T-63)', () => {
       .filter(one => kindOf(one.en) !== kindOf(one.zh))
       .map(one => `${one.key}: "${one.en}" is ${kindOf(one.en)}, "${one.zh}" is ${kindOf(one.zh)}`)
     assert.deepEqual(differ, [])
+  })
+
+  test('an attention tag is not-released for PR only as a word, and a hand-over in progress takes the limit rune (T-65)', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
+    const block = /const ATTENTION_KINDS = (\[[\s\S]*?\n {2}\])\n/.exec(source)?.[1]
+    assert.ok(block, 'app.js has its ATTENTION_KINDS')
+    const kinds = new Function(`return ${block}`)() as [string, RegExp][]
+    const kindOf = (tag: string) => (kinds.find(([, re]) => re.test(tag)) || ['open'])[0]
+    const tagOf = (lang: 'en' | 'zh-TW', key: string) => /^-\s*\[([^\]]+)\]/.exec(MESSAGES[lang][key as keyof (typeof MESSAGES)['en']])![1]!
+    // "pr" inside a word is no PR: a future tag such as these stays on the default look.
+    for (const tag of ['Agent to approve', 'In progress', 'Approval', 'Progress report']) assert.equal(kindOf(tag), 'open', tag)
+    // The PR as a word, in either language, is still not released.
+    for (const lang of ['en', 'zh-TW'] as const) assert.equal(kindOf(tagOf(lang, 'board.attention.pr')), 'unreleased', lang)
+    // A session handing over has hit its context threshold: the limit rune. The rest stay on the default unfinished look.
+    for (const lang of ['en', 'zh-TW'] as const) {
+      assert.equal(kindOf(tagOf(lang, 'board.attention.handingOver')), 'limit', lang)
+      for (const key of ['board.attention.handoffPending', 'board.attention.caveat', 'board.attention.unassigned']) assert.equal(kindOf(tagOf(lang, key)), 'open', `${lang} ${key}`)
+    }
   })
 
   for (const lang of ['en', 'zh-TW'] as const) {
@@ -498,10 +517,15 @@ describe('the xeno console on the web board (T-63)', () => {
     })
   }
 
-  test('the new elements read at WCAG AA in light and dark, aria-hidden ones too; runes and ring arcs hold 3:1', async t => {
+  test('the new elements read at WCAG AA in light and dark, aria-hidden ones too; runes, ring arcs and track marks hold 3:1', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
-    const { url, done } = await scene('en')
+    const { url, ctx, done } = await scene('en')
+    // Two items past QA and still open, so the track shows its reached steps and the line into the ready-to-close cell.
+    await ledgerTool(ctx(), { action: 'add', text: 'Acme tax rounding' })
+    await ledgerTool(ctx(), { action: 'add', text: 'Acme banner copy' })
+    await ledgerTool(ctx(), { action: 'update', id: 2, qa: 'pass', qa_by: 'agent:qa1' })
+    await ledgerTool(ctx(), { action: 'update', id: 3, qa: 'skip', qa_note: 'Acme: copy only' })
     const measure = `(() => {
       const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
       const paint = layers => { pen.clearRect(0, 0, 1, 1); for (const c of layers) { pen.fillStyle = c; pen.fillRect(0, 0, 1, 1) } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3) }
@@ -540,6 +564,20 @@ describe('the xeno console on the web board (T-63)', () => {
         seen.arc = (seen.arc || 0) + 1
         if (ratio < 3) poor.push('arc ' + ratio.toFixed(2))
       }
+      // The track's stage marks (reached, current, ready to close) and the lit line into the ready cell, on the item they
+      // sit on (1.4.11, 3:1). Steps not reached yet and the plain connectors are drawn in the rim, like the frame lines.
+      for (const node of document.querySelectorAll('.track li:is(.is-past, .is-now, .is-ready) i')) {
+        const back = ground(node.parentElement)
+        const ratio = contrast(paint([...back, getComputedStyle(node).backgroundColor]), paint(back))
+        seen.mark = (seen.mark || 0) + 1
+        if (ratio < 3) poor.push('mark ' + node.parentElement.className + ' ' + ratio.toFixed(2))
+      }
+      for (const node of document.querySelectorAll('.track li.is-ready')) {
+        const back = ground(node)
+        const ratio = contrast(paint([...back, getComputedStyle(node, '::before').backgroundColor]), paint(back))
+        seen.connector = (seen.connector || 0) + 1
+        if (ratio < 3) poor.push('connector ' + node.className + ' ' + ratio.toFixed(2))
+      }
       return { seen, poor }
     })()`
     const page = await openBrowser(exe)
@@ -547,7 +585,7 @@ describe('the xeno console on the web board (T-63)', () => {
       for (const scheme of ['light', 'dark'] as const) {
         for (const width of [375, 1280]) {
           const got = await page.evaluate<{ seen: Record<string, number>; poor: string[] }>(url, ready, measure, { scheme, width })
-          for (const kind of ['count', 'metricFigure', 'metricWord', 'status', 'track', 'tag', 'attText', 'code', 'rune', 'arc']) assert.ok(got.seen[kind], `${scheme} ${width}: no ${kind} measured: ${JSON.stringify(got.seen)}`)
+          for (const kind of ['count', 'metricFigure', 'metricWord', 'status', 'track', 'tag', 'attText', 'code', 'rune', 'arc', 'mark', 'connector']) assert.ok(got.seen[kind], `${scheme} ${width}: no ${kind} measured: ${JSON.stringify(got.seen)}`)
           assert.deepEqual(got.poor, [], `${scheme} ${width}`)
         }
       }
