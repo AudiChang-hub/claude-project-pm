@@ -245,7 +245,8 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
         waiting.set(id, message => (message.error ? fail(new Error(message.error.message)) : ok((message.result ?? {}) as Record<string, unknown>)))
         ws.send(JSON.stringify({ id, method, params }))
       })
-    const value = async (expr: string) => ((await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result as { value?: unknown } | undefined)?.value
+    // A promise is waited on, so an expression can watch the page for a while (T-58 QA: the hidden-tab pause).
+    const value = async (expr: string) => ((await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result as { value?: unknown } | undefined)?.value
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: options.width ?? 1280, height: 900, deviceScaleFactor: 1, mobile: false })
       // Both media features are always set, so a page looks the same on every machine: left unset, the browser takes

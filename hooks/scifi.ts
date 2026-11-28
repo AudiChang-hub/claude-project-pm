@@ -139,6 +139,9 @@ export function coreSvg(ratio: number | null, nodes: CoreNode[], agents: CoreAge
     .join('')
 
   const style = [
+    // Drawn on its own (the pane's frame), the picture fills the box it is given, so a pane narrower than W shows it
+    // whole, scaled down (T-58 QA). Inside a page (docs/demo/board.html) it is no root and keeps its size.
+    'svg:root{width:100%;height:100%}',
     `.spin{transform-origin:${cx}px ${cy}px;animation:spin 90s linear infinite}`,
     `.spin-r{transform-origin:${cx}px ${cy}px;animation:spin 40s linear infinite reverse}`,
     `.agents{transform-origin:${cx}px ${cy}px;animation:spin 26s linear infinite}`,

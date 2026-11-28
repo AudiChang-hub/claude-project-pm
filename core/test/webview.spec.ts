@@ -196,6 +196,64 @@ describe('the web board in a browser (T-43)', () => {
     }
   })
 
+  test('a hidden tab draws nothing and holds its CSS motion, and carries on once in sight again (T-58 QA)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const ref = (await resolveProject(w.repo))!
+    const url = boardAddress(served.info, ref.key)
+    const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden`
+    // The page is told it is hidden as the browser tells it (document.hidden, then visibilitychange); each canvas frame
+    // starts with a clearRect on the field or the core, so those are counted.
+    const watch = `(async () => {
+      const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+      let draws = 0
+      const proto = CanvasRenderingContext2D.prototype
+      const clear = proto.clearRect
+      proto.clearRect = function (...args) {
+        if (this.canvas.id === 'field' || this.canvas.id === 'core') draws++
+        return clear.apply(this, args)
+      }
+      const fx = () => document.getElementById('field').dataset.fx
+      const css = () => getComputedStyle(document.querySelector('.live__dot')).animationPlayState
+      const tell = hidden => {
+        if (hidden) {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        } else {
+          delete document.hidden
+          delete document.visibilityState
+        }
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      await sleep(600)
+      const live = { fx: fx(), css: css(), draws }
+      tell(true)
+      draws = 0
+      await sleep(1000)
+      const hidden = { fx: fx(), css: css(), draws, mark: 'hidden' in document.documentElement.dataset }
+      tell(false)
+      draws = 0
+      await sleep(600)
+      const back = { fx: fx(), css: css(), draws, mark: 'hidden' in document.documentElement.dataset }
+      return { live, hidden, back }
+    })()`
+    type Seen = { fx: string; css: string; draws: number; mark?: boolean }
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ live: Seen; hidden: Seen; back: Seen }>(url, ready, watch)
+      assert.equal(seen.live.fx, 'live')
+      assert.equal(seen.live.css, 'running')
+      assert.ok(seen.live.draws > 0, `drew ${seen.live.draws} frames while in sight`)
+      assert.deepEqual(seen.hidden, { fx: 'paused', css: 'paused', draws: 0, mark: true })
+      assert.equal(seen.back.fx, 'live')
+      assert.equal(seen.back.css, 'running')
+      assert.equal(seen.back.mark, false)
+      assert.ok(seen.back.draws > 0, `drew ${seen.back.draws} frames once in sight again`)
+    } finally {
+      await page.close()
+    }
+  })
+
   test('every word on the board reads at WCAG AA on what it sits on, in light and dark (T-58)', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')

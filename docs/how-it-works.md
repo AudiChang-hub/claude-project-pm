@@ -25,7 +25,7 @@ The details behind the README: what each status means, how the PM decides whethe
   <img src="images/how-states.png" alt="Session cards in the desktop app's board pane for a demo project, most urgent first: Waiting on you with its question, CI failed, Usage limit · resumes after 3pm, Unfinished with the step it stopped on, Not released, and Waiting on CI." width="420">
 </p>
 
-At the top: a completion ring and three counters (running, waiting on you, not finished: unfinished, waiting on CI, CI failed or not released). Switch between **this project** and **all projects**.
+At the top is the PM's core: the ring in its middle is the completion, each glowing node on its orbit is a session (its color and motion tell its status), and the diamonds circling the ring are agents. Below it are the completion and three counters (running, waiting on you, not finished: unfinished, waiting on CI, CI failed or not released). Switch between **this project** and **all projects**.
 
 **A ledger of what you asked for.** Every request you give the PM is recorded as T-01, T-02, … with the session that owns it. Project progress is counted from the ledger, not from the sessions' own checklists. An owner working from another project's folder (a session fixing a shared library, say) is still shown with its title and status; the item is flagged only when its owner is archived or gone.
 

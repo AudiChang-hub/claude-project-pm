@@ -173,6 +173,9 @@ function coreSvg(ratio, nodes, agents) {
     return `<rect x="${n2(x - 2.6)}" y="${n2(y - 2.6)}" width="5.2" height="5.2" rx="0.6" fill="${hueOf(one.hex)}" transform="rotate(45 ${n2(x)} ${n2(y)})"${one.isRunning ? ' class="agent"' : ""}/>`;
   }).join("");
   const style = [
+    // Drawn on its own (the pane's frame), the picture fills the box it is given, so a pane narrower than W shows it
+    // whole, scaled down (T-58 QA). Inside a page (docs/demo/board.html) it is no root and keeps its size.
+    "svg:root{width:100%;height:100%}",
     `.spin{transform-origin:${cx}px ${cy}px;animation:spin 90s linear infinite}`,
     `.spin-r{transform-origin:${cx}px ${cy}px;animation:spin 40s linear infinite reverse}`,
     `.agents{transform-origin:${cx}px ${cy}px;animation:spin 26s linear infinite}`,

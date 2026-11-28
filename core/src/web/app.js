@@ -146,8 +146,8 @@
   // Two canvases behind the words, never over them: #field, neurons drifting across the whole page, and #core, the PM
   // as a core around the progress dial, its sessions as nodes on an orbit and its agents as diamonds close in. A
   // session's status gives its node its hue (the pane's) and its own motion; a status that changes sends a pulse down
-  // the node's link. While moving, the field draws at most 25 times a second and the core 30; out of sight (the tab
-  // hidden, or the core scrolled away) it draws nothing. Still (the switch off, or reduced motion), each holds one frame.
+  // the node's link. While moving, the field draws at most 15 times a second and the core 24 (calm: 3.75 and 12); out of
+  // sight (the tab hidden, or the core scrolled away) it draws nothing. Still (the switch off, or reduced motion), each holds one frame.
   const fx = (() => {
     const field = $('field')
     const core = $('core')
@@ -160,8 +160,13 @@
     const STILL = 1250
     /** Frame intervals while moving: the field drifts slowly, so 15 a second is plenty; the core 24. */
     const FIELD_MS = 66
-    /** Calm: after a minute with no pointer, key or scroll (a board left open on a second screen), half as often. */
+    /**
+     * Calm: after a minute with no pointer, key or scroll (a board left open on a second screen), the core draws half as
+     * often and the field, which only drifts, a quarter as often.
+     */
     const CALM_AFTER = 60000
+    const CALM_FIELD = 4
+    const CALM_CORE = 2
     let lastStir = performance.now()
     const stir = () => (lastStir = performance.now())
     /** The field is drawn at half the page's resolution and stretched: its glows are soft anyway, and it costs a quarter. */
@@ -715,11 +720,11 @@
     function frame(now) {
       raf = 0
       if (!moving || document.hidden) return
-      const slow = now - lastStir > CALM_AFTER ? 2 : 1
-      const fieldMs = FIELD_MS * slow
-      const coreMs = CORE_MS * slow
+      const isCalm = now - lastStir > CALM_AFTER
+      const fieldMs = FIELD_MS * (isCalm ? CALM_FIELD : 1)
+      const coreMs = CORE_MS * (isCalm ? CALM_CORE : 1)
       if (now - lastField >= fieldMs - 6) {
-        drawField(now, Math.min(100, now - lastField))
+        drawField(now, Math.min(300, now - lastField))
         lastField = now
       }
       if (coreSeen && cw && now - lastCore >= coreMs - 6) {
@@ -805,8 +810,9 @@
       /** The board's sessions and agents, as nodes; a node whose status changed gets a pulse. */
       update(actors, agentCards) {
         const now = performance.now()
-        // A change to show wakes it for a while, so its pulses run smooth.
-        lastStir = Math.max(lastStir, now - CALM_AFTER + 5000)
+        // Whether the core shows anything new: a node come or gone, a status or hue changed, the agents changed. A poll
+        // whose only change is the words ("5 min ago") leaves a calm board calm.
+        let isChanged = false
         const active = actors.filter(a => a.isActive)
         const seen = new Set()
         running = active.filter(a => a.status === 'running').length
@@ -819,10 +825,13 @@
           if (!n) {
             n = { key, ang: target, born: now + (isFirst ? i * 140 : 0), ph: Math.random(), nextPulse: now + 900 + Math.random() * 2000, status: one.status, hex, rgb: rgbOf(hex) }
             nodes.set(key, n)
+            isChanged = true
           } else if (n.status !== one.status) {
             pulses.push({ key, at: now, dur: 1100, big: true })
             n.status = one.status
+            isChanged = true
           }
+          if (n.hex !== hex || n.target !== target || n.gone) isChanged = true
           n.hex = hex
           n.rgb = rgbOf(hex)
           n.target = target
@@ -832,9 +841,17 @@
         for (const [key, n] of nodes) {
           if (seen.has(key)) continue
           if (!moving) nodes.delete(key)
-          else if (!n.gone) n.gone = now
+          else if (!n.gone) {
+            n.gone = now
+            isChanged = true
+          }
         }
-        agents = (agentCards || []).map(a => ({ hex: hue(a.hex) || '#9ca3af', rgb: rgbOf(hue(a.hex) || '#9ca3af'), running: !!a.isRunning }))
+        const next = (agentCards || []).map(a => ({ hex: hue(a.hex) || '#9ca3af', rgb: rgbOf(hue(a.hex) || '#9ca3af'), running: !!a.isRunning }))
+        const agentsKey = list => list.map(a => `${a.hex}${a.running ? '+' : ''}`).join()
+        if (agentsKey(next) !== agentsKey(agents)) isChanged = true
+        agents = next
+        // A change to show wakes it for a while, so its pulses run smooth.
+        if (isChanged) lastStir = Math.max(lastStir, now - CALM_AFTER + 5000)
         if (!cw) sizeCore()
         redraw()
       },

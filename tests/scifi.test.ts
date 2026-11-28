@@ -29,6 +29,9 @@ test('the core draws every session and agent within the Svg bounds, stills for r
   expect(many.length).toBeLessThan(131072)
   expect(many).toContain(REDUCE)
   expect(many).toContain('>PM</text>')
+  // Drawn on its own, it fills the box the pane gives it, scaled by its viewBox, so a narrow pane shows it whole (T-58 QA).
+  expect(many).toMatch(/^<svg [^>]*viewBox="0 0 340 132"/)
+  expect(many).toContain('svg:root{width:100%;height:100%}')
   // At most 12 nodes and 8 agents are drawn, however many there are.
   expect(many.match(/stroke-dasharray="5 400"/g)?.length ?? 0).toBeLessThan(13)
   expect(many.match(/rotate\(45 /g)?.length ?? 0).toBe(8)

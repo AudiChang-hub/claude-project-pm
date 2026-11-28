@@ -227,6 +227,45 @@ test('the pane shows the project, and archives after a confirm', ZH, async ($, o
   await ui.unmount()
 })
 
+for (const language of ['zh-TW', 'en'] as const) {
+  test(`the pane's core draws a node for every session the list keeps in sight, a done one that owns open work too (T-58 QA, ${language})`, { options: { language } }, async ($, on) => {
+    const files: Files = new Map()
+    const item = (id: number, status: string, owner: string) => ({ id, text: `項目 ${id}`, owner, status, note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
+    files.set(
+      PROJECT_FILE,
+      JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'open', 'local_owner'), item(2, 'done', 'local_free')], nextId: 3 }),
+    )
+    // Both done and released; only the first still owns an open item.
+    const done = { report: { status: 'done', summary: '完成', delivery: 'released' }, reportAt: NOW - 600000 }
+    files.set(`${DIR}/sessions/local_owner.json`, JSON.stringify(track('local_owner', done)))
+    files.set(`${DIR}/sessions/local_free.json`, JSON.stringify(track('local_free', done)))
+    const at = new Date(NOW - 600000).toISOString()
+    const sessions = [
+      { sessionId: 'local_owner', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: at },
+      { sessionId: 'local_free', title: '金流對帳', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: at },
+    ]
+    const clock = mock.clock(on, { now: NOW })
+    world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
+    await $.session.start(START)
+    await clock.advance(400)
+
+    const ui = await $.ui.mount({
+      plugin: 'project-pm',
+      surface: 'desktop',
+      component: 'Pane',
+      requestId: 'project-pm',
+      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+    } as never)
+    // The core keeps in sight what the list does: one node, the owner's; the other done session is none.
+    // The core is the Svg with the PM at its heart.
+    const core = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('>PM</text>'))
+    expect(core).toBeDefined()
+    const source = String(core!.props.source)
+    expect(source.match(/<g transform="translate\(/g)?.length ?? 0).toBe(1)
+    await ui.unmount()
+  })
+}
+
 test('task list updates replay as the desktop app sends them', () => {
   const plan = applyPlan([], { items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'pending' }, { content: 'c', status: 'pending' }] })
   const advanced = applyPlan(plan, { advance: true })

@@ -185,6 +185,12 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const ledgers: { project: Project; item: LedgerItem }[] = shown.flatMap(project =>
     (files[project.key]?.ledger ?? []).filter(i => i.status === 'open').map(item => ({ project, item })),
   )
+  const byRank = (a: Session, b: Session) => STATUS[statusOfOne(a)].rank - STATUS[statusOfOne(b)].rank
+  // A session that owns open work stays in sight, whatever it is doing.
+  const isOwner = (one: Session) => ledgers.some(({ item }) => isSameId(item.owner, one.id))
+  /** The sessions in sight: the session list's and the core's, as the web board's actors are (core/src/tools.ts). */
+  const active = (list: Session[]) =>
+    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one)).sort(byRank)
 
   // ── Header and KPIs ──
 
@@ -260,9 +266,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
 
   // The PM as a core (T-58): its progress in the orb, its sessions on the orbit, its agents circling it. Where the
   // surface draws no Svg, the figures alone, as before.
-  const coreNodes = everyone
-    .filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr)
-    .map(one => ({ status: statusOfOne(one), hex: STATUS[statusOfOne(one)].hex }))
+  // The same sessions the list below keeps in sight, a done one that owns open work too (T-58 QA).
+  const coreNodes = active(everyone).map(one => ({ status: statusOfOne(one), hex: STATUS[statusOfOne(one)].hex }))
   const coreAgents = shownAgents(myAgents, now, false).map(one => ({ hex: AGENT_LOOK[one.state].hex, isRunning: one.state === 'running' }))
   const core = svg('core', coreSvg(hasRatio ? ratio : null, coreNodes, coreAgents), hasRatio ? t('pane.ratio', { percent: Math.round(ratio * 100) }) : t('pane.noData'), undefined, true)
   const progress = (
@@ -622,11 +627,6 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     )
   }
 
-  const byRank = (a: Session, b: Session) => STATUS[statusOfOne(a)].rank - STATUS[statusOfOne(b)].rank
-  // A session that owns open work stays in sight, whatever it is doing.
-  const isOwner = (one: Session) => ledgers.some(({ item }) => isSameId(item.owner, one.id))
-  const active = (list: Session[]) =>
-    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one)).sort(byRank)
   const ended = (list: Session[]) => list.filter(one => !active(list).includes(one))
 
   const sessionsBlock = (project: Project) => {
