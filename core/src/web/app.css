@@ -1320,8 +1320,9 @@ ol {
   background: var(--rim);
   clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
 }
+/* Reached steps and the line into the ready cell at 70% of the lit color: at least 3:1 on the item, hovered too, in both themes. */
 .track .is-past i {
-  background: color-mix(in srgb, var(--xeno) 60%, transparent);
+  background: color-mix(in srgb, var(--xeno) 70%, transparent);
 }
 .track .is-now {
   color: var(--ink);
@@ -1337,7 +1338,7 @@ ol {
   color: var(--ink);
 }
 .track .is-ready::before {
-  background: color-mix(in srgb, var(--xeno) 60%, transparent);
+  background: color-mix(in srgb, var(--xeno) 70%, transparent);
 }
 .track .is-ready i {
   background: var(--xeno);

@@ -1291,8 +1291,10 @@
     ['failed', /fail|失敗|不通過|lost|遺失|失聯|gone|已中斷|interrupt/i],
     ['qa', /待 ?QA|awaiting qa|待驗收|verify/i],
     ['asking', /待回覆|待決定|waiting on you|decide|decision/i],
-    ['limit', /用量|額度|limit/i],
-    ['unreleased', /待發布|not released|PR/i],
+    // Handing over: the session hit its context threshold, a limit of its own (T-65).
+    ['limit', /用量|額度|limit|交接中|handing over/i],
+    // PR only as a word, so a tag such as "approve" or "progress" is not taken for it (T-65).
+    ['unreleased', /待發布|not released|\bpr\b/i],
   ]
   const attentionKind = tag => (ATTENTION_KINDS.find(([, re]) => re.test(tag)) || ['open'])[0]
 
