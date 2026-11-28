@@ -19,11 +19,12 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   motion switch). It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.
-- `board.html` is the PM's pane for a made-up project ("Acme Storefront"). Its marks (ring, status
-  dots, agent diamonds, step bars) and colors are copied from `hooks/view.tsx` and
-  `hooks/sessions.ts` (T-58: the core, the status marks and the agent diamonds are `hooks/scifi.ts`
-  itself, compiled with `npx esbuild ../hooks/scifi.ts --format=esm` from `core/` and pasted between the
-  page's `scifi:begin` and `scifi:end` markers), its words from `hooks/messages.ts` (only the keys the pane uses), and its
+- `board.html` is the PM's pane for a made-up project ("Acme Storefront"). Its pictures and
+  colors are copied from `hooks/view.tsx` and `hooks/sessions.ts` (T-58, T-63: the core, the status
+  runes, the sweep rings, the honeycomb and the agent diamonds are `hooks/scifi.ts` itself, compiled
+  with `npx esbuild ../hooks/scifi.ts --format=esm` from `core/`, its closing `export { … }` list
+  turned into the `return { … }` the page reads, and pasted between the page's `scifi:begin` and
+  `scifi:end` markers), its words from `hooks/messages.ts` (only the keys the pane uses), and its
   layout follows `renderPane()`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in

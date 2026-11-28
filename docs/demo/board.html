@@ -2,9 +2,10 @@
 <!--
   Offline demo of the Project PM board, used for the README screenshots.
   Fixture data only (a made-up "Acme Storefront" project): nothing here reads a real session.
-  The pictures (the core, the status marks, the agent diamonds) are hooks/scifi.ts compiled to plain
-  JavaScript (T-58: `npx esbuild ../hooks/scifi.ts --format=esm` from core/, pasted between the markers
-  below), the step bars and colors are copied from hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses); the layout
+  The pictures (the core, the status runes, the sweep rings, the honeycomb, the agent diamonds) are
+  hooks/scifi.ts compiled to plain JavaScript (T-58, T-63: `npx esbuild ../hooks/scifi.ts --format=esm` from
+  core/, its `export` list turned into the return below, pasted between the markers), the colors are copied
+  from hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses); the layout
   follows renderPane(). Keep them in step when those files change.
 
   Views:  board.html?lang=en&theme=light   docs/images/board-light.png
@@ -63,8 +64,10 @@
 
   .box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; }
   .kpi { display: flex; flex-direction: column; row-gap: 10px; margin-top: 10px; }
-  .metric { flex: 1 1 0; min-width: 0; padding: 5px 8px; border: 1px solid; border-radius: 12px; }
-  .metric.zero { border-color: var(--line); }
+  .figures { display: flex; align-items: center; column-gap: 14px; }
+  .figures .list { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .metric { display: flex; align-items: center; column-gap: 8px; min-width: 0; }
+  .metric .heading { min-width: 1.1em; }
   .core { display: flex; justify-content: center; }
   .card.box { border-color: color-mix(in srgb, var(--hue) 45%, transparent); }
   .title { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
@@ -79,16 +82,20 @@
   .card + .card { margin-top: 6px; }
   .card .head { display: flex; align-items: center; column-gap: 8px; }
   .card .head .t { flex: 1 1 auto; font-weight: 600; font-size: 14px; }
-  .card svg.steps { width: 100%; height: 4px; display: block; margin: 2px 0; }
+  .card .split { display: flex; align-items: flex-start; column-gap: 14px; }
+  .card .split > svg { flex: none; }
+  .card .main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; row-gap: 5px; }
+  .card .status { display: flex; align-items: center; column-gap: 5px; min-width: 0; }
+  .card .status > svg { flex: none; }
   .usage { display: flex; justify-content: space-between; align-items: center; column-gap: 8px; }
 </style>
 </head>
 <body>
 <div class="solo" id="app"></div>
 <script>
-// ── hooks/scifi.ts, compiled (T-58): the core, the status marks, the agent diamonds ──
+// ── hooks/scifi.ts, compiled (T-58, T-63): the core, the status runes, the sweep rings, the honeycomb, the agent diamonds ──
 // scifi:begin
-const { coreSvg, markSvg, diamondSvg } = (() => {
+const { coreSvg, markSvg, diamondSvg, runeSvg, sweepSvg, combSvg } = (() => {
 const TAU = Math.PI * 2;
 const CYAN = "#22b8d8";
 const VIOLET = "#8b6cf0";
@@ -239,39 +246,101 @@ function nodeFx(status, hex, phi = 0) {
   }
 }
 const isMoving = (status) => status !== "done" && status !== "stale";
+const FACE = "#0b1120";
+const FACE_INK = "#e8f7ff";
+const FACE_EDGE = "#3a4a6b";
+const FACE_TRACK = "#3a4560";
+const RUNES = {
+  running: { base: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"], move: ["M12 6.2L17 14.9H7Z"], motion: "spin" },
+  asking: { base: ["M12 2.5L21.5 12L12 21.5L2.5 12Z"], move: ["*M9.4 12a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0 -5.2 0"], motion: "beat" },
+  failed: { base: ["M12 2.5L20.5 7.4V11.6M20.5 15V16.6L12 21.5L3.5 16.6V7.4L8 4.8"], move: ["M8.6 8.6L15.4 15.4"], motion: "glitch" },
+  limit: { base: ["M7 3.5H17M7 20.5H17"], move: ["M8 3.5C8 9.5 16 14.5 16 20.5M16 3.5C16 9.5 8 14.5 8 20.5", "*M9.6 19H14.4L12 16.2Z"], motion: "flip" },
+  open: { base: ["*M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"], move: ["M19.5 12A7.5 7.5 0 1 1 12 4.5", "M9.8 2.4L12 4.5L9.8 6.6"], motion: "turn" },
+  unreleased: { base: ["M12 3L21 19H3Z"], move: ["M12 16V10M9.6 12.4L12 10L14.4 12.4"], motion: "rise" },
+  ci: { base: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", "*M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"], move: ["M12 12V4.6"], motion: "fast" },
+  waiting: { base: ["*M9.8 12a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0"], move: ["M12 4A8 8 0 0 1 20 12", "M12 20A8 8 0 0 1 4 12"], motion: "spin" },
+  done: { base: ["M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z", "M8 12.2L11 15.2L16.2 9.2"], move: [], motion: "" },
+  stale: { base: ["M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z", "M9 9.5H15L9 15H15"], move: [], motion: "" },
+  qa: { base: ["M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4Z", "M8.6 11.4a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0", "M13.4 13.4L16 16"], move: [], motion: "" }
+};
+const MOTION = {
+  spin: "animation:spin 6s linear infinite",
+  turn: "animation:spin 9s linear infinite",
+  fast: "animation:spin 1.6s linear infinite",
+  beat: "animation:beat 1.2s ease-in-out infinite",
+  glitch: "animation:glitch 2.8s steps(1) infinite",
+  flip: "animation:flip 4s ease-in-out infinite",
+  rise: "animation:lift 1.6s ease-out infinite"
+};
+const RUNE_KEYS = [
+  "@keyframes spin{to{transform:rotate(360deg)}}",
+  "@keyframes beat{50%{transform:scale(.7);opacity:.5}}",
+  "@keyframes glitch{0%,84%,100%{opacity:1;transform:none}86%{opacity:.3;transform:translateX(1px)}90%{opacity:1;transform:none}93%{opacity:.45;transform:translateX(-1px)}}",
+  "@keyframes flip{0%,40%{transform:rotate(0deg)}50%,90%{transform:rotate(180deg)}100%{transform:rotate(360deg)}}",
+  "@keyframes lift{0%{transform:translateY(2px);opacity:.35}50%{opacity:1}100%{transform:translateY(-2px);opacity:.35}}"
+].join("");
+function runeStrokes(kind, hex, cls) {
+  const shape = RUNES[kind] ?? RUNES.open;
+  const paths = (list) => list.map((d) => d.startsWith("*") ? `<path d="${d.slice(1)}" fill="${hex}" stroke="none"/>` : `<path d="${d}"/>`).join("");
+  const move = shape.move.length ? `<g${cls ? ` class="${cls}"` : ""}>${paths(shape.move)}</g>` : "";
+  return `<g fill="none" stroke="${hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths(shape.base)}${move}</g>`;
+}
+function runeSvg(kind, hex, isMoving2, size = 16) {
+  const h = hueOf(hex);
+  const shape = RUNES[kind] ?? RUNES.open;
+  const moves = isMoving2 && !!shape.motion && shape.move.length > 0;
+  const style = moves ? `<style>.m{transform-box:view-box;transform-origin:12px 12px;${MOTION[shape.motion]}}${RUNE_KEYS}${STILL}</style>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="-3 -3 30 30">${style}<path d="M5.5 -1.5H18.5L26 12L18.5 25.5H5.5L-2 12Z" fill="${FACE}" stroke="${h}" stroke-opacity=".55" stroke-width="1.2"/><g transform="translate(12 12) scale(.78) translate(-12 -12)">${runeStrokes(kind, h, moves ? "m" : "")}</g></svg>`;
+}
+const escapeText = (text) => text.replace(/[<>&"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+function sweepSvg(steps, hex, center, isRunning) {
+  const h = hueOf(hex);
+  const c = 22;
+  const r = 16.5;
+  const n = steps.length;
+  const color = (s) => s === "completed" ? `stroke="${h}"` : s === "in_progress" ? `stroke="${h}" stroke-opacity=".5"` : `stroke="${FACE_TRACK}"`;
+  let arcs;
+  if (n <= 1) arcs = `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke-width="3.6" ${color(steps[0] ?? "pending")}/>`;
+  else {
+    const gap = Math.min(0.16, 1.6 / n);
+    const at = (a) => `${n2(c + Math.cos(a) * r)} ${n2(c + Math.sin(a) * r)}`;
+    arcs = steps.map((s, i) => {
+      const a0 = i / n * TAU - Math.PI / 2 + gap / 2;
+      const a1 = (i + 1) / n * TAU - Math.PI / 2 - gap / 2;
+      return `<path d="M${at(a0)}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${at(a1)}" fill="none" stroke-width="3.6" ${color(s)}/>`;
+    }).join("");
+  }
+  const hand = isRunning ? `<g class="hand"><path d="M${c} ${c}V${c - 13}" stroke="${h}" stroke-width="1.3"/><circle cx="${c}" cy="${c - 14.5}" r="1.8" fill="${h}"/></g>` : "";
+  const middle = center === "agent" ? `<rect x="${c - 3.6}" y="${c - 3.6}" width="7.2" height="7.2" rx=".6" fill="${h}" transform="rotate(45 ${c} ${c})"/>` : "rune" in center ? `<g transform="translate(${c} ${c}) scale(.5) translate(-12 -12)">${runeStrokes(center.rune, h, "")}</g>` : `<text x="${c}" y="${c + 4}" text-anchor="middle" font-family="Bahnschrift, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="600" fill="${FACE_INK}">${escapeText(center.text)}</text>`;
+  const style = isRunning ? `<style>.hand{transform-box:view-box;transform-origin:${c}px ${c}px;animation:spin 4s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}${STILL}</style>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">${style}<circle cx="${c}" cy="${c}" r="21.5" fill="${FACE}" stroke="${FACE_EDGE}" stroke-width=".8"/><circle cx="${c}" cy="${c}" r="11" fill="none" stroke="#8f99ab" stroke-opacity=".55" stroke-dasharray="1 2.6"/>${arcs}${hand}${middle}</svg>`;
+}
+function combSvg(cells) {
+  const R = 25;
+  const hexAt = (x, y, r) => `M${n2(x - r)} ${y}L${n2(x - r / 2)} ${n2(y - r * 0.866)}H${n2(x + r / 2)}L${n2(x + r)} ${y}L${n2(x + r / 2)} ${n2(y + r * 0.866)}H${n2(x - r / 2)}Z`;
+  const at = [
+    [27, 23],
+    [67, 46],
+    [107, 23]
+  ];
+  const parts = cells.slice(0, 3).map((cell, i) => {
+    const [x, y] = at[i];
+    const h = cell.isLit ? hueOf(cell.hex) : "#8f99ab";
+    return `<g${cell.isLit ? "" : ' opacity=".6"'}><path d="${hexAt(x, y, R)}" fill="${FACE}" stroke="${h}" stroke-width="1.3"/><path d="${hexAt(x, y, R - 4)}" fill="none" stroke="${h}" stroke-opacity=".4" stroke-dasharray="1.5 3"/><g transform="translate(${x} ${y}) scale(.62) translate(-12 -12)">${runeStrokes(cell.kind, h, "")}</g></g>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="134" height="72" viewBox="0 0 134 72">${parts}</svg>`;
+}
 function markSvg(hex, status) {
-  const motion = isMoving(status) ? `<style>${NODE_STYLE}@keyframes spin{to{transform:rotate(360deg)}}${STILL}</style>` : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-8 -8 16 16">${motion}${nodeFx(status, hueOf(hex))}</svg>`;
+  return runeSvg(status, hex, isMoving(status), 16);
 }
 function diamondSvg(hex, isRunning) {
   const h = hueOf(hex);
   const pulse = isRunning ? `<style>.p{animation:p 1.8s ease-out infinite;transform-origin:0 0}@keyframes p{from{opacity:.9;transform:rotate(45deg) scale(1)}to{opacity:0;transform:rotate(45deg) scale(2)}}${STILL}</style><rect class="p" x="-3" y="-3" width="6" height="6" fill="none" stroke="${h}" stroke-width="1.1" transform="rotate(45)"/>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-8 -8 16 16">${pulse}<rect x="-2.8" y="-2.8" width="5.6" height="5.6" rx="0.6" fill="${h}" transform="rotate(45)"/></svg>`;
 }
-{
-  coreSvg,
-  diamondSvg,
-  isMoving,
-  markSvg
-};
-return { coreSvg, markSvg, diamondSvg }
+return { coreSvg, markSvg, diamondSvg, runeSvg, sweepSvg, combSvg }
 })()
 // scifi:end
-// ── Copied from hooks/view.tsx: the step bar ──
-const TRACK_HEX = '#9ca3af'
-function stepsSvg(plan, hex) {
-  const width = 320
-  const gap = plan.length > 24 ? 1 : 3
-  const seg = (width - gap * (plan.length - 1)) / plan.length
-  const rects = plan.map((status, i) => {
-    const x = (i * (seg + gap)).toFixed(2)
-    const fill = status === 'pending' ? TRACK_HEX : hex
-    const opacity = status === 'completed' ? 1 : status === 'in_progress' ? 0.5 : 0.22
-    return `<rect x="${x}" y="0" width="${seg.toFixed(2)}" height="4" rx="2" fill="${fill}" fill-opacity="${opacity}"/>`
-  }).join('')
-  return `<svg class="steps" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 ${width} 4">${rects}</svg>`
-}
-
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──
 const MESSAGES = {
   en: {
@@ -550,12 +619,14 @@ const breakdown = () => {
   return `<span class="dim">${t('items.summary', { lead, parts: '' })}</span>${said.join(`<span class="dim">${t('items.joiner')}</span>`)}`
 }
 
+// The figures beside the honeycomb (T-63): each a line, its figure in its color (dim at zero), then its word.
 const metric = (value, label, color, sub) => `
-  <div class="metric${value ? '' : ' zero'}" style="border-color:${value ? `color-mix(in srgb, ${colorVar(color)} 45%, transparent)` : ''}">
-    <div class="title tab" style="color:${value ? colorVar(color) : 'var(--ink-3)'}">${value}</div>
-    <div class="caption dim trunc">${label}</div>
-    ${sub ? `<div class="caption trunc" style="color:${colorVar(color)}">${sub}</div>` : ''}
+  <div class="metric">
+    <span class="heading tab" style="color:${value ? colorVar(color) : 'var(--ink-3)'}">${value}</span>
+    <span class="caption trunc"><span class="${value ? '' : 'dim'}">${label}</span>${sub ? `<span style="color:${colorVar(color)}">　${sub}</span>` : ''}</span>
   </div>`
+// An agent's state as the session status of the same meaning (hooks/sessions.ts AGENT_STATUS), for its rune.
+const AGENT_STATUS = { running: 'running', verify: 'unreleased', decide: 'asking', failed: 'failed', lost: 'failed', done: 'done', dropped: 'done' }
 
 // The card's context line, as contextLine in hooks/context.ts says it: idle since its last activity, waking past the
 // hour's cache × 1.3, within it × 0.1; 21.3 萬 (one decimal) in Chinese, 213k in English.
@@ -580,18 +651,19 @@ const card = s => {
   const left = s.plan.filter(x => x !== C).length
   const meta = [t('pane.steps', { done: s.plan.length - left, total: s.plan.length }), s.pr ? t('pane.prOpen') : ''].filter(Boolean)
   const summary = s.ask ? t('pane.question', { text: s.ask }) : s.summary
+  const done = s.plan.length - left
+  const ring = sweepSvg(s.plan, look.hex, s.plan.length ? { text: `${done}/${s.plan.length}` } : { rune: s.status }, s.status === 'running')
   return `
-  <div class="card box" style="--hue:${colorVar(look.color)}">
-    <div class="head">${markSvg(look.hex, s.status)}<span class="t trunc">${esc(s.title)}</span><span class="caption dim tab">${ago(s.min)}</span></div>
-    <div class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${look.label}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></div>
+  <div class="card box" style="--hue:${colorVar(look.color)}"><div class="split">${ring}<div class="main">
+    <div class="head"><span class="t trunc">${esc(s.title)}</span><span class="caption dim tab">${ago(s.min)}</span></div>
+    <div class="status">${runeSvg(s.status, look.hex, s.status !== 'done' && s.status !== 'stale', 14)}<span class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${look.label}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></span></div>
     <div class="footnote dim tab trunc">${contextLine(s)}</div>
-    ${stepsSvg(s.plan, look.hex)}
     ${s.current ? `<div class="footnote trunc" style="${s.status === 'open' ? 'color:var(--claude)' : ''}">▸ ${esc(s.current)}${left > 1 ? t('pane.moreSteps', { n: left - 1 }) : ''}</div>` : ''}
     ${s.caveat
       ? `<div class="footnote trunc"><span class="medium" style="color:var(--warning)">${t('pane.caveat')}</span><span class="dim">　${esc(s.caveat)}</span></div>`
       : `<div class="footnote dim trunc">${esc(summary)}</div>`}
     ${s.detail ? detailButton() : ''}
-  </div>`
+  </div></div></div>`
 }
 
 const agentTime = a => (a.state === 'running'
@@ -601,13 +673,14 @@ const agentTime = a => (a.state === 'running'
 const agentCard = a => {
   const look = AGENT_LOOK[a.state]
   const meta = [a.type, a.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')]
+  const isRunning = a.state === 'running'
   return `
-  <div class="card box" style="--hue:${colorVar(look.color)}">
-    <div class="head">${diamondSvg(look.hex, a.state === 'running')}<span class="t trunc">${esc(a.name)}</span><span class="caption dim tab">${agentTime(a)}</span></div>
-    <div class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${t(`agent.state.${a.state}`)}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></div>
+  <div class="card box" style="--hue:${colorVar(look.color)}"><div class="split">${sweepSvg([isRunning ? P : C], look.hex, 'agent', isRunning)}<div class="main">
+    <div class="head"><span class="t trunc">${esc(a.name)}</span><span class="caption dim tab">${agentTime(a)}</span></div>
+    <div class="status">${runeSvg(AGENT_STATUS[a.state], look.hex, isRunning, 14)}<span class="caption trunc"><span class="medium" style="color:${colorVar(look.color)}">${t(`agent.state.${a.state}`)}</span><span class="dim">${meta.map(m => `${SEP}${m}`).join('')}</span></span></div>
     <div class="footnote trunc${a.state === 'running' ? ' dim' : ''}">${a.result ? esc(a.result) : t('pane.agentWorking')}</div>
     ${a.tokens !== undefined ? `<div class="usage"><span class="caption dim tab trunc">${t('pane.agentUsage', { tokens: a.tokens, tools: a.tools })}</span><span class="btn plain">${t('pane.detailShow')}</span></div>` : ''}
-  </div>`
+  </div></div></div>`
 }
 
 const ledgerRow = i => {
@@ -620,7 +693,7 @@ const ledgerRow = i => {
     <code>${code(i.id)}</code>
     <div style="flex:1;min-width:0">
       <div class="footnote">${esc(i.text)}</div>
-      <div class="owner">${agent ? diamondSvg(AGENT_LOOK[agent.state].hex, false) : ''}<span class="caption dim trunc">${ownerText}</span></div>
+      <div class="owner">${agent ? runeSvg(AGENT_STATUS[agent.state], AGENT_LOOK[agent.state].hex, agent.state === 'running', 14) : ''}<span class="caption dim trunc">${ownerText}</span></div>
     </div>
   </div>`
 }
@@ -651,17 +724,24 @@ if (q.get('view') === 'states') {
           <div class="caption tab">${breakdown()}</div>
         </div>
       </div>
-      <div class="row" style="align-items:stretch;column-gap:6px">
-        ${metric(count('running') + runningAgents, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : '')}
-        ${metric(count('asking'), t('pane.kpiAsking'), 'warning')}
-        ${metric(count('open') + count('failed') + count('unreleased') + agentCount('verify'), t('pane.kpiOpen'), 'claude')}
+      <div class="figures">
+        ${combSvg([
+          { kind: 'running', hex: STATUS.running.hex, isLit: count('running') + runningAgents > 0 },
+          { kind: 'asking', hex: STATUS.asking.hex, isLit: count('asking') > 0 },
+          { kind: 'open', hex: STATUS.open.hex, isLit: count('open') + count('failed') + count('unreleased') + agentCount('verify') > 0 },
+        ])}
+        <div class="list">
+          ${metric(count('running') + runningAgents, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : '')}
+          ${metric(count('asking'), t('pane.kpiAsking'), 'warning')}
+          ${metric(count('open') + count('failed') + count('unreleased') + agentCount('verify'), t('pane.kpiOpen'), 'claude')}
+        </div>
       </div>
     </div>
-    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.items')}</span></span><span class="caption dim tab">${t('pane.itemsOpen', { n: ledger.length })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">⬡　</span><span class="dim">${t('pane.items')}</span></span><span class="caption dim tab">${t('pane.itemsOpen', { n: ledger.length })}</span></div>
     ${ledger.map(ledgerRow).join('')}
-    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.agents')}</span></span><span class="caption dim tab">${t('pane.agentsMeta', { running: runningAgents, ended: agents.length - runningAgents })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">⬡　</span><span class="dim">${t('pane.agents')}</span></span><span class="caption dim tab">${t('pane.agentsMeta', { running: runningAgents, ended: agents.length - runningAgents })}</span></div>
     ${agents.map(agentCard).join('')}
-    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">◆　</span><span class="dim">${t('pane.sessions')}</span></span><span class="caption dim tab">${t('pane.sessionsMeta', { live: sessions.length, ended })}</span></div>
+    <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">⬡　</span><span class="dim">${t('pane.sessions')}</span></span><span class="caption dim tab">${t('pane.sessionsMeta', { live: sessions.length, ended })}</span></div>
     ${sessions.map(card).join('')}
     <div class="row" style="margin-top:2px"><span class="btn plain">${t('pane.showEnded', { n: ended })}</span></div>
     <div class="row" style="flex-wrap:wrap;column-gap:8px;margin-top:6px"><span class="btn">${t('pane.web')}</span><span class="caption">${t('pane.webHint')}</span></div>
