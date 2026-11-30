@@ -357,4 +357,168 @@ describe('the galaxy on the web board (T-73)', () => {
       await page.close()
     }
   })
+
+  test('a motion the board does not draw is dropped: an unknown name, a lap or steps not in the board\'s form, and nothing from the data runs (T-76)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // Each part: its data-gx, -d, -n and -o, as a picture from elsewhere could carry them. Only the first is the board's form.
+    const parts: [string, string, string, string, string][] = [
+      ['ok', 'spin', '2s', '16', '0s'],
+      ['name-unknown', 'evil', '2s', '16', '0s'],
+      ['name-case', 'SPIN', '2s', '16', '0s'],
+      ['name-space', 'spin ', '2s', '16', '0s'],
+      ['name-two', 'spin;ping', '2s', '16', '0s'],
+      ['name-proto', '__proto__', '2s', '16', '0s'],
+      ['name-empty', '', '2s', '16', '0s'],
+      ['d-rule', 'spin', '2s;animation:gx-ping 1s infinite', '16', '0s'],
+      ['d-unitless', 'spin', '2', '16', '0s'],
+      ['d-other-unit', 'spin', '2000ms', '16', '0s'],
+      ['d-negative', 'spin', '-2s', '16', '0s'],
+      ['d-var', 'spin', 'var(--gx-t)', '16', '0s'],
+      ['d-calc', 'spin', 'calc(2s)', '16', '0s'],
+      ['d-exponent', 'spin', '1e3s', '16', '0s'],
+      ['d-newline', 'spin', '2s&#10;', '16', '0s'],
+      ['d-empty', 'spin', '', '16', '0s'],
+      ['n-zero', 'spin', '2s', '0', '0s'],
+      ['n-negative', 'spin', '2s', '-4', '0s'],
+      ['n-fraction', 'spin', '2s', '1.5', '0s'],
+      ['n-exponent', 'spin', '2s', '1e3', '0s'],
+      ['n-paren', 'spin', '2s', '16)', '0s'],
+      ['n-rule', 'spin', '2s', '16;color:red', '0s'],
+      ['n-big', 'spin', '2s', '1234567', '0s'],
+      ['n-empty', 'spin', '2s', '', '0s'],
+      ['o-rule', 'spin', '2s', '16', '0s;color:red'],
+    ]
+    const PWN = `document.body.setAttribute('data-pwned','gx')`
+    const g = ([id, gx, d, n, o]: (typeof parts)[number]) => `<g id="gx-probe-${id}" data-gx="${gx}" data-gx-d="${d}" data-gx-n="${n}" data-gx-o="${o}" onload="${PWN}" onanimationstart="${PWN}"><circle r="4" fill="#fff"/></g>`
+    // Without its data-gx-n and -o: a lap alone is no motion either.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 470" class="gx-svg" onload="${PWN}">${parts.map(g).join('')}<g id="gx-probe-d-only" data-gx="spin" data-gx-d="2s"><circle r="4"/></g><text x="10" y="10">&lt;img src=x onerror="${PWN}"&gt;</text></svg>`
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ drawn: boolean; parts: Record<string, { gx: string | null; vars: string; animation: string; running: number }>; pwned: string | null; handlers: number; made: number; text: string }>(
+        url,
+        ready,
+        `(async () => {
+          // The board's next answer carries this picture at both sizes (the page asks again every 5 s).
+          const svg = ${JSON.stringify(svg)}
+          const real = window.fetch
+          window.fetch = async (input, init) => {
+            if (!String(input).startsWith('/api/board')) return real(input, init)
+            const headers = { ...(init && init.headers) }
+            delete headers['If-None-Match']
+            const data = await (await real(input, { ...init, headers })).json()
+            data.cosmos = { ...data.cosmos, wide: { svg, bodies: [] }, narrow: { svg, bodies: [] } }
+            return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"probe"' } })
+          }
+          for (let i = 0; i < 100 && !document.getElementById('gx-probe-ok'); i++) await new Promise(ok => setTimeout(ok, 100))
+          await new Promise(ok => setTimeout(ok, 300))
+          window.fetch = real
+          const parts = {}
+          for (const node of document.querySelectorAll('#galaxy [id^="gx-probe-"]')) {
+            parts[node.id.slice('gx-probe-'.length)] = {
+              gx: node.getAttribute('data-gx'),
+              vars: ['d', 'n', 'o'].map(name => node.style.getPropertyValue('--gx-' + name)).join('|'),
+              animation: getComputedStyle(node).animationName,
+              running: node.getAnimations().length,
+            }
+          }
+          const box = document.getElementById('galaxy')
+          return {
+            drawn: !!document.getElementById('gx-probe-ok'),
+            parts,
+            pwned: document.body.getAttribute('data-pwned'),
+            handlers: [...box.querySelectorAll('*')].filter(n => [...n.attributes].some(a => /^on/i.test(a.name))).length,
+            made: box.querySelectorAll('img, script, foreignObject, image, a, iframe').length,
+            text: box.querySelector('svg text').textContent,
+          }
+        })()`,
+      )
+      assert.equal(seen.drawn, true, 'the probe picture was not drawn')
+      // The board's form moves, its figures set as the variables the rules read.
+      assert.deepEqual(seen.parts.ok, { gx: 'spin', vars: '2s|16|0s', animation: 'gx-spin', running: 1 })
+      // Everything else stands still: its data-gx taken off, no variable set, no animation.
+      const dropped = [...parts.slice(1).map(p => p[0]), 'd-only']
+      assert.deepEqual(Object.keys(seen.parts).sort(), ['ok', ...dropped].sort())
+      for (const id of dropped) assert.deepEqual(seen.parts[id], { gx: null, vars: '||', animation: 'none', running: 0 }, id)
+      // Nothing from the data ran or became an element; its words are text.
+      assert.equal(seen.pwned, null)
+      assert.equal(seen.handlers, 0)
+      assert.equal(seen.made, 0)
+      assert.equal(seen.text, `<img src=x onerror="${PWN}">`)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('the orbits change frame on the same steps as every other motion, whatever the clock says when it is drawn (T-76)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // The board's clock (--gx-t) is set when a picture is drawn; the orbits' delays count from it and the other motions'
+    // do not. Drawn again at moments a twelfth, an eighth or a sixth of a second past the whole second, every moving
+    // part must still change frame on one grid: 8 times a second, 6 once the picture is dense (more than 12 bodies).
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const real = Date.now
+      const wait = () => new Promise(ok => setTimeout(ok, 200))
+      const mod = (a, b) => ((a % b) + b) % b
+      const out = []
+      try {
+        for (const ms of [0, 83, 125, 167, 250, 333, 417, 500, 583, 750, 917]) {
+          Date.now = () => 1800000000000 + ms
+          // Narrow, then wide again: each size is drawn anew, with the clock read then.
+          for (const width of ['400px', '']) {
+            slot.style.width = width
+            await wait()
+            const svg = document.querySelector('#galaxy svg')
+            const anims = svg.getAnimations({ subtree: true }).filter(a => a.playState === 'running' && a.effect.target.hasAttribute('data-gx'))
+            const fps = Math.round(Math.max(...anims.map(a => { const s = getComputedStyle(a.effect.target); return parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10) / parseFloat(s.animationDuration) })))
+            const grid = 1000 / fps
+            // When each part changes frame, on the page's timeline: its start, less its delay, every step of its lap.
+            const instants = []
+            const phases = new Set()
+            for (const a of anims) {
+              const s = getComputedStyle(a.effect.target)
+              const step = (parseFloat(s.animationDuration) * 1000) / parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10)
+              const first = mod(a.startTime - a.effect.getTiming().delay, step)
+              phases.add(Math.round(mod(first, grid)) % Math.round(grid))
+              for (let at = first; at < 1000; at += step) instants.push(at)
+            }
+            // The moments in a second the picture changes (any part), those under 4 ms apart counted once (one paint:
+            // a screen frame is 16.7 ms).
+            instants.sort((a, b) => a - b)
+            const perSecond = instants.filter((at, i) => (i ? at - instants[i - 1] : at + 1000 - instants[instants.length - 1]) > 4).length || (instants.length ? 1 : 0)
+            out.push({ ms, size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', clock: document.getElementById('galaxy').style.getPropertyValue('--gx-t'), fps, parts: anims.length, orbits: anims.filter(a => a.effect.target.classList.contains('gx-orb')).length, phases: [...phases], perSecond })
+          }
+        }
+      } finally {
+        Date.now = real
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { ms: number; size: string; clock: string; fps: number; parts: number; orbits: number; phases: number[]; perSecond: number }[]
+    const check = (seen: Seen, grids: Record<string, number>) => {
+      assert.equal(seen.length, 22)
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        const fps = grids[one.size]!
+        assert.equal(one.fps, fps, at)
+        assert.ok(one.orbits > 0 && one.parts > one.orbits, at)
+        // One phase for all on the grid, within 4 ms (well inside one screen frame): laps and delays are said to the
+        // millisecond, so on the grid of 6 a lap such as 1.667 s steps a few hundredths of a millisecond off it each time.
+        const grid = Math.round(1000 / fps)
+        assert.ok(one.phases.every(p => one.phases.every(q => Math.min(Math.abs(p - q), grid - Math.abs(p - q)) <= 4)), at)
+        assert.equal(one.perSecond, fps, at)
+      }
+    }
+    const page = await openBrowser(exe)
+    try {
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 8 })
+      // Thirteen sessions more: the wide picture is dense (more than 12 bodies); the narrow one folds them into a cluster.
+      for (let i = 0; i < 13; i++) await reportTool(w.ctx(`claude-code:3c5d7e9f-0a1b-4c2d-8e3f-${String(i).padStart(12, '0')}`), { status: 'in_progress', summary: `Acme step ${i}`, title: `Acme part ${i}` })
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 6 })
+    } finally {
+      await page.close()
+    }
+  })
 })

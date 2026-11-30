@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -10,7 +10,7 @@ import { isSameId } from '../../hooks/qa'
 import { isHandedOff } from '../../hooks/sessions'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
-import { loadProject, mergeLegacy, paths } from '../src/store'
+import { fillClosedAt, loadProject, mergeLegacy, paths } from '../src/store'
 import { ledgerTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
@@ -296,5 +296,28 @@ describe('E1 merge: no field is lost, whichever copy stands', () => {
     const [one] = mergeLegacy(project([ours]), project([theirs]), false).ledger
     assert.equal(one!.criteria, undefined)
     assert.equal(one!.qa, undefined)
+  })
+})
+
+describe('filling in when old work was closed changes nothing else (T-76)', () => {
+  let w: World
+  beforeEach(() => {
+    w = world('en', { legacy: true })
+  })
+  afterEach(() => w.done())
+
+  test('both copies keep their revision, no galaxy phase is added, and only the items filled in change', async () => {
+    const ref = (await resolveProject(w.repo))!
+    const ledger = [item(1, { status: 'done', updatedAt: 5000 }), item(2, { updatedAt: 6000 }), item(3, { status: 'dropped', updatedAt: 7000, closedAt: 6500 })]
+    // As a core before v1.4.0 left the project: revision 7, no galaxy phase (cosmos), item 1 closed without closedAt.
+    const older = { ...project(ledger, { key: ref.key, name: ref.name, path: ref.path }), schema: 2 as const, revision: 7 }
+    const files = [paths(w.env).project(ref), paths(w.env).legacyProject(ref)]
+    for (const file of files) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `${JSON.stringify(older, null, 2)}\n`)
+    }
+    assert.equal(await fillClosedAt(ref, w.env, 9000), 1)
+    const expected = { ...older, closedAtFilledAt: 9000, ledger: [{ ...ledger[0]!, closedAt: 5000 }, ledger[1]!, ledger[2]!] }
+    for (const file of files) assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), expected, file)
   })
 })
