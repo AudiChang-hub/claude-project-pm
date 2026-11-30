@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { GALAXY_CSS, GALAXY_WEB_CSS } from '../../hooks/galaxy'
 import { kpiOf } from '../../hooks/sessions'
 import type { Served } from '../src/http'
 import { boardAddress, serve } from '../src/http'
@@ -166,6 +167,25 @@ describe('the galaxy on the web board (T-73)', () => {
     for (const value of ['url(#gw-halo)', 'animation:gx-spin 10s linear infinite', 'calc(-7s - var(--gx-t,0s))', 'translate(-12.5 4)']) assert.ok(!bad.test(value), value)
   })
 
+  test('app.css has the galaxy\'s rules word for word, and the page takes each motion\'s figures only in the forms the board draws (T-73 QA)', async () => {
+    const css = readFileSync(fileURLToPath(new URL('../src/web/app.css', import.meta.url)), 'utf8')
+    for (const rule of [...GALAXY_CSS, ...GALAXY_WEB_CSS]) assert.ok(css.includes(rule), `app.css lacks ${rule}`)
+    const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
+    const moves = new Function(`return ${/const GX_MOVES = (new Set\(\[[^\]]*\]\))/.exec(source)![1]}`)() as Set<string>
+    const delay = new Function(`return ${/const GX_DELAY = (\/.*\/)\n/.exec(source)![1]}`)() as RegExp
+    // The page knows every motion app.css has, and no other.
+    assert.deepEqual([...moves].sort(), GALAXY_WEB_CSS.map(rule => /^\[data-gx=([a-z0-9]+)\]/.exec(rule)?.[1]).filter(Boolean).sort())
+    // Every delay the board's pictures carry is one the page takes; nothing else is.
+    const { json } = await boardOf(w.ctx(), (await resolveProject(w.repo))!, false)
+    for (const svg of [json.cosmos.wide.svg, json.cosmos.narrow.svg]) {
+      assert.ok(!/<style|\sstyle=/.test(svg), 'an inline style in the board\'s picture')
+      const delays = [...svg.matchAll(/data-gx-(?:o|at)="([^"]*)"/g)].map(m => m[1]!)
+      assert.ok(delays.length > 10)
+      for (const value of delays) assert.ok(delay.test(value), value)
+    }
+    for (const value of ['1s;color:red', 'calc(1s - var(--x))', 'var(--gx-t)', '-7s - var(--gx-t,0s)', 'url(#x)', '']) assert.ok(!delay.test(value), value)
+  })
+
   test('each body opens its card by click or Enter, names only, Esc closes it and the focus goes back; nothing from the data runs', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
@@ -258,6 +278,66 @@ describe('the galaxy on the web board (T-73)', () => {
       assert.equal(off.placed, 4)
       // Turned on again for the next tab.
       await page.evaluate(url, ready, `document.getElementById('motion').click()`)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('under the board\'s own CSP (no inline style) every body moves, the bang plays, and no one-shot effect or focus ring shows otherwise (T-73 QA)', async t => {
+    // The page as the board serves it: its policy allows no inline style, so the galaxy cannot lean on a <style> in
+    // the picture or a style attribute; what it needs is in app.css, each element's own figures set through the CSSOM.
+    const csp = (await fetch(url)).headers.get('content-security-policy') ?? ''
+    assert.match(csp, /(^|;)\s*style-src 'self'\s*(;|$)/)
+    assert.ok(!csp.includes('unsafe-inline'), csp)
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    const inSvg = `const svg = document.querySelector('#galaxy svg'); const runs = n => n.getAnimations().filter(a => a.playState === 'running').length`
+    try {
+      // The first visit plays the big bang (the first item was opened a moment ago): its flash and shock wave animate.
+      const bang = await page.evaluate<{ isBang: boolean; shown: string; flash: number; shock: number }>(
+        url,
+        ready,
+        `(() => { ${inSvg}; return { isBang: svg.classList.contains('is-bang'), shown: getComputedStyle(svg.querySelector('.gx-fx-bang')).display, flash: runs(svg.querySelector('.gx-fx-bang .gx-flash')), shock: runs(svg.querySelector('.gx-fx-bang .gx-shock')) } })()`,
+      )
+      assert.deepEqual({ ...bang, shown: bang.shown !== 'none' }, { isBang: true, shown: true, flash: 1, shock: 1 })
+      // Then the steady galaxy: running animations, every body where its orbit has moved it a second and a half on.
+      const seen = await page.evaluate<{ isBang: boolean; anims: number; moved: number[]; fx: string[]; rings: string[]; ringOpen: string; ringOthers: string[] }>(
+        url,
+        ready,
+        `(async () => {
+          ${inSvg}
+          const bodies = [...svg.querySelectorAll('.gx-body')]
+          const where = () => bodies.map(n => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
+          const one = where()
+          await new Promise(ok => setTimeout(ok, 1500))
+          const two = where()
+          const anims = document.getAnimations().filter(a => a.playState === 'running' && a.effect && svg.contains(a.effect.target)).length
+          const fx = [...svg.querySelectorAll('.gx-fx')].map(n => getComputedStyle(n).display)
+          const rings = [...svg.querySelectorAll('.gx-ring')].map(n => getComputedStyle(n).opacity)
+          // A body opened shows its own ring, and only it.
+          bodies[0].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+          await new Promise(ok => setTimeout(ok, 50))
+          return {
+            isBang: svg.classList.contains('is-bang'),
+            anims,
+            moved: one.map((p, i) => Math.round(Math.hypot(two[i][0] - p[0], two[i][1] - p[1]) * 10) / 10),
+            fx,
+            rings,
+            ringOpen: getComputedStyle(bodies[0].querySelector('.gx-ring')).opacity,
+            ringOthers: bodies.slice(1).map(n => getComputedStyle(n.querySelector('.gx-ring')).opacity),
+          }
+        })()`,
+      )
+      assert.equal(seen.isBang, false)
+      assert.ok(seen.anims > 5, JSON.stringify(seen))
+      assert.equal(seen.moved.length, 4)
+      for (const px of seen.moved) assert.ok(px >= 2, `a body that did not move: ${JSON.stringify(seen.moved)}`)
+      assert.ok(seen.fx.length >= 1)
+      assert.deepEqual(seen.fx, seen.fx.map(() => 'none'))
+      assert.deepEqual(seen.rings, seen.rings.map(() => '0'))
+      assert.equal(seen.ringOpen, '1')
+      assert.deepEqual(seen.ringOthers, ['0', '0', '0'])
     } finally {
       await page.close()
     }

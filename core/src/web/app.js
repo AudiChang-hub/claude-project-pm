@@ -559,14 +559,37 @@
   // only, never an id, T-43), Esc closes it and gives the focus back. The body pointed at, focused or open holds still.
   // The orbits' delays come from the clock (--gx-t), so a galaxy drawn again carries on where it was. The big bang and
   // the big crunch play once per phase change in this browser (remembered here, so a reload does not play them again).
+  //
+  // The board's CSP takes no inline style (src/http.ts): the galaxy's rules are in app.css, and a moving part says its
+  // motion in data-gx (which keyframes) and its figures in data-gx-d, -n, -o and -at, which are set here as CSS
+  // variables through the CSSOM, each only when it is a figure of the form the board draws (GX_FIGURES).
   const GX_TAGS = new Set(['svg', 'g', 'circle', 'ellipse', 'path', 'rect', 'text', 'title', 'style', 'defs', 'radialGradient', 'linearGradient', 'stop'])
   const GX_ATTRS = new Set([
-    'xmlns', 'width', 'height', 'viewBox', 'class', 'id', 'transform', 'style', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+    'xmlns', 'width', 'height', 'viewBox', 'class', 'id', 'transform', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
     'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
     'offset', 'stop-color', 'stop-opacity', 'pathLength', 'text-anchor', 'font-family', 'font-size', 'font-weight', 'tabindex', 'role', 'data-key',
+    'data-gx', 'data-gx-d', 'data-gx-n', 'data-gx-o', 'data-gx-at',
   ])
   /** What a value must not hold: a link, a script, a load, an escape; url() only to the picture's own gradients. */
   const GX_BAD = /javascript:|expression\s*\(|@import|\\|<|url\(\s*(?!#[\w-]+\s*\))/i
+  /** The motions app.css has (hooks/galaxy.ts MOVES). */
+  const GX_MOVES = new Set(['spin', 'spinr', 'swell', 'ping', 'jit', 'jit8', 'jit6', 'blink', 'breathe'])
+  /** Each figure's form: a lap in seconds, its steps, a delay (from the board's clock or not). */
+  const GX_DELAY = /^(?:-?\d{1,6}(?:\.\d{1,3})?s|calc\(-?\d{1,6}(?:\.\d{1,3})?s - var\(--gx-t,0s\)\))$/
+  const GX_FIGURES = { d: /^\d{1,6}(?:\.\d{1,3})?s$/, n: /^[1-9]\d{0,5}$/, o: GX_DELAY }
+  /** A part's motion as CSS variables: all its figures right, or it stands still (no data-gx, no motion). */
+  function setMotion(node) {
+    if (node.hasAttribute('data-gx')) {
+      const figures = Object.keys(GX_FIGURES).map(name => [name, node.getAttribute(`data-gx-${name}`) || ''])
+      if (GX_MOVES.has(node.getAttribute('data-gx')) && figures.every(([name, value]) => GX_FIGURES[name].test(value))) for (const [name, value] of figures) node.style.setProperty(`--gx-${name}`, value)
+      else node.removeAttribute('data-gx')
+    }
+    const at = node.getAttribute('data-gx-at')
+    if (at !== null) {
+      if (GX_DELAY.test(at)) node.style.setProperty('--gx-at', at)
+      else node.removeAttribute('data-gx-at')
+    }
+  }
   /** The galaxy as elements of this page, or null for anything that is not one: its drawing elements and attributes only. */
   function galaxyNode(text) {
     if (!window.DOMParser || typeof text !== 'string' || !text) return null
@@ -576,9 +599,13 @@
     for (const node of [root, ...root.querySelectorAll('*')]) {
       if (node.namespaceURI !== SVG || !GX_TAGS.has(node.localName)) return null
       for (const attr of [...node.attributes]) if (!GX_ATTRS.has(attr.name) || GX_BAD.test(attr.value)) node.removeAttribute(attr.name)
-      if (node.localName === 'style' && GX_BAD.test(node.textContent)) node.textContent = ''
+      // The CSP would refuse a <style> in the picture: the galaxy's rules are app.css's.
+      if (node.localName === 'style') node.remove()
     }
-    return document.importNode(root, true)
+    const node = document.importNode(root, true)
+    for (const part of node.querySelectorAll('[data-gx], [data-gx-at]')) setMotion(part)
+
+    return node
   }
 
   const galaxy = (() => {
@@ -731,7 +758,7 @@
       size = next
       drawn = text
       // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
-      // On the picture's grid of 12 steps a second (hooks/galaxy.ts FPS), so all its parts step together.
+      // The same for all its parts, so they step together on the picture's grid (hooks/galaxy.ts WEB_FPS).
       box.style.setProperty('--gx-t', `${(Math.round(((Date.now() / 1000) % 25200) * 12) / 12).toFixed(4)}s`)
       box.replaceChildren(...(node ? [node] : []))
       if (open && !bodyOf(open)) close(false)

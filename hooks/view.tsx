@@ -37,6 +37,7 @@ const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
 const galaxyPick = atom({ plugin: 'project-pm', key: 'galaxyPick' } as const, null as string | null)
+const galaxyPicksAll = atom({ plugin: 'project-pm', key: 'galaxyPicksAll' } as const, false)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
@@ -107,7 +108,7 @@ function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, l
 
 /** A class's theme color on the pane: the statuses' of the same meaning. */
 const CLASS_COLOR: Partial<Record<BodyClass, string>> = { doing: 'success', ask: 'warning', broken: 'error', pickup: 'warning', parked: 'claude' }
-/** How many of the galaxy's bodies the pane lists as buttons; the rest are counted. */
+/** How many of the galaxy's bodies the pane lists as buttons at first; a button lists them all (T-73 QA). */
 const PICKS_SHOWN = 7
 
 // ── The band ──
@@ -164,6 +165,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const detail = await read($, detailShown)
   const pick = await read($, galaxyPick)
+  const isAllPicks = await read($, galaxyPicksAll)
   const isWebOpening = await read($, webOpening)
   const isWebHelp = await read($, webHelp)
   const liveFigures = await read($, liveContext)
@@ -326,15 +328,21 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const picks = galaxy.isSingular ? [] : galaxy.bodies
   const picked = picks.find(b => b.key === pick)
   const short = (text: string) => ([...text].length > 12 ? `${[...text].slice(0, 12).join('')}…` : text)
+  // Every body can be opened: the first few listed, and a button for all of them (the one open stays listed).
+  const listed = isAllPicks ? picks : picks.filter((b, i) => i < PICKS_SHOWN || b.key === picked?.key)
   const pickRow = picks.length > 0 && (
     <Box key="gx:picks" flexDirection="row" flexWrap="wrap" columnGap="xs" rowGap="xs" alignItems="center">
-      {picks.slice(0, PICKS_SHOWN).map(b => (
+      {listed.map(b => (
         <Button key={`gx:${b.key}`} variant={picked?.key === b.key ? 'primary' : 'secondary'} label={`${bodyName(b.type)}・${short(b.name)}`} onPress={() => update($, galaxyPick, v => (v === b.key ? null : b.key))} />
       ))}
-      {picks.length > PICKS_SHOWN && (
-        <Text key="gx:more" size="caption" dimColor>
-          {t('galaxy.more', { n: picks.length - PICKS_SHOWN })}
-        </Text>
+      {picks.length > PICKS_SHOWN && (isAllPicks || listed.length < picks.length) && (
+        <Button
+          key="gx:all"
+          plain
+          dimColor
+          label={isAllPicks ? t('galaxy.fewer', { n: PICKS_SHOWN }) : t('galaxy.more', { n: picks.length - listed.length })}
+          onPress={() => update($, galaxyPicksAll, v => !v)}
+        />
       )}
     </Box>
   )

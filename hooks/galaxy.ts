@@ -334,7 +334,82 @@ const DENSE_AFTER = 12
  * its moving parts at once, so it is painted again that often and no more (the CPU), and still reads as smooth.
  */
 const FPS = 12
-const onGrid = (seconds: number) => Math.round(seconds * FPS) / FPS
+/**
+ * The web board's grid (T-73 QA): inlined in the page, each moving part is a layer of its own and every step makes the
+ * page paint and lay out its layers again, which costs more there than in the pane's picture. So the web board steps
+ * all its motions 8 times a second, 6 once the picture is dense, every lap, delay and step exactly on that grid (one
+ * paint per step for the whole picture): measured under the board's CSP, that keeps its main thread and the browser's
+ * CPU under v1.3.3's.
+ */
+const WEB_FPS = 8
+const DENSE_WEB_FPS = 6
+/** Three decimals: a delay on a grid of 6 or 8 a second stays on it (two would put some steps a few ms off). */
+const n3 = (v: number) => (Math.round(v * 1000) / 1000).toString()
+const onGrid = (seconds: number, fps = FPS) => Math.round(seconds * fps) / fps
+/** How many steps a turn of `T` seconds takes on the grid. */
+const stepCount = (T: number, fps = FPS) => Math.max(1, Math.round(T * fps))
+
+// ── The galaxy's fixed rules (T-73 QA): the same for the pane, whose picture carries them in a <style> of its own, and
+// the web board, whose policy (core/src/http.ts) takes no inline style: there they are in core/src/web/app.css, word for
+// word (core/test/galaxy.spec.ts checks it), and each moving part's own figures come as data-gx-* the page sets as CSS
+// variables through the CSSOM (core/src/web/app.js). ──
+
+const RING_CSS = '.gx-ring{opacity:0}.gx-body:focus{outline:none}.gx-body:focus-visible .gx-ring,.gx-body.is-held .gx-ring{opacity:1}'
+// Hovering, focusing or opening a body holds its own orbit (the pane's frame does :hover too).
+const HOLD_CSS = '.gx-orb:hover,.gx-orb:hover>g>.gx-orb-r,.gx-orb:focus-within,.gx-orb:focus-within>g>.gx-orb-r,.gx-orb.is-held,.gx-orb.is-held>g>.gx-orb-r{animation-play-state:paused!important}'
+const KEYFRAMES_CSS = [
+  // From 0 explicitly: an orbit's own transform (its phase, for a still picture) must not be where its turn starts.
+  '@keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}',
+  '@keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}',
+  '@keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}',
+  '@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}',
+  '@keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}',
+  '@keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}',
+]
+// One-shot: the bang and the crunch (fill both: before its delay the start, after it the end). Off, the fx are not drawn.
+const ONE_SHOT_CSS = [
+  '.gx-fx{display:none}.is-bang .gx-fx-bang,.is-crunch .gx-fx-crunch{display:inline}',
+  '.is-bang .gx-flare{opacity:0;animation:gx-out .6s ease-in both}@keyframes gx-out{from{transform:none;opacity:1}to{transform:scale(2.4);opacity:0}}',
+  '.gx-flash{opacity:0}.is-bang .gx-flash,.is-crunch .gx-flash{animation:gx-flash .9s ease-out both}@keyframes gx-flash{0%{transform:scale(.2);opacity:1}100%{transform:scale(16);opacity:0}}',
+  '.gx-shock{opacity:0}.is-bang .gx-shock{animation:gx-shock 1.6s ease-out both}@keyframes gx-shock{0%{transform:scale(1);opacity:.95}100%{transform:scale(22);opacity:0}}',
+  '.gx-deb{opacity:0}.is-bang .gx-deb{animation:gx-deb 1.3s cubic-bezier(.15,.7,.3,1) both}@keyframes gx-deb{0%{transform:scale(0);opacity:1}75%{opacity:.85}100%{transform:scale(1);opacity:0}}',
+  '.is-bang .gx-core{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) .65s both}.is-bang .gx-part{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) both}@keyframes gx-grow{0%{transform:scale(0) rotate(-40deg);opacity:0}100%{transform:none;opacity:1}}',
+  '.gx-fall,.gx-shrink{opacity:0}.is-crunch .gx-fall{animation:gx-fall 1.8s cubic-bezier(.55,0,.9,.4) both}.is-crunch .gx-shrink{animation:gx-fall .8s ease-in both}@keyframes gx-fall{0%{transform:none;opacity:1}85%{opacity:1}100%{transform:rotate(230deg) scale(0);opacity:0}}',
+]
+const APPEAR_CSS = '@keyframes gx-appear{0%{transform:scale(0);opacity:0}100%{transform:none;opacity:1}}'
+/** When the singularity comes back in a crunch: `s` seconds after it began. */
+const appearCss = (s: number) => `.is-crunch .gx-single{animation:gx-appear .8s ease-out ${n2(s)}s both}`
+const APPEAR_AT = 2.45
+/** The motions a part of the picture can have, each a keyframes above; `alt`: there and back. */
+const MOVES = { spin: false, spinr: false, swell: true, ping: false, jit: false, jit8: false, jit6: false, blink: false, breathe: true } as const
+type MoveName = keyof typeof MOVES
+/**
+ * The shake of a 3 s lap on a grid of `fps` a second: still, then three poses a step each from about three quarters in
+ * (gx-jit is the one of 12 a second, the pane's).
+ */
+const jitKeyframes = (fps: number) => {
+  const pc = (s: number) => `${n2((s / 3) * 100)}%`
+  const a = Math.round(2.25 * fps) / fps
+  const end = a + 4 / fps
+
+  return `@keyframes gx-jit${fps}{${[...new Set(['0%', pc(a), end >= 3 ? '100%' : pc(end), '100%'])].join(',')}{transform:none}${pc(a + 1 / fps)}{transform:translate(1.6px,-.6px)}${pc(a + 2 / fps)}{transform:translate(-1.5px,.5px)}${pc(a + 3 / fps)}{transform:translate(.9px,0)}}`
+}
+
+/** The rules both the pane's picture and the web board have. */
+export const GALAXY_CSS: readonly string[] = [RING_CSS, HOLD_CSS, ...KEYFRAMES_CSS, ...ONE_SHOT_CSS, APPEAR_CSS]
+/**
+ * The web board's own: its bodies are buttons, its one-shots play from when the page puts the class on, and each moving
+ * part takes its motion from its data-gx (which keyframes) and its figures from the variables the page sets from its
+ * data-gx-d (a lap), -n (its steps), -o (where in it, the board's clock --gx-t taken off) and -at (a one-shot's delay).
+ */
+export const GALAXY_WEB_CSS: readonly string[] = [
+  '.gx-body{cursor:pointer}',
+  appearCss(APPEAR_AT),
+  jitKeyframes(WEB_FPS),
+  jitKeyframes(DENSE_WEB_FPS),
+  ...(Object.entries(MOVES) as [MoveName, boolean][]).map(([name, alt]) => `[data-gx=${name}]{animation:gx-${name} var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite${alt ? ' alternate' : ''}}`),
+  '.is-bang [data-gx-at],.is-crunch [data-gx-at]{animation-delay:var(--gx-at)}',
+]
 /** How long a lap takes, seconds: working bodies on the inner ring; everything else on the outer ring, slowly drifting. */
 const LAP = { inner: 60, outer: 240, centre: 36, comet: 30, planet: 12, planetSlow: 30, planetDense: 24, satellite: 6, belt: 360 } as const
 
@@ -411,12 +486,24 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const clock = o.clock ?? 0
 
   /** An orbit's delay: from the pane's clock, or from the board's (--gx-t). */
-  const orbitDelay = (offset: number, period: number) => (isWeb ? `calc(${n2(-onGrid(mod(offset, period)))}s - var(--gx-t,0s))` : `${n2(-onGrid(mod(offset + clock, period)))}s`)
-  const anim = (value: string) => ` style="animation:${value}"`
-  /** A turn's timing: in steps on the grid (FPS a second). */
-  const stepsOf = (T: number) => `steps(${Math.max(1, Math.round(T * FPS))})`
+  const orbitDelay = (offset: number, period: number) => (isWeb ? `calc(${n3(-onGrid(mod(offset, period), fps))}s - var(--gx-t,0s))` : `${n2(-onGrid(mod(offset + clock, period)))}s`)
+  /** A delay that is not an orbit's: on the web board's grid there. */
+  const delayOf = (s: number) => (isWeb ? `${n3(onGrid(s, fps))}s` : `${n2(s)}s`)
+  /**
+   * A part's motion: keyframes `name`, `d` seconds a lap in `n` steps, from `o` (a delay). The pane's picture says it in
+   * a style attribute; the web board's in data-gx-*, which the page turns into CSS variables (its CSP: no inline style).
+   */
+  const move = (name: MoveName, d: number, n: number, o?: string) => {
+    if (!isWeb) return ` style="animation:gx-${name} ${n2(d)}s steps(${n}) ${o ? `${o} ` : ''}infinite${MOVES[name] ? ' alternate' : ''}"`
+    // The web board's grid: a lap of whole steps (a blink's half too, where it changes), the shake of that grid.
+    const lap = name === 'jit' ? d : name === 'blink' ? 2 * Math.max(1 / fps, onGrid(d / 2, fps)) : Math.max(1 / fps, onGrid(d, fps))
+    const steps = n === 1 ? 1 : stepCount(lap, fps)
+    const shown: MoveName = name === 'jit' && fps !== FPS ? (`jit${fps}` as MoveName) : name
+
+    return ` data-gx="${shown}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o ?? '0s'}"`
+  }
   /** A turn about the body's own centre: `T` seconds a lap. */
-  const spin = (T: number) => anim(`gx-spin ${n2(T)}s ${stepsOf(T)} 0s infinite`)
+  const spin = (T: number) => move('spin', T, stepCount(T, fps), '0s')
   /**
    * An ellipse orbit: a frame flattened to the ellipse turns, and the body turns back and unflattens, so it stays round
    * and upright. Still, it stands at its phase.
@@ -425,9 +512,9 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     const at = isWeb ? phase : phase + clock
     const deg = (mod(at, T) / T) * 360
     const flat = ry / rx
-    const timing = `${n2(T)}s ${stepsOf(T)} ${orbitDelay(phase, T)} infinite`
+    const delay = orbitDelay(phase, T)
 
-    return `<g transform="scale(1 ${n2(flat)})"><g class="gx-orb" transform="rotate(${n2(deg)})"${isStill ? '' : anim(`gx-spin ${timing}`)}><g transform="translate(${n2(rx)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${isStill ? '' : anim(`gx-spinr ${timing}`)}><g transform="scale(1 ${n2(1 / flat)})">${inner}</g></g></g></g></g>`
+    return `<g transform="scale(1 ${n2(flat)})"><g class="gx-orb" transform="rotate(${n2(deg)})"${isStill ? '' : move('spin', T, stepCount(T, fps), delay)}><g transform="translate(${n2(rx)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${isStill ? '' : move('spinr', T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)})">${inner}</g></g></g></g></g>`
   }
   const rays = (n: number, r0: number, r1: number) =>
     Array.from({ length: n }, (_, i) => {
@@ -466,6 +553,8 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   // The fast ones (working, and what goes round them) carry no name plates once there are more than a few (the web board).
   const fast = bodies.filter(b => ['inner', 'center', 'comet'].includes(b.ring) || (b.ring === 'local' && shownKeys.has(b.host ?? ''))).length
   const isDense = bodies.length > DENSE_AFTER
+  /** The picture's grid: the pane's 12 a second; the web board's fewer (WEB_FPS). */
+  const fps = !isWeb ? FPS : isDense ? DENSE_WEB_FPS : WEB_FPS
   const isFewMoving = fast <= 3
   const centrePlanets = bodies.filter(b => b.ring === 'center' || (b.ring === 'local' && !shownKeys.has(b.host ?? '')))
   const hidden = new Set(centrePlanets.filter(b => b.type === 'planet').slice(spec.labels ? 6 : 3).map(b => b.key))
@@ -477,7 +566,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
       case 'star':
         return `<circle r="${r(7.5)}" fill="${C.run}" fill-opacity=".16"/><g${isStill || isDense ? '' : spin(10)}><path d="${rays(8, 6 * kk, 10 * kk)}" stroke="${C.run}" stroke-width="${r(1.3)}" stroke-linecap="round"/></g><circle r="${r(4.3)}" fill="${C.run}"/>`
       case 'redgiant':
-        return `<g${isStill ? '' : anim('gx-swell 3.25s steps(39) infinite alternate')}><circle r="${r(9)}" fill="${C.giant}" fill-opacity=".85"/><circle r="${r(11.5)}" fill="none" stroke="${C.giant}" stroke-width="${r(1.1)}" stroke-dasharray="${r(2)} ${r(2.5)}"/></g>`
+        return `<g${isStill ? '' : move('swell', 3.25, 39)}><circle r="${r(9)}" fill="${C.giant}" fill-opacity=".85"/><circle r="${r(11.5)}" fill="none" stroke="${C.giant}" stroke-width="${r(1.1)}" stroke-dasharray="${r(2)} ${r(2.5)}"/></g>`
       case 'reddwarf': {
         const sats = Array.from({ length: Math.min(isDense ? 1 : 3, b.sats ?? 1) }, (_, i) => orbit(9 * kk, 4 * kk, LAP.satellite, i * 2, `<circle r="${r(1.5)}" fill="${C.ink}"/>`, isStill)).join('')
         return `<circle r="${r(3.2)}" fill="${C.dwarf}"/><ellipse rx="${r(9)}" ry="${r(4)}" fill="none" stroke="${C.dwarf}" stroke-opacity=".5" stroke-width=".8" stroke-dasharray="1.5 2.5"/>${sats}`
@@ -486,7 +575,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
         const core = b.isAgent
           ? `<circle r="${r(3.2)}" fill="${C.ask}"/><path d="M${r(-3)} ${r(-3)}L${r(-9)} ${r(-7)}" stroke="${C.ask}" stroke-opacity=".7" stroke-width="${r(1.4)}"/>`
           : `<path d="${rays(8, 6 * kk, 8.5 * kk)}" stroke="${C.ask}" stroke-width="${r(1.2)}" stroke-linecap="round"/><circle r="${r(4.3)}" fill="${C.ask}"/>`
-        const pings = [0, 1].map(i => `<circle r="${r(6)}" fill="none" stroke="${C.ask}" stroke-width="${r(1.5)}" opacity="0"${isStill ? '' : anim(`gx-ping 2.25s steps(27) ${n2(-i * (13 / 12))}s infinite`)}/>`).join('')
+        const pings = [0, 1].map(i => `<circle r="${r(6)}" fill="none" stroke="${C.ask}" stroke-width="${r(1.5)}" opacity="0"${isStill ? '' : move('ping', 2.25, 27, delayOf(-i * (13 / 12)))}/>`).join('')
         return `<circle r="${r(13)}" fill="none" stroke="${C.ask}" stroke-opacity=".6" stroke-dasharray="${r(2)} ${r(3)}"/>${pings}${core}`
       }
       case 'supernova': {
@@ -497,7 +586,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
           const y = Math.sin(a) * rr
           return `<path d="M${n2(x)} ${n2(y - 1.8 * kk)}L${n2(x + 2 * kk)} ${n2(y + 1.4 * kk)}L${n2(x - 1.6 * kk)} ${n2(y + 1.2 * kk)}Z" fill="${C.fail}"/>`
         }).join('')
-        return `<circle r="${r(12.5)}" fill="none" stroke="${C.fail}" stroke-opacity=".55" stroke-width="${r(1)}" stroke-dasharray="${r(1)} ${r(3)}"/><g${isStill ? '' : anim('gx-jit 3s steps(1) infinite')}>${shards}<circle r="${r(3.4)}" fill="${C.face}" stroke="${C.fail}" stroke-width="${r(1.5)}"/><path d="M${r(-2)} ${r(-2.6)}L0 0L${r(-1)} ${r(1.4)}L${r(2)} ${r(2.6)}" fill="none" stroke="${C.fail}" stroke-width="${r(1.1)}"/></g>`
+        return `<circle r="${r(12.5)}" fill="none" stroke="${C.fail}" stroke-opacity=".55" stroke-width="${r(1)}" stroke-dasharray="${r(1)} ${r(3)}"/><g${isStill ? '' : move('jit', 3, 1)}>${shards}<circle r="${r(3.4)}" fill="${C.face}" stroke="${C.fail}" stroke-width="${r(1.5)}"/><path d="M${r(-2)} ${r(-2.6)}L0 0L${r(-1)} ${r(1.4)}L${r(2)} ${r(2.6)}" fill="none" stroke="${C.fail}" stroke-width="${r(1.1)}"/></g>`
       }
       case 'pulsar':
         return `<g${isStill ? '' : spin(4)}><path d="M0 0L${r(17)} ${r(-2.4)}L${r(17)} ${r(2.4)}ZM0 0L${r(-17)} ${r(-2.4)}L${r(-17)} ${r(2.4)}Z" fill="${C.ci}" fill-opacity=".85"/></g><circle r="${r(3.6)}" fill="${C.face}" stroke="${C.ci}" stroke-width="${r(1.3)}"/><circle r="${r(1.6)}" fill="${C.ci}"/>`
@@ -508,9 +597,9 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
       case 'planet':
         return `<circle r="${r(2.8)}" fill="${C.planet}"/>`
       case 'ringed':
-        return `<circle r="${r(3.4)}" fill="${C.planet}"/><g${isStill ? '' : anim('gx-blink 1.5s steps(1) infinite')}><ellipse rx="${r(8)}" ry="${r(2.6)}" transform="rotate(-18)" fill="none" stroke="${C.ask}" stroke-width="${r(1.6)}"/></g>`
+        return `<circle r="${r(3.4)}" fill="${C.planet}"/><g${isStill ? '' : move('blink', 1.5, 1)}><ellipse rx="${r(8)}" ry="${r(2.6)}" transform="rotate(-18)" fill="none" stroke="${C.ask}" stroke-width="${r(1.6)}"/></g>`
       case 'cracked':
-        return `<g${isStill ? '' : anim('gx-jit 3s steps(1) infinite')}><circle r="${r(3.6)}" fill="${C.planet}"/><path d="M${r(-1.6)} ${r(-3.4)}L${r(0.4)} ${r(-0.6)}L${r(-0.8)} ${r(0.8)}L${r(1.4)} ${r(3.4)}" fill="none" stroke="${C.space}" stroke-width="${r(1.3)}"/><path d="M${r(5)} ${r(-2)}l${r(1.6)} ${r(-1)}M${r(5.4)} ${r(2)}l${r(1.8)} ${r(0.6)}" stroke="${C.fail}" stroke-width="${r(1.3)}"/><circle r="${r(6.5)}" fill="none" stroke="${C.fail}" stroke-width="${r(1)}" stroke-dasharray="${r(1.4)} ${r(2)}"/></g>`
+        return `<g${isStill ? '' : move('jit', 3, 1)}><circle r="${r(3.6)}" fill="${C.planet}"/><path d="M${r(-1.6)} ${r(-3.4)}L${r(0.4)} ${r(-0.6)}L${r(-0.8)} ${r(0.8)}L${r(1.4)} ${r(3.4)}" fill="none" stroke="${C.space}" stroke-width="${r(1.3)}"/><path d="M${r(5)} ${r(-2)}l${r(1.6)} ${r(-1)}M${r(5.4)} ${r(2)}l${r(1.8)} ${r(0.6)}" stroke="${C.fail}" stroke-width="${r(1.3)}"/><circle r="${r(6.5)}" fill="none" stroke="${C.fail}" stroke-width="${r(1)}" stroke-dasharray="${r(1.4)} ${r(2)}"/></g>`
       case 'nursery': {
         const blobs = [
           [-6, -2, 9],
@@ -525,7 +614,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
           [2, 5],
         ]
         const cloud = `M${r(-16)} ${r(4)}C${r(-18)} ${r(-8)} ${r(-6)} ${r(-14)} ${r(2)} ${r(-11)}C${r(12)} ${r(-14)} ${r(18)} ${r(-2)} ${r(15)} ${r(6)}C${r(13)} ${r(14)} ${r(-2)} ${r(15)} ${r(-8)} ${r(12)}C${r(-14)} ${r(11)} ${r(-15)} ${r(8)} ${r(-16)} ${r(4)}Z`
-        return `<g${isStill ? '' : anim('gx-blink 2.5s steps(1) infinite')}><g fill="${C.ask}" fill-opacity=".13">${blobs.map(([x, y, rr]) => `<circle cx="${r(x!)}" cy="${r(y!)}" r="${r(rr!)}"/>`).join('')}</g><path d="${cloud}" fill="none" stroke="${C.ask}" stroke-width="${r(1.3)}" stroke-dasharray="${r(2.5)} ${r(2)}"/></g><g fill="${C.dim}">${seeds.map(([x, y]) => `<circle cx="${r(x!)}" cy="${r(y!)}" r="${r(1.2)}"/>`).join('')}</g>`
+        return `<g${isStill ? '' : move('blink', 2.5, 1)}><g fill="${C.ask}" fill-opacity=".13">${blobs.map(([x, y, rr]) => `<circle cx="${r(x!)}" cy="${r(y!)}" r="${r(rr!)}"/>`).join('')}</g><path d="${cloud}" fill="none" stroke="${C.ask}" stroke-width="${r(1.3)}" stroke-dasharray="${r(2.5)} ${r(2)}"/></g><g fill="${C.dim}">${seeds.map(([x, y]) => `<circle cx="${r(x!)}" cy="${r(y!)}" r="${r(1.2)}"/>`).join('')}</g>`
       }
       case 'cluster': {
         const hue = b.doing ? C.run : C.track
@@ -623,10 +712,10 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     const T = LAP.comet
     const ph = (i / Math.max(1, comets.length)) * T + 3
     const deg = (((isWeb ? ph : ph + clock) % T) / T) * 360
-    const timing = `${T}s ${stepsOf(T)} ${orbitDelay(ph, T)} infinite`
+    const delay = orbitDelay(ph, T)
     const tail = `<path d="M${n2(cR - 2.4 * k)} 0L${n2(cR)} ${n2(-34 * k)}L${n2(cR + 2.4 * k)} 0Z" fill="url(#${id}-tail)"/>`
-    const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${anim(`gx-spinr ${timing}`)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap(b, bodySvg(b, k, false), true)}</g></g></g>`
-    parts.push({ z: 4, svg: `<g transform="rotate(${tilt}) scale(1 ${flat})"><g class="gx-orb" transform="rotate(${n2(deg)})"${anim(`gx-spin ${timing}`)}>${tail}${nucleus}</g></g>` })
+    const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${move('spinr', T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap(b, bodySvg(b, k, false), true)}</g></g></g>`
+    parts.push({ z: 4, svg: `<g transform="rotate(${tilt}) scale(1 ${flat})"><g class="gx-orb" transform="rotate(${n2(deg)})"${move('spin', T, stepCount(T, fps), delay)}>${tail}${nucleus}</g></g>` })
   })
 
   // The black hole: the shell turning about it, faster the more is working; the disk lit as far as the work is done.
@@ -660,64 +749,54 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const guides = `<g fill="none" stroke="${C.guide}" stroke-width="1" stroke-dasharray="2 5"><path d="${ellipse(...spec.inner)}"/><path d="${ellipse(...spec.outer)}"/><path d="${ellipse(...spec.center)}"/></g>`
   const core = `${guides}<g transform="scale(1 ${n2(bry / brx)})"><g class="gx-belt" fill="${C.dim}" fill-opacity=".75"${belt ? spin(LAP.belt) : ''}>${belt}</g></g>${blackhole}`
   // The singularity: nothing in progress. A point breathing; its glow holds still (the CPU).
-  const singular = `${halo(16 * k)}<g class="gx-breathe"${anim('gx-breathe 5s steps(60) infinite alternate')}><circle r="${n2(9 * k)}" fill="none" stroke="${C.lime}" stroke-opacity=".7" stroke-dasharray="1.5 3"/><circle r="${n2(3 * k)}" fill="${C.white}"/></g>`
+  const singular = `${halo(16 * k)}<g class="gx-breathe"${move('breathe', 5, 60)}><circle r="${n2(9 * k)}" fill="none" stroke="${C.lime}" stroke-opacity=".7" stroke-dasharray="1.5 3"/><circle r="${n2(3 * k)}" fill="${C.white}"/></g>`
 
   // ── The big bang and the big crunch: one-shot wrappers (fill both); reduce motion lands on the end ──
   const isSingular = scene.isEmpty
   const sorted = parts.sort((a, b) => a.z - b.z)
   const age = o.oneShot?.age ?? 0
   /** A one-shot step's delay: the pane's from how far it is in, the web board's from when the class goes on. */
-  const at = (s: number) => `animation-delay:${n2(isWeb ? s : s - age)}s`
+  const at = (s: number) => (isWeb ? ` data-gx-at="${n2(s)}s"` : ` style="animation-delay:${n2(s - age)}s"`)
   const bangFx = () => {
     const debris = Array.from(
       { length: 22 },
       (_, i) =>
-        `<g transform="rotate(${n2((i / 22) * 360 + (i % 3) * 7)})"><g class="gx-deb" style="${at(0.22 + (i % 4) * 0.05)}"><circle cx="${n2((120 + (i % 5) * 26) * k * (specName === 'pane' ? 1 : 1.25))}" r="${n2((0.9 + (i % 3) * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`,
+        `<g transform="rotate(${n2((i / 22) * 360 + (i % 3) * 7)})"><g class="gx-deb"${at(0.22 + (i % 4) * 0.05)}><circle cx="${n2((120 + (i % 5) * 26) * k * (specName === 'pane' ? 1 : 1.25))}" r="${n2((0.9 + (i % 3) * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`,
     ).join('')
 
-    return `<g class="gx-fx gx-fx-bang"><g class="gx-flare" style="${at(0)}">${singular}</g><circle class="gx-flash" r="${n2(8 * k)}" fill="${C.white}" style="${at(0.1)}"/><circle class="gx-shock" r="${n2(10 * k)}" fill="none" stroke="${C.lime}" stroke-width="${n2(2 * k)}" style="${at(0.2)}"/>${debris}</g>`
+    return `<g class="gx-fx gx-fx-bang"><g class="gx-flare"${at(0)}>${singular}</g><circle class="gx-flash" r="${n2(8 * k)}" fill="${C.white}"${at(0.1)}/><circle class="gx-shock" r="${n2(10 * k)}" fill="none" stroke="${C.lime}" stroke-width="${n2(2 * k)}"${at(0.2)}/>${debris}</g>`
   }
   const crunchFx = () => {
     // What fell in: one planet per item that was open, spiralling in from the centre orbit.
     const n = Math.max(1, Math.min(12, o.lastOpen ?? 1))
     const falling = Array.from({ length: n }, (_, i) => {
       const a = (i / n) * TAU
-      return `<g class="gx-fall" style="${at(0.1 + i * 0.1)}"><circle cx="${n2(Math.cos(a) * spec.center[0])}" cy="${n2(Math.sin(a) * spec.center[1])}" r="${n2(2.8 * k)}" fill="${C.planet}"/></g>`
+      return `<g class="gx-fall"${at(0.1 + i * 0.1)}><circle cx="${n2(Math.cos(a) * spec.center[0])}" cy="${n2(Math.sin(a) * spec.center[1])}" r="${n2(2.8 * k)}" fill="${C.planet}"/></g>`
     }).join('')
-    const hole = isSingular ? `<g class="gx-shrink" style="${at(1.7)}">${core}</g>` : ''
+    const hole = isSingular ? `<g class="gx-shrink"${at(1.7)}>${core}</g>` : ''
 
-    return `<g class="gx-fx gx-fx-crunch">${falling}${hole}<circle class="gx-flash" r="${n2(6 * k)}" fill="${C.white}" style="${at(2.3)}"/></g>`
+    return `<g class="gx-fx gx-fx-crunch">${falling}${hole}<circle class="gx-flash" r="${n2(6 * k)}" fill="${C.white}"${at(2.3)}/></g>`
   }
-  const steady = isSingular ? `<g class="gx-scene gx-single">${singular}</g>` : `<g class="gx-scene"><g class="gx-core">${core}</g>${sorted.map((p, i) => `<g class="gx-part" style="${at(1 + i * 0.14)}">${p.svg}</g>`).join('')}</g>`
+  const steady = isSingular ? `<g class="gx-scene gx-single">${singular}</g>` : `<g class="gx-scene"><g class="gx-core">${core}</g>${sorted.map((p, i) => `<g class="gx-part"${at(1 + i * 0.14)}>${p.svg}</g>`).join('')}</g>`
   const kind = o.oneShot?.kind
   const fx = isWeb ? `${isSingular ? '' : bangFx()}${crunchFx()}` : kind === 'bang' && !isSingular ? bangFx() : kind === 'crunch' ? crunchFx() : ''
   const rootClass = ['gx-svg', !isWeb && kind && (kind === 'crunch' || !isSingular) ? `is-${kind}` : ''].filter(Boolean).join(' ')
 
-  const style = [
-    'svg:root{width:100%;height:100%}',
-    '.gx-ring{opacity:0}.gx-body:focus{outline:none}.gx-body:focus-visible .gx-ring,.gx-body.is-held .gx-ring{opacity:1}',
-    o.isInteractive ? '.gx-body{cursor:pointer}' : '',
-    // Hovering, focusing or opening a body holds its own orbit (the pane's frame does :hover too).
-    '.gx-orb:hover,.gx-orb:hover>g>.gx-orb-r,.gx-orb:focus-within,.gx-orb:focus-within>g>.gx-orb-r,.gx-orb.is-held,.gx-orb.is-held>g>.gx-orb-r{animation-play-state:paused!important}',
-    // From 0 explicitly: an orbit's own transform (its phase, for a still picture) must not be where its turn starts.
-    '@keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}',
-    '@keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}',
-    '@keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}',
-    '@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}',
-    '@keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}',
-    '@keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}',
-    // One-shot: the bang and the crunch (fill both: before its delay the start, after it the end). Off, the fx are not drawn.
-    '.gx-fx{display:none}.is-bang .gx-fx-bang,.is-crunch .gx-fx-crunch{display:inline}',
-    '.is-bang .gx-flare{opacity:0;animation:gx-out .6s ease-in both}@keyframes gx-out{from{transform:none;opacity:1}to{transform:scale(2.4);opacity:0}}',
-    '.gx-flash{opacity:0}.is-bang .gx-flash,.is-crunch .gx-flash{animation:gx-flash .9s ease-out both}@keyframes gx-flash{0%{transform:scale(.2);opacity:1}100%{transform:scale(16);opacity:0}}',
-    '.gx-shock{opacity:0}.is-bang .gx-shock{animation:gx-shock 1.6s ease-out both}@keyframes gx-shock{0%{transform:scale(1);opacity:.95}100%{transform:scale(22);opacity:0}}',
-    '.gx-deb{opacity:0}.is-bang .gx-deb{animation:gx-deb 1.3s cubic-bezier(.15,.7,.3,1) both}@keyframes gx-deb{0%{transform:scale(0);opacity:1}75%{opacity:.85}100%{transform:scale(1);opacity:0}}',
-    '.is-bang .gx-core{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) .65s both}.is-bang .gx-part{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) both}@keyframes gx-grow{0%{transform:scale(0) rotate(-40deg);opacity:0}100%{transform:none;opacity:1}}',
-    '.gx-fall,.gx-shrink{opacity:0}.is-crunch .gx-fall{animation:gx-fall 1.8s cubic-bezier(.55,0,.9,.4) both}.is-crunch .gx-shrink{animation:gx-fall .8s ease-in both}@keyframes gx-fall{0%{transform:none;opacity:1}85%{opacity:1}100%{transform:rotate(230deg) scale(0);opacity:0}}',
-    `.is-crunch .gx-single{animation:gx-appear .8s ease-out ${n2(isWeb ? 2.45 : 2.45 - age)}s both}@keyframes gx-appear{0%{transform:scale(0);opacity:0}100%{transform:none;opacity:1}}`,
-    // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
-    isWeb ? '' : '@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}',
-  ].join('')
+  // The pane's picture carries its rules; the web board's has none (its CSP: no inline style), app.css has them.
+  const style = isWeb
+    ? ''
+    : [
+        'svg:root{width:100%;height:100%}',
+        RING_CSS,
+        o.isInteractive ? '.gx-body{cursor:pointer}' : '',
+        HOLD_CSS,
+        ...KEYFRAMES_CSS,
+        ...ONE_SHOT_CSS,
+        appearCss(APPEAR_AT - age),
+        APPEAR_CSS,
+        // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
+        '@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}',
+      ].join('')
   const defs =
     `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`
   const cut = 14
@@ -726,7 +805,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const hud = spec.labels ? '' : plate(10, h - 10, isSingular ? bodyName('singularity') : scene.ratio === null ? '—' : `${Math.round(ratio * 100)}%`, { size: 11, anchor: 'start', fill: C.lime, weight: 600 })
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="${rootClass}">` +
-    `<style>${style}</style><defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`
+    `${style ? `<style>${style}</style>` : ''}<defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`
   const order = (b: CosmosBody) => BODY_PRIORITY.indexOf(b.type)
 
   return { svg, bodies: [...shown].sort((a, b) => order(a) - order(b)), isSingular }
