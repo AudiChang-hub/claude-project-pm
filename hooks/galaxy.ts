@@ -470,6 +470,11 @@ export type GalaxyOptions = {
   lastOpen?: number
   /** The web board: bodies are buttons (tab, Enter), each with its own focus ring. */
   isInteractive?: boolean
+  /**
+   * The project's history (T-80, hooks/cosmic.ts): `back` drawn behind the bodies inside the frame (centred on it),
+   * `below` a picture of the same width under the galaxy, `css` the rules they need (the pane's picture only).
+   */
+  cosmic?: { back: string; below?: { h: number; svg: string }; css?: readonly string[] }
 }
 
 export type Galaxy = { svg: string; bodies: CosmosBody[]; isSingular: boolean }
@@ -794,6 +799,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
         ...ONE_SHOT_CSS,
         appearCss(APPEAR_AT - age),
         APPEAR_CSS,
+        ...(o.cosmic?.css ?? []),
         // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
         '@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}',
       ].join('')
@@ -803,9 +809,14 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${C.space}" stroke="${C.edge}"/>`
   // The pane's corner: the share done, or the singularity's name (the picture may stay drawn long after a crunch).
   const hud = spec.labels ? '' : plate(10, h - 10, isSingular ? bodyName('singularity') : scene.ratio === null ? '—' : `${Math.round(ratio * 100)}%`, { size: 11, anchor: 'start', fill: C.lime, weight: 600 })
+  // The history (T-80): behind the bodies, and the timeline under the galaxy (a gap of 6 between them).
+  const back = o.cosmic?.back ? `<g transform="translate(${w / 2} ${h / 2})">${o.cosmic.back}</g>` : ''
+  const below = o.cosmic?.below
+  const fullH = below ? h + 6 + below.h : h
+  const under = below ? `<g transform="translate(0 ${h + 6})">${below.svg}</g>` : ''
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="${rootClass}">` +
-    `${style ? `<style>${style}</style>` : ''}<defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${fullH}" viewBox="0 0 ${w} ${fullH}" class="${rootClass}">` +
+    `${style ? `<style>${style}</style>` : ''}<defs>${defs}</defs>${frame}${back}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}${under}</svg>`
   const order = (b: CosmosBody) => BODY_PRIORITY.indexOf(b.type)
 
   return { svg, bodies: [...shown].sort((a, b) => order(a) - order(b)), isSingular }
