@@ -6,8 +6,8 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
-import { isAgentId, isSameId, openBreakdown, qaShown, qaText } from './qa'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import type { Project, Status } from './sessions'
 import { archive, claim, dismissBand, getMine, refresh, startPmSession } from './actions'
@@ -16,7 +16,10 @@ import { openWebBoard } from './webboard'
 import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
-import { combSvg, coreSvg, isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
+import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
+import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
+import { BODY_CLASS, ONE_SHOT_S, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg } from './galaxy'
+import type { BodyClass, CosmosInput, CosmosScene, Galaxy } from './galaxy'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -33,6 +36,7 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
+const galaxyPick = atom({ plugin: 'project-pm', key: 'galaxyPick' } as const, null as string | null)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
@@ -69,7 +73,42 @@ const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: '
 /** An open item's kind by its theme color (T-42): the QA colors, unassigned amber, on track dimmed (none). */
 const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qaAwaiting: 'warning', unassigned: 'warning', normal: undefined }
 
-// ── SVG pictures: the core, the runes, the sweep rings and the honeycomb are hooks/scifi.ts (T-58, T-63) ──
+// ── SVG pictures: the runes and the sweep rings are hooks/scifi.ts (T-58, T-63), the galaxy hooks/galaxy.ts (T-73) ──
+
+/** How long after a phase began the pane still plays its big bang or crunch, once, when it first sees it (A, T-73). */
+const NOTICE_MS = 120_000
+/** The phase change this copy of the module last saw, and when it first did: the one-shot plays from then. */
+let noticed: { since: number; at: number } | null = null
+/** The galaxy the pane drew last: drawn again only when what it shows changes, so its frame is not reloaded for nothing. */
+let drawn: { mark: string; svg: string } | null = null
+
+/** The big bang or crunch to play now, and how far in: once per phase change, for ONE_SHOT_S from when the pane first sees it. */
+function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' | 'crunch'; age: number; at: number } | undefined {
+  if (!cosmos || cosmos.since <= 0 || now - cosmos.since > NOTICE_MS || now < cosmos.since) return undefined
+  if (noticed?.since !== cosmos.since) noticed = { since: cosmos.since, at: now }
+  const age = (now - noticed.at) / 1000
+  if (age >= ONE_SHOT_S) return undefined
+
+  return { kind: cosmos.phase === 'galaxy' ? 'bang' : 'crunch', age, at: noticed.at }
+}
+
+/**
+ * The pane's galaxy: its orbits' delays from the clock, so a frame drawn again carries on where it was; the same picture
+ * as last time while nothing it shows changed (the clock alone does not redraw it).
+ */
+function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number): Galaxy {
+  const base = { mode: 'pane', id: 'gp', lastOpen } as const
+  const plain = galaxySvg(scene, 'pane', { ...base, clock: 0, oneShot: oneShot && { kind: oneShot.kind, age: 0 } })
+  const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.svg}`
+  if (drawn?.mark !== mark) drawn = { mark, svg: galaxySvg(scene, 'pane', { ...base, clock: (now / 1000) % 25200, oneShot }).svg }
+
+  return { ...plain, svg: drawn.svg }
+}
+
+/** A class's theme color on the pane: the statuses' of the same meaning. */
+const CLASS_COLOR: Partial<Record<BodyClass, string>> = { doing: 'success', ask: 'warning', broken: 'error', pickup: 'warning', parked: 'claude' }
+/** How many of the galaxy's bodies the pane lists as buttons; the rest are counted. */
+const PICKS_SHOWN = 7
 
 // ── The band ──
 
@@ -124,6 +163,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const detail = await read($, detailShown)
+  const pick = await read($, galaxyPick)
   const isWebOpening = await read($, webOpening)
   const isWebHelp = await read($, webHelp)
   const liveFigures = await read($, liveContext)
@@ -228,7 +268,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         : t('pane.pmOther')
       : t('pane.pmNone')
 
-  // Each figure in its color (T-58); a zero one stays dim. Beside the honeycomb (T-63), each is a line: figure and word.
+  // Each figure in its color (T-58); a zero one stays dim. Below the galaxy (T-73), each is a line: figure and word.
   const metric = (key: string, value: number, label: string, color: string, sub?: string) => (
     <Box key={key} flexDirection="row" alignItems="center" columnGap="sm">
       <Text size="heading" weight="semibold" tabular color={value ? color : undefined} dimColor={!value}>
@@ -240,31 +280,111 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
       </Text>
     </Box>
   )
-  // The honeycomb (T-63): one Svg, a cell per figure with the rune of what it counts; the figures are the Text beside it.
-  const comb = svg(
-    'kpi:comb',
-    combSvg([
-      { kind: 'running', hex: STATUS.running.hex, isLit: kpi.running > 0 },
-      { kind: 'asking', hex: STATUS.asking.hex, isLit: kpi.asking > 0 },
-      { kind: 'open', hex: STATUS.open.hex, isLit: kpi.open > 0 },
-    ]),
-    [t('pane.kpiRunning'), t('pane.kpiAsking'), t('pane.kpiOpen')].map((label, i) => `${label} ${[kpi.running, kpi.asking, kpi.open][i]}`).join('、'),
-    { width: 134, height: 72 },
-  )
+  // ── The galaxy (T-73): the PM as a black hole, its sessions, agents and open items as bodies of their own kinds ──
+  const handoffAt = getThresholds().handoff
+  /** An item's owner as people read it: a session or an agent by name (T-43). */
+  const ownerNameOf = (id: string | null) => {
+    if (!id?.trim()) return t('galaxy.ownerNone')
+    const agent = agentOwner(id)
+    const one = sessionOwner(id)
 
-  // The PM as a core (T-58): its progress in the orb, its sessions on the orbit, its agents circling it. Where the
-  // surface draws no Svg, the figures alone, as before.
-  // The same sessions the list below keeps in sight, a done one that owns open work too (T-58 QA).
-  const coreNodes = active(everyone).map(one => ({ status: statusOfOne(one), hex: STATUS[statusOfOne(one)].hex }))
-  const coreAgents = shownAgents(myAgents, now, false).map(one => ({ hex: AGENT_LOOK[one.state].hex, isRunning: one.state === 'running' }))
-  const core = svg('core', coreSvg(hasRatio ? ratio : null, coreNodes, coreAgents), hasRatio ? t('pane.ratio', { percent: Math.round(ratio * 100) }) : t('pane.noData'), undefined, true)
+    return agent ? agentName(agent) : one ? sessionName(one, all[one.id]) : t('pane.ownerGone')
+  }
+  const cosmosInput: CosmosInput = {
+    sessions: active(everyone).map(one => {
+      const track = all[one.id]
+      const left = openSteps(track)
+      const current = left.find(s => s.status === 'in_progress') ?? left[0]
+
+      return {
+        ref: one.id,
+        name: sessionName(one, track),
+        status: statusOfOne(one),
+        isHandoff: needsHandoff(contextOf(track, liveFigures[one.id]), track, handoffAt, hasWorkLeft(one.id, track, allItems)),
+        background: backgroundOf(track, now).length,
+        said: caveatOfOne(one) ?? cardSummary(track, words[one.id]),
+        next: track?.report?.next || current?.content || '',
+        time: ago(one.lastActivityAt, now),
+        codes: ledgers.filter(({ item }) => isSameId(item.owner, one.id)).map(({ item }) => itemCode(item.id)),
+      }
+    }),
+    agents: shownAgents(myAgents, now, false).map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    items: ledgers.map(({ project, item }) => {
+      const qa = qaOfItem(item, project)
+
+      return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note }
+    }),
+    done: itemsDone,
+    ratio: hasRatio ? ratio : null,
+  }
+  const scene = cosmosScene(cosmosInput)
+  // Its phase's big bang or crunch: one project's, read from its file (the core writes it with the ledger).
+  const cosmos = !isAll && self ? files[self.projectKey]?.cosmos : undefined
+  const galaxy = paneGalaxy(scene, oneShotOf(cosmos, now), cosmos?.lastOpen ?? 0, now)
+  const sky = svg('galaxy', galaxy.svg, galaxyAlt(galaxy), undefined, true)
+  // The Svg takes no clicks: a button per body below it (what needs you first) opens what it is working on.
+  const picks = galaxy.isSingular ? [] : galaxy.bodies
+  const picked = picks.find(b => b.key === pick)
+  const short = (text: string) => ([...text].length > 12 ? `${[...text].slice(0, 12).join('')}…` : text)
+  const pickRow = picks.length > 0 && (
+    <Box key="gx:picks" flexDirection="row" flexWrap="wrap" columnGap="xs" rowGap="xs" alignItems="center">
+      {picks.slice(0, PICKS_SHOWN).map(b => (
+        <Button key={`gx:${b.key}`} variant={picked?.key === b.key ? 'primary' : 'secondary'} label={`${bodyName(b.type)}・${short(b.name)}`} onPress={() => update($, galaxyPick, v => (v === b.key ? null : b.key))} />
+      ))}
+      {picks.length > PICKS_SHOWN && (
+        <Text key="gx:more" size="caption" dimColor>
+          {t('galaxy.more', { n: picks.length - PICKS_SHOWN })}
+        </Text>
+      )}
+    </Box>
+  )
+  const pickedBox = picked && (
+    <Box key="gx:detail" flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
+      <Text size="caption" wrap="wrap">
+        <Text dimColor>{`${picked.card.what}・${bodyName(picked.type)}・`}</Text>
+        <Text color={CLASS_COLOR[BODY_CLASS[picked.type]]} weight="medium">
+          {picked.word}
+        </Text>
+        {classWord(BODY_CLASS[picked.type]) ? <Text dimColor>{`（${classWord(BODY_CLASS[picked.type])}）`}</Text> : null}
+      </Text>
+      <Text weight="semibold" wrap="wrap">
+        {picked.card.title}
+      </Text>
+      {(
+        [
+          ['code', picked.card.code],
+          ['owner', picked.card.owner],
+          ['said', picked.card.said],
+          ['next', picked.card.next],
+          ['time', picked.card.time],
+        ] as const
+      )
+        .filter(([, value]) => value)
+        .map(([field, value]) => (
+          <Text key={`gx:row:${field}`} size="footnote" wrap="wrap">
+            <Text dimColor>{`${t(`galaxy.card.${field}`)}　`}</Text>
+            {clip(value, 300)}
+          </Text>
+        ))}
+      {picked.ref && !picked.isAgent && (
+        <Text key="gx:open" size="caption" dimColor wrap="wrap">
+          {t('galaxy.card.paneOpen')}
+        </Text>
+      )}
+      <Box flexDirection="row">
+        <Button key="gx:hide" plain dimColor label={t('galaxy.card.hide')} onPress={() => update($, galaxyPick, () => null)} />
+      </Box>
+    </Box>
+  )
   const progress = (
     <Box key="kpi" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" borderDimColor paddingX="md" paddingY="sm">
-      {core && (
+      {sky && (
         <Box key="core" flexDirection="row" justifyContent="center">
-          {core}
+          {sky}
         </Box>
       )}
+      {sky && pickRow}
+      {sky && pickedBox}
       <Box flexDirection="row" alignItems="center" columnGap="md">
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text size="title" weight="semibold" tabular>
@@ -290,14 +410,16 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           )}
         </Box>
       </Box>
-      <Box flexDirection="row" alignItems="center" columnGap="md">
-        {comb}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-          {metric('kpi:running', kpi.running, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : undefined)}
-          {metric('kpi:asking', kpi.asking, t('pane.kpiAsking'), 'warning')}
-          {metric('kpi:open', kpi.open, t('pane.kpiOpen'), 'claude')}
-        </Box>
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="lg" rowGap="xs">
+        {metric('kpi:running', kpi.running, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : undefined)}
+        {metric('kpi:asking', kpi.asking, t('pane.kpiAsking'), 'warning')}
+        {metric('kpi:open', kpi.open, t('pane.kpiOpen'), 'claude')}
       </Box>
+      {sky && (
+        <Text key="gx:legend" size="caption" dimColor wrap="wrap">
+          {t('galaxy.legend')}
+        </Text>
+      )}
     </Box>
   )
 

@@ -241,10 +241,18 @@ export type ProjectFile = {
   nextId: number
   /** The PM's word on its ended agents (T-74, the ledger's agent_done): one per agent, the latest. */
   agentMarks?: AgentMark[]
+  /** The galaxy's phase (T-73): written by every write of the ledger, read by the pane and the web board. */
+  cosmos?: Cosmos
 }
 
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
 export type AgentMark = { id: string; state: 'done' | 'dropped'; at: number }
+
+/**
+ * The phase of a project's galaxy (T-73): a galaxy while any work item is open, else the singularity. `since`: when it
+ * began (0: not known); `lastOpen`: how many items were open on the galaxy's side (after the bang, before the crunch).
+ */
+export type Cosmos = { phase: 'singularity' | 'galaxy'; since: number; lastOpen: number }
 
 /** This session: its desktop id, its project, whether it is that project's PM. */
 export type Me = {
@@ -311,6 +319,8 @@ declare module 'claude-code' {
       isEndedShown: boolean
       /** A report's detail file shown open on its card: the session and the file's text. */
       detailShown: { id: string; text: string } | null
+      /** The galaxy's body opened below it on the pane (T-73): its key, or null. */
+      galaxyPick: string | null
       /** The PM's agents, as its track holds them: drawn on its board. */
       agents: AgentRecord[]
       /** The pane's "Open in browser" button is at work (T-45). */

@@ -3,6 +3,7 @@
  * Pure: no file is read here, so the mod (hooks/, which reads files through the engine) merges the two copies the very
  * same way the core does.
  */
+import { cosmosOf } from '../../hooks/galaxy'
 import { isSameId } from '../../hooks/qa'
 import type { CoreItem, CoreProject } from './types'
 
@@ -60,6 +61,9 @@ export function mergeLegacy(core: CoreProject, legacy: CoreProject, isLegacyNewe
   // The PM's marks of its agents (T-74), from either copy: one per agent, the latest.
   const marks = [...(core.agentMarks ?? []), ...(legacy.agentMarks ?? [])].filter((m, _, all) => !all.some(o => o.id === m.id && o.at > m.at)).filter((m, i, all) => all.findIndex(o => o.id === m.id) === i)
 
+  // The galaxy's phase (T-73): the one that began later, whichever copy holds it.
+  const cosmos = [cosmosOf(core.cosmos), cosmosOf(legacy.cosmos)].filter(c => c !== undefined).sort((a, b) => b.since - a.since)[0]
+
   return {
     ...core,
     pmId: isLegacyNewer ? legacy.pmId : core.pmId,
@@ -67,5 +71,6 @@ export function mergeLegacy(core: CoreProject, legacy: CoreProject, isLegacyNewe
     ledger,
     nextId: Math.max(core.nextId, legacy.nextId, highest + 1),
     ...(marks.length ? { agentMarks: marks } : {}),
+    ...(cosmos ? { cosmos } : {}),
   }
 }

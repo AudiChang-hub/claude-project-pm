@@ -1,0 +1,280 @@
+/**
+ * T-73, the galaxy: the phase the core writes with the ledger, the galaxy the board JSON carries, and the web board that
+ * inlines it (a real headless Edge or Chrome; without one those tests are skipped and say so). Acme data in a
+ * temporary home only.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { kpiOf } from '../../hooks/sessions'
+import type { Served } from '../src/http'
+import { boardAddress, serve } from '../src/http'
+import { resolveProject } from '../src/project'
+import { mergeLegacy, paths } from '../src/store'
+import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
+import type { CoreProject } from '../src/types'
+import { browserPath, openBrowser } from './browser'
+import type { World } from './helpers'
+import { hostWith, world } from './helpers'
+
+const DEV = 'claude-code:1c7e9a40-5b2d-4e8f-a316-27d0b9e4c5f1'
+const TAX = 'claude-code:2b7e4f19-c3a8-4d65-9f12-8e0b6d3a5c71'
+const HOSTILE = `<img src=x onerror="document.body.setAttribute('data-pwned','img')">`
+
+describe('the galaxy\'s phase follows the ledger (T-73)', () => {
+  let w: World
+  beforeEach(() => {
+    w = world('en')
+  })
+  afterEach(() => w.done())
+
+  test('the first item opened is a big bang, the last one closed a big crunch, and nothing else moves the phase', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    const ref = (await resolveProject(w.repo))!
+    const kept = () => (JSON.parse(readFileSync(paths(w.env).project(ref), 'utf8')) as CoreProject).cosmos
+    // Claimed with nothing open: the singularity, since a moment not known (nothing to play).
+    assert.deepEqual(kept(), { phase: 'singularity', since: 0, lastOpen: 0 })
+    const before = Date.now()
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+    const bang = kept()!
+    assert.equal(bang.phase, 'galaxy')
+    assert.ok(bang.since >= before && bang.since <= Date.now(), JSON.stringify(bang))
+    assert.equal(bang.lastOpen, 1)
+    // A second item, a note: the same galaxy, the same moment.
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme tax rounding' })
+    await ledgerTool(w.ctx(), { action: 'update', id: 1, note: 'Acme: v2 only' })
+    assert.deepEqual(kept(), bang)
+    // The last one closed: the crunch, with the two that were open.
+    await ledgerTool(w.ctx(), { action: 'update', id: 1, status: 'dropped' })
+    assert.equal(kept()!.phase, 'galaxy')
+    await ledgerTool(w.ctx(), { action: 'update', id: 2, status: 'dropped' })
+    const crunch = kept()!
+    assert.equal(crunch.phase, 'singularity')
+    assert.ok(crunch.since >= bang.since)
+    assert.equal(crunch.lastOpen, 1)
+  })
+
+  test('the two copies of a project keep the phase that began later', () => {
+    const base: CoreProject = { key: 'k', name: 'acme-shop', path: '/acme-shop', pmId: null, isDismissed: false, ledger: [], nextId: 1 }
+    const older = { phase: 'galaxy' as const, since: 100, lastOpen: 1 }
+    const newer = { phase: 'singularity' as const, since: 200, lastOpen: 1 }
+    assert.deepEqual(mergeLegacy({ ...base, cosmos: older }, { ...base, cosmos: newer }, false).cosmos, newer)
+    assert.deepEqual(mergeLegacy({ ...base, cosmos: newer }, { ...base, cosmos: older }, true).cosmos, newer)
+    assert.deepEqual(mergeLegacy({ ...base }, { ...base, cosmos: older }, false).cosmos, older)
+    assert.equal('cosmos' in mergeLegacy({ ...base }, { ...base }, false), false)
+  })
+})
+
+describe('the board JSON carries the galaxy, and keeps everything else (T-73)', () => {
+  let w: World
+  beforeEach(() => {
+    w = world('en')
+  })
+  afterEach(() => w.done())
+
+  test('the galaxy at both sizes with each body\'s card, no session id in it, and the pane\'s figures as before', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    await ledgerTool(w.ctx(), { action: 'add', text: `Acme coupon ${HOSTILE}`, owner: DEV })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme sitemap' })
+    await reportTool(w.ctx(DEV), { status: 'waiting_user', summary: 'Acme: drop the v1 coupon columns?', title: `Coupon ${HOSTILE}` })
+    await reportTool(w.ctx(TAX), { status: 'waiting_ci', summary: 'Acme tax rounding: CI runs', title: 'Acme tax', commit: '8c41d2e' })
+    const ref = (await resolveProject(w.repo))!
+    const { json } = await boardOf(w.ctx(), ref, false)
+    // Everything the board said before is still there, the pane's three figures counted as before.
+    for (const key of ['project', 'attention', 'items', 'actors', 'agents', 'agentCards', 'agentsHidden', 'pane', 'progress', 'breakdown', 'boardUrl', 'revision', 'sessionsError', 'isCheckingCi', 'noPush', 'pushProblems']) assert.ok(key in json, key)
+    assert.deepEqual(Object.keys(json.pane).sort(), ['kpi', 'percent', 'words'])
+    assert.deepEqual(json.pane.kpi, kpiOf(json.actors.map(a => a.status), json.agents as never))
+    assert.deepEqual(json.pane.kpi, { running: 0, runningAgents: 0, asking: 1, open: 1 })
+    assert.equal(json.pane.percent, 0)
+    // The galaxy: the phase as the file keeps it, a picture for a wide screen and one for a phone.
+    const { cosmos } = json
+    assert.equal(cosmos.phase, 'galaxy')
+    assert.ok(cosmos.since > 0)
+    assert.equal(cosmos.lastOpen, 1)
+    assert.equal(cosmos.isSingular, false)
+    assert.match(cosmos.wide.svg, /^<svg [^>]*viewBox="0 0 900 470" class="gx-svg"/)
+    assert.match(cosmos.narrow.svg, /^<svg [^>]*viewBox="0 0 428 236" class="gx-svg"/)
+    for (const svg of [cosmos.wide.svg, cosmos.narrow.svg]) {
+      assert.ok(!svg.includes(DEV) && !svg.includes(TAX) && !svg.includes('1c7e9a40'), 'a session id in the picture')
+      assert.ok(!/<(img|script|image|foreignObject)\b/i.test(svg), 'an element made from the data')
+      assert.ok(svg.includes('tabindex="0" role="button"'), 'the bodies are buttons')
+      assert.ok(svg.length < 131072)
+    }
+    // Each body: its kind and class in words, its card; a session's card has no id (T-43), its id is for programs.
+    const types = cosmos.wide.bodies.map(b => b.type).sort()
+    assert.deepEqual(types, ['beacon', 'nursery', 'pulsar', 'planet'].sort())
+    const beacon = cosmos.wide.bodies.find(b => b.type === 'beacon')!
+    assert.equal(beacon.ref, DEV)
+    assert.equal(beacon.isSession, true)
+    assert.equal(beacon.typeName, 'Beacon star')
+    assert.equal(beacon.clsWord, 'Waiting on you')
+    assert.equal(beacon.card.title, `Coupon ${HOSTILE}`)
+    assert.equal(beacon.card.code, 'T-01')
+    assert.ok(!JSON.stringify(cosmos.wide.bodies.map(b => b.card)).includes(DEV), 'an id on a card')
+    const nursery = cosmos.wide.bodies.find(b => b.type === 'nursery')!
+    assert.equal(nursery.card.code, 'T-02')
+    assert.equal(cosmos.words.code, 'Code')
+    assert.match(cosmos.alt, /^Galaxy: Beacon star · Waiting on you: Coupon/)
+    // The pictures are the web board's alone: the board tool's answer to the model is as before.
+    const answer = await boardTool(w.ctx(), {})
+    assert.equal('cosmos' in (answer.structured ?? {}), false)
+    assert.ok('pane' in (answer.structured ?? {}))
+    assert.ok(!answer.text.includes('<svg'))
+  })
+
+  test('with nothing in progress the board says the singularity, and a project file without a phase reads as its ledger', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    const ref = (await resolveProject(w.repo))!
+    const { json } = await boardOf(w.ctx(), ref, false)
+    assert.equal(json.cosmos.isSingular, true)
+    assert.equal(json.cosmos.phase, 'singularity')
+    assert.equal(json.cosmos.since, 0)
+    assert.deepEqual(json.cosmos.wide.bodies, [])
+    assert.equal(json.cosmos.alt, 'Singularity: no work in progress')
+  })
+})
+
+describe('the galaxy on the web board (T-73)', () => {
+  let w: World
+  let served: Served
+  let url: string
+  const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && !!document.querySelector('#galaxy svg .gx-body')`
+
+  beforeEach(async () => {
+    w = world('en')
+    served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+    await pmTool(w.ctx(), { action: 'claim' })
+    await ledgerTool(w.ctx(), { action: 'add', text: `Acme coupon ${HOSTILE}`, owner: DEV })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme sitemap' })
+    await reportTool(w.ctx(DEV), { status: 'waiting_user', summary: 'Acme: drop the v1 coupon columns?', title: `Coupon ${HOSTILE}` })
+    await reportTool(w.ctx(TAX), { status: 'waiting_ci', summary: 'Acme tax rounding: CI runs', title: 'Acme tax', commit: '8c41d2e' })
+    url = boardAddress(served.info, (await resolveProject(w.repo))!.key)
+  })
+  afterEach(async () => {
+    await served.close()
+    w.done()
+  })
+
+  test('the page keeps only the galaxy\'s drawing elements: no markup from the data, and a picture that is not one is left out', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/web/app.js', import.meta.url)), 'utf8')
+    const tags = new Function(`return ${/const GX_TAGS = (new Set\(\[[^\]]*\]\))/.exec(source)![1]}`)() as Set<string>
+    assert.deepEqual([...tags].sort(), ['circle', 'defs', 'ellipse', 'g', 'linearGradient', 'path', 'radialGradient', 'rect', 'stop', 'style', 'svg', 'text', 'title'].sort())
+    const bad = new Function(`return ${/const GX_BAD = (\/.*\/i)\n/.exec(source)![1]}`)() as RegExp
+    for (const value of ['javascript:alert(1)', 'url(https://x.example/a.png)', 'url( http://x)', '@import "x"', 'a\\62 c', '</style><script>']) assert.ok(bad.test(value), value)
+    for (const value of ['url(#gw-halo)', 'animation:gx-spin 10s linear infinite', 'calc(-7s - var(--gx-t,0s))', 'translate(-12.5 4)']) assert.ok(!bad.test(value), value)
+  })
+
+  test('each body opens its card by click or Enter, names only, Esc closes it and the focus goes back; nothing from the data runs', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ bodies: number; tip: string; card: string; held: boolean; closed: boolean; back: boolean; byKey: string; dom: string }>(
+        url,
+        ready,
+        `(async () => {
+          const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+          const beacon = [...document.querySelectorAll('#galaxy .gx-body')].find(n => n.querySelector('title').textContent.startsWith('Beacon star'))
+          beacon.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+          const tip = document.getElementById('gx-tip').hidden ? '' : document.getElementById('gx-tip').textContent
+          beacon.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+          await sleep(50)
+          const card = document.getElementById('gx-card').hidden ? '' : document.getElementById('gx-card').textContent
+          const held = beacon.classList.contains('is-held') && !!beacon.closest('.gx-orb, g')
+          document.getElementById('gx-card').querySelector('.gx-close').focus()
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+          await sleep(50)
+          const closed = document.getElementById('gx-card').hidden
+          const back = document.activeElement === beacon
+          const other = [...document.querySelectorAll('#galaxy .gx-body')].find(n => n.querySelector('title').textContent.startsWith('Pulsar'))
+          other.focus()
+          other.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+          await sleep(50)
+          const byKey = document.getElementById('gx-card').textContent
+          return { bodies: document.querySelectorAll('#galaxy .gx-body').length, tip, card, held, closed, back, byKey, dom: document.documentElement.outerHTML }
+        })()`,
+      )
+      assert.equal(seen.bodies, 4)
+      assert.match(seen.tip, /^Beacon star · Waiting on you: Coupon <img/)
+      // Kind, status, title and code, last report, time; where to open it, since the board cannot.
+      assert.match(seen.card, /Session · Beacon star · Waiting on you \(Waiting on you\)/)
+      assert.ok(seen.card.includes(`Coupon ${HOSTILE}`), seen.card)
+      assert.ok(seen.card.includes('CodeT-01'), seen.card)
+      assert.ok(seen.card.includes('Last report'), seen.card)
+      assert.ok(seen.card.includes("session list"), seen.card)
+      assert.equal(seen.held, true)
+      assert.equal(seen.closed, true)
+      assert.equal(seen.back, true)
+      assert.match(seen.byKey, /Pulsar · Waiting on CI/)
+      // Nothing the data held became an element or ran; no session id on the page.
+      assert.ok(!/<body[^>]*data-pwned/i.test(seen.dom), 'a payload ran')
+      assert.ok(!/<img\b/i.test(seen.dom), 'an <img> was made from the data')
+      assert.ok(!seen.dom.includes(DEV) && !seen.dom.includes(TAX), 'a full session id is on the page')
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('at 375px the galaxy is the pane\'s size, its card under it on the page, with no horizontal scroll', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    try {
+      for (const scheme of ['light', 'dark'] as const) {
+        const seen = await page.evaluate<{ narrow: boolean; view: string; overflow: number; left: number; right: number; width: number }>(
+          url,
+          ready,
+          `(async () => {
+            document.querySelector('#galaxy .gx-body').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+            await new Promise(ok => setTimeout(ok, 50))
+            const r = document.getElementById('gx-card').getBoundingClientRect()
+            return { narrow: document.getElementById('core-slot').classList.contains('is-narrow'), view: document.querySelector('#galaxy svg').getAttribute('viewBox'), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, left: r.left, right: r.right, width: innerWidth }
+          })()`,
+          { width: 375, scheme },
+        )
+        assert.equal(seen.narrow, true, scheme)
+        assert.equal(seen.view, '0 0 428 236')
+        assert.equal(seen.overflow, 0)
+        assert.ok(seen.left >= 0 && seen.right <= seen.width, JSON.stringify(seen))
+      }
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('the galaxy moves while the page moves: still for reduced motion and with the switch off, its bodies where their orbits have them', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    const moving = `[...document.querySelectorAll('#galaxy svg *')].filter(n => getComputedStyle(n).animationName !== 'none').length`
+    try {
+      assert.ok((await page.evaluate<number>(url, ready, moving)) > 5)
+      assert.equal(await page.evaluate<number>(url, ready, moving, { reducedMotion: true }), 0)
+      const off = await page.evaluate<{ moving: number; placed: number }>(url, ready, `(() => { document.getElementById('motion').click(); return { moving: ${moving}, placed: new Set([...document.querySelectorAll('#galaxy .gx-body')].map(n => { const r = n.getBoundingClientRect(); return Math.round(r.x) + ',' + Math.round(r.y) })).size } })()`)
+      assert.equal(off.moving, 0)
+      // Each body still where it stands: four bodies, four places.
+      assert.equal(off.placed, 4)
+      // Turned on again for the next tab.
+      await page.evaluate(url, ready, `document.getElementById('motion').click()`)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('the big bang plays once in a browser: a reload does not play it again', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    const bang = `document.querySelector('#galaxy svg').classList.contains('is-bang')`
+    try {
+      // The first item was opened a moment ago (the file's phase began then): this browser has not played it yet.
+      assert.equal(await page.evaluate<boolean>(url, ready, bang), true)
+      // Each evaluate is a new tab of the same browser: what the first one stored, the next one reads.
+      assert.equal(await page.evaluate<boolean>(url, ready, bang), false)
+    } finally {
+      await page.close()
+    }
+  })
+})
