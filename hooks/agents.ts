@@ -156,10 +156,13 @@ export function shortNotices(text: string, known: Readonly<Record<string, AgentR
  * open) after it ended, done when any is done, dropped when all were dropped. One that owns none (a QA agent) goes by
  * its own work item (`item`, looked up in `own`: the PM's project's ledger, where its code means that item). Null while
  * it runs, while one is open, for one that owns none and names no item, and when the items were closed before it ended
- * (its own end says more then).
+ * (its own end says more then). One waiting on a decision is dropped once the PM started another agent (of `agents`)
+ * on the same work item after it ended: the PM took its answer on (T-74), even while that item is still open.
  */
-export function settledAgentState(one: AgentRecord, ledger: LedgerItem[], own: LedgerItem[] = ledger): AgentState | null {
+export function settledAgentState(one: AgentRecord, ledger: LedgerItem[], own: LedgerItem[] = ledger, agents: readonly AgentRecord[] = []): AgentState | null {
   if (one.state === 'running' || one.endedAt === undefined) return null
+  const endedAt = one.endedAt
+  if (one.state === 'decide' && one.item !== null && agents.some(b => b.id !== one.id && b.item === one.item && b.startedAt > endedAt)) return 'dropped'
   const owned = ledger.filter(item => isSameId(item.owner, `agent:${one.id}`))
   // One that owns nothing (a QA agent: qa_by may not be the owner) settles by its own work item, in the PM's project.
   const settling = owned.length ? owned : own.filter(item => one.item !== null && item.id === one.item)
@@ -173,7 +176,7 @@ export function settledAgentState(one: AgentRecord, ledger: LedgerItem[], own: L
 export function settledAgents(agents: AgentRecord[], ledger: LedgerItem[]): AgentRecord[] {
   return agents.map(one => {
     if (isSettledAgent(one.state)) return one
-    const state = settledAgentState(one, ledger)
+    const state = settledAgentState(one, ledger, ledger, agents)
 
     return state ? { ...one, state } : one
   })

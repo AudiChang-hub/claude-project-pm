@@ -6,6 +6,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
+- An agent waiting on your decision no longer stays under *Needs attention* once the PM has started another agent on the same work item after it, on the web board, the board tool and the desktop pane; it shows as dropped and folds away. A test now pins that sessions archived after their work items closed are not counted (T-74).
 
 ## [1.3.3] - 2026-11-29
 

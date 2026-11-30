@@ -6,7 +6,7 @@ import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt,
 import type { Status } from '../hooks/sessions'
 import { closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
-import { commitOfLine, isSettledAgent, itemOf, noticesOf, settledAgentState, stateOf } from '../hooks/agents'
+import { commitOfLine, isSettledAgent, itemOf, noticesOf, settledAgentState, settledAgents, stateOf } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
@@ -3024,6 +3024,21 @@ test('an ended agent that owns nothing (a QA agent) settles by its own work item
   // Its item is the PM's own project's: another project's T-37 says nothing of it.
   expect(settledAgentState(qa, [item('done', 300)], [item('open', 300)])).toBe(null)
   expect(settledAgentState(qa, [item('open', 300)], [item('done', 300)])).toBe('done')
+})
+
+test('an agent waiting on a decision is let go once the PM starts another agent on its work item after it ended (T-74)', () => {
+  // "T-15 date format": asked whether to convert old dates; the PM took the answer to "T-15 convert dates", still open.
+  const asked = { id: 'd1', description: 'T-15 date format', item: 15, type: 'Explore', isolated: false, state: 'decide', result: '[waiting_user] convert them, or leave them?', startedAt: 100, endedAt: 200 } as const
+  const next = { id: 'd2', description: 'T-15 convert dates', item: 15, type: 'general-purpose', isolated: true, state: 'running', startedAt: 250 } as const
+  const open = [{ id: 15, text: 'x', owner: 'agent:d2', status: 'open', createdAt: 50, updatedAt: 260 }] as never
+  expect(settledAgentState(asked, open, open, [asked, next])).toBe('dropped')
+  expect(settledAgents([asked, next], open).map(a => a.state)).toEqual(['dropped', 'running'])
+  // Started before it ended (alongside it), or on another item, or with no item: its question still stands.
+  expect(settledAgentState(asked, open, open, [asked, { ...next, startedAt: 150 }])).toBe(null)
+  expect(settledAgentState(asked, open, open, [asked, { ...next, item: 16 }])).toBe(null)
+  expect(settledAgentState({ ...asked, item: null }, open, open, [{ ...asked, item: null }, { ...next, item: null }])).toBe(null)
+  // Only a decision is answered so: a failed or interrupted one still shows until its item closes.
+  for (const state of ['failed', 'lost'] as const) expect(settledAgentState({ ...asked, state }, open, open, [{ ...asked, state }, next])).toBe(null)
 })
 
 // ── QA: the verdict a work item needs before it closes (docs/design/qa.md) ──

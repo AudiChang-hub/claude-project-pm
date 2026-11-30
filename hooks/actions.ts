@@ -1261,7 +1261,7 @@ export async function checkAgents($: EngineInterface) {
   const own = key ? (loaded[key]?.ledger ?? []) : []
   for (const one of list) {
     if (isSettledAgent(changes[one.id]?.state ?? one.state)) continue
-    const settled = settledAgentState(one, items, own)
+    const settled = settledAgentState(one, items, own, list)
     if (settled) changes[one.id] = { state: settled }
   }
   if (Object.keys(changes).length) await changeAgents($, all => all.map(a => (changes[a.id] ? { ...a, ...changes[a.id] } : a)))

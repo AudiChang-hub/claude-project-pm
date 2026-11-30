@@ -357,6 +357,34 @@ for (const lang of LANGS) {
       assert.equal(byId.local_newer_gone, undefined)
     })
 
+    test('sessions archived after their work item went to an agent and closed (no closedAt: an older core closed it) are not counted while the app no longer lists them (T-74)', async () => {
+      // Each reported through the core before it was archived: one handing over midway, one done but not released.
+      const holding = (id: string, title: string, report: Record<string, string>, when: number) =>
+        changeActor(id, () => ({ id, tool: 'claude-code', title, cwd: w.repo, projectKey: ref.key, lastSeenAt: when, report: report as never, reportAt: when }), w.env)
+      await holding('local_t74_wip', '', { status: 'in_progress', summary: '[hand-over, 65ca96e] T-58 board look committed on its branch; the person still has to try it.', commit: '65ca96e' }, NOW - 2 * 24 * 3_600_000)
+      await holding('local_t74_rel', 'T-58 look, round 2', { status: 'done', delivery: 'pending', summary: '[hand-over, d29848d] T-58 QA round 1 fixes are in; the PM merges and releases.', commit: 'd29848d' }, NOW - 2 * 24 * 3_600_000 + 3_600_000)
+      // T-58 went to an agent and was closed after both, by a core that kept no closedAt.
+      ledgerOf([item(1, 'local_word', 'open', NOW - 3_600_000), { ...item(58, 'agent:z58', 'done', NOW - 2 * 24 * 3_600_000 + 2 * 3_600_000, 'Board look', null), formerOwners: ['local_t74_wip', 'local_t74_rel'] }], 75)
+      const titles = ['local_t74_wip', 'T-58 look, round 2']
+      const attentionOf = (board: string) => board.slice(board.indexOf(t('board.section.attention')), board.indexOf(t('board.section.items')))
+      // Archived: the app's list (the PM's round, 4 sessions, fetched at NOW) leaves both out.
+      const gone = await boardOf(w.ctx('local_pm'), ref, false)
+      const byId = Object.fromEntries(gone.json.actors.map(a => [a.id, a.status]))
+      assert.equal(byId.local_t74_wip, undefined)
+      assert.equal(byId.local_t74_rel, undefined)
+      assert.deepEqual(gone.json.pane.kpi, kpiOf(gone.json.actors.map(a => a.status), gone.json.agents as never))
+      assert.equal(gone.json.pane.kpi.open, 0)
+      for (const board of [gone.text, gone.peopleText]) {
+        assert.ok(board.includes(countsOf(gone.json.actors.map(a => a.status))), board)
+        for (const title of titles) assert.ok(!attentionOf(board).includes(title), `${title} in\n${board}`)
+      }
+      assert.ok(!gone.json.attention.some(line => titles.some(title => line.text.includes(title))))
+      // Still listed, the same reports would count: the round's list is what tells them archived.
+      roundOf([...list, listed('local_t74_wip', '', 60), listed('local_t74_rel', 'T-58 look, round 2', 60)])
+      const shown = Object.fromEntries((await boardOf(w.ctx('local_pm'), ref, false)).json.actors.map(a => [a.id, a.status]))
+      assert.deepEqual([shown.local_t74_wip, shown.local_t74_rel], ['open', 'unreleased'])
+    })
+
     test('the hooks stand aside in a desktop session where the mod is installed, and use its id where it is not', async () => {
       const input = { session_id: 'cli-session-1', cwd: w.repo, hook_event_name: 'UserPromptSubmit', prompt: 'Retire the v1 coupon fields' }
       mkdirSync(join(w.home, '.claude', 'local-mods', 'project-pm', '.claude-plugin'), { recursive: true })
