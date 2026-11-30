@@ -59,7 +59,7 @@ test('each kind of body has a shape of its own: the picture tells them apart wit
   const one = (scene: CosmosInput) => {
     const svg = pane(cosmosScene(scene)).svg
     // The body alone: its group, without the title, the hit area and the ring every body has, and with colors taken out.
-    const body = /<g class="gx-body"[^>]*><title>[^<]*<\/title><circle class="gx-hit"[^>]*\/><circle class="gx-ring"[^>]*\/>([\s\S]*?)<\/g>(?=<\/g>|<g class="gx-orb"|$)/.exec(svg)?.[1] ?? ''
+    const body = /<g class="gx-body"[^>]*><title>[^<]*<\/title>(?:<circle class="gx-hit"[^>]*\/><circle class="gx-ring"[^>]*\/>)?([\s\S]*?)<\/g>(?=<\/g>|<g class="gx-orb"|$)/.exec(svg)?.[1] ?? ''
     return body.replace(/(fill|stroke)="[^"]*"/g, '').replace(/ style="[^"]*"/g, '')
   }
   const shapes = {
@@ -79,13 +79,47 @@ test('each kind of body has a shape of its own: the picture tells them apart wit
   }
   for (const [type, shape] of Object.entries(shapes)) expect(shape.length > 10 ? type : `${type}: no shape`).toBe(type)
   expect(new Set(Object.values(shapes)).size).toBe(Object.keys(shapes).length)
-  // Its motion tells it too: the ones working move, the parked ones hold still.
-  const moves = (scene: CosmosInput) => (pane(cosmosScene(scene)).svg.match(/ style="animation:/g) ?? []).length
-  const shell = 1
-  expect(moves(input({ sessions: [session('s1', 'open')] }))).toBe(shell)
-  expect(moves(input({ sessions: [session('s1', 'unreleased')] }))).toBe(shell)
-  expect(moves(input({ sessions: [session('s1', 'asking')] }))).toBeGreaterThan(shell)
-  expect(moves(input({ sessions: [session('s1', 'running')] }))).toBeGreaterThan(shell + 2)
+})
+
+test('every body moves: how it moves tells the class, the working ones lap fastest, the parked ones drift (T-73)', () => {
+  // A body's lap (its own orbit's turn, the outermost one round it) and the motions of its own, besides.
+  const motion = (scene: CosmosInput) => {
+    const svg = pane(cosmosScene(scene)).svg
+    // The innermost turning orbit round the first body: the last one opened before it.
+    const laps = [...svg.slice(0, svg.indexOf('class="gx-body"')).matchAll(/class="gx-orb" transform="rotate\([^)]*\)" style="animation:gx-spin ([\d.]+)s/g)]
+    const lap = Number(laps.at(-1)?.[1])
+    const body = /<g class="gx-body"[^>]*>([\s\S]*?)<\/g><\/g><\/g><\/g><\/g>/.exec(svg)?.[1] ?? ''
+    const own = [...body.matchAll(/animation:(gx-[a-z]+)/g)].map(m => m[1]).sort()
+    return { lap, own }
+  }
+  const one = (sessions: CosmosSession[] = [], agents: CosmosAgent[] = [], items: CosmosItem[] = []) => motion(input({ sessions, agents, items, done: 0 }))
+  // Working: round the inner ring in a minute (the corona turning, the giant swelling, satellites going round).
+  expect(one([session('s1', 'running')])).toEqual({ lap: 60, own: ['gx-spin'] })
+  expect(one([session('s1', 'running', { isHandoff: true })])).toEqual({ lap: 60, own: ['gx-swell'] })
+  expect(one([session('s1', 'waiting', { background: 2 })]).lap).toBe(60)
+  // Waiting on you, broken, to pick up: round the outer ring in four minutes, spreading rings, shaking, blinking.
+  expect(one([session('s1', 'asking')])).toEqual({ lap: 240, own: ['gx-ping', 'gx-ping'] })
+  expect(one([session('s1', 'failed')])).toEqual({ lap: 240, own: ['gx-jit'] })
+  expect(one([], [], [item('1', 'unassigned')])).toEqual({ lap: 240, own: ['gx-blink'] })
+  // Parked: drifting round the outer ring too, nothing else of its own (a pulsar's beams turn: running elsewhere).
+  expect(one([session('s1', 'open')])).toEqual({ lap: 240, own: [] })
+  expect(one([session('s1', 'unreleased')])).toEqual({ lap: 240, own: [] })
+  expect(one([], [agent('a1', 'verify')])).toEqual({ lap: 240, own: [] })
+  expect(one([session('s1', 'ci')])).toEqual({ lap: 240, own: ['gx-spin'] })
+  // A planet goes round its star whether the star works or not: more slowly round one that does not.
+  const planetLap = (status: Status) => [...pane(cosmosScene(input({ sessions: [session('s1', status)], items: [item('1', 'normal', 's1')] }))).svg.matchAll(/class="gx-orb" transform="rotate\([^)]*\)" style="animation:gx-spin ([\d.]+)s/g)].map(m => Number(m[1]))
+  expect(planetLap('running')).toContain(12)
+  expect(planetLap('open')).toContain(30)
+  // Nothing is left standing: every body sits inside a turning orbit.
+  const busy = pane(cosmosScene(input({ sessions: [session('s1', 'running'), session('s2', 'open'), session('s3', 'asking'), session('s4', 'failed')], agents: [agent('a1', 'running')], items: [item('1', 'normal', 's2'), item('2', 'qaAwaiting'), item('3', 'unassigned')] }))).svg
+  expect((busy.match(/class="gx-body"/g) ?? []).length).toBe(8)
+  expect((busy.match(/class="gx-orb"/g) ?? []).length).toBeGreaterThanOrEqual(8)
+  // Every step falls on one grid of 12 a second: each duration and delay a whole number of twelfths.
+  for (const m of busy.matchAll(/animation:gx-[a-z]+ ([\d.]+)s steps\((\d+)\) (-?[\d.]+)s/g)) {
+    expect(Math.abs(Number(m[1]) * 12 - Math.round(Number(m[1]) * 12))).toBeLessThan(0.02)
+    expect(Number(m[2])).toBe(Math.round(Number(m[1]) * 12))
+    expect(Math.abs(Number(m[3]) * 12 - Math.round(Number(m[3]) * 12))).toBeLessThan(0.15)
+  }
 })
 
 test('the picture follows the state: a change of status redraws it, the shell turns faster the more is working (T-73)', () => {
@@ -99,10 +133,10 @@ test('the picture follows the state: a change of status redraws it, the shell tu
   expect(turn([session('s1', 'running'), session('s2', 'running'), session('s3', 'waiting', { background: 1 })])).toBe('45')
   // The disk is lit as far as the work is done; a spark rides it only while something is working.
   expect(pane(cosmosScene(input({ ratio: 0.25, sessions: [session('s1', 'open')] }))).svg).toContain('stroke-dasharray="25 100"')
-  expect(pane(cosmosScene(input({ sessions: [session('s1', 'open')] }))).svg).not.toContain('-spark-')
-  expect(running).toContain('-spark-')
+  expect(pane(cosmosScene(input({ sessions: [session('s1', 'open')] }))).svg).not.toContain('gx-spark')
+  expect(running).toContain('gx-spark')
   // A finished item's order of magnitude in the belt: more done, more dots.
-  const belt = (done: number) => (/<g fill="#9aa5bb" fill-opacity="\.75">(.*?)<\/g>/.exec(pane(cosmosScene(input({ done, sessions: [session('s1', 'open')] }))).svg)?.[1]?.match(/<circle/g) ?? []).length
+  const belt = (done: number) => (/<g class="gx-belt"[^>]*>(.*?)<\/g>/.exec(pane(cosmosScene(input({ done, sessions: [session('s1', 'open')] }))).svg)?.[1]?.match(/<circle/g) ?? []).length
   expect(belt(0)).toBe(0)
   expect(belt(7)).toBeLessThan(belt(100))
 })
@@ -130,14 +164,18 @@ test('it moves by transform and opacity only, CSS only, and the pane stills it f
   // The web board stills it by its own switch (html[data-motion]): no media rule of its own there.
   expect(web(scene).svg).not.toContain('prefers-reduced-motion')
   // Still, each body stays where its orbit has it (its transform), not drawn back to the centre.
-  expect(pane(scene).svg).toMatch(/class="gx-orb" transform="translate\(-?\d/)
+  expect(pane(scene).svg).toMatch(/class="gx-orb" transform="rotate\(-?\d/)
+  // Each turn is painted in steps, a few to 30 a second, not every frame (the CPU); no eased or per-frame turn is left.
+  expect(pane(scene).svg).not.toMatch(/animation:gx-spinr? [\d.]+s linear/)
+  expect(pane(scene).svg).toMatch(/animation:gx-spin [\d.]+s steps\(\d+\)/)
 })
 
 test('the orbits carry on from the clock: a picture drawn again later keeps each body where it was (T-73)', () => {
   const scene = cosmosScene(input({ sessions: [session('s1', 'running')] }))
   const at = (clock: number) => pane(scene, { clock }).svg
   expect(at(10)).not.toBe(at(0))
-  expect(at(10).replace(/-?[\d.]+s/g, '').replace(/translate\([^)]*\)/g, '')).toBe(at(0).replace(/-?[\d.]+s/g, '').replace(/translate\([^)]*\)/g, ''))
+  const shape = (svg: string) => svg.replace(/-?[\d.]+s/g, '').replace(/(translate|rotate)\([^)]*\)/g, '')
+  expect(shape(at(10))).toBe(shape(at(0)))
   // The web board sets the clock itself (--gx-t), so its picture is the same at any time.
   expect(web(scene).svg).toContain('var(--gx-t,0s)')
 })

@@ -731,7 +731,8 @@
       size = next
       drawn = text
       // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
-      box.style.setProperty('--gx-t', `${((Date.now() / 1000) % 25200).toFixed(2)}s`)
+      // On the picture's grid of 12 steps a second (hooks/galaxy.ts FPS), so all its parts step together.
+      box.style.setProperty('--gx-t', `${(Math.round(((Date.now() / 1000) % 25200) * 12) / 12).toFixed(4)}s`)
       box.replaceChildren(...(node ? [node] : []))
       if (open && !bodyOf(open)) close(false)
       else if (open) show(open, nodesOf(open)[0] || null)
