@@ -2,6 +2,8 @@
 
 狀態：已實作（見 CHANGELOG 的 Unreleased）。第 6 節第 1～6 項實測都成立，走主要做法。示意畫面：[agents.html](agents.html)（`?lang=zh-TW`、`?theme=dark`）。
 
+設計紀錄：本文和 agents.html 記的是 v0.8.0（T-24）當時的看板，保留原樣。v1.3（T-58、T-63）起，Session 卡片以狀態符文開頭，Agent 卡片把菱形放在步驟環中間；v1.4（T-73）起，看板上方是星系，每個 Session 和 Agent 都是一種天體（見 [how-it-works.zh-TW.md](../how-it-works.zh-TW.md)）。
+
 實作和本文的差異：
 - 已完成的 Agent 超過一小時後，面板只寫「另有 n 個已完成的 Agent」，沒有展開按鈕。board 工具加 `include_done: true` 時會全部列出。
 - worktree 的路徑和分支從結束通知的 `<worktree>` 取得（實測第 4 項），不需要寫進回報合約。
