@@ -3,6 +3,7 @@
  * Pure: no file is read here, so the mod (hooks/, which reads files through the engine) merges the two copies the very
  * same way the core does.
  */
+import { cosmosOf } from '../../hooks/galaxy'
 import { isSameId } from '../../hooks/qa'
 import type { CoreItem, CoreProject } from './types'
 
@@ -58,11 +59,15 @@ export function mergeLegacy(core: CoreProject, legacy: CoreProject, isLegacyNewe
   ledger.sort((a, b) => a.id - b.id)
   const highest = ledger.reduce((max, item) => Math.max(max, item.id), 0)
 
+  // The galaxy's phase (T-73): the one that began later, whichever copy holds it.
+  const cosmos = [cosmosOf(core.cosmos), cosmosOf(legacy.cosmos)].filter(c => c !== undefined).sort((a, b) => b.since - a.since)[0]
+
   return {
     ...core,
     pmId: isLegacyNewer ? legacy.pmId : core.pmId,
     isDismissed: isLegacyNewer ? legacy.isDismissed : core.isDismissed,
     ledger,
     nextId: Math.max(core.nextId, legacy.nextId, highest + 1),
+    ...(cosmos ? { cosmos } : {}),
   }
 }

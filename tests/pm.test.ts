@@ -14,6 +14,7 @@ import { boardAddressOf, coreProgramOf, isPlainProgram } from '../hooks/webboard
 import { MAX_PROGRAM_BYTES, assetFor, curlFailure, isGithubUrl, isProjectSetUp, jsonOf, sumFor } from '../hooks/setup'
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
+import { bodyKey } from '../hooks/galaxy'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
 /** The tests that read the mod's words read them in Traditional Chinese, whatever the machine's language. */
@@ -256,12 +257,13 @@ for (const language of ['zh-TW', 'en'] as const) {
       requestId: 'project-pm',
       props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
     } as never)
-    // The core keeps in sight what the list does: one node, the owner's; the other done session is none.
-    // The core is the Svg with the PM at its heart.
-    const core = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('>PM</text>'))
+    // The core keeps in sight what the list does: one body, the owner's; the other done session is none.
+    // The core is the galaxy (T-73): a session's body is named s and a hash of its id.
+    const core = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
     expect(core).toBeDefined()
     const source = String(core!.props.source)
-    expect(source.match(/<g transform="translate\(/g)?.length ?? 0).toBe(1)
+    expect(source.match(/data-key="s[0-9a-z]+"/g)?.length ?? 0).toBe(1)
+    expect(source).toContain(`data-key="${bodyKey('s', 'local_owner')}"`)
     await ui.unmount()
   })
 }
@@ -318,13 +320,111 @@ for (const language of ['zh-TW', 'en'] as const) {
     expect(svgs.some(one => one.alt === t('status.asking.label') && one.source.includes('viewBox="0 0 44 44"'))).toBe(true)
     // No step bar is drawn any more (T-58's).
     expect(svgs.some(one => one.source.includes('viewBox="0 0 320 4"'))).toBe(false)
-    // The honeycomb: one Svg, said with its figures; the figures are the pane's Text too.
-    const comb = svgs.find(one => one.source.includes('viewBox="0 0 134 72"'))
-    expect(comb).toBeDefined()
-    expect(comb!.alt).toContain(t('pane.kpiAsking'))
+    // The figures are the pane's Text, under the galaxy that took the honeycomb's place (T-73).
+    expect(svgs.some(one => one.source.includes('viewBox="0 0 134 72"'))).toBe(false)
+    expect(await ui.find({ type: 'Text', text: t('pane.kpiAsking') })).toBeDefined()
+    expect(svgs.some(one => one.source.includes('class="gx-svg'))).toBe(true)
     await ui.unmount()
   })
 }
+
+for (const language of ['zh-TW', 'en'] as const) {
+  test(`the pane draws the galaxy, a button per body under it, and the body's work in a box when pressed (T-73, ${language})`, { options: { language } }, async ($, on) => {
+    const files: Files = new Map()
+    const item = (id: number, owner: string | null) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
+    files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_ask'), item(2, 'local_run'), item(3, null)], nextId: 4 }))
+    files.set(`${DIR}/sessions/local_ask.json`, JSON.stringify(track('local_ask', { report: { status: 'waiting_user', summary: '要不要刪掉舊的優惠券欄位？', next: '等你決定' }, reportAt: NOW - 600000 })))
+    files.set(`${DIR}/sessions/local_run.json`, JSON.stringify(track('local_run', { plan: [{ content: '改排序', status: 'in_progress' }], planAt: NOW - 60000 })))
+    const sessions = [
+      { sessionId: 'local_ask', title: '優惠券欄位', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600000).toISOString() },
+      { sessionId: 'local_run', title: '搜尋排序', cwd: PROJECT, isArchived: false, isRunning: true, lastActivityAt: new Date(NOW - 60000).toISOString() },
+    ]
+    const clock = mock.clock(on, { now: NOW })
+    world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
+    await $.session.start(START)
+    await clock.advance(400)
+
+    const ui = await $.ui.mount({
+      plugin: 'project-pm',
+      surface: 'desktop',
+      component: 'Pane',
+      requestId: 'project-pm',
+      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+    } as never)
+    setLang(language)
+    // One live Svg, its alt naming each body by kind, word and name: the one waiting on you first.
+    const galaxy = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
+    expect(galaxy).toBeDefined()
+    expect(galaxy!.props.isInteractive).toBe(true)
+    const alt = String(galaxy!.props.alt)
+    expect(alt).toContain(t('galaxy.type.beacon'))
+    expect(alt).toContain('優惠券欄位')
+    expect(alt.indexOf(t('galaxy.type.beacon'))).toBeLessThan(alt.indexOf(t('galaxy.type.star')))
+    expect(alt).toContain(t('galaxy.type.nursery'))
+    // A button per body (the Svg takes no clicks); pressed, its work in a box: kind, status, title, code, last report, next.
+    const asking = `gx:${bodyKey('s', 'local_ask')}`
+    expect(String((await ui.find({ key: asking }))?.props.label)).toContain(t('galaxy.type.beacon'))
+    expect(await ui.find({ key: `gx:${bodyKey('s', 'local_run')}` })).toBeDefined()
+    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
+    await ui.press({ key: asking })
+    expect(await ui.find({ key: 'gx:detail' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '優惠券欄位' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'T-01' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: t('galaxy.card.said') + '　' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '等你決定' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: t('galaxy.card.paneOpen') })).toBeDefined()
+    // No id on the pane's card (T-43).
+    expect(await ui.find({ type: 'Text', text: /local_ask/ })).toBeUndefined()
+    // Pressed again, or Hide, it closes.
+    await ui.press({ key: asking })
+    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
+    await ui.press({ key: asking })
+    await ui.press({ key: 'gx:hide' })
+    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
+    // The three figures are still the pane's own Text.
+    for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await ui.find({ key })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('the pane plays the big bang once, when it first sees a new phase, and the steady galaxy after it (T-73, A)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const item = (id: number) => ({ id, text: `項目 ${id}`, owner: 'local_run', status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
+  // The core wrote the phase a second ago: the first item was opened.
+  const cosmos = { phase: 'galaxy', since: NOW - 1000, lastOpen: 1 }
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1)], nextId: 2, cosmos }))
+  files.set(`${DIR}/sessions/local_run.json`, JSON.stringify(track('local_run', { plan: [{ content: '改排序', status: 'in_progress' }], planAt: NOW - 60000 })))
+  const sessions = [{ sessionId: 'local_run', title: '搜尋排序', cwd: PROJECT, isArchived: false, isRunning: true, lastActivityAt: new Date(NOW - 60000).toISOString() }]
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
+  await $.session.start(START)
+  await clock.advance(400)
+  const mount = () =>
+    $.ui.mount({
+      plugin: 'project-pm',
+      surface: 'desktop',
+      component: 'Pane',
+      requestId: 'project-pm',
+      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+    } as never)
+  const source = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))?.props.source)
+  let ui = await mount()
+  const first = await source(ui)
+  expect(first).toContain('class="gx-svg is-bang"')
+  // Drawn again a moment later, it is the very same picture: the frame is not reloaded, the bang carries on.
+  await ui.unmount()
+  await clock.advance(500)
+  ui = await mount()
+  expect(await source(ui)).toBe(first)
+  await ui.unmount()
+  // Past the bang, the steady galaxy; and the same phase is never played again.
+  await clock.advance(5000)
+  ui = await mount()
+  const after = await source(ui)
+  expect(after).not.toContain('class="gx-svg is-bang"')
+  expect(after).toContain('class="gx-svg"')
+  await ui.unmount()
+})
 
 test('task list updates replay as the desktop app sends them', () => {
   const plan = applyPlan([], { items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'pending' }, { content: 'c', status: 'pending' }] })

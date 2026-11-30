@@ -61,6 +61,7 @@ import {
   statusOf,
   undeliveredOf,
 } from './sessions'
+import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
 import { checkSetup } from './setup'
@@ -1556,7 +1557,8 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
       updatedAt: now,
       ...(str(input.criteria)?.trim() ? { criteria: str(input.criteria)!.trim() } : {}),
     }
-    await saveProject($, { ...project, ledger: [...project.ledger, item], nextId: project.nextId + 1 })
+    const ledger = [...project.ledger, item]
+    await saveProject($, { ...project, ledger, nextId: project.nextId + 1, cosmos: cosmosAfter(project.cosmos, project.ledger, ledger, now) })
 
     return `${t('ledger.added', { code: itemCode(item.id), id: item.id })}\n${ledgerRow(item, true)}`
   }
@@ -1604,7 +1606,7 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     if (closed === undefined) delete changed.closedAt
     else changed.closedAt = closed
     const list = project.ledger.map(i => (i.id === id ? changed : i))
-    await saveProject($, { ...project, ledger: list })
+    await saveProject($, { ...project, ledger: list, cosmos: cosmosAfter(project.cosmos, project.ledger, list, now) })
     if (refusal) return `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}`
 
     // One line (T-48): the PM knows what it asked for; the whole row is board's or list's to show.

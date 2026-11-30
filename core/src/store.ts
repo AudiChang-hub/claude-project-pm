@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+import { cosmosAfter } from '../../hooks/galaxy'
 import { emptyProject } from '../../hooks/sessions'
 import type { Track } from '../../types'
 import { actorFile, dataHome, legacyHome } from './host'
@@ -200,7 +201,9 @@ export async function changeProject<R>(
     const current = await loadProject(ref, env)
     const changed = await change(current)
     if (!changed) return null
-    const next: CoreProject = { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1 }
+    // The galaxy's phase follows the ledger (T-73): the write that opens the first item or closes the last begins a new one.
+    const cosmos = cosmosAfter(current.cosmos, current.ledger, changed.project.ledger, Date.now())
+    const next: CoreProject = { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1, cosmos }
     await writeAtomic(coreFile, `${JSON.stringify(next, null, 2)}\n`)
     if (existsSync(p.legacy)) await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2))
 
