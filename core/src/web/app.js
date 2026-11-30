@@ -758,8 +758,9 @@
       size = next
       drawn = text
       // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
-      // The same for all its parts, so they step together on the picture's grid (hooks/galaxy.ts WEB_FPS).
-      box.style.setProperty('--gx-t', `${(Math.round(((Date.now() / 1000) % 25200) * 12) / 12).toFixed(4)}s`)
+      // On the half second, a step of both of the board's grids (8 and 6 a second, hooks/galaxy.ts WEB_FPS and
+      // DENSE_WEB_FPS): the orbits, whose delays count from it, then change frame on the same steps as the other parts.
+      box.style.setProperty('--gx-t', `${(Math.round(((Date.now() / 1000) % 25200) * 2) / 2).toFixed(1)}s`)
       box.replaceChildren(...(node ? [node] : []))
       if (open && !bodyOf(open)) close(false)
       else if (open) show(open, nodesOf(open)[0] || null)

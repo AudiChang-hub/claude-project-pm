@@ -357,4 +357,74 @@ describe('the galaxy on the web board (T-73)', () => {
       await page.close()
     }
   })
+
+  test('the orbits change frame on the same steps as every other motion, whatever the clock says when it is drawn (T-76)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // The board's clock (--gx-t) is set when a picture is drawn; the orbits' delays count from it and the other motions'
+    // do not. Drawn again at moments a twelfth, an eighth or a sixth of a second past the whole second, every moving
+    // part must still change frame on one grid: 8 times a second, 6 once the picture is dense (more than 12 bodies).
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const real = Date.now
+      const wait = () => new Promise(ok => setTimeout(ok, 200))
+      const mod = (a, b) => ((a % b) + b) % b
+      const out = []
+      try {
+        for (const ms of [0, 83, 125, 167, 250, 333, 417, 500, 583, 750, 917]) {
+          Date.now = () => 1800000000000 + ms
+          // Narrow, then wide again: each size is drawn anew, with the clock read then.
+          for (const width of ['400px', '']) {
+            slot.style.width = width
+            await wait()
+            const svg = document.querySelector('#galaxy svg')
+            const anims = svg.getAnimations({ subtree: true }).filter(a => a.playState === 'running' && a.effect.target.hasAttribute('data-gx'))
+            const fps = Math.round(Math.max(...anims.map(a => { const s = getComputedStyle(a.effect.target); return parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10) / parseFloat(s.animationDuration) })))
+            const grid = 1000 / fps
+            // When each part changes frame, on the page's timeline: its start, less its delay, every step of its lap.
+            const instants = []
+            const phases = new Set()
+            for (const a of anims) {
+              const s = getComputedStyle(a.effect.target)
+              const step = (parseFloat(s.animationDuration) * 1000) / parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10)
+              const first = mod(a.startTime - a.effect.getTiming().delay, step)
+              phases.add(Math.round(mod(first, grid)) % Math.round(grid))
+              for (let at = first; at < 1000; at += step) instants.push(at)
+            }
+            // The moments in a second the picture changes (any part), those under 2 ms apart counted once.
+            instants.sort((a, b) => a - b)
+            const perSecond = instants.filter((at, i) => (i ? at - instants[i - 1] : at + 1000 - instants[instants.length - 1]) > 2).length || (instants.length ? 1 : 0)
+            out.push({ ms, size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', clock: document.getElementById('galaxy').style.getPropertyValue('--gx-t'), fps, parts: anims.length, orbits: anims.filter(a => a.effect.target.classList.contains('gx-orb')).length, phases: [...phases], perSecond })
+          }
+        }
+      } finally {
+        Date.now = real
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { ms: number; size: string; clock: string; fps: number; parts: number; orbits: number; phases: number[]; perSecond: number }[]
+    const check = (seen: Seen, grids: Record<string, number>) => {
+      assert.equal(seen.length, 22)
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        const fps = grids[one.size]!
+        assert.equal(one.fps, fps, at)
+        assert.ok(one.orbits > 0 && one.parts > one.orbits, at)
+        // One phase for all on the grid (within a millisecond, the delays being said to the millisecond).
+        const grid = Math.round(1000 / fps)
+        assert.ok(one.phases.every(p => one.phases.every(q => Math.min(Math.abs(p - q), grid - Math.abs(p - q)) <= 1)), at)
+        assert.equal(one.perSecond, fps, at)
+      }
+    }
+    const page = await openBrowser(exe)
+    try {
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 8 })
+      // Thirteen sessions more: the wide picture is dense (more than 12 bodies); the narrow one folds them into a cluster.
+      for (let i = 0; i < 13; i++) await reportTool(w.ctx(`claude-code:3c5d7e9f-0a1b-4c2d-8e3f-${String(i).padStart(12, '0')}`), { status: 'in_progress', summary: `Acme step ${i}`, title: `Acme part ${i}` })
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 6 })
+    } finally {
+      await page.close()
+    }
+  })
 })
