@@ -213,49 +213,39 @@ function lacksClosedAt(item: CoreItem): boolean {
   return item.status !== 'open' && item.closedAt === undefined
 }
 
-/** Every project the core keeps whose ledger still has items closed without closedAt, and how many each (T-74). */
-export async function closedAtMissing(env: NodeJS.ProcessEnv = process.env): Promise<{ ref: ProjectRef; items: number }[]> {
-  const found: { ref: ProjectRef; items: number }[] = []
-  for (const project of await keptProjects(env)) {
-    if (project.closedAtFilledAt !== undefined) continue
-    const items = project.ledger.filter(lacksClosedAt).length
-    if (items > 0) found.push({ ref: projectRefOf(project.path), items })
-  }
+/** How many of this project's work items are closed without closedAt and not filled in yet (T-74); 0 once filled. */
+export async function closedAtMissing(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const project = await loadProject(ref, env)
 
-  return found
+  return project.closedAtFilledAt === undefined ? project.ledger.filter(lacksClosedAt).length : 0
 }
 
 /**
- * Gives each item closed without closedAt (by a core before v1.2.3) its last update as the time it closed (T-74), once
- * per project: the project then records when it was done (closedAtFilledAt), and it is never done there again. Both
- * copies of each project are copied into `<data>/backups/<now>/` first; nothing but closedAt changes on an item.
+ * Gives each of this project's items closed without closedAt (by a core before v1.2.3) its last update as the time it
+ * closed (T-74), once: the project then records when it was done (closedAtFilledAt), and it is never done there again.
+ * Only the project given (the one init runs in) is touched: another the core keeps is filled when init runs there.
+ * Both copies of the project are copied into `<data>/backups/<now>/` first; nothing but closedAt changes on an item.
+ * Returns how many items it filled.
  */
-export async function fillClosedAt(env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ projects: number; items: number }> {
+export async function fillClosedAt(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<number> {
   const p = paths(env)
   const backups = join(p.home, 'backups', String(now))
-  let projects = 0
-  let items = 0
-  for (const { ref } of await closedAtMissing(env)) {
-    await changeProject(
-      ref,
-      async current => {
-        if (current.closedAtFilledAt !== undefined || !current.ledger.some(lacksClosedAt)) return null
-        for (const [file, folder] of [[p.project(ref), 'projects'], [p.legacyProject(ref), 'legacy-projects']] as const) {
-          if (!existsSync(file)) continue
-          await mkdir(join(backups, folder), { recursive: true })
-          await copyFile(file, join(backups, folder, `${ref.file}.json`))
-        }
-        const filled = current.ledger.filter(lacksClosedAt).length
-        projects += 1
-        items += filled
+  const out = await changeProject(
+    ref,
+    async current => {
+      if (current.closedAtFilledAt !== undefined || !current.ledger.some(lacksClosedAt)) return null
+      for (const [file, folder] of [[p.project(ref), 'projects'], [p.legacyProject(ref), 'legacy-projects']] as const) {
+        if (!existsSync(file)) continue
+        await mkdir(join(backups, folder), { recursive: true })
+        await copyFile(file, join(backups, folder, `${ref.file}.json`))
+      }
 
-        return { project: { ...current, closedAtFilledAt: now, ledger: current.ledger.map(item => (lacksClosedAt(item) ? { ...item, closedAt: item.updatedAt } : item)) }, result: filled }
-      },
-      env,
-    )
-  }
+      return { project: { ...current, closedAtFilledAt: now, ledger: current.ledger.map(item => (lacksClosedAt(item) ? { ...item, closedAt: item.updatedAt } : item)) }, result: current.ledger.filter(lacksClosedAt).length }
+    },
+    env,
+  )
 
-  return { projects, items }
+  return out?.result ?? 0
 }
 
 /** An actor's record, or null. */

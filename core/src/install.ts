@@ -552,10 +552,11 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   for (const change of changes) say(describe(change))
   for (const note of notes) say(`! ${note}`)
   const listed = changes.map(change => describe(change))
-  // Items an older core closed without closedAt get their last update as it, every project's, once (T-74).
-  const missing = await closedAtMissing(ie.env)
-  if (missing.length) {
-    const fill = ct('init.fillClosedAt', { items: missing.reduce((n, one) => n + one.items, 0), projects: missing.length, backups: join(paths(ie.env).home, 'backups') })
+  // Items an older core closed without closedAt get their last update as it, once, in this project only (T-74):
+  // another project the core keeps is filled when init runs there (its own Update).
+  const missing = await closedAtMissing(ref, ie.env)
+  if (missing) {
+    const fill = ct('init.fillClosedAt', { items: missing, backups: join(paths(ie.env).home, 'backups') })
     say(fill)
     listed.push(fill)
   }
@@ -572,42 +573,51 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   const applied: Done[] = []
   const failed: string[] = []
   let retired = 0
-  for (const change of changes) {
-    if (isReinstall) undoSteps.push(await undoStepOf(change, ie, ref, before))
-    try {
-      if (change.kind === 'retire') {
-        // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
-        const old = retiredOf(log, ref).find(e => e.file === change.file)
-        if (old) await undo(old, ie)
-        log.entries = log.entries.filter(e => e !== old)
-        retired += 1
-        continue
+  // What throws outside a single change (the log cannot be written, say) fails the run too, so an update is put back;
+  // a first setup throws as before (its log keeps what was made, for uninstall).
+  try {
+    for (const change of changes) {
+      if (isReinstall) undoSteps.push(await undoStepOf(change, ie, ref, before))
+      try {
+        if (change.kind === 'retire') {
+          // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
+          const old = retiredOf(log, ref).find(e => e.file === change.file)
+          if (old) await undo(old, ie)
+          log.entries = log.entries.filter(e => e !== old)
+          retired += 1
+          continue
+        }
+        const { prior, ...done } = await apply(change, ie, ref)
+        applied.push(done)
+        const older = log.entries.findIndex(e => sameTarget(e, done))
+        if (older < 0) log.entries.push(done)
+        else {
+          // Made again: what was there before the first time still stands, unless the file was changed in between.
+          const first = log.entries[older]!
+          const isUntouched = first.after === undefined || prior === first.after
+          log.entries[older] = isUntouched ? { ...done, existed: first.existed, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
+        }
+      } catch (err) {
+        failed.push(`${describe(change).split('\n')[0]}: ${err instanceof Error ? err.message : String(err)}`)
       }
-      const { prior, ...done } = await apply(change, ie, ref)
-      applied.push(done)
-      const older = log.entries.findIndex(e => sameTarget(e, done))
-      if (older < 0) log.entries.push(done)
-      else {
-        // Made again: what was there before the first time still stands, unless the file was changed in between.
-        const first = log.entries[older]!
-        const isUntouched = first.after === undefined || prior === first.after
-        log.entries[older] = isUntouched ? { ...done, existed: first.existed, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
+    }
+    await writeLog(ie.env, log)
+    // Claude Code must now list the server (no model, no cost).
+    if (applied.some(d => d.kind === 'mcp')) {
+      const listed = await ie.run([(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, 60_000)
+      if (!listed || !listed.includes('project-pm')) {
+        const entry = log.entries.find(e => e.kind === 'mcp')
+        if (entry) await undo(entry, ie)
+        log.entries = log.entries.filter(e => e.kind !== 'mcp')
+        await writeLog(ie.env, log)
+        failed.push(ct('init.mcpNotListed'))
       }
-    } catch (err) {
-      failed.push(`${describe(change).split('\n')[0]}: ${err instanceof Error ? err.message : String(err)}`)
     }
-  }
-  await writeLog(ie.env, log)
-  // Claude Code must now list the server (no model, no cost).
-  if (applied.some(d => d.kind === 'mcp')) {
-    const listed = await ie.run([(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, 60_000)
-    if (!listed || !listed.includes('project-pm')) {
-      const entry = log.entries.find(e => e.kind === 'mcp')
-      if (entry) await undo(entry, ie)
-      log.entries = log.entries.filter(e => e.kind !== 'mcp')
-      await writeLog(ie.env, log)
-      failed.push(ct('init.mcpNotListed'))
-    }
+    // The version whose program the settings now start (an update from an older core keeps its log, T-74).
+    if (!failed.length) await writeLog(ie.env, { ...log, version: VERSION })
+  } catch (err) {
+    if (!isReinstall) throw err
+    failed.push(err instanceof Error ? err.message : String(err))
   }
   if (failed.length && isReinstall) {
     // Each change back as it was before this run, the last first, and the log as it was.
@@ -615,18 +625,16 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     await writeLog(ie.env, before)
     failed.push(ct('init.rolledBack'))
   } else if (!failed.length) {
-    // The version whose program the settings now start (an update from an older core keeps its log, T-74).
-    await writeLog(ie.env, { ...log, version: VERSION })
     // Not part of the settings: one that fails leaves the projects as they were (each is written only after its backup).
-    const filled = missing.length
-      ? await fillClosedAt(ie.env, ie.now).catch(err => {
+    const filled = missing
+      ? await fillClosedAt(ref, ie.env, ie.now).catch(err => {
           notes.push(ct('init.fillFailed', { reason: err instanceof Error ? err.message : String(err) }))
           say(`! ${notes.at(-1)}`)
 
-          return null
+          return 0
         })
-      : null
-    if (filled?.items) say(ct('init.filledClosedAt', { items: filled.items, projects: filled.projects }))
+      : 0
+    if (filled) say(ct('init.filledClosedAt', { items: filled }))
   }
   say(failed.length ? ct('init.partly', { n: isReinstall ? 0 : applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
 

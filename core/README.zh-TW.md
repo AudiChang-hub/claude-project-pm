@@ -46,6 +46,8 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 
 `init` 會把程式複製到 `~/.project-pm/bin/`，所有設定都指向這份複本，下載的檔案之後可以刪掉。它不改 PATH、不安裝其他東西，也不需要系統管理員權限。
 
+要把舊版設定好的專案更新到新版：在同一個資料夾執行新版的 `init --yes`（桌面版看板的**更新**按鈕做的就是這件事）。任何一步失敗，這次的每一項改動都會還原，舊版的設定照常可以用。更新後請重新開啟已經開著的 Claude Code Session：重新開啟之前它們還是用舊版核心，看板會在「需要處理」最上面提醒。
+
 ## 會改哪些東西
 
 - Claude Code 的 MCP 設定（`claude mcp add --scope user project-pm`），以及 `~/.claude/settings.json` 裡的 hook（hook 是 Claude Code 在固定時機自動執行的指令，例如你送出訊息時；這幾個是讓看板知道每個 Session 做到哪裡）。
@@ -53,6 +55,7 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 - Skill：`~/.claude/skills/project-pm/SKILL.md`。
 - git 的 `pre-push` hook（每次 `git push` 之前 git 會先執行的檢查）：commit 驗收過才能 push。`git pm skip "<理由>"` 可以明確略過這一次，理由會記在看板上。
 - 選填（`--ci`）：`.github/workflows/project-pm-qa.yml`。
+- 每個專案一次：舊版核心結案、沒有記下結案時間的工作項目，用最後更新時間補上，寫入前先把專案檔備份到 `~/.project-pm/backups/<時間>/`。只補這個專案，其他專案等在那裡執行 `init` 時再補。這一項不記在下面的 install-log，`uninstall` 也不會改回；要還原請用備份。
 
 如果你在 GitHub 上設了分支保護，要求檢查通過才能 merge，請把這份 workflow 加的**兩個**檢查都設成必要：**Project PM 品質檢查**和**不能公開的詞**（掃描你放在 `BLOCKED_TERMS` secret 裡的詞）。這是兩個分開的檢查，只把第一個設成必要的話，詞的掃描沒過還是能 merge。（workflow 是英文版時，名稱是 **Project PM QA** 和 **Words that must stay private**。）
 

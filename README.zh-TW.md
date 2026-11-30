@@ -42,7 +42,7 @@ v1.2（在桌面版看板一鍵設定、一鍵移除）和更早的版本：[CHA
 
 接著在專案裡新開一個 Session，讓它當 PM（按提示框上方的按鈕，或輸入 `/pm`），在看板最上面按**設定**，就完成了。改任何東西之前，看板會先列出會改哪些地方；按**移除設定**可以全部還原。沒有網路或下載失敗時，看板會說明原因，並提供**重試**按鈕。在還沒設定的專案打開看板時，會自動開始下載核心（約 100 MB）；按**設定**之前不會改任何東西。
 
-保持更新：`claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**。
+保持更新：`claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**。核心不會跟著自動更新：核心比 mod 舊時，看板的設定卡片會顯示**更新**，按下才下載。更新後，請重新開啟已經開著的 Session（包括 PM），`/reload-plugins` 不會換掉核心；在那之前，看板（從這一版起）會在「需要處理」最上面提醒。
 
 **Claude Code CLI**（沒有桌面版時）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載你電腦用的檔，在專案資料夾裡加上 `init` 執行。沒加 `--yes` 之前不會改任何東西。也可以把檔案放進專案資料夾後按兩下：它會列出會改哪些地方，按 Enter 才設定；設定好之後再按兩下會打開看板。設定時程式會複製到 `~/.project-pm/bin`，之後就可以把專案資料夾裡的這個檔案刪掉。npm 版（`npx`）之後的版本才提供。
 

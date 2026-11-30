@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -16,7 +16,7 @@ import { END, apply, binPath, claudeSection, deleteAfterExit, mcpLauncher, SECTI
 import { NotPlainPathError } from '../src/localpath'
 import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
-import { resolveProject } from '../src/project'
+import { projectRefOf, resolveProject } from '../src/project'
 import { paths } from '../src/store'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
@@ -203,13 +203,38 @@ for (const lang of LANGS) {
       assert.deepEqual(await readLog(w.env), log)
     })
 
+    test('an update whose install log cannot be written after its changes puts every setting back too (T-74)', async () => {
+      await setUpOlder()
+      const kept = snapshot(w.home, w.repo)
+      const log = await readLog(w.env)
+      const logFile = paths(w.env).installLog
+      const held = `${logFile}.held`
+      // While the new program is added, a folder takes the log's place, so init's own write of the log throws; putting
+      // the older program back (the rollback) frees the place again, for the log as it was.
+      const blocked: InstallEnv['run'] = async (argv, cwd, ms) => {
+        if (argv[0] === 'claude' && argv[2] === 'add' && argv.includes(newer())) {
+          renameSync(logFile, held)
+          mkdirSync(logFile)
+        } else if (argv[0] === 'claude' && argv[2] === 'add' && argv.includes(older()) && existsSync(held)) {
+          rmSync(logFile, { recursive: true })
+          renameSync(held, logFile)
+        }
+
+        return fakeClaude(w.home, hostWith())(argv, cwd, ms)
+      }
+      const out = await init(ref, ie({ self: [newer()], run: blocked }), { yes: true, ci: false }, say)
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual(snapshot(w.home, w.repo), kept)
+      assert.deepEqual(await readLog(w.env), log)
+    })
+
     test('init lists, and with --yes makes, the one-time record of when old work was closed; a failed update does not (T-74)', async () => {
       // Set up by the older core, whose ledger tool closed this item without closedAt.
       await setUpOlder()
       const file = paths(w.env).project(ref)
       const ledger = [{ id: 1, text: 'Retire v1 coupons', owner: null, status: 'done', note: '', createdAt: 1000, updatedAt: 5000 }]
       write(file, `${JSON.stringify({ key: ref.key, name: ref.name, path: ref.path, pmId: null, isDismissed: false, nextId: 2, ledger }, null, 2)}\n`)
-      const line = ct('init.fillClosedAt', { items: 1, projects: 1, backups: join(paths(w.env).home, 'backups') })
+      const line = ct('init.fillClosedAt', { items: 1, backups: join(paths(w.env).home, 'backups') })
       assert.ok((await init(ref, ie({ self: [newer()] }), { yes: false, ci: false }, say)).changes.includes(line))
       assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, undefined)
       // The update fails: the items stay as they were too.
@@ -220,8 +245,35 @@ for (const lang of LANGS) {
       said = []
       await init(ref, ie({ self: [newer()], now: 9000 }), { yes: true, ci: false }, say)
       assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, 5000)
-      assert.ok(said.join('\n').includes(ct('init.filledClosedAt', { items: 1, projects: 1 })))
+      assert.ok(said.join('\n').includes(ct('init.filledClosedAt', { items: 1 })))
       assert.ok(existsSync(join(paths(w.env).home, 'backups', '9000', 'projects', `${ref.file}.json`)))
+    })
+
+    test('init records when old work was closed in the project it runs in only: another project the core keeps stays byte for byte (T-74)', async () => {
+      await setUpOlder()
+      const closedBy = (one: ProjectRef, text: string) =>
+        `${JSON.stringify({ key: one.key, name: one.name, path: one.path, pmId: null, isDismissed: false, nextId: 2, ledger: [{ id: 1, text, owner: null, status: 'done', note: '', createdAt: 1000, updatedAt: 5000 }] }, null, 2)}\n`
+      const file = paths(w.env).project(ref)
+      write(file, closedBy(ref, 'Retire v1 coupons'))
+      // Another project on this computer, kept by the same core, whose item the older core closed too.
+      mkdirSync(join(w.root, 'acme-weather'), { recursive: true })
+      const other = projectRefOf(join(w.root, 'acme-weather'))
+      const otherFile = paths(w.env).project(other)
+      const otherText = closedBy(other, 'Show the forecast in Fahrenheit')
+      write(otherFile, otherText)
+      // The preview counts this project's item alone.
+      const line = ct('init.fillClosedAt', { items: 1, backups: join(paths(w.env).home, 'backups') })
+      assert.ok((await init(ref, ie({ self: [newer()] }), { yes: false, ci: false }, say)).changes.includes(line))
+      said = []
+      const out = await init(ref, ie({ self: [newer()], now: 9000 }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, 5000)
+      assert.ok(said.join('\n').includes(ct('init.filledClosedAt', { items: 1 })))
+      assert.ok(existsSync(join(paths(w.env).home, 'backups', '9000', 'projects', `${ref.file}.json`)))
+      // The other project: its file as it was, no backup of it, no copy of it made in the mod's folder.
+      assert.equal(readFileSync(otherFile, 'utf8'), otherText)
+      assert.ok(!existsSync(join(paths(w.env).home, 'backups', '9000', 'projects', `${other.file}.json`)))
+      assert.ok(!existsSync(paths(w.env).legacyProject(other)))
     })
 
     test('a first setup that fails keeps what it made in the log, as before, for uninstall to undo (T-74)', async () => {

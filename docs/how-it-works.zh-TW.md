@@ -65,6 +65,13 @@ PM 自己呼叫 Agent 時，mod 會：
 
 每個 Agent 都記在 PM 的紀錄裡：執行中、已完成、待驗收（它在 worktree 分支上 commit 了，PM 還沒合併）、待決定、失敗，已中斷（PM 的程序結束時它還在執行），或已捨棄（它結束後工作項目被捨棄，或它的 commit 已不在任何分支上）。工作項目的負責人可以是 Agent（`agent:<agentId>`）；Agent 完成後 ledger 才能結案，有 commit 的要等合併進專案分支才算完成。看板有 Agents 區塊，Session 用圓點、Agent 用菱形；Agent 失敗、需要決定、待驗收或已中斷時，會列在「需要處理」。設計和實測：[docs/design/agents.md](design/agents.md)。
 
+除了上面兩種「已捨棄」，結束的 Agent 在下面兩種情況也算處理掉，不再列進「需要處理」：
+
+- 待決定的 Agent 結束後，PM 在同一個工作項目（description 開頭的 T-xx）又派了新的 Agent：前一個算已捨棄，一小時後收起，工作項目還沒結案也一樣。它如果還是工作項目的負責人，ledger 照樣不能結案。
+- PM 用 ledger 的 `agent_done` 自己標記（`agent` 填 Agent 的 id，`status` 填 `done` 或 `dropped`，預設 `done`）。只有 PM 能標記，而且只能標記自己已結束的 Agent；打錯 id、Agent 還在執行，或不是 PM 呼叫，都會被拒絕並說明原因，什麼都不寫入。標記存在專案檔裡；Agent 之後又被喚醒、再次結束時，以它最新的結果為準。
+
+網頁看板、看板工具和桌面版面板都用同一套判斷。
+
 ## 交付怎麼判斷
 
 
@@ -94,7 +101,7 @@ PM 自己呼叫 Agent 時，mod 會：
 PM 有兩個專屬工具（不需要你自己呼叫）：
 
 - `mcp__project-pm__board`：專案狀態報告（需要處理的事項、工作項目、所有 Session）。`scope: "all"` 看所有專案，`include_done: true` 一併列出已結束的 Session 與已完成的工作項目。
-- `mcp__project-pm__ledger`：工作項目的 `add`、`update`（負責人、狀態 `open`／`done`／`dropped`、備註）與 `list`。`add` 和 `update` 只回傳被改的那一項；`list` 預設只列未結案的，`include_done: true` 列出全部，指定 `id` 會顯示那一項的完整內容和備註。清單裡每項的內容和備註都截成一行，所以就算有幾百項，PM 每次呼叫也只讀幾百字。
+- `mcp__project-pm__ledger`：工作項目的 `add`、`update`（負責人、狀態 `open`／`done`／`dropped`、備註）與 `list`，以及把 PM 自己已結束的 Agent 標成已處理的 `agent_done`（見〈Session 還是 Agent〉）。`add` 和 `update` 只回傳被改的那一項；`list` 預設只列未結案的，`include_done: true` 列出全部，指定 `id` 會顯示那一項的完整內容和備註。清單裡每項的內容和備註都截成一行，所以就算有幾百項，PM 每次呼叫也只讀幾百字。
 
 專案以 Session 的工作資料夾區分；`.claude/worktrees/` 或 `.worktrees/` 底下的 git worktree 算在它所屬的 repository。
 
@@ -145,6 +152,8 @@ PM 有兩個專屬工具（不需要你自己呼叫）：
 - 有 PM 的專案，其他 Session 每一輪會收到一段簡短指示和 `report` 工具：回報工作狀態，或在收尾加一行交付宣告（見〈交付怎麼判斷〉）。它們回報或結束一輪時，會傳一行只寫自己 id 的更新給 PM。其他專案的 Session 不會收到任何指示。
 - Mod 安裝前就開著的 Session 沒有追蹤紀錄，看板只會顯示它們最後一則訊息。
 - PM 的 `board`／`ledger` 工具被引擎移除時（執行 `/reload-plugins` 後，或 Mod 資料夾有變動、執行 `/board` 這類指令時被重新載入），會在 PM 的下一輪（下一則訊息或通知叫醒）重新註冊，PM 閒置時也會在 30 秒內補回，不必重開 Session。
+- 核心不會跟著 mod 自動更新。這個專案設定啟動的核心比 mod 舊時，看板上方的設定卡片會顯示「更新」：按下之前什麼都不下載；按下後從 GitHub 下載 mod 版本的核心，核對 `SHA256SUMS`，再用它執行 `init --yes`。下載失敗、SHA 不符或 `init` 失敗時，卡片會說明原因並可以重試，`init` 會把這次的每一項改動還原，舊版的設定照常可以用。`init` 也會替這個專案在舊核心結案、沒有記下結案時間的工作項目，用最後更新時間補上一次，寫入前先備份到 `~/.project-pm/backups/<時間>/`；其他專案等各自執行 `init`（按「更新」）時再補。
+- 更新之前就開著的 Session（包括 PM）會一直用舊核心回答 `project-pm` 工具和看板，`/reload-plugins` 不會換掉它，要重新開啟 Session 才會用新版。從這一版開始，回答看板的核心比設定啟動的舊時，看板工具、`git pm board` 和網頁看板都會在「需要處理」最上面提醒你重新開啟這個 Session。
 - 看板會維持你留下的狀態：`/board` 或 `/pm` 會開啟，`/board` 或面板的關閉鈕會收合。桌面版為了釋放記憶體暫停閒置的 Session、之後再恢復，或引擎收掉面板時，原本開著的看板會在 Session 恢復時，以上一輪的結果立刻畫出來。
 - 可用記憶體低於 5% 時，桌面版會暫停所有閒置一分鐘以上的 Session；除了可用記憶體，也會看 Windows 的認可上限（記憶體加分頁檔）。看板常常消失，通常是認可上限不夠用：加大分頁檔，或減少吃記憶體的程式，Session 就不會被暫停。這個 Mod 本身每個 Session 約增加 40 MB 的認可記憶體；每個 PM 只向 git 與 GitHub 詢問自己專案的狀態（看板切到全部專案時才問全部），GitHub 查不到的 CI 每十分鐘才再問一次，看板也只在有變化或顯示在畫面上時才重畫。
 

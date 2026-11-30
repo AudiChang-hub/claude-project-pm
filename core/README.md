@@ -46,6 +46,8 @@ In a terminal, go to your project's folder (a git repository) and run:
 
 `init` copies the program to `~/.project-pm/bin/` and points every setting at that copy, so you can delete the download afterwards. It does not change your PATH, install anything else, or need administrator rights.
 
+To update a project set up by an older version, run the new version's `init --yes` in the same folder (in the desktop app, the board's **Update** does this). If any step fails, every change of that run is put back and the older setup still works. Then reopen the Claude Code sessions already open: they keep the old core until you do, and the board says so at the top of *Needs attention*.
+
 ## What it changes
 
 - Claude Code's MCP setting (`claude mcp add --scope user project-pm`), and its hooks in `~/.claude/settings.json` (a hook is a command Claude Code runs on its own at set moments, such as when you send a message; these ones tell the board where each session stands).
@@ -53,6 +55,7 @@ In a terminal, go to your project's folder (a git repository) and run:
 - The skill `~/.claude/skills/project-pm/SKILL.md`.
 - A git `pre-push` hook (a check git runs before every `git push`): a push waits until its commits are checked. `git pm skip "<reason>"` lets a push through on purpose; the reason shows on the board.
 - Optional (`--ci`): `.github/workflows/project-pm-qa.yml`.
+- Once per project: work items of this project that an older core closed without recording when get their last update as that time, after the project's file is backed up to `~/.project-pm/backups/<time>/`. Other projects are left alone until `init` runs there. This one is not in the install log below, and `uninstall` does not undo it; the backup does.
 
 If you protect a branch on GitHub so that a pull request merges only when its checks pass, make **both** checks this workflow adds required: **Project PM QA** and **Words that must stay private** (the scan for words you keep in the `BLOCKED_TERMS` secret). They are separate checks, so requiring only the first still lets a pull request through when the word scan fails. (If the workflow was written in Chinese, the checks are called **Project PM 品質檢查** and **不能公開的詞**.)
 
