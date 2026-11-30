@@ -483,9 +483,10 @@ describe('the galaxy on the web board (T-73)', () => {
               phases.add(Math.round(mod(first, grid)) % Math.round(grid))
               for (let at = first; at < 1000; at += step) instants.push(at)
             }
-            // The moments in a second the picture changes (any part), those under 2 ms apart counted once.
+            // The moments in a second the picture changes (any part), those under 4 ms apart counted once (one paint:
+            // a screen frame is 16.7 ms).
             instants.sort((a, b) => a - b)
-            const perSecond = instants.filter((at, i) => (i ? at - instants[i - 1] : at + 1000 - instants[instants.length - 1]) > 2).length || (instants.length ? 1 : 0)
+            const perSecond = instants.filter((at, i) => (i ? at - instants[i - 1] : at + 1000 - instants[instants.length - 1]) > 4).length || (instants.length ? 1 : 0)
             out.push({ ms, size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', clock: document.getElementById('galaxy').style.getPropertyValue('--gx-t'), fps, parts: anims.length, orbits: anims.filter(a => a.effect.target.classList.contains('gx-orb')).length, phases: [...phases], perSecond })
           }
         }
@@ -503,9 +504,10 @@ describe('the galaxy on the web board (T-73)', () => {
         const fps = grids[one.size]!
         assert.equal(one.fps, fps, at)
         assert.ok(one.orbits > 0 && one.parts > one.orbits, at)
-        // One phase for all on the grid (within a millisecond, the delays being said to the millisecond).
+        // One phase for all on the grid, within 4 ms (well inside one screen frame): laps and delays are said to the
+        // millisecond, so on the grid of 6 a lap such as 1.667 s steps a few hundredths of a millisecond off it each time.
         const grid = Math.round(1000 / fps)
-        assert.ok(one.phases.every(p => one.phases.every(q => Math.min(Math.abs(p - q), grid - Math.abs(p - q)) <= 1)), at)
+        assert.ok(one.phases.every(p => one.phases.every(q => Math.min(Math.abs(p - q), grid - Math.abs(p - q)) <= 4)), at)
         assert.equal(one.perSecond, fps, at)
       }
     }
