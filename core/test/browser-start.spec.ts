@@ -53,6 +53,18 @@ describe('the test browser\'s first start (T-79)', () => {
     await assert.rejects(openBrowser(process.execPath, { before: [standIn, 'ends'] }), /^Error: the browser ended \(3\) before it listened; it said:\n\[stand-in\] waiting on the made-up service$/)
   })
 
+  test('a browser that ends before its last words reach the test: the error still says them, and its exit code (T-79 QA)', async () => {
+    // Node may tell of the end before the last of stderr has been read (the browser quits at once, or a helper that
+    // shares its stderr writes after it): a helper here writes 300 ms after the stand-in has ended (4). It is detached,
+    // so Windows does not end it with the stand-in (Node's job object).
+    const late = join(dir, 'late.mjs')
+    writeFileSync(
+      late,
+      `import { spawn } from 'node:child_process'\nspawn(process.execPath, ['-e', "setTimeout(() => process.stderr.write('[stand-in helper] the last made-up words\\\\n'), 300)"], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: true }).unref()\nprocess.exit(4)\n`,
+    )
+    await assert.rejects(openBrowser(process.execPath, { before: [late] }), /^Error: the browser ended \(4\) before it listened; it said:\n\[stand-in helper\] the last made-up words$/)
+  })
+
   test('a browser that says nothing: the error says so', async () => {
     // A script that only waits: the browser's options are its arguments, and it writes nothing.
     const quiet = join(dir, 'quiet.mjs')
