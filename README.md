@@ -9,11 +9,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; on the right, the desktop app's board pane." width="100%">
+  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; on the right, the desktop app's board pane: a galaxy with a body for each session, agent and open work item, and the card of the session waiting on you." width="100%">
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.3.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.3, boards that move, with the PM as a core and its sessions on an orbit, a motion for every status, and a switch for motion; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.4.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.4, a galaxy for a board, with the PM as a black hole and every session, agent and open work item a body for its real state, every body moving and showing its work when clicked, and Update for a core older than the mod; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -22,13 +22,13 @@ With several sessions open on one project, work slips: a question waits an hour 
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
 
-## New in v1.3
+## New in v1.4
 
-- **A board that moves.** Neurons drift behind the web board, and the PM is a core: every active session is a node on its orbit, every agent a diamond. The desktop pane opens with the same core.
-- **Every status, its own motion.** Running sends data, waiting on you beacons, a failed CI crackles, on the core and on each card. When a status changes, a pulse runs to its node.
-- **A switch for motion.** **Motion** (動態) in the web board's top bar. It starts off when your system asks for reduced motion; off, the board holds one still frame. Every word still meets WCAG AA contrast, light and dark.
+- **A galaxy for a board.** The PM is a black hole whose disk lights up as the work gets done, and every session, agent and open work item is a body of its own kind, standing for its real state. On the desktop pane and the web board.
+- **Every body moves.** What is working laps the inner ring, the rest drift round the outer one. Rings spread for waiting on you, shaking is broken, blinking is to pick up, so it reads without color. Click a body (on the pane, its button) for what it is working on.
+- **Update the core in one press.** When the core is older than the mod, the setup card offers **Update** (更新): it downloads, checks SHA-256 and sets up again, and keeps the old setup if anything fails. The board then asks you to reopen open sessions.
 
-v1.2 (one-click setup and removal from the desktop board) and earlier: [CHANGELOG](CHANGELOG.md)
+v1.3 (a board that moves, a motion for every status, a switch for motion) and earlier: [CHANGELOG](CHANGELOG.md)
 
 ## Install
 
@@ -70,7 +70,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 
-As of v1.3. Updated with every release.
+As of v1.4. Updated with every release.
 
 ## What the PM guards
 
@@ -85,7 +85,7 @@ As of v1.3. Updated with every release.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-    <img src="docs/images/board-light.png" alt="The Project PM board for a demo project: 55% of work items done, work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running." width="420">
+    <img src="docs/images/board-light.png" alt="The Project PM board for a demo project: a galaxy with the PM as a black hole and a body for each session, agent and open work item, a button per body and the card of the session waiting on you; 55% of work items done, work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running." width="420">
   </picture>
 </p>
 </details>
@@ -110,7 +110,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-board-dark.png">
-  <img src="docs/images/web-board-light.png" alt="The CLI's web board in a browser, demo data: 6 of 12 work items done; Needs attention lists waiting on you, CI failed, unfinished, not released and awaiting QA; each session's status beside it." width="100%">
+  <img src="docs/images/web-board-light.png" alt="The CLI's web board in a browser, demo data: 6 of 12 work items done; a galaxy with a body for each session, agent and open work item; Needs attention lists waiting on you, CI failed, unfinished, not released and awaiting QA; each session's status beside it." width="100%">
 </picture>
 
 <details>

@@ -12,20 +12,27 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
 | `webboard.mts` (the real web board) | `web-board-light.png`, `web-board-dark.png` and their `-zh-TW` versions; `how-qa*.png`, `how-guidelines*.png` | The CLI part of each README; docs/how-it-works*.md |
 | `webboard.mts` with `terminal.html` (the core's real output) | `cli-chat.png`, `cli-board.png` and their `-zh-TW` versions | *See it in the CLI* in each README |
 
-- `overview.html` is the v1.3.0 one-page overview: the two ways in (the desktop app through the mod,
+- `overview.html` is the v1.4.0 one-page overview: the two ways in (the desktop app through the mod,
   which uses the core from v1.1 on, and the CLI through the core's MCP server and hooks) on one shared
   core and one ledger, the v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with
-  the pre-push hook, and v1.3's three new pieces (a board that moves, a motion for every status, the
-  motion switch). It does not show T-48 (the PM managing its own context) yet. Its four costs
+  the pre-push hook, and v1.4's three new pieces (the galaxy board, where every body stands for a real
+  state; every body moving, with its work a click away; and **Update** for a core older than the mod).
+  It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.
 - `board.html` is the PM's pane for a made-up project ("Acme Storefront"). Its pictures and
-  colors are copied from `hooks/view.tsx` and `hooks/sessions.ts` (T-58, T-63: the core, the status
-  runes, the sweep rings, the honeycomb and the agent diamonds are `hooks/scifi.ts` itself, compiled
-  with `npx esbuild ../hooks/scifi.ts --format=esm` from `core/`, its closing `export { … }` list
-  turned into the `return { … }` the page reads, and pasted between the page's `scifi:begin` and
-  `scifi:end` markers), its words from `hooks/messages.ts` (only the keys the pane uses), and its
-  layout follows `renderPane()`. The line under the progress counts the open items by kind as
+  colors are copied from `hooks/view.tsx` and `hooks/sessions.ts`. The status runes and the sweep
+  rings are `hooks/scifi.ts` itself (T-58, T-63), compiled with `npx esbuild ../hooks/scifi.ts
+  --format=esm` from `core/`, its closing `export { … }` list turned into the `return { … }` the page
+  reads, and pasted between the page's `scifi:begin` and `scifi:end` markers. The galaxy at the top
+  (T-73) is `hooks/galaxy.ts` itself, compiled the same way (`npx esbuild ../hooks/galaxy.ts
+  --format=esm`), its two `import` lines dropped, between `galaxy:begin` and `galaxy:end`; it takes
+  `t()` from the page and `isSameId` and `isAgentId` as copied from `hooks/qa.ts`. The page feeds it
+  as `renderPane()` feeds `cosmosScene()`, lists a button per body (the first seven, then *Show all*)
+  and shows the card of the first one (the session waiting on you) open, as pressing its button does.
+  Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` key, `list.joiner`
+  and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
+  follows `renderPane()`. The galaxy's alt text, as the pane gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in
   `hooks/context.ts` writes it (T-48: "context 118k · idle 12m · wake ≈12k"), from the page's

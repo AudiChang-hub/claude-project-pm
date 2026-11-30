@@ -2,11 +2,14 @@
 <!--
   Offline demo of the Project PM board, used for the README screenshots.
   Fixture data only (a made-up "Acme Storefront" project): nothing here reads a real session.
-  The pictures (the core, the status runes, the sweep rings, the honeycomb, the agent diamonds) are
-  hooks/scifi.ts compiled to plain JavaScript (T-58, T-63: `npx esbuild ../hooks/scifi.ts --format=esm` from
-  core/, its `export` list turned into the return below, pasted between the markers), the colors are copied
-  from hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses); the layout
-  follows renderPane(). Keep them in step when those files change.
+  The pictures are the mod's own, compiled to plain JavaScript and pasted between their markers, each `export` list
+  turned into a return: the status runes and the sweep rings are hooks/scifi.ts (T-58, T-63: `npx esbuild
+  ../hooks/scifi.ts --format=esm` from core/, between scifi:begin and scifi:end), the galaxy is hooks/galaxy.ts (T-73:
+  `npx esbuild ../hooks/galaxy.ts --format=esm`, its two imports dropped, between galaxy:begin and galaxy:end; it
+  takes t() from this page and isSameId and isAgentId as copied from hooks/qa.ts). The colors are copied from
+  hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses; the galaxy's,
+  between the words markers, word for word); the layout follows renderPane(), its galaxy fed as view.tsx feeds
+  cosmosScene(). Keep them in step when those files change.
 
   Views:  board.html?lang=en&theme=light   docs/images/board-light.png
           board.html?lang=en&theme=dark    docs/images/board-dark.png
@@ -64,11 +67,16 @@
 
   .box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; }
   .kpi { display: flex; flex-direction: column; row-gap: 10px; margin-top: 10px; }
-  .figures { display: flex; align-items: center; column-gap: 14px; }
-  .figures .list { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .figures { display: flex; flex-wrap: wrap; align-items: center; column-gap: 20px; row-gap: 4px; }
   .metric { display: flex; align-items: center; column-gap: 8px; min-width: 0; }
   .metric .heading { min-width: 1.1em; }
   .core { display: flex; justify-content: center; }
+  .core svg { width: 100%; height: auto; display: block; }
+  /* The galaxy's bodies as buttons (the Svg takes no clicks), and the card of the one open (T-73). */
+  .picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .picks .btn { padding: 6px 9px; font-size: 12px; }
+  .picks .btn.plain { padding: 3px 4px; }
+  .picked { display: flex; flex-direction: column; row-gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
   .card.box { border-color: color-mix(in srgb, var(--hue) 45%, transparent); }
   .title { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
   .heading { font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
@@ -95,7 +103,7 @@
 <script>
 // ── hooks/scifi.ts, compiled (T-58, T-63): the core, the status runes, the sweep rings, the honeycomb, the agent diamonds ──
 // scifi:begin
-const { coreSvg, markSvg, diamondSvg, runeSvg, sweepSvg, combSvg } = (() => {
+const { runeSvg, sweepSvg } = (() => {
 const TAU = Math.PI * 2;
 const CYAN = "#22b8d8";
 const VIOLET = "#8b6cf0";
@@ -341,6 +349,541 @@ function diamondSvg(hex, isRunning) {
 return { coreSvg, markSvg, diamondSvg, runeSvg, sweepSvg, combSvg }
 })()
 // scifi:end
+// ── hooks/qa.ts, copied: the two helpers hooks/galaxy.ts imports from it ──
+function isSameId(a, b) {
+  return !!a?.trim() && !!b?.trim() && a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+function isAgentId(id) {
+  return !!id && /^\s*agent:/i.test(id)
+}
+// ── hooks/galaxy.ts, compiled (T-73): the PM as a black hole, its sessions, agents and open items as bodies ──
+// galaxy:begin
+const { BODY_CLASS, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg } = (() => {
+const TAU = Math.PI * 2;
+const n2 = (v) => (Math.round(v * 100) / 100).toString();
+const mod = (a, b) => (a % b + b) % b;
+const escapeText = (text) => String(text).replace(/[<>&"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const GALAXY_HUES = {
+  space: "#060a12",
+  face: "#0b1120",
+  edge: "#2c3a57",
+  guide: "#243049",
+  ink: "#e8f7ff",
+  dim: "#9aa5bb",
+  track: "#6b789a",
+  lime: "#c4f550",
+  run: "#3fe0ff",
+  ask: "#f5b44a",
+  fail: "#ff8a8a",
+  ci: "#bba6ff",
+  stop: "#f0a088",
+  white: "#f4f8ff",
+  giant: "#ff9f6b",
+  dwarf: "#ff8f70",
+  planet: "#9fc3ff"
+};
+const C = GALAXY_HUES;
+const BODY_CLASS = {
+  blackhole: "core",
+  singularity: "core",
+  star: "doing",
+  redgiant: "doing",
+  reddwarf: "doing",
+  satellite: "doing",
+  comet: "doing",
+  beacon: "ask",
+  supernova: "broken",
+  cracked: "broken",
+  ringed: "pickup",
+  nursery: "pickup",
+  pulsar: "parked",
+  whitedwarf: "parked",
+  browndwarf: "parked",
+  planet: "item",
+  belt: "history",
+  cluster: "fold"
+};
+const bodyName = (type) => t(`galaxy.type.${type}`);
+const classWord = (cls) => ["doing", "ask", "broken", "pickup", "parked"].includes(cls) ? t(`galaxy.cls.${cls}`) : "";
+function sessionBody(status, isHandoff) {
+  switch (status) {
+    case "running":
+      return isHandoff ? "redgiant" : "star";
+    case "waiting":
+      return "reddwarf";
+    case "asking":
+      return "beacon";
+    case "failed":
+      return "supernova";
+    case "ci":
+      return "pulsar";
+    case "open":
+    case "limit":
+      return "browndwarf";
+    // Delivered and still in sight (it owns open work): done, not handed in yet.
+    default:
+      return "whitedwarf";
+  }
+}
+function agentBody(state) {
+  switch (state) {
+    case "running":
+      return "comet";
+    case "decide":
+      return "beacon";
+    case "verify":
+      return "whitedwarf";
+    case "failed":
+    case "lost":
+      return "supernova";
+    default:
+      return null;
+  }
+}
+function itemBody(kind) {
+  return kind === "qaAwaiting" ? "ringed" : kind === "qaFailed" ? "cracked" : kind === "unassigned" ? "nursery" : "planet";
+}
+function bodyKey(kind, ref) {
+  let h = 2166136261;
+  for (const ch of `${kind}:${ref}`) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return `${kind}${h.toString(36)}`;
+}
+function cosmosScene(input) {
+  const bodies = [];
+  const blank = (text) => text.trim();
+  for (const s of input.sessions) {
+    const type = sessionBody(s.status, s.isHandoff);
+    const word = s.isHandoff && s.status === "running" ? t("galaxy.word.handoff") : t(`status.${s.status}.label`);
+    bodies.push({
+      key: bodyKey("s", s.ref),
+      ref: s.ref,
+      type,
+      ring: BODY_CLASS[type] === "doing" ? "inner" : "outer",
+      name: s.name,
+      word,
+      sats: type === "reddwarf" ? Math.max(1, s.background) : 0,
+      card: { what: t("galaxy.what.session"), title: s.name, code: s.codes.join(t("list.joiner")), owner: "", said: blank(s.said), next: blank(s.next), time: s.time }
+    });
+  }
+  for (const a of input.agents) {
+    const type = agentBody(a.state);
+    if (!type) continue;
+    const code = /^\s*(T-\d+)/i.exec(a.name)?.[1] ?? "";
+    const title = a.name.replace(/^\s*T-\d+\s*/i, "") || a.name;
+    bodies.push({
+      key: bodyKey("a", a.ref),
+      ref: a.ref,
+      type,
+      ring: type === "comet" ? "comet" : "outer",
+      name: a.name,
+      word: t(`agent.state.${a.state}`),
+      isAgent: true,
+      card: { what: t("galaxy.what.agent"), title, code: code.toUpperCase(), owner: t("galaxy.ownerPm"), said: blank(a.said), next: "", time: a.time }
+    });
+  }
+  const live = bodies.filter((b) => !b.isAgent);
+  const unassigned = input.items.filter((i) => i.kind === "unassigned");
+  for (const it of input.items.filter((i) => i.kind !== "unassigned")) {
+    const type = itemBody(it.kind);
+    const host = it.owner && !isAgentId(it.owner) ? live.find((b) => isSameId(b.ref, it.owner)) : void 0;
+    const word = t(`galaxy.word.${it.kind}`);
+    bodies.push({
+      key: bodyKey("i", it.uid),
+      ref: null,
+      type,
+      ring: host ? "local" : "center",
+      host: host?.key,
+      name: `${it.code} ${it.title}`,
+      word,
+      card: { what: t("galaxy.what.item"), title: it.title, code: it.code, owner: it.ownerName, said: blank(it.said), next: it.kind === "normal" ? "" : t(`galaxy.next.${it.kind}`), time: "" }
+    });
+  }
+  if (unassigned.length) {
+    bodies.push({
+      key: "nursery",
+      ref: null,
+      type: "nursery",
+      ring: "nursery",
+      name: t("galaxy.word.nurseryName", { n: unassigned.length }),
+      word: t("galaxy.word.unassigned"),
+      count: unassigned.length,
+      card: {
+        what: t("galaxy.what.items", { n: unassigned.length }),
+        title: unassigned.map((i) => `${i.code} ${i.title}`).join(t("list.joiner")),
+        code: unassigned.map((i) => i.code).join(t("list.joiner")),
+        owner: t("galaxy.ownerNone"),
+        said: "",
+        next: t("galaxy.next.unassigned"),
+        time: ""
+      }
+    });
+  }
+  const doing = bodies.filter((b) => BODY_CLASS[b.type] === "doing").length;
+  return { bodies, ratio: input.ratio, done: input.done, doing, isEmpty: bodies.length === 0 };
+}
+function phaseOf(ledger) {
+  return ledger.some((i) => i.status === "open") ? "galaxy" : "singularity";
+}
+function cosmosAfter(kept, before, after, now) {
+  const open = (list) => list.filter((i) => i.status === "open").length;
+  const was = kept && (kept.phase === "galaxy" || kept.phase === "singularity") ? kept : { phase: phaseOf(before), since: 0, lastOpen: open(before) };
+  const phase = phaseOf(after);
+  if (phase === was.phase) return was;
+  return { phase, since: now, lastOpen: phase === "galaxy" ? open(after) : open(before) };
+}
+function cosmosOf(value) {
+  const c = value;
+  if (!c || typeof c !== "object" || c.phase !== "galaxy" && c.phase !== "singularity") return void 0;
+  return { phase: c.phase, since: Number.isFinite(c.since) ? Number(c.since) : 0, lastOpen: Number.isFinite(c.lastOpen) ? Math.max(0, Math.round(Number(c.lastOpen))) : 0 };
+}
+const ONE_SHOT_S = 4;
+const SPECS = {
+  pane: { w: 428, h: 236, k: 1, inner: [106, 47], outer: [174, 90], center: [62, 25], belt: [44, 16], disk: [27, 8.5], comet: [146, -14, 0.34], shell: 34, maxRest: 6, labels: false, hit: 15 },
+  web: { w: 900, h: 470, k: 1.55, inner: [205, 90], outer: [345, 178], center: [112, 45], belt: [78, 28], disk: [48, 15], comet: [285, -14, 0.34], shell: 60, maxRest: 14, labels: true, hit: 17 }
+};
+const OUTER_SLOTS = [-90, -48, -8, 32, 72, 112, 152, 192, -128, -70, -28, 12, 52, 92, 132, 172];
+const NURSERY_AT = -150;
+const ATTENTION = /* @__PURE__ */ new Set(["beacon", "supernova", "cracked", "ringed", "nursery"]);
+const REST_ORDER = ["redgiant", "star", "comet", "reddwarf", "pulsar", "whitedwarf", "browndwarf"];
+const OUTER_ORDER = ["beacon", "supernova", "cluster", "pulsar", "whitedwarf", "browndwarf"];
+const BODY_PRIORITY = ["beacon", "supernova", "cracked", "ringed", "nursery", "redgiant", "comet", "star", "reddwarf", "pulsar", "whitedwarf", "browndwarf", "cluster", "planet"];
+const SIZE = { star: 10, redgiant: 12, reddwarf: 9, beacon: 13, supernova: 12.5, pulsar: 17, whitedwarf: 8, browndwarf: 6, planet: 3, ringed: 8, cracked: 7, nursery: 16, cluster: 11, comet: 6 };
+const DENSE_AFTER = 12;
+const FPS = 12;
+const WEB_FPS = 8;
+const DENSE_WEB_FPS = 6;
+const n3 = (v) => (Math.round(v * 1e3) / 1e3).toString();
+const onGrid = (seconds, fps = FPS) => Math.round(seconds * fps) / fps;
+const stepCount = (T, fps = FPS) => Math.max(1, Math.round(T * fps));
+const RING_CSS = ".gx-ring{opacity:0}.gx-body:focus{outline:none}.gx-body:focus-visible .gx-ring,.gx-body.is-held .gx-ring{opacity:1}";
+const HOLD_CSS = ".gx-orb:hover,.gx-orb:hover>g>.gx-orb-r,.gx-orb:focus-within,.gx-orb:focus-within>g>.gx-orb-r,.gx-orb.is-held,.gx-orb.is-held>g>.gx-orb-r{animation-play-state:paused!important}";
+const KEYFRAMES_CSS = [
+  // From 0 explicitly: an orbit's own transform (its phase, for a still picture) must not be where its turn starts.
+  "@keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}",
+  "@keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}",
+  "@keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}",
+  "@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}",
+  "@keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}",
+  "@keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}"
+];
+const ONE_SHOT_CSS = [
+  ".gx-fx{display:none}.is-bang .gx-fx-bang,.is-crunch .gx-fx-crunch{display:inline}",
+  ".is-bang .gx-flare{opacity:0;animation:gx-out .6s ease-in both}@keyframes gx-out{from{transform:none;opacity:1}to{transform:scale(2.4);opacity:0}}",
+  ".gx-flash{opacity:0}.is-bang .gx-flash,.is-crunch .gx-flash{animation:gx-flash .9s ease-out both}@keyframes gx-flash{0%{transform:scale(.2);opacity:1}100%{transform:scale(16);opacity:0}}",
+  ".gx-shock{opacity:0}.is-bang .gx-shock{animation:gx-shock 1.6s ease-out both}@keyframes gx-shock{0%{transform:scale(1);opacity:.95}100%{transform:scale(22);opacity:0}}",
+  ".gx-deb{opacity:0}.is-bang .gx-deb{animation:gx-deb 1.3s cubic-bezier(.15,.7,.3,1) both}@keyframes gx-deb{0%{transform:scale(0);opacity:1}75%{opacity:.85}100%{transform:scale(1);opacity:0}}",
+  ".is-bang .gx-core{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) .65s both}.is-bang .gx-part{animation:gx-grow 1.1s cubic-bezier(.2,.9,.3,1.15) both}@keyframes gx-grow{0%{transform:scale(0) rotate(-40deg);opacity:0}100%{transform:none;opacity:1}}",
+  ".gx-fall,.gx-shrink{opacity:0}.is-crunch .gx-fall{animation:gx-fall 1.8s cubic-bezier(.55,0,.9,.4) both}.is-crunch .gx-shrink{animation:gx-fall .8s ease-in both}@keyframes gx-fall{0%{transform:none;opacity:1}85%{opacity:1}100%{transform:rotate(230deg) scale(0);opacity:0}}"
+];
+const APPEAR_CSS = "@keyframes gx-appear{0%{transform:scale(0);opacity:0}100%{transform:none;opacity:1}}";
+const appearCss = (s) => `.is-crunch .gx-single{animation:gx-appear .8s ease-out ${n2(s)}s both}`;
+const APPEAR_AT = 2.45;
+const MOVES = { spin: false, spinr: false, swell: true, ping: false, jit: false, jit8: false, jit6: false, blink: false, breathe: true };
+const jitKeyframes = (fps) => {
+  const pc = (s) => `${n2(s / 3 * 100)}%`;
+  const a = Math.round(2.25 * fps) / fps;
+  const end = a + 4 / fps;
+  return `@keyframes gx-jit${fps}{${[.../* @__PURE__ */ new Set(["0%", pc(a), end >= 3 ? "100%" : pc(end), "100%"])].join(",")}{transform:none}${pc(a + 1 / fps)}{transform:translate(1.6px,-.6px)}${pc(a + 2 / fps)}{transform:translate(-1.5px,.5px)}${pc(a + 3 / fps)}{transform:translate(.9px,0)}}`;
+};
+const GALAXY_CSS = [RING_CSS, HOLD_CSS, ...KEYFRAMES_CSS, ...ONE_SHOT_CSS, APPEAR_CSS];
+const GALAXY_WEB_CSS = [
+  ".gx-body{cursor:pointer}",
+  appearCss(APPEAR_AT),
+  jitKeyframes(WEB_FPS),
+  jitKeyframes(DENSE_WEB_FPS),
+  ...Object.entries(MOVES).map(([name, alt]) => `[data-gx=${name}]{animation:gx-${name} var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite${alt ? " alternate" : ""}}`),
+  ".is-bang [data-gx-at],.is-crunch [data-gx-at]{animation-delay:var(--gx-at)}"
+];
+const LAP = { inner: 60, outer: 240, centre: 36, comet: 30, planet: 12, planetSlow: 30, planetDense: 24, satellite: 6, belt: 360 };
+const SHELL = (() => {
+  const count = 56;
+  const raw = [];
+  for (let i = 0; i < count; i++) {
+    const y = 1 - i / (count - 1) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const th = i * 2.399963;
+    raw.push([Math.cos(th) * r, y, Math.sin(th) * r]);
+  }
+  const tilt = 0.42;
+  const pts = raw.map(([x, y, z]) => [x, y * Math.cos(tilt) - z * Math.sin(tilt), y * Math.sin(tilt) + z * Math.cos(tilt)]);
+  const seen = /* @__PURE__ */ new Set();
+  const edges = [];
+  raw.forEach(
+    (p, i) => raw.map((q, j) => [j, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2]).filter(([j]) => j !== i).sort((a, b) => a[1] - b[1]).slice(0, 3).forEach(([j]) => {
+      const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        edges.push([i, j]);
+      }
+    })
+  );
+  return { pts, edges };
+})();
+const shellPath = (front, R) => SHELL.edges.filter(([i, j]) => SHELL.pts[i][2] + SHELL.pts[j][2] > 0 === front).map(([i, j]) => `M${n2(SHELL.pts[i][0] * R)} ${n2(SHELL.pts[i][1] * R)}L${n2(SHELL.pts[j][0] * R)} ${n2(SHELL.pts[j][1] * R)}`).join("");
+function shellSeconds(doing) {
+  return doing <= 0 ? 90 : doing === 1 ? 60 : doing <= 3 ? 45 : 30;
+}
+const bodyTip = (b) => t("galaxy.tip", { type: bodyName(b.type), word: b.word, name: b.name });
+function galaxySvg(scene, specName, o) {
+  const spec = SPECS[specName];
+  const { k, w, h } = spec;
+  const id = o.id.replace(/[^a-z0-9-]/gi, "");
+  const isWeb = o.mode === "web";
+  const clock = o.clock ?? 0;
+  const orbitDelay = (offset, period) => isWeb ? `calc(${n3(-onGrid(mod(offset, period), fps))}s - var(--gx-t,0s))` : `${n2(-onGrid(mod(offset + clock, period)))}s`;
+  const delayOf = (s) => isWeb ? `${n3(onGrid(s, fps))}s` : `${n2(s)}s`;
+  const move = (name, d, n, o2) => {
+    if (!isWeb) return ` style="animation:gx-${name} ${n2(d)}s steps(${n}) ${o2 ? `${o2} ` : ""}infinite${MOVES[name] ? " alternate" : ""}"`;
+    const lap = name === "jit" ? d : name === "blink" ? 2 * Math.max(1 / fps, onGrid(d / 2, fps)) : Math.max(1 / fps, onGrid(d, fps));
+    const steps = n === 1 ? 1 : stepCount(lap, fps);
+    const shown2 = name === "jit" && fps !== FPS ? `jit${fps}` : name;
+    return ` data-gx="${shown2}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o2 ?? "0s"}"`;
+  };
+  const spin = (T) => move("spin", T, stepCount(T, fps), "0s");
+  const orbit = (rx, ry, T, phase, inner2, isStill) => {
+    const at2 = isWeb ? phase : phase + clock;
+    const deg = mod(at2, T) / T * 360;
+    const flat2 = ry / rx;
+    const delay = orbitDelay(phase, T);
+    return `<g transform="scale(1 ${n2(flat2)})"><g class="gx-orb" transform="rotate(${n2(deg)})"${isStill ? "" : move("spin", T, stepCount(T, fps), delay)}><g transform="translate(${n2(rx)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${isStill ? "" : move("spinr", T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat2)})">${inner2}</g></g></g></g></g>`;
+  };
+  const rays = (n, r0, r1) => Array.from({ length: n }, (_, i) => {
+    const a = i / n * TAU;
+    return `M${n2(Math.cos(a) * r0)} ${n2(Math.sin(a) * r0)}L${n2(Math.cos(a) * r1)} ${n2(Math.sin(a) * r1)}`;
+  }).join("");
+  const plate = (x, y, text, { size = 12, anchor = "middle", fill = C.ink, weight = 400 } = {}) => {
+    const wide = [...text].reduce((s, ch) => s + (ch.charCodeAt(0) > 11903 ? size : size * 0.58), 0);
+    const x0 = anchor === "middle" ? x - wide / 2 : anchor === "end" ? x - wide : x;
+    return `<rect x="${n2(x0 - 4)}" y="${n2(y - size)}" width="${n2(wide + 8)}" height="${n2(size + 6)}" rx="2" fill="${C.space}" fill-opacity=".92"/><text x="${n2(x)}" y="${n2(y)}" text-anchor="${anchor}" font-family="'Segoe UI','Microsoft JhengHei',system-ui,sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}">${escapeText(text)}</text>`;
+  };
+  const all = scene.bodies;
+  const rest = all.filter((b) => !ATTENTION.has(b.type) && b.ring !== "local" && b.ring !== "center").sort((a, b) => REST_ORDER.indexOf(a.type) - REST_ORDER.indexOf(b.type));
+  const shownRest = new Set(rest.slice(0, spec.maxRest).map((b) => b.key));
+  const folded = rest.filter((b) => !shownRest.has(b.key));
+  const bodies = all.filter((b) => ATTENTION.has(b.type) || shownRest.has(b.key) || b.ring === "local" || b.ring === "center").map((b) => ({ ...b }));
+  const cluster = (key, list, isDoing) => ({
+    key,
+    ref: null,
+    type: "cluster",
+    ring: isDoing ? "inner" : "outer",
+    doing: isDoing,
+    count: list.length,
+    name: t(isDoing ? "galaxy.word.foldDoing" : "galaxy.word.foldParked", { n: list.length }),
+    word: bodyName("cluster"),
+    card: { what: t("galaxy.what.cluster", { n: list.length }), title: list.map((b) => b.name).join(t("list.joiner")), code: "", owner: "", said: t("galaxy.said.cluster"), next: "", time: "" }
+  });
+  const foldDoing = folded.filter((b) => BODY_CLASS[b.type] === "doing");
+  const foldParked = folded.filter((b) => BODY_CLASS[b.type] !== "doing");
+  if (foldDoing.length) bodies.push(cluster("cluster-doing", foldDoing, true));
+  if (foldParked.length) bodies.push(cluster("cluster-parked", foldParked, false));
+  const shownKeys = new Set(bodies.map((b) => b.key));
+  const fast = bodies.filter((b) => ["inner", "center", "comet"].includes(b.ring) || b.ring === "local" && shownKeys.has(b.host ?? "")).length;
+  const isDense = bodies.length > DENSE_AFTER;
+  const fps = !isWeb ? FPS : isDense ? DENSE_WEB_FPS : WEB_FPS;
+  const isFewMoving = fast <= 3;
+  const centrePlanets = bodies.filter((b) => b.ring === "center" || b.ring === "local" && !shownKeys.has(b.host ?? ""));
+  const hidden = new Set(centrePlanets.filter((b) => b.type === "planet").slice(spec.labels ? 6 : 3).map((b) => b.key));
+  const bodySvg = (b, kk, isStill) => {
+    const r = (v) => n2(v * kk);
+    switch (b.type) {
+      case "star":
+        return `<circle r="${r(7.5)}" fill="${C.run}" fill-opacity=".16"/><g${isStill || isDense ? "" : spin(10)}><path d="${rays(8, 6 * kk, 10 * kk)}" stroke="${C.run}" stroke-width="${r(1.3)}" stroke-linecap="round"/></g><circle r="${r(4.3)}" fill="${C.run}"/>`;
+      case "redgiant":
+        return `<g${isStill ? "" : move("swell", 3.25, 39)}><circle r="${r(9)}" fill="${C.giant}" fill-opacity=".85"/><circle r="${r(11.5)}" fill="none" stroke="${C.giant}" stroke-width="${r(1.1)}" stroke-dasharray="${r(2)} ${r(2.5)}"/></g>`;
+      case "reddwarf": {
+        const sats = Array.from({ length: Math.min(isDense ? 1 : 3, b.sats ?? 1) }, (_, i) => orbit(9 * kk, 4 * kk, LAP.satellite, i * 2, `<circle r="${r(1.5)}" fill="${C.ink}"/>`, isStill)).join("");
+        return `<circle r="${r(3.2)}" fill="${C.dwarf}"/><ellipse rx="${r(9)}" ry="${r(4)}" fill="none" stroke="${C.dwarf}" stroke-opacity=".5" stroke-width=".8" stroke-dasharray="1.5 2.5"/>${sats}`;
+      }
+      case "beacon": {
+        const core2 = b.isAgent ? `<circle r="${r(3.2)}" fill="${C.ask}"/><path d="M${r(-3)} ${r(-3)}L${r(-9)} ${r(-7)}" stroke="${C.ask}" stroke-opacity=".7" stroke-width="${r(1.4)}"/>` : `<path d="${rays(8, 6 * kk, 8.5 * kk)}" stroke="${C.ask}" stroke-width="${r(1.2)}" stroke-linecap="round"/><circle r="${r(4.3)}" fill="${C.ask}"/>`;
+        const pings = [0, 1].map((i) => `<circle r="${r(6)}" fill="none" stroke="${C.ask}" stroke-width="${r(1.5)}" opacity="0"${isStill ? "" : move("ping", 2.25, 27, delayOf(-i * (13 / 12)))}/>`).join("");
+        return `<circle r="${r(13)}" fill="none" stroke="${C.ask}" stroke-opacity=".6" stroke-dasharray="${r(2)} ${r(3)}"/>${pings}${core2}`;
+      }
+      case "supernova": {
+        const shards = Array.from({ length: 6 }, (_, i) => {
+          const a = i / 6 * TAU + 0.3;
+          const rr = (8 + i % 2 * 3) * kk;
+          const x = Math.cos(a) * rr;
+          const y = Math.sin(a) * rr;
+          return `<path d="M${n2(x)} ${n2(y - 1.8 * kk)}L${n2(x + 2 * kk)} ${n2(y + 1.4 * kk)}L${n2(x - 1.6 * kk)} ${n2(y + 1.2 * kk)}Z" fill="${C.fail}"/>`;
+        }).join("");
+        return `<circle r="${r(12.5)}" fill="none" stroke="${C.fail}" stroke-opacity=".55" stroke-width="${r(1)}" stroke-dasharray="${r(1)} ${r(3)}"/><g${isStill ? "" : move("jit", 3, 1)}>${shards}<circle r="${r(3.4)}" fill="${C.face}" stroke="${C.fail}" stroke-width="${r(1.5)}"/><path d="M${r(-2)} ${r(-2.6)}L0 0L${r(-1)} ${r(1.4)}L${r(2)} ${r(2.6)}" fill="none" stroke="${C.fail}" stroke-width="${r(1.1)}"/></g>`;
+      }
+      case "pulsar":
+        return `<g${isStill ? "" : spin(4)}><path d="M0 0L${r(17)} ${r(-2.4)}L${r(17)} ${r(2.4)}ZM0 0L${r(-17)} ${r(-2.4)}L${r(-17)} ${r(2.4)}Z" fill="${C.ci}" fill-opacity=".85"/></g><circle r="${r(3.6)}" fill="${C.face}" stroke="${C.ci}" stroke-width="${r(1.3)}"/><circle r="${r(1.6)}" fill="${C.ci}"/>`;
+      case "whitedwarf":
+        return `<path d="M0 ${r(-8)}V${r(8)}M${r(-8)} 0H${r(8)}" stroke="${C.white}" stroke-width="${r(0.9)}"/><circle r="${r(2.6)}" fill="${C.white}"/><circle r="${r(4.6)}" fill="none" stroke="${C.white}" stroke-width="${r(0.9)}"/>`;
+      case "browndwarf":
+        return `<circle r="${r(5.6)}" fill="${C.face}" stroke="${C.stop}" stroke-width="${r(1.5)}" stroke-dasharray="${r(2.2)} ${r(2)}"/><path d="M${r(-2.4)} ${r(1.2)}H${r(2.4)}" stroke="${C.stop}" stroke-width="${r(1.2)}"/>`;
+      case "planet":
+        return `<circle r="${r(2.8)}" fill="${C.planet}"/>`;
+      case "ringed":
+        return `<circle r="${r(3.4)}" fill="${C.planet}"/><g${isStill ? "" : move("blink", 1.5, 1)}><ellipse rx="${r(8)}" ry="${r(2.6)}" transform="rotate(-18)" fill="none" stroke="${C.ask}" stroke-width="${r(1.6)}"/></g>`;
+      case "cracked":
+        return `<g${isStill ? "" : move("jit", 3, 1)}><circle r="${r(3.6)}" fill="${C.planet}"/><path d="M${r(-1.6)} ${r(-3.4)}L${r(0.4)} ${r(-0.6)}L${r(-0.8)} ${r(0.8)}L${r(1.4)} ${r(3.4)}" fill="none" stroke="${C.space}" stroke-width="${r(1.3)}"/><path d="M${r(5)} ${r(-2)}l${r(1.6)} ${r(-1)}M${r(5.4)} ${r(2)}l${r(1.8)} ${r(0.6)}" stroke="${C.fail}" stroke-width="${r(1.3)}"/><circle r="${r(6.5)}" fill="none" stroke="${C.fail}" stroke-width="${r(1)}" stroke-dasharray="${r(1.4)} ${r(2)}"/></g>`;
+      case "nursery": {
+        const blobs = [
+          [-6, -2, 9],
+          [5, -4, 8],
+          [9, 4, 6.5],
+          [-2, 6, 7],
+          [-11, 5, 5.5]
+        ];
+        const seeds = [
+          [-5, 0],
+          [4, -3],
+          [2, 5]
+        ];
+        const cloud = `M${r(-16)} ${r(4)}C${r(-18)} ${r(-8)} ${r(-6)} ${r(-14)} ${r(2)} ${r(-11)}C${r(12)} ${r(-14)} ${r(18)} ${r(-2)} ${r(15)} ${r(6)}C${r(13)} ${r(14)} ${r(-2)} ${r(15)} ${r(-8)} ${r(12)}C${r(-14)} ${r(11)} ${r(-15)} ${r(8)} ${r(-16)} ${r(4)}Z`;
+        return `<g${isStill ? "" : move("blink", 2.5, 1)}><g fill="${C.ask}" fill-opacity=".13">${blobs.map(([x, y, rr]) => `<circle cx="${r(x)}" cy="${r(y)}" r="${r(rr)}"/>`).join("")}</g><path d="${cloud}" fill="none" stroke="${C.ask}" stroke-width="${r(1.3)}" stroke-dasharray="${r(2.5)} ${r(2)}"/></g><g fill="${C.dim}">${seeds.map(([x, y]) => `<circle cx="${r(x)}" cy="${r(y)}" r="${r(1.2)}"/>`).join("")}</g>`;
+      }
+      case "cluster": {
+        const hue = b.doing ? C.run : C.track;
+        const dots = [[0, 0], ...Array.from({ length: 6 }, (_, i) => [Math.cos(i / 6 * TAU) * 5.5, Math.sin(i / 6 * TAU) * 5.5])];
+        return `<circle r="${r(10.5)}" fill="${C.face}" stroke="${hue}" stroke-width="${r(1.1)}" stroke-dasharray="${r(1.5)} ${r(2)}"/><g${b.doing && !isStill ? spin(12) : ""} fill="${hue}">${dots.map(([x, y]) => `<circle cx="${r(x)}" cy="${r(y)}" r="${r(1.9)}"/>`).join("")}</g>`;
+      }
+      case "comet":
+        return `<circle r="${r(5.5)}" fill="${C.run}" fill-opacity=".2"/><circle r="${r(3)}" fill="${C.run}"/>`;
+      default:
+        return "";
+    }
+  };
+  const wrap = (b, inner2, isMoving) => {
+    const size = (SIZE[b.type] ?? 8) * k;
+    const r = Math.max(spec.hit, size + 3);
+    const label = spec.labels && b.type !== "planet" && (!isMoving || isFewMoving) ? plate(0, size + 15, b.type === "cluster" || b.type === "nursery" || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join("")}\u2026`, { size: 12 }) : "";
+    const count = !spec.labels && (b.type === "cluster" || b.type === "nursery") ? plate(size + 6, 4, b.type === "nursery" ? String(b.count) : `\xD7${b.count}`, { size: 11, anchor: "start", fill: b.type === "nursery" ? C.ask : C.ink, weight: 600 }) : "";
+    const more = b.more ? plate(11 * k, -8 * k, `+${b.more}`, { size: 10, anchor: "start", fill: C.planet, weight: 600 }) : "";
+    const button = o.isInteractive ? ` tabindex="0" role="button" data-key="${escapeText(b.key)}"` : ` data-key="${escapeText(b.key)}"`;
+    const hit = o.isInteractive ? `<circle class="gx-hit" r="${n2(r)}" fill="#000" fill-opacity="0"/><circle class="gx-ring" r="${n2(r + 2)}" fill="none" stroke="${C.ink}" stroke-width="1.6" stroke-dasharray="3 2.5"/>` : "";
+    return `<g class="gx-body"${button}><title>${escapeText(bodyTip(b))}</title>${hit}${inner2}${label}${count}${more}</g>`;
+  };
+  const parts = [];
+  const planetsOf = (host) => bodies.filter((b) => b.ring === "local" && b.host === host);
+  const withPlanets = (b, isMoving) => {
+    const list = planetsOf(b.key);
+    const room = isDense ? 1 : 2;
+    if (list.length > room) b.more = list.length - room;
+    const local = list.slice(0, room).map((p, i) => {
+      const inner2 = wrap(p, bodySvg(p, k, false), isMoving);
+      const sx = 15 * k;
+      const sy = 6 * k;
+      const T = !isMoving ? LAP.planetSlow : isDense ? LAP.planetDense : LAP.planet;
+      return orbit(sx, sy, T, i * T / 2, inner2, false);
+    }).join("");
+    return wrap(b, bodySvg(b, k, false), isMoving) + local;
+  };
+  const inner = bodies.filter((b) => b.ring === "inner");
+  inner.forEach((b, i) => parts.push({ z: 2, svg: orbit(spec.inner[0], spec.inner[1], LAP.inner, i / Math.max(1, inner.length) * LAP.inner + 7, withPlanets(b, true), false) }));
+  const outer = bodies.filter((b) => b.ring === "outer" || b.ring === "nursery").sort((a, c) => OUTER_ORDER.indexOf(a.type) - OUTER_ORDER.indexOf(c.type));
+  let slot = 0;
+  for (const b of outer) {
+    const isNursery = b.ring === "nursery";
+    const deg = isNursery ? NURSERY_AT : OUTER_SLOTS[slot++ % OUTER_SLOTS.length];
+    parts.push({ z: 3, svg: orbit(spec.outer[0], spec.outer[1], LAP.outer, mod(deg, 360) / 360 * LAP.outer, withPlanets(b, false), false) });
+  }
+  const centre = centrePlanets.filter((b) => !hidden.has(b.key));
+  const centreCount = centre.length + (hidden.size ? 1 : 0);
+  centre.forEach((b, i) => parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, i / Math.max(1, centreCount) * LAP.centre, wrap(b, bodySvg(b, k, false), true), false) }));
+  const shown = bodies.filter((b) => !hidden.has(b.key));
+  if (hidden.size) {
+    const list = centrePlanets.filter((b) => hidden.has(b.key));
+    const more = {
+      key: "planets-more",
+      ref: null,
+      type: "cluster",
+      ring: "center",
+      doing: false,
+      count: list.length,
+      name: t("galaxy.word.planetsMore", { n: list.length }),
+      word: bodyName("cluster"),
+      card: { what: t("galaxy.what.items", { n: list.length }), title: list.map((p) => p.name).join(t("list.joiner")), code: "", owner: "", said: t("galaxy.said.planetsMore"), next: "", time: "" }
+    };
+    parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, centre.length / centreCount * LAP.centre, wrap(more, bodySvg(more, k * 0.8, false), false), false) });
+    shown.push(more);
+  }
+  const comets = bodies.filter((b) => b.ring === "comet");
+  const [cR, tilt, flat] = spec.comet;
+  comets.forEach((b, i) => {
+    const T = LAP.comet;
+    const ph = i / Math.max(1, comets.length) * T + 3;
+    const deg = (isWeb ? ph : ph + clock) % T / T * 360;
+    const delay = orbitDelay(ph, T);
+    const tail = `<path d="M${n2(cR - 2.4 * k)} 0L${n2(cR)} ${n2(-34 * k)}L${n2(cR + 2.4 * k)} 0Z" fill="url(#${id}-tail)"/>`;
+    const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${move("spinr", T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap(b, bodySvg(b, k, false), true)}</g></g></g>`;
+    parts.push({ z: 4, svg: `<g transform="rotate(${tilt}) scale(1 ${flat})"><g class="gx-orb" transform="rotate(${n2(deg)})"${move("spin", T, stepCount(T, fps), delay)}>${tail}${nucleus}</g></g>` });
+  });
+  const ratio = scene.ratio ?? 0;
+  const pct = Math.round(Math.max(0, Math.min(1, ratio)) * 1e3) / 10;
+  const [drx, dry] = spec.disk;
+  const ellipse = (rx, ry) => `M${n2(-rx)} 0A${n2(rx)} ${n2(ry)} 0 1 1 ${n2(rx)} 0A${n2(rx)} ${n2(ry)} 0 1 1 ${n2(-rx)} 0`;
+  const half = (rx, ry) => `M${n2(rx)} 0A${n2(rx)} ${n2(ry)} 0 0 1 ${n2(-rx)} 0`;
+  const shellR = spec.shell;
+  const halo = (r) => `<g fill="#8b6cf0"><circle r="${n2(r)}" fill-opacity=".05"/><circle r="${n2(r * 0.72)}" fill="${C.run}" fill-opacity=".06"/><circle r="${n2(r * 0.45)}" fill="${C.run}" fill-opacity=".09"/></g>`;
+  const holeR = 9.5 * k;
+  const shell = `<g class="gx-shell"${spin(shellSeconds(scene.doing))}><path d="${shellPath(false, shellR)}" fill="none" stroke="#6f8fd0" stroke-opacity=".22" stroke-width=".8"/><path d="${shellPath(true, shellR)}" fill="none" stroke="#6f8fd0" stroke-opacity=".5" stroke-width=".8"/></g>`;
+  const spark = scene.doing ? orbit(drx, dry, 7.5, 0, `<circle class="gx-spark" r="${n2(1.6 * k)}" fill="${C.ink}"/>`, false) : "";
+  const blackhole = `${halo(shellR + 10 * k)}${shell}<path d="${ellipse(drx, dry)}" fill="none" stroke="${C.track}" stroke-width="${n2(1.2 * k)}" stroke-dasharray="1.5 3"/><path class="gx-disk" d="${ellipse(drx, dry)}" pathLength="100" fill="none" stroke="${C.lime}" stroke-width="${n2(3.6 * k)}" stroke-linecap="round" stroke-dasharray="${pct} 100"/><circle r="${n2(holeR + 3 * k)}" fill="none" stroke="${C.run}" stroke-width="${n2(2.2 * k)}"/><circle r="${n2(holeR + 3 * k)}" fill="none" stroke="#8b6cf0" stroke-opacity=".7" stroke-width="${n2(1.1 * k)}" stroke-dasharray="${n2(4 * k)} ${n2(6 * k)}"/><circle r="${n2(holeR)}" fill="#000"/><path d="${half(drx, dry)}" pathLength="50" fill="none" stroke="${C.lime}" stroke-width="${n2(3.6 * k)}" stroke-linecap="round" stroke-dasharray="${n2(Math.max(0, pct - 50))} 50"/>` + spark;
+  const beltN = Math.min(64, Math.round(6 * Math.log2(scene.done + 1)));
+  const [brx, bry] = spec.belt;
+  const belt = Array.from({ length: beltN }, (_, i) => {
+    const a = i / beltN * TAU + Math.sin(i * 7.3) * 0.08;
+    const j = 1 + Math.sin(i * 3.7) * 0.12;
+    return `<circle cx="${n2(Math.cos(a) * brx * j)}" cy="${n2(Math.sin(a) * brx * j)}" r="${n2((0.7 + i % 3 * 0.25) * k)}"/>`;
+  }).join("");
+  const guides = `<g fill="none" stroke="${C.guide}" stroke-width="1" stroke-dasharray="2 5"><path d="${ellipse(...spec.inner)}"/><path d="${ellipse(...spec.outer)}"/><path d="${ellipse(...spec.center)}"/></g>`;
+  const core = `${guides}<g transform="scale(1 ${n2(bry / brx)})"><g class="gx-belt" fill="${C.dim}" fill-opacity=".75"${belt ? spin(LAP.belt) : ""}>${belt}</g></g>${blackhole}`;
+  const singular = `${halo(16 * k)}<g class="gx-breathe"${move("breathe", 5, 60)}><circle r="${n2(9 * k)}" fill="none" stroke="${C.lime}" stroke-opacity=".7" stroke-dasharray="1.5 3"/><circle r="${n2(3 * k)}" fill="${C.white}"/></g>`;
+  const isSingular = scene.isEmpty;
+  const sorted = parts.sort((a, b) => a.z - b.z);
+  const age = o.oneShot?.age ?? 0;
+  const at = (s) => isWeb ? ` data-gx-at="${n2(s)}s"` : ` style="animation-delay:${n2(s - age)}s"`;
+  const bangFx = () => {
+    const debris = Array.from(
+      { length: 22 },
+      (_, i) => `<g transform="rotate(${n2(i / 22 * 360 + i % 3 * 7)})"><g class="gx-deb"${at(0.22 + i % 4 * 0.05)}><circle cx="${n2((120 + i % 5 * 26) * k * (specName === "pane" ? 1 : 1.25))}" r="${n2((0.9 + i % 3 * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`
+    ).join("");
+    return `<g class="gx-fx gx-fx-bang"><g class="gx-flare"${at(0)}>${singular}</g><circle class="gx-flash" r="${n2(8 * k)}" fill="${C.white}"${at(0.1)}/><circle class="gx-shock" r="${n2(10 * k)}" fill="none" stroke="${C.lime}" stroke-width="${n2(2 * k)}"${at(0.2)}/>${debris}</g>`;
+  };
+  const crunchFx = () => {
+    const n = Math.max(1, Math.min(12, o.lastOpen ?? 1));
+    const falling = Array.from({ length: n }, (_, i) => {
+      const a = i / n * TAU;
+      return `<g class="gx-fall"${at(0.1 + i * 0.1)}><circle cx="${n2(Math.cos(a) * spec.center[0])}" cy="${n2(Math.sin(a) * spec.center[1])}" r="${n2(2.8 * k)}" fill="${C.planet}"/></g>`;
+    }).join("");
+    const hole = isSingular ? `<g class="gx-shrink"${at(1.7)}>${core}</g>` : "";
+    return `<g class="gx-fx gx-fx-crunch">${falling}${hole}<circle class="gx-flash" r="${n2(6 * k)}" fill="${C.white}"${at(2.3)}/></g>`;
+  };
+  const steady = isSingular ? `<g class="gx-scene gx-single">${singular}</g>` : `<g class="gx-scene"><g class="gx-core">${core}</g>${sorted.map((p, i) => `<g class="gx-part"${at(1 + i * 0.14)}>${p.svg}</g>`).join("")}</g>`;
+  const kind = o.oneShot?.kind;
+  const fx = isWeb ? `${isSingular ? "" : bangFx()}${crunchFx()}` : kind === "bang" && !isSingular ? bangFx() : kind === "crunch" ? crunchFx() : "";
+  const rootClass = ["gx-svg", !isWeb && kind && (kind === "crunch" || !isSingular) ? `is-${kind}` : ""].filter(Boolean).join(" ");
+  const style = isWeb ? "" : [
+    "svg:root{width:100%;height:100%}",
+    RING_CSS,
+    o.isInteractive ? ".gx-body{cursor:pointer}" : "",
+    HOLD_CSS,
+    ...KEYFRAMES_CSS,
+    ...ONE_SHOT_CSS,
+    appearCss(APPEAR_AT - age),
+    APPEAR_CSS,
+    // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
+    "@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}"
+  ].join("");
+  const defs = `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`;
+  const cut = 14;
+  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${C.space}" stroke="${C.edge}"/>`;
+  const hud = spec.labels ? "" : plate(10, h - 10, isSingular ? bodyName("singularity") : scene.ratio === null ? "\u2014" : `${Math.round(ratio * 100)}%`, { size: 11, anchor: "start", fill: C.lime, weight: 600 });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="${rootClass}">${style ? `<style>${style}</style>` : ""}<defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`;
+  const order = (b) => BODY_PRIORITY.indexOf(b.type);
+  return { svg, bodies: [...shown].sort((a, b) => order(a) - order(b)), isSingular };
+}
+function galaxyAlt(galaxy) {
+  return galaxy.isSingular ? t("galaxy.altSingular") : t("galaxy.alt", { list: galaxy.bodies.map(bodyTip).join(t("list.joiner")) });
+}
+return { BODY_CLASS, BODY_PRIORITY, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, ONE_SHOT_S, SPECS, agentBody, bodyKey, bodyName, bodyTip, classWord, cosmosAfter, cosmosOf, cosmosScene, escapeText, galaxyAlt, galaxySvg, itemBody, phaseOf, sessionBody, shellSeconds }
+})()
+// galaxy:end
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──
 const MESSAGES = {
   en: {
@@ -409,6 +952,71 @@ const MESSAGES = {
     'context.minutes': '{n}m',
     'context.hours': '{n}h',
     'context.days': '{n}d',
+    // words:en:begin
+    'list.joiner': ', ',
+    'qa.awaiting': 'awaiting QA',
+    'galaxy.type.blackhole': 'Supermassive black hole',
+    'galaxy.type.singularity': 'Singularity',
+    'galaxy.type.star': 'Main-sequence star',
+    'galaxy.type.redgiant': 'Red giant',
+    'galaxy.type.reddwarf': 'Red dwarf',
+    'galaxy.type.satellite': 'Satellite',
+    'galaxy.type.comet': 'Comet',
+    'galaxy.type.beacon': 'Beacon star',
+    'galaxy.type.supernova': 'Supernova remnant',
+    'galaxy.type.cracked': 'Cracked planet',
+    'galaxy.type.ringed': 'Ringed planet',
+    'galaxy.type.nursery': 'Stellar nursery',
+    'galaxy.type.pulsar': 'Pulsar',
+    'galaxy.type.whitedwarf': 'White dwarf',
+    'galaxy.type.browndwarf': 'Brown dwarf',
+    'galaxy.type.planet': 'Planet',
+    'galaxy.type.belt': 'Asteroid belt',
+    'galaxy.type.cluster': 'Star cluster',
+    'galaxy.cls.doing': 'Working',
+    'galaxy.cls.ask': 'Waiting on you',
+    'galaxy.cls.broken': 'Broken',
+    'galaxy.cls.pickup': 'To pick up',
+    'galaxy.cls.parked': 'Parked',
+    'galaxy.what.session': 'Session',
+    'galaxy.what.agent': 'Agent (sent by the PM)',
+    'galaxy.what.item': 'Work item',
+    'galaxy.what.items': '{n} work {n|item|items}',
+    'galaxy.what.cluster': 'Cluster of {n}',
+    'galaxy.word.handoff': 'Handing over',
+    'galaxy.word.normal': 'In progress',
+    'galaxy.word.qaAwaiting': 'Awaiting QA',
+    'galaxy.word.qaFailed': 'Failed QA',
+    'galaxy.word.unassigned': 'Unassigned',
+    'galaxy.word.nurseryName': '{n} unassigned',
+    'galaxy.word.foldDoing': 'Working ×{n}',
+    'galaxy.word.foldParked': 'Parked ×{n}',
+    'galaxy.word.planetsMore': 'Planets ×{n}',
+    'galaxy.next.qaAwaiting': 'The PM sends a QA agent to check it.',
+    'galaxy.next.qaFailed': 'Fix it, then check it again.',
+    'galaxy.next.unassigned': 'Tell the PM who should take it, or have the PM start a session.',
+    'galaxy.said.cluster': 'Too many to draw one by one: the list below has each of them.',
+    'galaxy.said.planetsMore': 'Work items whose owner is folded into a cluster or out of sight.',
+    'galaxy.ownerPm': 'The PM',
+    'galaxy.ownerNone': 'Nobody yet',
+    'galaxy.tip': '{type} · {word}: {name}',
+    'galaxy.alt': 'Galaxy: {list}',
+    'galaxy.altSingular': 'Singularity: no work in progress',
+    'galaxy.legend': "Orbiting fast (inner ring, comets) = working · rings spreading = waiting on you · shaking = broken · blinking = to pick up · only drifting slowly on the outer ring = parked (a pulsar's beams turning: waiting on CI)",
+    'galaxy.more': 'Show all ({n} more)',
+    'galaxy.fewer': 'Show the first {n}',
+    'galaxy.card.code': 'Code',
+    'galaxy.card.owner': 'Owner',
+    'galaxy.card.said': 'Last report',
+    'galaxy.card.next': 'Next',
+    'galaxy.card.time': 'Time',
+    'galaxy.card.close': 'Close',
+    'galaxy.card.hide': 'Hide',
+    'galaxy.card.paneOpen': 'The pane has no "open session" button: find this name in the Desktop app\'s session list.',
+    'galaxy.card.webOpen': 'This board only shows, with no link to open a session: find this name in the Desktop app\'s session list.',
+    'galaxy.hint': 'Point at a body for its name; click it (or Tab to it and press Enter) for its work. Esc closes it.',
+    'galaxy.label': 'Galaxy: the PM and its work',
+    // words:en:end
   },
   'zh-TW': {
     'status.asking.label': '待回覆',
@@ -476,6 +1084,71 @@ const MESSAGES = {
     'context.minutes': '{n} 分鐘',
     'context.hours': '{n} 小時',
     'context.days': '{n} 天',
+    // words:zh-TW:begin
+    'list.joiner': '、',
+    'qa.awaiting': '待 QA',
+    'galaxy.type.blackhole': '超大質量黑洞',
+    'galaxy.type.singularity': '奇點',
+    'galaxy.type.star': '主序星',
+    'galaxy.type.redgiant': '紅巨星',
+    'galaxy.type.reddwarf': '紅矮星',
+    'galaxy.type.satellite': '衛星',
+    'galaxy.type.comet': '彗星',
+    'galaxy.type.beacon': '信標星',
+    'galaxy.type.supernova': '超新星殘骸',
+    'galaxy.type.cracked': '裂開的行星',
+    'galaxy.type.ringed': '土星環行星',
+    'galaxy.type.nursery': '恆星育成雲',
+    'galaxy.type.pulsar': '脈衝星',
+    'galaxy.type.whitedwarf': '白矮星',
+    'galaxy.type.browndwarf': '棕矮星',
+    'galaxy.type.planet': '行星',
+    'galaxy.type.belt': '小行星帶',
+    'galaxy.type.cluster': '星團',
+    'galaxy.cls.doing': '正在做',
+    'galaxy.cls.ask': '等你回覆',
+    'galaxy.cls.broken': '壞了',
+    'galaxy.cls.pickup': '待接手',
+    'galaxy.cls.parked': '停著',
+    'galaxy.what.session': 'Session',
+    'galaxy.what.agent': 'Agent（PM 派的）',
+    'galaxy.what.item': '工作項目',
+    'galaxy.what.items': '工作項目 ×{n}',
+    'galaxy.what.cluster': '星團 ×{n}',
+    'galaxy.word.handoff': '交接中',
+    'galaxy.word.normal': '進行中',
+    'galaxy.word.qaAwaiting': '待 QA',
+    'galaxy.word.qaFailed': 'QA 不通過',
+    'galaxy.word.unassigned': '未指派',
+    'galaxy.word.nurseryName': '未指派 {n} 項',
+    'galaxy.word.foldDoing': '正在做 ×{n}',
+    'galaxy.word.foldParked': '停著 ×{n}',
+    'galaxy.word.planetsMore': '行星 ×{n}',
+    'galaxy.next.qaAwaiting': 'PM 派 QA Agent 驗收。',
+    'galaxy.next.qaFailed': '修正後重新驗收。',
+    'galaxy.next.unassigned': '跟 PM 說要交給誰，或讓 PM 開新 Session。',
+    'galaxy.said.cluster': '太多了，收成一團。下方清單有每一個。',
+    'galaxy.said.planetsMore': '負責人已收進星團，或已不在畫面上的工作項目。',
+    'galaxy.ownerPm': 'PM',
+    'galaxy.ownerNone': '還沒有人',
+    'galaxy.tip': '{type}・{word}：{name}',
+    'galaxy.alt': '星系：{list}',
+    'galaxy.altSingular': '奇點：沒有進行中的工作',
+    'galaxy.legend': '繞得快（內圈、彗星）＝正在做　擴＝等你回覆　抖＝壞了　閃＝待接手　只在外圈慢慢漂＝停著（脈衝星的光束轉＝等 CI）',
+    'galaxy.more': '全部列出（還有 {n} 個）',
+    'galaxy.fewer': '只列前 {n} 個',
+    'galaxy.card.code': '代號',
+    'galaxy.card.owner': '負責人',
+    'galaxy.card.said': '最後回報',
+    'galaxy.card.next': '下一步',
+    'galaxy.card.time': '時間',
+    'galaxy.card.close': '關閉',
+    'galaxy.card.hide': '收起',
+    'galaxy.card.paneOpen': '面板沒有「打開 Session」的按鈕：到 Desktop 左邊的 Session 清單找這個名字。',
+    'galaxy.card.webOpen': '看板只能看，沒有打開 Session 的連結：到 Desktop 左邊的 Session 清單找這個名字。',
+    'galaxy.hint': '滑過天體看名字，點一下（或 Tab 到它按 Enter）看工作內容，Esc 關閉。',
+    'galaxy.label': '星系：PM 和它的工作',
+    // words:zh-TW:end
   },
 }
 
@@ -698,6 +1371,50 @@ const ledgerRow = i => {
   </div>`
 }
 
+// ── The galaxy (T-73), fed as renderPane() feeds cosmosScene(): the sessions in sight, the PM's agents, the open items ──
+const sessionRef = s => `s${sessions.indexOf(s) + 1}`
+const agentRef = a => `a${agents.indexOf(a) + 1}`
+const ownerOf = i => (i.agent !== undefined ? `agent:${agentRef(agents[i.agent])}` : sessionRef(sessions.find(s => s.title === i.owner)))
+const agentShownName = a => a.name
+const galaxyInput = {
+  sessions: sessions.map(s => ({
+    ref: sessionRef(s),
+    name: s.title,
+    status: s.status,
+    isHandoff: false,
+    background: 0,
+    said: s.caveat ?? (s.ask ? t('pane.question', { text: s.ask }) : s.summary),
+    next: s.current ?? '',
+    time: ago(s.min),
+    codes: ledger.filter(i => i.owner === s.title).map(i => code(i.id)),
+  })),
+  agents: agents.map(a => ({ ref: agentRef(a), name: agentShownName(a), state: a.state, said: a.result ?? '', time: agentTime(a) })),
+  items: ledger.map(i => {
+    const kind = openKindOf(i)
+    const owner = ownerOf(i)
+    return { uid: `acme:${i.id}`, code: code(i.id), title: i.text, kind, owner, ownerName: i.agent !== undefined ? agentShownName(agents[i.agent]) : i.owner, said: kind === 'qaAwaiting' ? t('qa.awaiting') : '' }
+  }),
+  done: items.done,
+  ratio,
+}
+const galaxy = galaxySvg(cosmosScene(galaxyInput), 'pane', { mode: 'pane', id: 'gp', clock: 0, lastOpen: 0 })
+// What the picture says in words, as the pane's alt gives it (docs/demo/README.md: for the README's alt text).
+document.getElementById('app').dataset.alt = galaxyAlt(galaxy)
+// A button per body (what needs you first): the first seven, then Show all; the first one's card open, as a press shows it.
+const PICKS_SHOWN = 7
+const CLASS_COLOR = { doing: 'success', ask: 'warning', broken: 'error', pickup: 'warning', parked: 'claude' }
+const short = text => ([...text].length > 12 ? `${[...text].slice(0, 12).join('')}…` : text)
+const picked = galaxy.bodies[0]
+const pickRow = `<div class="picks">${galaxy.bodies.slice(0, PICKS_SHOWN).map(b => `<span class="btn${b === picked ? ' primary' : ''}">${esc(`${bodyName(b.type)}・${short(b.name)}`)}</span>`).join('')}${galaxy.bodies.length > PICKS_SHOWN ? `<span class="btn plain">${t('galaxy.more', { n: galaxy.bodies.length - PICKS_SHOWN })}</span>` : ''}</div>`
+const pickedBox = picked ? `
+      <div class="picked">
+        <div class="caption"><span class="dim">${esc(`${picked.card.what}・${bodyName(picked.type)}・`)}</span><span class="medium" style="color:${colorVar(CLASS_COLOR[BODY_CLASS[picked.type]] ?? 'ink')}">${esc(picked.word)}</span>${classWord(BODY_CLASS[picked.type]) ? `<span class="dim">（${classWord(BODY_CLASS[picked.type])}）</span>` : ''}</div>
+        <div class="semibold" style="font-size:14px">${esc(picked.card.title)}</div>
+        ${['code', 'owner', 'said', 'next', 'time'].filter(f => picked.card[f]).map(f => `<div class="footnote"><span class="dim">${t(`galaxy.card.${f}`)}　</span>${esc(picked.card[f])}</div>`).join('')}
+        ${picked.ref && !picked.isAgent ? `<div class="caption dim">${esc(t('galaxy.card.paneOpen'))}</div>` : ''}
+        <div class="row"><span class="btn plain">${t('galaxy.card.hide')}</span></div>
+      </div>` : ''
+
 const RANK = ['asking', 'failed', 'limit', 'open', 'unreleased', 'ci']
 if (q.get('view') === 'states') {
   const cards = [...sessions.filter(s => s.status !== 'running'), ...STATES[lang]].sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))
@@ -716,7 +1433,9 @@ if (q.get('view') === 'states') {
       <div class="row" style="column-gap:6px;flex-shrink:0"><span class="btn primary">${t('pane.scopeProject')}</span><span class="btn">${t('pane.scopeAll')}</span></div>
     </div>
     <div class="kpi box" style="border-color:color-mix(in srgb, var(--suggestion) 45%, transparent)">
-      <div class="core">${coreSvg(ratio, sessions.map(s => ({ status: s.status, hex: STATUS[s.status].hex })), agents.map(a => ({ hex: AGENT_LOOK[a.state].hex, isRunning: a.state === 'running' })))}</div>
+      <div class="core">${galaxy.svg}</div>
+      ${pickRow}
+      ${pickedBox}
       <div class="row" style="column-gap:14px">
         <div style="flex:1;min-width:0">
           <div class="title tab">${Math.round(ratio * 100)}%</div>
@@ -725,17 +1444,11 @@ if (q.get('view') === 'states') {
         </div>
       </div>
       <div class="figures">
-        ${combSvg([
-          { kind: 'running', hex: STATUS.running.hex, isLit: count('running') + runningAgents > 0 },
-          { kind: 'asking', hex: STATUS.asking.hex, isLit: count('asking') > 0 },
-          { kind: 'open', hex: STATUS.open.hex, isLit: count('open') + count('failed') + count('unreleased') + agentCount('verify') > 0 },
-        ])}
-        <div class="list">
-          ${metric(count('running') + runningAgents, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : '')}
-          ${metric(count('asking'), t('pane.kpiAsking'), 'warning')}
-          ${metric(count('open') + count('failed') + count('unreleased') + agentCount('verify'), t('pane.kpiOpen'), 'claude')}
-        </div>
+        ${metric(count('running') + runningAgents, t('pane.kpiRunning'), 'success', runningAgents ? t('pane.kpiAgents', { n: runningAgents }) : '')}
+        ${metric(count('asking'), t('pane.kpiAsking'), 'warning')}
+        ${metric(count('open') + count('failed') + count('unreleased') + agentCount('verify'), t('pane.kpiOpen'), 'claude')}
       </div>
+      <div class="caption dim">${t('galaxy.legend')}</div>
     </div>
     <div class="section"><span class="caption semibold"><span style="color:var(--suggestion)">⬡　</span><span class="dim">${t('pane.items')}</span></span><span class="caption dim tab">${t('pane.itemsOpen', { n: ledger.length })}</span></div>
     ${ledger.map(ledgerRow).join('')}
