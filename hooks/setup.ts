@@ -14,8 +14,11 @@ import { atom, read, update } from 'claude-code'
 import type { Notice, Setup, SetupError } from '../types'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
+import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { Sha256, fromBase64 } from './sha256'
 import { isPlainProgram } from './webboard'
+
+export { installedCoreVersion, isOlderVersion }
 
 const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
 /** Setup before it is checked. */
@@ -341,6 +344,15 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
     if (!isRetry && now.project === projectKey && now.phase !== 'unknown') return
     const log = await $.fs.read(`${await coreHome($)}/install-log.json`).then(text => JSON.parse(text) as unknown, () => null)
     if (isProjectSetUp(log, projectKey)) {
+      // Set up by an older core (T-74): 更新 gets this version's program and runs its init, as 設定 does. Nothing is
+      // downloaded before the press.
+      const from = installedCoreVersion(log, projectKey)
+      const to = await modVersion($)
+      if (from && to && isOlderVersion(from, to)) {
+        await update($, setup, (): Setup => ({ phase: 'ready', project: projectKey, changes: [], notes: [], error: null, failed: [], upgrade: { from, to } }))
+
+        return
+      }
       await update($, setup, (): Setup => ({ phase: 'set', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
 
       return
@@ -379,20 +391,24 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
 export async function applySetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   const now = await read($, setup)
   if (now.phase !== 'ready' || now.project !== projectKey) return
-  await update($, setup, (s): Setup => ({ ...s, phase: 'applying' }))
+  await update($, setup, (s): Setup => ({ ...s, phase: 'applying', error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return fail($, projectKey, places)
-  const program = await programOf($, places)
+  // An update (T-74) gets the program only now: the card says so while curl downloads.
+  const program = await programOf($, places, async bytes => {
+    await update($, setup, (s): Setup => ({ ...s, download: { version: places.version, bytes } }))
+  })
   if (program !== places.installed && program !== places.downloaded) return fail($, projectKey, program as SetupError)
   // Checked once more right before it changes anything: a file changed since its check is never run.
   if (!(await isStillTheSame($, program, places))) return fail($, projectKey, 'checksum')
   markSetUpHere()
+  // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
   const ran = await runCore($, program, ['init', '--yes', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const failed = texts(out?.failed)
   if (!out || failed.length || ran?.exitCode !== 0) return fail($, projectKey, 'init', failed)
-  await update($, setup, (): Setup => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
+  await update($, setup, (s): Setup => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }

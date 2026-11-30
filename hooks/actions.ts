@@ -8,15 +8,19 @@ import type { AgentRecord, CiCheck, KeyState, LastWord, LedgerItem, Me, Notice, 
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
+  agentMarkRefusal,
   agentName,
+  agentToMark,
   commitOfLine,
   firstLine,
   isSettledAgent,
   itemOf,
+  markedAgents,
   noticesOf,
   settledAgentState,
   shortNotices,
   stateOf,
+  withMark,
 } from './agents'
 import {
   boardText,
@@ -1259,9 +1263,15 @@ export async function checkAgents($: EngineInterface) {
   const items = Object.values(loaded).flatMap(file => file.ledger)
   const key = (await read($, me))?.projectKey
   const own = key ? (loaded[key]?.ledger ?? []) : []
+  // The PM's own marks (agent_done, T-74), made here or through the core: each ended agent takes its latest since it ended.
+  const marks = key ? loaded[key]?.agentMarks : undefined
+  for (const one of markedAgents(list, marks)) {
+    const was = list.find(a => a.id === one.id)!
+    if (one.state !== was.state && !changes[one.id]) changes[one.id] = { state: one.state }
+  }
   for (const one of list) {
     if (isSettledAgent(changes[one.id]?.state ?? one.state)) continue
-    const settled = settledAgentState(one, items, own)
+    const settled = settledAgentState(one, items, own, list)
     if (settled) changes[one.id] = { state: settled }
   }
   if (Object.keys(changes).length) await changeAgents($, all => all.map(a => (changes[a.id] ? { ...a, ...changes[a.id] } : a)))
@@ -1287,7 +1297,7 @@ export async function registerTools($: EngineInterface) {
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'update', 'list'] },
+        action: { type: 'string', enum: ['add', 'update', 'list', 'agent_done'] },
         id: { type: 'number', description: t('tool.ledger.id') },
         include_done: { type: 'boolean', description: t('tool.ledger.includeDone') },
         text: { type: 'string', description: t('tool.ledger.text') },
@@ -1299,6 +1309,7 @@ export async function registerTools($: EngineInterface) {
         qa_by: { type: 'string', description: t('tool.ledger.qaBy') },
         qa_note: { type: 'string', description: t('tool.ledger.qaNote') },
         force: { type: 'boolean', description: t('tool.ledger.force') },
+        agent: { type: 'string', description: t('tool.ledger.agent') },
       },
       required: ['action'],
     },
@@ -1464,7 +1475,8 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         // Every project's: an owner may work from another project's folder, as the pane reads it (T-59).
         ledgers: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, file.ledger])),
         // Only the PM's own project's board holds its agents; any other cannot tell an agent owner's state.
-        agents: self?.isPm && p.key === self.projectKey ? agentRecords() : undefined,
+        // As the PM marked them (agent_done, T-74), also through the core before the next check takes the mark in.
+        agents: self?.isPm && p.key === self.projectKey ? markedAgents(agentRecords(), files[p.key]?.agentMarks) : undefined,
         now,
         isIncludingDone,
         live,
@@ -1542,6 +1554,20 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     const one = project.ledger.find(i => i.id === Number(input.id))
 
     return one ? ledgerRow(one, true) : t('ledger.notFound', { id: String(input.id) })
+  }
+  if (action === 'agent_done') {
+    // The PM marks one of its own ended agents (T-74): in the project, where the core's boards read it too, and in its track.
+    if (!self.isPm) return t('ledger.agentNotPm')
+    const state = str(input.status) ?? 'done'
+    if (state !== 'done' && state !== 'dropped') return t('ledger.agentBadState')
+    const agents = markedAgents(agentRecords(), project.agentMarks)
+    const written = str(input.agent) ?? ''
+    const found = agentToMark(agents, written)
+    if ('error' in found) return agentMarkRefusal(found.error, written, agents)
+    await saveProject($, { ...project, agentMarks: withMark(project.agentMarks, { id: found.one.id, state, at: now }) })
+    await changeAgents($, all => all.map(a => (a.id === found.one.id ? { ...a, state } : a)))
+
+    return t('ledger.agentMarked', { name: agentName(found.one), state: t(`agent.state.${state}`) })
   }
   if (action === 'add') {
     const text = str(input.text)?.trim()

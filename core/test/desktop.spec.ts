@@ -12,14 +12,17 @@ import { t } from '../../hooks/messages'
 import { STATUS, boardText, keyFile, kpiOf, projectKey } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
 import { ROUND_FRESH_MS, projectSessions } from '../src/actors'
+import { boardCommand } from '../src/cli'
 import { runHook } from '../src/hook'
 import { actorFile } from '../src/host'
 import { connectionActor } from '../src/identity'
 import { McpSession } from '../src/mcp'
+import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { projectRefOf, resolveProject } from '../src/project'
-import { changeActor, loadProject, paths } from '../src/store'
+import { changeActor, closedAtMissing, fillClosedAt, loadProject, paths } from '../src/store'
 import { boardOf, ledgerTool, reportTool } from '../src/tools'
+import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, NOW, hostWith, world } from './helpers'
 
@@ -355,6 +358,130 @@ for (const lang of LANGS) {
       const byId = Object.fromEntries((await boardOf(w.ctx('local_pm'), ref, false)).json.actors.map(a => [a.id, a.status]))
       assert.equal(byId.local_quiet, 'asking')
       assert.equal(byId.local_newer_gone, undefined)
+    })
+
+    test('sessions archived after their work item went to an agent and closed (no closedAt: an older core closed it) are not counted while the app no longer lists them (T-74)', async () => {
+      // Each reported through the core before it was archived: one handing over midway, one done but not released.
+      const holding = (id: string, title: string, report: Record<string, string>, when: number) =>
+        changeActor(id, () => ({ id, tool: 'claude-code', title, cwd: w.repo, projectKey: ref.key, lastSeenAt: when, report: report as never, reportAt: when }), w.env)
+      await holding('local_t74_wip', '', { status: 'in_progress', summary: '[hand-over, 65ca96e] T-58 board look committed on its branch; the person still has to try it.', commit: '65ca96e' }, NOW - 2 * 24 * 3_600_000)
+      await holding('local_t74_rel', 'T-58 look, round 2', { status: 'done', delivery: 'pending', summary: '[hand-over, d29848d] T-58 QA round 1 fixes are in; the PM merges and releases.', commit: 'd29848d' }, NOW - 2 * 24 * 3_600_000 + 3_600_000)
+      // T-58 went to an agent and was closed after both, by a core that kept no closedAt.
+      ledgerOf([item(1, 'local_word', 'open', NOW - 3_600_000), { ...item(58, 'agent:z58', 'done', NOW - 2 * 24 * 3_600_000 + 2 * 3_600_000, 'Board look', null), formerOwners: ['local_t74_wip', 'local_t74_rel'] }], 75)
+      const titles = ['local_t74_wip', 'T-58 look, round 2']
+      const attentionOf = (board: string) => board.slice(board.indexOf(t('board.section.attention')), board.indexOf(t('board.section.items')))
+      // Archived: the app's list (the PM's round, 4 sessions, fetched at NOW) leaves both out.
+      const gone = await boardOf(w.ctx('local_pm'), ref, false)
+      const byId = Object.fromEntries(gone.json.actors.map(a => [a.id, a.status]))
+      assert.equal(byId.local_t74_wip, undefined)
+      assert.equal(byId.local_t74_rel, undefined)
+      assert.deepEqual(gone.json.pane.kpi, kpiOf(gone.json.actors.map(a => a.status), gone.json.agents as never))
+      assert.equal(gone.json.pane.kpi.open, 0)
+      for (const board of [gone.text, gone.peopleText]) {
+        assert.ok(board.includes(countsOf(gone.json.actors.map(a => a.status))), board)
+        for (const title of titles) assert.ok(!attentionOf(board).includes(title), `${title} in\n${board}`)
+      }
+      assert.ok(!gone.json.attention.some(line => titles.some(title => line.text.includes(title))))
+      // Still listed, the same reports would count: the round's list is what tells them archived.
+      roundOf([...list, listed('local_t74_wip', '', 60), listed('local_t74_rel', 'T-58 look, round 2', 60)])
+      const shown = Object.fromEntries((await boardOf(w.ctx('local_pm'), ref, false)).json.actors.map(a => [a.id, a.status]))
+      assert.deepEqual([shown.local_t74_wip, shown.local_t74_rel], ['open', 'unreleased'])
+    })
+
+    test('a core older than the one the settings now start says so on the board the PM calls, over MCP and on the command line (T-74)', async () => {
+      const logFile = paths(w.env).installLog
+      const logWith = (version: string) => write(logFile, { version, entries: [{ kind: 'mcp', command: [join(w.home, '.project-pm', 'bin', `project-pm-${version}.exe`), 'mcp'], at: NOW }] })
+      // What the PM's session gets from its own MCP server: a tools/call of board.
+      const viaMcp = async () => {
+        const session = new McpSession({ cwd: w.repo, env: desktopEnv('local_pm'), run: hostWith(), now: () => NOW })
+        await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } } })
+        const out = (await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'board', arguments: {} } })) as { result: { content: { text: string }[] } }
+
+        return out.result.content.map(c => c.text).join('\n')
+      }
+      const viaCli = async () => (await boardCommand(w.ctx('cli'), [])).text
+      const outdated = (configured: string) => ct('board.coreOutdated', { running: VERSION, configured })
+      // Updated since this program started (its session was opened before): every board it answers says so.
+      logWith('99.0.0')
+      // Each answer in the language its call set (the MCP server and the command line take the system's): read in it.
+      for (const call of [viaMcp, viaCli, async () => (await boardOf(w.ctx('local_pm'), ref, false)).text]) {
+        const board = await call()
+        const attention = board.slice(board.indexOf(t('board.section.attention')), board.indexOf(t('board.section.items')))
+        assert.ok(attention.includes(outdated('99.0.0')), board)
+      }
+      assert.ok((await boardOf(w.ctx('local_pm'), ref, false)).json.attention.some(line => line.text === outdated('99.0.0')))
+      // The program the settings start, or an older one there: nothing to say.
+      for (const version of [VERSION, '1.2.0']) {
+        logWith(version)
+        assert.ok(!(await viaMcp()).includes(outdated(version)))
+        assert.ok(!(await viaCli()).includes(outdated(version)))
+      }
+    })
+
+    test('the PM marks its own ended agent handled through the core (agent_done): every board takes it, and a wrong id, a running one or another session is refused (T-74)', async () => {
+      const asked = { id: 'd15', description: 'Check old date format', item: null, type: 'Explore', isolated: false, state: 'decide', result: '[waiting_user] 312 rows use day-first dates: convert them?', startedAt: NOW - 7_200_000, endedAt: NOW - 7_000_000 }
+      const file = join(legacy, 'sessions', 'local_pm.json')
+      write(file, { ...track('local_pm', w.repo, { title: 'acme-shop · PM' }), agents: [asked, { id: 'a1b2c3', description: 'T-02 Add alt text to product images', item: 2, type: 'general-purpose', isolated: true, state: 'running', startedAt: NOW - 180_000 }] })
+      const decide = t('board.attention.agentDecide', { name: 'Check old date format', line: asked.result })
+      const shown = async () => {
+        const { text, peopleText, json } = await boardOf(w.ctx('local_pm'), ref, false)
+
+        return { inText: text.includes(decide) || peopleText.includes(decide), inJson: json.attention.some(line => line.text === decide), state: (json.agents as { id: string; state: string }[]).find(a => a.id === 'd15')?.state }
+      }
+      assert.deepEqual(await shown(), { inText: true, inJson: true, state: 'decide' })
+      // Only the PM, only its own agents, only ended ones; each refusal says why, and nothing is written.
+      const mark = (actor: string, input: Record<string, unknown>) => ledgerTool(w.ctx(actor), { action: 'agent_done', ...input })
+      assert.equal((await mark('local_ask', { agent: 'd15' })).text, t('ledger.agentNotPm'))
+      assert.equal((await mark('local_pm', { agent: 'd16' })).text, t('ledger.agentNotFound', { id: 'd16', known: 'd15 (Check old date format)' }))
+      assert.equal((await mark('local_pm', { agent: 'a1b2c3' })).text, t('ledger.agentRunning', { id: 'a1b2c3' }))
+      assert.equal((await mark('local_pm', { agent: 'd15', status: 'open' })).text, t('ledger.agentBadState'))
+      assert.equal((await loadProject(ref, w.env)).agentMarks, undefined)
+      const out = await mark('local_pm', { agent: 'agent:d15', status: 'dropped' })
+      assert.equal(out.text, t('ledger.agentMarked', { name: 'Check old date format', state: t('agent.state.dropped') }))
+      assert.deepEqual(await shown(), { inText: false, inJson: false, state: 'dropped' })
+      // In both copies, where the mod's check takes it into its track for the pane.
+      for (const copy of [paths(w.env).project(ref), paths(w.env).legacyProject(ref)]) assert.deepEqual(JSON.parse(readFileSync(copy, 'utf8')).agentMarks, [{ id: 'd15', state: 'dropped', at: NOW }])
+      // A mark only the mod's copy holds (the mod's own ledger tool wrote it) is read too, beside the core's.
+      const legacyCopy = JSON.parse(readFileSync(paths(w.env).legacyProject(ref), 'utf8'))
+      write(paths(w.env).legacyProject(ref), { ...legacyCopy, agentMarks: [{ id: 'd15', state: 'done', at: NOW + 1 }] })
+      assert.deepEqual((await loadProject(ref, w.env)).agentMarks, [{ id: 'd15', state: 'done', at: NOW + 1 }])
+      assert.equal((await shown()).state, 'done')
+    })
+
+    test('items an older core closed without closedAt get their last update as it, once, after a backup, with nothing else changed (T-74)', async () => {
+      roundOf([...list, listed('local_f1', 'Old footer', 20)])
+      // Asked, then its item was closed by a core that kept no closedAt: unsure, so it shows (T-59's P0).
+      await reported('local_f1', 'Old footer', 'waiting_user', 'Keep the old footer or drop it?', NOW - 30 * 60_000)
+      const old = { ...item(16, 'local_f1', 'done', NOW - 5 * 60_000, 'Footer', null), note: 'by an older core', uid: 'u16', rev: 4 }
+      const dropped = item(17, null, 'dropped', NOW - 9 * 60_000, 'Banner', null)
+      const kept = item(18, null, 'done', NOW - 7 * 60_000, 'Header', NOW - 8 * 60_000)
+      ledgerOf([item(1, 'local_word', 'open', NOW - 3_600_000), old, dropped, kept])
+      const statusOf = async () => (await boardOf(w.ctx('local_pm'), ref, false)).json.actors.find(a => a.id === 'local_f1')?.status
+      assert.equal(await statusOf(), 'asking')
+      const coreFile = paths(w.env).project(ref)
+      const legacyFile = paths(w.env).legacyProject(ref)
+      const original = readFileSync(legacyFile, 'utf8')
+      assert.deepEqual(await closedAtMissing(w.env), [{ ref: projectRefOf(ref.path), items: 2 }])
+      assert.deepEqual(await fillClosedAt(w.env, NOW + 1000), { projects: 1, items: 2 })
+      // The copy the mod kept, as it was, in the backups.
+      assert.equal(readFileSync(join(paths(w.env).home, 'backups', String(NOW + 1000), 'legacy-projects', `${ref.file}.json`), 'utf8'), original)
+      const after = await loadProject(ref, w.env)
+      const byId = Object.fromEntries(after.ledger.map(i => [i.id, i]))
+      assert.deepEqual(byId[16], { ...old, closedAt: old.updatedAt })
+      assert.deepEqual(byId[17], { ...dropped, closedAt: dropped.updatedAt })
+      assert.deepEqual(byId[18], kept)
+      assert.equal(byId[1]!.closedAt, undefined)
+      assert.equal(after.closedAtFilledAt, NOW + 1000)
+      for (const file of [coreFile, legacyFile]) assert.equal(JSON.parse(readFileSync(file, 'utf8')).closedAtFilledAt, NOW + 1000)
+      // Closed after it asked: not waiting on you any more.
+      assert.equal(await statusOf(), 'done')
+      // Once: an item closed without closedAt since (an older mod's write) is left as it is.
+      const changed = JSON.parse(readFileSync(coreFile, 'utf8'))
+      write(coreFile, { ...changed, ledger: changed.ledger.map((i: { id: number }) => (i.id === 17 ? { ...i, closedAt: undefined } : i)) })
+      write(legacyFile, { ...changed, ledger: changed.ledger.map((i: { id: number }) => (i.id === 17 ? { ...i, closedAt: undefined } : i)) })
+      assert.deepEqual(await closedAtMissing(w.env), [])
+      assert.deepEqual(await fillClosedAt(w.env, NOW + 2000), { projects: 0, items: 0 })
+      assert.ok(!existsSync(join(paths(w.env).home, 'backups', String(NOW + 2000))))
     })
 
     test('the hooks stand aside in a desktop session where the mod is installed, and use its id where it is not', async () => {

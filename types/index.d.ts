@@ -239,7 +239,12 @@ export type ProjectFile = {
   isDismissed: boolean
   ledger: LedgerItem[]
   nextId: number
+  /** The PM's word on its ended agents (T-74, the ledger's agent_done): one per agent, the latest. */
+  agentMarks?: AgentMark[]
 }
+
+/** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
+export type AgentMark = { id: string; state: 'done' | 'dropped'; at: number }
 
 /** This session: its desktop id, its project, whether it is that project's PM. */
 export type Me = {
@@ -284,6 +289,8 @@ export type Setup = {
   download?: { version: string; bytes: number | null }
   /** Once ready: the checked program's version and size. */
   checked?: { version: string; bytes: number | null }
+  /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
+  upgrade?: { from: string; to: string }
 }
 
 declare module 'claude-code' {

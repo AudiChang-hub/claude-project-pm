@@ -54,7 +54,7 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['add', 'update', 'list'] },
+          action: { type: 'string', enum: ['add', 'update', 'list', 'agent_done'] },
           id: { type: 'number', description: t('tool.ledger.id') },
           include_done: { type: 'boolean', description: t('tool.ledger.includeDone') },
           text: { type: 'string', description: t('tool.ledger.text') },
@@ -68,6 +68,7 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
           qa_sha: { type: 'string', description: ct('tool.ledger.qaSha') },
           commit: { type: 'string', description: ct('tool.ledger.commit') },
           force: { type: 'boolean', description: t('tool.ledger.force') },
+          agent: { type: 'string', description: t('tool.ledger.agent') },
           project: project(),
         },
         required: ['action'],

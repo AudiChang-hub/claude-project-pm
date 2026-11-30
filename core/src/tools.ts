@@ -8,7 +8,8 @@ import { join } from 'node:path'
 
 import { t } from '../../hooks/messages'
 import type { MessageKey } from '../../hooks/messages'
-import { agentName, settledAgents } from '../../hooks/agents'
+import { agentMarkRefusal, agentName, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
+import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
@@ -63,6 +64,7 @@ import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
 import { StoreError, changeActor, changeProject, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
 export const BOARD_TOOL = 'mcp__project-pm__board'
@@ -122,7 +124,9 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   const found = await projectSessions(ref, [owner], ctx.env, pmId, ctx.now())
   const { everyone, tracks, actors, words } = found
   if (isAgentId(owner)) {
-    const record = [...found.agents, ...actors.flatMap(a => a.agents ?? [])].find(a => isSameId(`agent:${a.id}`, owner))
+    // As the PM marked them (agent_done, T-74): a mark of done lets the close go on.
+    const marks = (await loadProject(ref, ctx.env)).agentMarks
+    const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? [])], marks).find(a => isSameId(`agent:${a.id}`, owner))
     if (!record || record.state === 'done') return null
 
     return t('blocker.agent', { name: record.description, why: t(`agent.state.${record.state}` as MessageKey) })
@@ -200,8 +204,27 @@ async function ledgerOn(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown
     return { text: `${t('ledger.added', { code: itemCode(item.id), id: item.id })}\n${ledgerRow(item, true)}`, structured: { item: itemJson(item), revision: done!.project.revision } }
   }
   if (action === 'update') return ledgerUpdate(ctx, ref, input, now)
+  if (action === 'agent_done') return agentDone(ctx, ref, input, now)
 
   return { text: t('ledger.badAction'), structured: { error: 'bad_action' } }
+}
+
+/**
+ * agent_done (T-74): the PM marks one of its own ended agents done (the default) or dropped, once what it waited on is
+ * settled. The mark goes into the project (both copies), where the mod's checks and every board read it.
+ */
+async function agentDone(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number): Promise<ToolResult> {
+  const project = await loadProject(ref, ctx.env)
+  if (!project.pmId || !isSameId(project.pmId, ctx.actor)) return { text: t('ledger.agentNotPm'), structured: { error: 'not_pm' } }
+  const state = str(input.status) ?? 'done'
+  if (state !== 'done' && state !== 'dropped') return { text: t('ledger.agentBadState'), structured: { error: 'bad_state' } }
+  const agents = markedAgents((await projectSessions(ref, [], ctx.env, project.pmId, now)).agents, project.agentMarks)
+  const written = str(input.agent) ?? ''
+  const found = agentToMark(agents, written)
+  if ('error' in found) return { text: agentMarkRefusal(found.error, written, agents), structured: { error: found.error === 'running' ? 'agent_running' : 'agent_not_found' } }
+  await changeProject(ref, current => ({ project: { ...current, agentMarks: withMark(current.agentMarks, { id: found.one.id, state, at: now }) }, result: null }), ctx.env)
+
+  return { text: t('ledger.agentMarked', { name: agentName(found.one), state: t(`agent.state.${state}`) }), structured: { agent: found.one.id, state } }
 }
 
 async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number): Promise<ToolResult> {
@@ -578,7 +601,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     }
   }
   // The person's closing of their work items settles ended agents, as the mod's checkAgents does (T-49).
-  const agents = settledAgents(found.agents, project.ledger)
+  // And the PM's own marks of them (agent_done, T-74), as the mod's checkAgents takes them in.
+  const agents = settledAgents(markedAgents(found.agents, project.agentMarks), project.ledger)
   const input: BoardInput = {
     project: { name: ref.name, path: ref.path },
     sessions: found.sessions,
@@ -606,6 +630,10 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     text = withAttention(text, line, t('board.section.attention'), t('board.none'))
     forPeople = withAttention(forPeople, peopleLine, t('board.section.attention'), t('board.none'))
   }
+  // This core is older than the one the settings start now (T-74): a session opened before an update keeps the program
+  // it started with, /reload-plugins or not, and its board is that old program's.
+  const configured = serverCoreVersion(await readJsonFile(paths(ctx.env).installLog).catch(() => null))
+  if (configured && isOlderVersion(VERSION, configured)) attend(ct('board.coreOutdated', { running: VERSION, configured }))
   // Layer 1: commits that reached the remote past the pre-push check (6.2 point 5).
   const hook = await prePushInstalled(ref, ctx.env)
   const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)

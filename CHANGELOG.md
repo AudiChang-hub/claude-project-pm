@@ -6,6 +6,11 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
+- An agent waiting on your decision no longer stays under *Needs attention* once the PM has started another agent on the same work item after it, on the web board, the board tool and the desktop pane; it shows as dropped and folds away. A test now pins that sessions archived after their work items closed are not counted (T-74).
+- When the core this project runs is older than the desktop mod (a core set up before and never updated, so the web board and the tools missed later fixes), the setup card says so and offers **Update** (更新): one press downloads the core of the mod's version, checks it against `SHA256SUMS` and runs its `init --yes`, then asks you to reopen the sessions already open (T-74). Nothing is downloaded before the press. An update that cannot download, does not match or whose `init` fails says why, and `init` puts every change of that run back, so the older core's setup still works. `init` now records its own version in `install-log.json`.
+- A session opened before the core was updated keeps the old core for its `project-pm` tools, since `/reload-plugins` reloads the desktop mod but not the MCP server; its board then answers with the old core's rules, for example still listing archived sessions. From this version on, the board (the tool, `git pm board` and the web board) says so at the top of *Needs attention* when the core answering is older than the one the settings start, and asks you to reopen the session (T-74).
+- The PM can mark one of its own ended agents as handled with the ledger's new `agent_done` (agent id, `status` done or dropped), for example once the decision it waited on is settled; the web board, the board tool and the desktop pane all take the mark, and a wrong id, a running agent or a session other than the PM is refused with the reason (T-74).
+- `init` records, once, when work items that an older core closed without it were closed (their last update), in every project the core keeps, after backing both copies of each project up to `~/.project-pm/backups/<time>/`; a session whose work items were all closed after it last spoke then stops showing as waiting on you or unfinished (T-74).
 
 ## [1.3.3] - 2026-11-29
 

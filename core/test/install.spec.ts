@@ -18,6 +18,7 @@ import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { paths } from '../src/store'
+import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, serverCommand, watchFs, world } from './helpers'
 
@@ -158,6 +159,76 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w.home, w.repo), once)
       await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
       assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    // ── T-74: an older core set up first, then this one's init over it ──
+
+    const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
+    const newer = () => join(w.root, 'Acme Tools', `project-pm-${VERSION}.exe`)
+    /** Set up by an older core: its program in every setting, and the log as that core left it (its own version). */
+    const setUpOlder = async () => {
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+      await writeLog(w.env, { ...(await readLog(w.env)), version: '1.2.0' })
+    }
+
+    test('an update over an older core points every setting at the new program, and the log takes its version (T-74)', async () => {
+      await setUpOlder()
+      said = []
+      const out = await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      const settings = readFileSync(join(claude(), 'settings.json'), 'utf8')
+      assert.ok(settings.includes(`project-pm-${VERSION}.exe`) && !settings.includes('project-pm-1.2.0.exe'), settings)
+      assert.equal(JSON.parse(readFileSync(join(w.home, '.claude.json'), 'utf8')).mcpServers['project-pm'].command, newer())
+      assert.ok(readFileSync(join(w.repo, '.git', 'hooks', 'pre-push'), 'utf8').includes(`project-pm-${VERSION}.exe`))
+      assert.ok(!existsSync(join(w.repo, '.git', 'hooks', 'pre-push.local')))
+      assert.equal(readFileSync(join(w.repo, 'CLAUDE.md'), 'utf8').split(START).length, 2)
+      assert.equal((await readLog(w.env)).version, VERSION)
+    })
+
+    test('an update over an older core that fails puts every setting back as the older core left it, and says why (T-74)', async () => {
+      await setUpOlder()
+      const kept = snapshot(w.home, w.repo)
+      const log = await readLog(w.env)
+      // Claude Code does not list the server afterwards: the last check of init fails, after every change was made.
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[1] === 'mcp' && argv[2] === 'list' ? '' : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      const out = await init(ref, ie({ self: [newer()], run: unlisted }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [ct('init.mcpNotListed'), ct('init.rolledBack')])
+      assert.deepEqual(snapshot(w.home, w.repo), kept)
+      assert.deepEqual(await readLog(w.env), log)
+      // One that fails midway (claude mcp add): the same.
+      const noAdd: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'add' && argv.includes(newer()) ? null : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      const again = await init(ref, ie({ self: [newer()], run: noAdd }), { yes: true, ci: false }, say)
+      assert.equal(again.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual(snapshot(w.home, w.repo), kept)
+      assert.deepEqual(await readLog(w.env), log)
+    })
+
+    test('init lists, and with --yes makes, the one-time record of when old work was closed; a failed update does not (T-74)', async () => {
+      // Set up by the older core, whose ledger tool closed this item without closedAt.
+      await setUpOlder()
+      const file = paths(w.env).project(ref)
+      const ledger = [{ id: 1, text: 'Retire v1 coupons', owner: null, status: 'done', note: '', createdAt: 1000, updatedAt: 5000 }]
+      write(file, `${JSON.stringify({ key: ref.key, name: ref.name, path: ref.path, pmId: null, isDismissed: false, nextId: 2, ledger }, null, 2)}\n`)
+      const line = ct('init.fillClosedAt', { items: 1, projects: 1, backups: join(paths(w.env).home, 'backups') })
+      assert.ok((await init(ref, ie({ self: [newer()] }), { yes: false, ci: false }, say)).changes.includes(line))
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, undefined)
+      // The update fails: the items stay as they were too.
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[1] === 'mcp' && argv[2] === 'list' ? '' : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      const failedRun = await init(ref, ie({ self: [newer()], run: unlisted }), { yes: true, ci: false }, say)
+      assert.equal(failedRun.failed.at(-1), ct('init.rolledBack'))
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, undefined)
+      said = []
+      await init(ref, ie({ self: [newer()], now: 9000 }), { yes: true, ci: false }, say)
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).ledger[0].closedAt, 5000)
+      assert.ok(said.join('\n').includes(ct('init.filledClosedAt', { items: 1, projects: 1 })))
+      assert.ok(existsSync(join(paths(w.env).home, 'backups', '9000', 'projects', `${ref.file}.json`)))
+    })
+
+    test('a first setup that fails keeps what it made in the log, as before, for uninstall to undo (T-74)', async () => {
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[1] === 'mcp' && argv[2] === 'list' ? '' : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      const out = await init(ref, ie({ run: unlisted }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [ct('init.mcpNotListed')])
+      assert.ok((await readLog(w.env)).entries.length > 0)
     })
 
     test('a file changed after init loses only what init put in', async () => {
