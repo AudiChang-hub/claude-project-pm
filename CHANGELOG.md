@@ -7,6 +7,15 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-01
+
+### Added
+- A cosmic timeline under the galaxy, on the desktop pane and the web board: the project's history read as the history of the universe (T-80). Its done work items, its releases (the git `vX.Y.Z` tags reachable from HEAD, which the core reads and keeps in the project file, so the pane and the web board agree) and its age set a redshift that runs from first light (z 1089) toward today, and with it the background temperature, the cosmic epoch (from the Dark Ages and Cosmic Dawn through Cosmic Noon to the acceleration and dark energy eras, the last ones split by Planck 2018's values), the metallicity [Fe/H] and its stellar population, and the cosmic time. Each release is a ◆ on the timeline; each done item is a star of the population it was born in; behind the galaxy the background radiation cools and the cosmic web grows; 1+z is also counted on an alien base-12 dial. The web board adds four readouts (redshift, background temperature, epoch, metallicity) in text. A project with no tags is Population III; when all work is done the galaxy collapses as before but the history stays. The timeline goes back only when a done item is reopened or dropped, or HEAD moves to an older commit or a tag is deleted. It moves in steps with the galaxy, stops for reduced motion and the board's switch, reads without color (solid bands lived through, hatched ones ahead, shapes for markers and stars) at 3:1 or more, and runs under the web board's content security policy. The pane grows by 160 px; the core asks git for the tags again only when HEAD or the tags change. Formulas and sources: docs/how-it-works.md.
+
+### Fixed
+- The web board's galaxy no longer drifts off its frame grid on a dense board (6 steps a second), where laps such as 1.667 s were up to 50 ms off the grid after an hour: every lap is now a whole number of steps and of milliseconds (some laps there are 0.17 to 0.33 s longer). An orbit no longer jumps by up to a quarter of a second when the picture is redrawn, since the board's clock is now set to the millisecond and every motion counts from it (T-83).
+- A real-browser test no longer hangs for 30 s and fails when another process takes the blocked DevTools port it picked between the check and the browser's start; the start fails at once and tries another such port, up to five (T-82).
+
 ## [1.4.1] - 2026-11-30
 
 ### Fixed
