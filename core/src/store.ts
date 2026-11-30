@@ -187,12 +187,14 @@ async function readLegacy(file: string): Promise<CoreProject | null> {
 /**
  * Changes the project under its lock: `change` gets it as it stands now (read again inside the lock) and returns it
  * changed, with what the caller wants back. The project is written to the core's folder with `revision` one higher,
- * and to the mod's folder too while the mod keeps one (E1). `change` returning null writes nothing.
+ * and to the mod's folder too while the mod keeps one (E1). `change` returning null writes nothing. `isUpkeep` (T-76):
+ * a change that is not one of the work, as fillClosedAt's: the revision and the galaxy's phase stay as they were.
  */
 export async function changeProject<R>(
   ref: ProjectRef,
   change: (project: CoreProject) => { project: CoreProject; result: R } | null | Promise<{ project: CoreProject; result: R } | null>,
   env: NodeJS.ProcessEnv = process.env,
+  { isUpkeep = false }: { isUpkeep?: boolean } = {},
 ): Promise<{ project: CoreProject; result: R } | null> {
   const p = paths(env)
   const coreFile = p.project(ref)
@@ -202,8 +204,9 @@ export async function changeProject<R>(
     const changed = await change(current)
     if (!changed) return null
     // The galaxy's phase follows the ledger (T-73): the write that opens the first item or closes the last begins a new one.
-    const cosmos = cosmosAfter(current.cosmos, current.ledger, changed.project.ledger, Date.now())
-    const next: CoreProject = { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1, cosmos }
+    const next: CoreProject = isUpkeep
+      ? { ...changed.project, schema: 2 }
+      : { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1, cosmos: cosmosAfter(current.cosmos, current.ledger, changed.project.ledger, Date.now()) }
     await writeAtomic(coreFile, `${JSON.stringify(next, null, 2)}\n`)
     if (existsSync(p.legacy)) await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2))
 
@@ -246,6 +249,8 @@ export async function fillClosedAt(ref: ProjectRef, env: NodeJS.ProcessEnv = pro
       return { project: { ...current, closedAtFilledAt: now, ledger: current.ledger.map(item => (lacksClosedAt(item) ? { ...item, closedAt: item.updatedAt } : item)) }, result: current.ledger.filter(lacksClosedAt).length }
     },
     env,
+    // Not a change of the work (T-76): no new revision, and the galaxy's phase is not written for it.
+    { isUpkeep: true },
   )
 
   return out?.result ?? 0
