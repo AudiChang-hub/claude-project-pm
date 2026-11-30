@@ -387,6 +387,53 @@ for (const language of ['zh-TW', 'en'] as const) {
   })
 }
 
+test('every body of the galaxy can be opened on the pane: the first seven listed, a button lists them all (T-73 QA)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  // Nine sessions waiting on the person: nine beacons, none of which ever folds into a cluster.
+  const ids = Array.from({ length: 9 }, (_, i) => `local_k${i + 1}`)
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  for (const [i, id] of ids.entries()) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { report: { status: 'waiting_user', summary: `Acme 問題 ${i + 1}：要用哪一版？`, next: `Acme 決定 ${i + 1}` }, reportAt: NOW - 600000 - i * 1000 })))
+  const sessions = ids.map((id, i) => ({ sessionId: id, title: `Acme 問題 ${i + 1}`, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600000 - i * 1000).toISOString() }))
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
+  await $.session.start(START)
+  await clock.advance(400)
+
+  const ui = await $.ui.mount({
+    plugin: 'project-pm',
+    surface: 'desktop',
+    component: 'Pane',
+    requestId: 'project-pm',
+    props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+  } as never)
+  setLang('zh-TW')
+  const listed = async () => (await ui.findAll({ type: 'Button' })).map(one => String(one.props.label)).filter(label => label.includes('Acme 問題'))
+  // At first, seven of the nine, and a button that says how many more there are.
+  expect((await listed()).length).toBe(7)
+  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.more', { n: 2 }))
+  // Pressed, all nine; the last one opens its box like any other.
+  await ui.press({ key: 'gx:all' })
+  expect((await listed()).length).toBe(9)
+  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.fewer', { n: 7 }))
+  // Which two the first list leaves out.
+  const unlisted: string[] = []
+  await ui.press({ key: 'gx:all' })
+  for (const id of ids) if (!(await ui.find({ key: `gx:${bodyKey('s', id)}` }))) unlisted.push(id)
+  expect(unlisted.length).toBe(2)
+  await ui.press({ key: 'gx:all' })
+  await ui.press({ key: `gx:${bodyKey('s', unlisted[1]!)}` })
+  expect(await ui.find({ key: 'gx:detail' })).toBeDefined()
+  const n = ids.indexOf(unlisted[1]!) + 1
+  expect(await ui.find({ type: 'Text', text: `Acme 決定 ${n}` })).toBeDefined()
+  // Listed again as the first seven, the one open stays listed with them.
+  await ui.press({ key: 'gx:all' })
+  expect(await ui.find({ key: `gx:${bodyKey('s', unlisted[1]!)}` })).toBeDefined()
+  expect(await ui.find({ key: `gx:${bodyKey('s', unlisted[0]!)}` })).toBeUndefined()
+  expect((await listed()).length).toBe(8)
+  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.more', { n: 1 }))
+  await ui.unmount()
+})
+
 test('the pane plays the big bang once, when it first sees a new phase, and the steady galaxy after it (T-73, A)', ZH, async ($, on) => {
   const files: Files = new Map()
   const item = (id: number) => ({ id, text: `項目 ${id}`, owner: 'local_run', status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BODY_CLASS, BODY_PRIORITY, SPECS, agentBody, bodyKey, bodyName, cosmosAfter, cosmosOf, cosmosScene, galaxyAlt, galaxySvg, itemBody, phaseOf, sessionBody, shellSeconds } from '../hooks/galaxy'
+import { BODY_CLASS, BODY_PRIORITY, GALAXY_CSS, SPECS, agentBody, bodyKey, bodyName, cosmosAfter, cosmosOf, cosmosScene, galaxyAlt, galaxySvg, itemBody, phaseOf, sessionBody, shellSeconds } from '../hooks/galaxy'
 import type { BodyType, CosmosAgent, CosmosInput, CosmosItem, CosmosSession } from '../hooks/galaxy'
 import { MESSAGES, setLang } from '../hooks/messages'
 import type { MessageKey } from '../hooks/messages'
@@ -122,6 +122,26 @@ test('every body moves: how it moves tells the class, the working ones lap faste
   }
 })
 
+test('the legend says how each class moves, as they do: every body moves, the parked ones only drift slowly (T-73 QA)', () => {
+  // Nothing in the galaxy stands still, so the legend calls nothing still; parked is told from working by how it moves.
+  const zh = MESSAGES['zh-TW']['galaxy.legend']
+  const en = MESSAGES.en['galaxy.legend']
+  expect(zh).not.toContain('不動')
+  expect(en).not.toMatch(/\bstill\b/i)
+  expect(zh).toContain('只在外圈慢慢漂＝停著')
+  expect(en).toContain('only drifting slowly on the outer ring = parked')
+  expect(zh).toContain('繞得快（內圈、彗星）＝正在做')
+  expect(en).toContain('Orbiting fast (inner ring, comets) = working')
+  // As drawn: working on the inner ring (a lap a minute) or as a comet (half a minute), parked on the outer (four minutes).
+  const lapOf = (scene: CosmosInput) => {
+    const svg = pane(cosmosScene(scene)).svg
+    return Number(/class="gx-orb" transform="rotate\([^)]*\)" style="animation:gx-spin ([\d.]+)s/.exec(svg.slice(svg.indexOf('class="gx-part"')))?.[1])
+  }
+  expect(lapOf(input({ sessions: [session('s1', 'running')], done: 0 }))).toBe(60)
+  expect(lapOf(input({ agents: [agent('a1', 'running')], done: 0 }))).toBe(30)
+  expect(lapOf(input({ sessions: [session('s1', 'open')], done: 0 }))).toBe(240)
+})
+
 test('the picture follows the state: a change of status redraws it, the shell turns faster the more is working (T-73)', () => {
   const asking = pane(cosmosScene(input({ sessions: [session('s1', 'asking')] }))).svg
   const running = pane(cosmosScene(input({ sessions: [session('s1', 'running')] }))).svg
@@ -233,7 +253,69 @@ test('the big bang and the big crunch: one-shot, only when asked for, landing on
   const w = web(scene).svg
   expect(w).toContain('class="gx-fx gx-fx-bang"')
   expect(w).toContain('class="gx-fx gx-fx-crunch"')
-  expect(w).toContain('.gx-fx{display:none}')
+  // Hidden until then by the galaxy's rules, which the web board has in app.css, not in the picture (its CSP, T-73 QA).
+  expect(w).not.toContain('<style')
+  expect(GALAXY_CSS).toContain('.gx-fx{display:none}.is-bang .gx-fx-bang,.is-crunch .gx-fx-crunch{display:inline}')
+})
+
+/** The web board's moving parts: keyframes, lap, steps and delay (its clock left out). */
+const movesOf = (svg: string) =>
+  [...svg.matchAll(/ data-gx="([a-z0-9]+)" data-gx-d="([\d.]+)s" data-gx-n="(\d+)" data-gx-o="(?:calc\()?(-?[\d.]+)s/g)].map(m => ({ name: m[1]!, d: Number(m[2]), n: Number(m[3]), o: Number(m[4]) }))
+/** Every lap, delay and step of `moves` on a grid of `fps` a second: the whole picture paints once a step, no more. */
+const expectOnGrid = (moves: ReturnType<typeof movesOf>, fps: number) => {
+  const on = (v: number) => Math.abs(v * fps - Math.round(v * fps)) < 0.01
+  for (const m of moves) {
+    expect(on(m.d) && on(m.o) ? 'on' : `${JSON.stringify(m)} off the grid of ${fps}`).toBe('on')
+    if (m.n > 1) expect(m.n).toBe(Math.round(m.d * fps))
+  }
+}
+
+test('the web board draws the pane\'s picture with the pane\'s motions, said as data for its CSSOM: no inline style (T-73 QA)', () => {
+  const scene = cosmosScene(
+    input({
+      sessions: [session('s1', 'running'), session('s2', 'asking'), session('s3', 'failed'), session('s4', 'ci'), session('s5', 'waiting', { background: 2 }), session('s6', 'running', { isHandoff: true })],
+      agents: [agent('a1', 'running')],
+      items: [item('1', 'qaAwaiting'), item('2', 'qaFailed'), item('3', 'unassigned'), item('4', 'normal', 's1')],
+      done: 40,
+    }),
+  )
+  for (const size of ['pane', 'web'] as const) {
+    const p = galaxySvg(scene, size, { mode: 'pane', id: 'g', clock: 0 }).svg
+    const w = galaxySvg(scene, size, { mode: 'web', id: 'g' }).svg
+    // The board's CSP takes neither a <style> nor a style attribute.
+    expect(w).not.toMatch(/<style|\sstyle=/)
+    // The steady picture: the web board's without the one-shots it always has (the pane's has none unless asked).
+    const steady = w.slice(0, w.indexOf('<g class="gx-fx'))
+    // The same motions, part by part: the same keyframes (the shake drawn for the grid), each lap and delay the pane's to
+    // within a step of the web board's grid of 8 a second, and exactly on it (the web board's clock, --gx-t, aside).
+    const paneMoves = [...p.matchAll(/ style="animation:gx-([a-z]+) ([\d.]+)s steps\((\d+)\) (?:(-?[\d.]+)s )?infinite(?: alternate)?"/g)].map(m => ({ name: m[1]!, d: Number(m[2]), o: Number(m[4] ?? 0) }))
+    const webMoves = movesOf(steady)
+    expect(webMoves.length).toBeGreaterThan(20)
+    expect(webMoves.map(m => m.name.replace(/^jit\d+$/, 'jit'))).toEqual(paneMoves.map(m => m.name))
+    webMoves.forEach((m, i) => {
+      expect(Math.abs(m.d - paneMoves[i]!.d)).toBeLessThanOrEqual(1 / 8 + 0.01)
+      expect(Math.abs(m.o - paneMoves[i]!.o)).toBeLessThanOrEqual(1 / 8 + 0.01)
+    })
+    expectOnGrid(webMoves, 8)
+    expect((steady.match(/ data-gx="/g) ?? []).length).toBe(webMoves.length)
+    // And the same picture besides, without the motions and the rules.
+    const bare = (svg: string) => svg.replace(/<style>.*?<\/style>/, '').replace(/ (style|data-gx(-[a-z]+)?)="[^"]*"/g, '')
+    expect(bare(steady).length).toBeGreaterThan(bare(p).length * 0.8)
+    expect(bare(p).startsWith(bare(steady))).toBe(true)
+  }
+  // Dense, the web board steps on a grid of 6 a second (the CPU), the shake too; the pane keeps its 12.
+  const dense = cosmosScene(
+    input({
+      sessions: [...Array.from({ length: 16 }, (_, i) => session(`d${i}`, i % 2 ? 'running' : 'open')), session('k1', 'asking'), session('f1', 'failed'), session('h1', 'running', { isHandoff: true })],
+      items: [...Array.from({ length: 8 }, (_, i) => item(`${300 + i}`, 'normal', `d${i}`)), item('9', 'unassigned')],
+    }),
+  )
+  const denseSvg = galaxySvg(dense, 'web', { mode: 'web', id: 'g' }).svg
+  const denseMoves = movesOf(denseSvg.slice(0, denseSvg.indexOf('<g class="gx-fx')))
+  expect(denseMoves.length).toBeGreaterThan(20)
+  expect([...new Set(denseMoves.map(m => m.name))].sort()).toEqual(['blink', 'jit6', 'ping', 'spin', 'spinr', 'swell'])
+  expectOnGrid(denseMoves, 6)
+  for (const m of galaxySvg(dense, 'web', { mode: 'pane', id: 'g', clock: 0 }).svg.matchAll(/animation:gx-spinr? ([\d.]+)s steps\((\d+)\)/g)) expect(Number(m[2])).toBe(Math.round(Number(m[1]) * 12))
 })
 
 test('the phase follows the ledger: the first item opened is a bang, the last one closed a crunch (T-73)', () => {

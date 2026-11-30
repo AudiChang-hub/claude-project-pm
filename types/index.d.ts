@@ -314,6 +314,8 @@ declare module 'claude-code' {
       detailShown: { id: string; text: string } | null
       /** The galaxy's body opened below it on the pane (T-73): its key, or null. */
       galaxyPick: string | null
+      /** The pane lists every body of the galaxy as a button, not the first few (T-73 QA). */
+      galaxyPicksAll: boolean
       /** The PM's agents, as its track holds them: drawn on its board. */
       agents: AgentRecord[]
       /** The pane's "Open in browser" button is at work (T-45). */

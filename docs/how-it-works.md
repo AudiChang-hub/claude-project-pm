@@ -25,7 +25,14 @@ The details behind the README: what each status means, how the PM decides whethe
   <img src="images/how-states.png" alt="Session cards in the desktop app's board pane for a demo project, most urgent first: Waiting on you with its question, CI failed, Usage limit · resumes after 3pm, Unfinished with the step it stopped on, Not released, and Waiting on CI." width="420">
 </p>
 
-At the top is the PM's core: the ring in its middle is the completion, each glowing node on its orbit is a session (its color and motion tell its status), and the diamonds circling the ring are agents. Below it are the completion and three counters (running, waiting on you, not finished: unfinished, waiting on CI, CI failed or not released). Switch between **this project** and **all projects**.
+At the top is the PM's core, drawn as a galaxy seen from above. Every body in it stands for a real state, told apart by its shape and the way it moves, so it reads without color:
+- The black hole in the middle is the PM. Its accretion disk is lit as far as the work is done, and the wireframe shell round it turns faster the more is being worked on. The asteroid belt round it is the closed work items: more closed, more dots.
+- Each session and each of the PM's agents is a body of its own. What is working orbits fast: a running session is a main-sequence star on the inner ring (a red giant once it reaches its hand-over threshold, a red dwarf with satellites while it runs in the background), and a running agent is a comet with a tail. Everything else drifts slowly round the outer ring: a beacon star with rings spreading out is waiting on you (or an agent needs a decision), a shaking supernova remnant is CI failed (or an agent failed or was lost), a pulsar with turning beams is waiting on CI, a white dwarf is not released (or an agent waits to be verified), and a brown dwarf is unfinished or out of usage.
+- An open work item is a planet going round the session that owns it: ringed and blinking while QA is due, cracked and shaking when QA failed. The unassigned ones gather in one blinking stellar nursery, their number beside it.
+- With too many bodies, the ones that do not need you fold into clusters. With none, a single breathing singularity is left. The first work item opened plays a big bang once, and the last one closed a big crunch.
+- The desktop pane lists a button per body under the galaxy (the first seven, and **Show all** for the rest), which shows what it is working on. On the web board, click a body, or Tab to it and press Enter.
+
+Below it are the completion and three counters (running, waiting on you, not finished: unfinished, waiting on CI, CI failed or not released). Switch between **this project** and **all projects**.
 
 **A ledger of what you asked for.** Every request you give the PM is recorded as T-01, T-02, … with the session that owns it. Project progress is counted from the ledger, not from the sessions' own checklists. An owner working from another project's folder (a session fixing a shared library, say) is still shown with its title and status; the item is flagged only when its owner is archived or gone.
 
