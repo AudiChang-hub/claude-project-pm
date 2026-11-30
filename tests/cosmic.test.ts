@@ -46,7 +46,7 @@ function history(done: number, open: number, per = 0): { ledger: HistoryItem[]; 
   return { ledger, releases }
 }
 const scene = (open: number) =>
-  cosmosScene({ sessions: [{ ref: 's1', name: 'Acme s1', status: 'running', isHandoff: false, background: 0, said: '', next: '', time: '', codes: [] }].slice(0, open ? 1 : 0), agents: [], items: [], done: 3, ratio: open ? 0.5 : 1 })
+  cosmosScene({ sessions: [{ ref: 's1', name: 'Acme s1', status: 'running' as const, isHandoff: false, background: 0, said: '', next: '', time: '', codes: [] }].slice(0, open ? 1 : 0), agents: [], items: [], done: 3, ratio: open ? 0.5 : 1 })
 
 test('the mapping: first light at no history, redshift falling monotonically toward 0 and never reaching it (T-80)', () => {
   expect(redshiftOf(0)).toBe(Z_FIRST)
