@@ -32,6 +32,27 @@ At the top is the PM's core, drawn as a galaxy seen from above. Every body in it
 - With too many bodies, the ones that do not need you fold into clusters. With none, a single breathing singularity is left. The first work item opened plays a big bang once, and the last one closed a big crunch.
 - The desktop pane lists a button per body under the galaxy (the first seven, and **Show all** for the rest), which shows what it is working on. On the web board, click a body, or Tab to it and press Enter.
 
+**The cosmic timeline.** The bodies show the work now; behind them and under them is the project's whole history, read as the universe's. It only grows: when everything is done the galaxy collapses to its singularity, but the history keeps its place. Every figure comes from the project's data:
+
+| Symbol | What it is | Where it comes from |
+| --- | --- | --- |
+| D | work items done (dropped ones do not count) | the ledger |
+| R | releases: git tags `vX.Y.Z` (annotated or lightweight) reachable from `HEAD` | the core reads them with git when it draws the board and keeps them in the project file, so the pane and the web board agree; without git, or with no such tag, R = 0 |
+| A | the project's age in whole days, from the first work item created | the ledger |
+| S | done items closed at or before the latest release's date | the ledger's close times |
+
+- **Experience** X = D + 6·R + min(A, 365)/14: a release weighs six done items, age a point a fortnight, capped at a year (a stalled project does not mature by waiting).
+- **Redshift** ln(1+z) = ln(1090) / (1 + (X/26)^1.5): z = 1089 with no history (recombination, the last scattering of the cosmic microwave background, *first light*), falling toward 0 (today) without reaching it. The scale factor is a = 1/(1+z).
+- **CMB temperature** T = 2.7255 K × (1+z): exact for a blackbody in an expanding universe (T ∝ 1/a; T₀ = 2.7255 K, Fixsen 2009).
+- **Metallicity** [Fe/H]: −∞ before the first release (Population III, metal-free: nothing shipped has enriched the gas yet), then −4·exp(−(G−1)/3) with G = R + S/30, from −4 at the first release toward 0, the Sun's. Population II while [Fe/H] ≤ −1, Population I above (Baade's populations; Beers & Christlieb 2005).
+- **Cosmic time** under the timeline, small: t(z) for flat ΛCDM with radiation and Planck 2018's parameters (H₀ 67.66, Ωm 0.3111): 0.37 million years at z = 1089, 13.8 billion today.
+- **Epochs** by redshift: first light z ≥ 1089 (Planck 2018: z* ≈ 1090); Dark Ages 1089–30; Cosmic Dawn 30–15, the first stars (Bromm & Larson 2004); Reionization 15–6, ending near z ≈ 6 (Fan et al. 2006; Bosman et al. 2022); Galaxy assembly 6–3 (our grouping of the build-up after reionization, not a formal name); Cosmic Noon 3–1, the peak of star formation (Madau & Dickinson 2014); then the late universe from Planck 2018's Ωm: the late matter era 1–0.64 (still decelerating), Acceleration 0.64–0.30 (q = 0 where Ωm(1+z)³ = 2ΩΛ), and the Dark-energy era below 0.30 (dark energy's density passes matter's).
+
+What each element means:
+- **The timeline** runs from the Big Bang (a cap before first light, on no scale) to today on a log(1+z) scale. Epochs lived through are solid, those ahead outlined and hatched. A ◆ marks each release where the project was when it shipped; the lime needle and the ▲ lamp mark the project now, with a photon running from first light to it. Above it: z and T; the epoch and [Fe/H] (the pane; the web board shows them as text beside it); and **1+z in alien numerals**: base 12, each digit a dial whose hand points at its value (0 is a dashed ring with a dot), a ◆ as the point. 1+z is how far hydrogen's 21 cm line is stretched, the one number any civilization would read the same: z is not a unit of time.
+- **Behind the galaxy**: the microwave background, warm amber at first light, deep red by reionization and a faint violet today, its spots growing with the scale factor; the **cosmic web**, its filaments appearing shortest first (structure forms bottom up) as far as the history has come, over a faint scaffold of dark matter, halos lit at the well-joined nodes, matter flowing along them; and a **star for every done item** in the disk, shaped by the population it was born in (the releases before it closed): ✦ Population III, • Population II, ☉ Population I.
+- Everything moves on the galaxy's own half-second steps (no animation of its own between them); with reduced motion, or the web board's motion switch off, it is one still frame.
+
 Below it are the completion and three counters (running, waiting on you, not finished: unfinished, waiting on CI, CI failed or not released). Switch between **this project** and **all projects**.
 
 **A ledger of what you asked for.** Every request you give the PM is recorded as T-01, T-02, … with the session that owns it. Project progress is counted from the ledger, not from the sessions' own checklists. An owner working from another project's folder (a session fixing a shared library, say) is still shown with its title and status; the item is flagged only when its owner is archived or gone.
