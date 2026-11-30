@@ -7,6 +7,14 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-11-30
+
+### Fixed
+- The web board's galaxy now changes frame once per step: its clock is set on the half second, a step of both its grids (8 and 6 a second), so the orbits step together with every other motion instead of between them, which had doubled the repaints (about 8 to 10 fewer a second in a measurement); a real-browser test pins it, and another that the board drops a motion it does not draw (an unknown name, a malformed duration or step count) and runs nothing from the data (T-76).
+- Recording when old work items were closed (`init`, T-74) no longer gives the project a new revision or writes the galaxy's phase as a side effect; only the filled-in times change (T-76).
+- The how-it-works page says how the galaxy shows agents, instead of the dots and diamonds of v1.3 (T-76).
+- The real-browser tests no longer time out now and then on Linux CI: Chrome's first start on a new runner waits on a one-time cost of that machine, longer than one test's 30 s on a slow runner, so CI now starts the browser once before the tests (each test's own limit is unchanged); a browser that does not start now says how long it was given and what it wrote, its last words kept even when it ends at once (T-79).
+
 ## [1.4.0] - 2026-11-30
 
 ### Added
