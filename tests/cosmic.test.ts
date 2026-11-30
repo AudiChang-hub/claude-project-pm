@@ -228,7 +228,7 @@ test('the timeline says it without color: lived bands solid, ahead hatched, a di
   const c = cosmicOf(h.ledger, h.releases, NOW)
   const { svg } = timelineSvg(c, 'pane', { mode: 'pane', clock: 0, isFull: true })
   expect((svg.match(/l3 3l-3 3l-3 -3z/g) ?? []).length).toBe(c.R)
-  expect(svg).toContain('stroke="#6b789a" stroke-opacity=".7"')
+  expect(svg).toMatch(/<path class="mx-hatch" d="[^"]+" stroke="#6b789a" stroke-width="[\d.]+"\/>/)
   // The photon: one dot in a group spanning the way, moved by an eighth of the group's own width a step.
   expect((svg.match(/class="mx-run"/g) ?? []).length).toBe(1)
   expect(COSMIC_PANE_CSS).toContain('.mx-run{transform-box:fill-box}')

@@ -160,7 +160,7 @@ describe('the board JSON carries the history the pane draws from the same projec
     assert.match(json.cosmos.history.narrow, /viewBox="0 0 360 130"/)
   })
 
-  test('the timeline\'s bands and outlines are 3:1 on its space (non-text, WCAG AA), in the pane and on the web board (T-80 QA)', () => {
+  test('the timeline\'s bands, outlines and hatch are 3:1 on its space (non-text, WCAG AA), in the pane and on the web board (T-80 QA)', () => {
     const lum = (hex: string) => {
       const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
@@ -185,6 +185,10 @@ describe('the board JSON carries the history the pane draws from the same projec
           if (attr('fill')?.startsWith('#')) marks.push([attr('fill')!, Number(attr('fill-opacity') ?? 1)])
           if (attr('stroke')?.startsWith('#')) marks.push([attr('stroke')!, Number(attr('stroke-opacity') ?? 1)])
         }
+        // The hatch: the one path of 45° strokes over the epochs ahead.
+        const hatch = /<path [^>]*class="mx-hatch"[^>]*\/>/.exec(svg)?.[0] ?? ''
+        if (c.m < 0.9) assert.ok(hatch, 'no hatch for the epochs ahead')
+        if (hatch) marks.push([/stroke="(#[0-9a-f]{6})"/.exec(hatch)![1]!, Number(/stroke-opacity="([\d.]+)"/.exec(hatch)?.[1] ?? 1)])
         assert.ok(marks.length >= 4, svg)
         for (const [hex, opacity] of marks) assert.ok(ratio(over(hex, opacity), SPACE) >= 3, `${hex} at ${opacity}: ${ratio(over(hex, opacity), SPACE).toFixed(2)}:1`)
       }

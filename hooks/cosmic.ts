@@ -577,7 +577,8 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
     }
     bands += `<path d="M${n2(a)} ${n2(by - 3 * s)}V${n2(by + bh)}" stroke="${SPACE}" stroke-width="${n2(1.5 * s)}"/>`
   }
-  if (hatch) bands += `<path d="${hatch}" stroke="#6b789a" stroke-opacity=".7" stroke-width="${n2(0.9 * s)}"/>`
+  // The hatch at full strength: 4.5:1 on the space (at .7 it was 2.75:1, under the 3:1 a shape needs: T-80 QA).
+  if (hatch) bands += `<path class="mx-hatch" d="${hatch}" stroke="#6b789a" stroke-width="${n2(0.9 * s)}"/>`
   // The cap before first light, on no scale.
   bands += `<rect x="${n2(pad)}" y="${n2(by)}" width="${n2(cap - 3 * s)}" height="${n2(bh)}" fill="#c8641f" fill-opacity=".8"/>`
 

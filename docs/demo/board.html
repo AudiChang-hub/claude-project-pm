@@ -1255,7 +1255,7 @@ function timelineSvg(c, size, o) {
     }
     bands += `<path d="M${n22(a)} ${n22(by - 3 * s)}V${n22(by + bh)}" stroke="${SPACE}" stroke-width="${n22(1.5 * s)}"/>`;
   }
-  if (hatch) bands += `<path d="${hatch}" stroke="#6b789a" stroke-opacity=".7" stroke-width="${n22(0.9 * s)}"/>`;
+  if (hatch) bands += `<path class="mx-hatch" d="${hatch}" stroke="#6b789a" stroke-width="${n22(0.9 * s)}"/>`;
   bands += `<rect x="${n22(pad)}" y="${n22(by)}" width="${n22(cap - 3 * s)}" height="${n22(bh)}" fill="#c8641f" fill-opacity=".8"/>`;
   const rows = [by - 6 * s, by + bh + 12 * s, by - 18 * s];
   const taken = [[], [], []];
