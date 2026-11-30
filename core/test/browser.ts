@@ -231,6 +231,8 @@ export type Browser = {
   close: () => Promise<void>
   /** The browser's own temporary profile (--user-data-dir). */
   profile: string
+  /** The port the browser's DevTools listens on, on 127.0.0.1 (reached through a relay when it is a bad port). */
+  port: number
   /** What the browser has written to stderr so far: on Linux each line carries its time, so a slow start shows what it waited on (T-79). */
   said: () => string
 }
@@ -245,8 +247,49 @@ function lastSaid(said: string): string {
 /** How long an ended browser's stderr may stay open, held by a helper, before the start fails without the rest of what it says. */
 const STDERR_END_MS = 2_000
 
-/** `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick one). A failed start throws once none of its processes runs, with the profile it had as `profile`. */
-export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, port: askedPort = 0 }: { before?: string[]; startTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
+/** How many bad ports a start may try (T-82): each is checked free just before, so only a port taken in that moment is lost. */
+const BAD_PORT_TRIES = 5
+
+/** A bad port above 1024 (no system rights needed to take it) that is free on 127.0.0.1 now and not in `skip`, or null. */
+async function freeBadPort(skip: ReadonlySet<number>): Promise<number | null> {
+  for (const port of [...BAD_PORTS].filter(p => p > 1024 && !skip.has(p)).reverse()) {
+    const free = await new Promise<boolean>(resolve => {
+      const server = createServer()
+      server.once('error', () => resolve(false))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
+    })
+    if (free) return port
+  }
+
+  return null
+}
+
+/**
+ * `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how
+ * long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick
+ * one). A failed start throws once none of its processes runs, with the profile it had as `profile`.
+ *
+ * A bad port is asked for after it was found free, but the browser binds it only later: another process may take it in
+ * between (T-82). The browser cannot hold a port this process hands it, so that start fails at once and another free
+ * bad port is tried, up to BAD_PORT_TRIES in all: the browser still listens on a bad port, reached through the relay.
+ */
+export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, port = 0 }: { before?: string[]; startTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
+  const tried = new Set<number>()
+  for (let asked = port; ; ) {
+    tried.add(asked)
+    try {
+      return await startBrowser(exe, { before, startTimeoutMs, askedPort: asked })
+    } catch (err) {
+      if (!(err as { portTaken?: boolean }).portTaken || !isBadPort(asked) || tried.size >= BAD_PORT_TRIES) throw err
+      const next = await freeBadPort(tried)
+      if (next === null) throw err
+      asked = next
+    }
+  }
+}
+
+/** One start of the browser on `askedPort`; when another process holds that port, it fails at once with `portTaken`. */
+async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: { before: string[]; startTimeoutMs: number; askedPort: number }): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), 'pm-browser-'))
   const child: ChildProcess = spawn(exe, [...before, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--remote-debugging-port=${askedPort}`, `--user-data-dir=${profile}`, 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -260,8 +303,12 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
   const devtools = await new Promise<number>((ok, fail) => {
     child.stderr!.on('data', chunk => {
       said += String(chunk)
-      const m = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(said)
-      if (m) ok(Number(m[1]))
+      const m = /DevTools listening on ws:\/\/([^/]+):(\d+)\//.exec(said)
+      if (m?.[1] === '127.0.0.1') return ok(Number(m[2]))
+      // The asked port is held on 127.0.0.1 by another process (T-82): the browser then listens on [::1] instead, or,
+      // held there too, says it cannot start its DevTools server and runs on. It cannot be reached at 127.0.0.1 either way.
+      if (askedPort && (m || said.includes('Cannot start http server for devtools')))
+        fail(Object.assign(new Error(`the browser could not listen on 127.0.0.1:${askedPort}, which another process holds${lastSaid(said)}`), { portTaken: true }))
     })
     // Node may tell of the end before the last of stderr has been read, and a helper the browser started may still
     // write to it: the start fails once stderr has ended, or after STDERR_END_MS when a helper keeps it open (T-79 QA).
@@ -273,10 +320,10 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
       setTimeout(ended, STDERR_END_MS)
     })
     setTimeout(() => fail(new Error(`the browser did not say where it listens within ${startTimeoutMs / 1000} s${lastSaid(said)}`)), startTimeoutMs).unref()
-  }).then(reach).catch(async (err: Error) => {
+  }).then(async browserPort => ({ ...(await reach(browserPort)), browserPort })).catch(async (err: Error) => {
     // A browser that ended before it listened may have handed over to processes it started, whose parent is now
     // gone (taskkill /T finds no tree under an ended id): they are found by the profile on their command line. endNow
-    // ends the tree of one that still runs (it timed out) and leaves the id of one that ended alone.
+    // ends the tree of one that still runs (it timed out, or its port was taken) and leaves the id of one that ended alone.
     OPEN.delete(child)
     endNow(child)
     const left = await sweep(profile, { graceMs: 0, limitMs: GONE_LIMIT_MS })
@@ -332,6 +379,7 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
   return {
     evaluate,
     profile,
+    port: devtools.browserPort,
     said: () => said,
     /** Returns once no process with this browser's profile runs and the profile is removed; throws when some did not end. */
     close: async () => {
