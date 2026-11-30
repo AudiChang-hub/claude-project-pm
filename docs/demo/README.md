@@ -12,11 +12,12 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
 | `webboard.mts` (the real web board) | `web-board-light.png`, `web-board-dark.png` and their `-zh-TW` versions; `how-qa*.png`, `how-guidelines*.png` | The CLI part of each README; docs/how-it-works*.md |
 | `webboard.mts` with `terminal.html` (the core's real output) | `cli-chat.png`, `cli-board.png` and their `-zh-TW` versions | *See it in the CLI* in each README |
 
-- `overview.html` is the v1.4.0 one-page overview: the two ways in (the desktop app through the mod,
+- `overview.html` is the v1.5.0 one-page overview: the two ways in (the desktop app through the mod,
   which uses the core from v1.1 on, and the CLI through the core's MCP server and hooks) on one shared
   core and one ledger, the v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with
-  the pre-push hook, and v1.4's three new pieces (the galaxy board, where every body stands for a real
-  state; every body moving, with its work a click away; and **Update** for a core older than the mod).
+  the pre-push hook, and v1.5's three new pieces, all of the cosmic timeline (T-80): the project's history
+  read as the universe's; every figure from its data (the ledger and git's `vX.Y.Z` tags); and the universe
+  behind the galaxy, with a star for every done item.
   It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.
@@ -32,7 +33,11 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   and shows the card of the first one (the session waiting on you) open, as pressing its button does.
   Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` key, `list.joiner`
   and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
-  follows `renderPane()`. The galaxy's alt text, as the pane gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
+  follows `renderPane()`. The cosmic timeline under the galaxy (T-80) is `hooks/cosmic.ts`, compiled into the
+  same block; it is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
+  same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236,
+  and a release every 30 days from day 20 (`v0.1.0` to `v0.8.0`), which puts it at Cosmic Noon (z 2.55,
+  Population I). The galaxy's alt text, as the pane gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in
   `hooks/context.ts` writes it (T-48: "context 118k · idle 12m · wake ≈12k"), from the page's
@@ -53,7 +58,9 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
 - `webboard.mts` takes its pictures of the core's own web board: it writes made-up data into a
   temporary `PROJECT_PM_HOME` (and a temporary home folder), starts `serve()` from
   `core/src/http.ts` on it, and captures the page with headless Edge or Chrome over the DevTools
-  protocol. Only git and gh are answered by the script (gh says the CI run failed), so every word on
+  protocol. Only git and gh are answered by the script (gh says the CI run failed; git knows only the
+  made-up release tags `v0.1.0` to `v0.8.0`, dated as `board.html`'s history, and the board scene's done
+  items carry that history's times), so every word on
   the page is the core's, with one exception: the project's folder. Since T-47 the web board takes in
   only plain absolute folders, so the project is kept at a made-up one (`C:\code\acme-storefront`,
   never read) and the script shows it, in the page's text and in the CLI output, as

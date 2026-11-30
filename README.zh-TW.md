@@ -9,11 +9,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark-zh-TW.png">
-  <img src="docs/images/hero-light-zh-TW.png" alt="Claude Code 桌面版（示範資料）：問 PM 有沒有漏掉的工作，PM 讀看板後列出等你回覆的、CI 失敗的、沒做完的和待 QA 的；右邊是桌面版的看板面板：星系裡每個 Session、Agent 和進行中的工作項目各是一個天體，下方打開的是等你回覆的那個 Session。" width="100%">
+  <img src="docs/images/hero-light-zh-TW.png" alt="Claude Code 桌面版（示範資料）：問 PM 有沒有漏掉的工作，PM 讀看板後列出等你回覆的、CI 失敗的、沒做完的和待 QA 的；右邊是桌面版的看板面板：星系裡每個 Session、Agent 和進行中的工作項目各是一個天體，星系下方是宇宙年表（宇宙正午，標出 8 次發布），再下方打開的是等你回覆的那個 Session。" width="100%">
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview-zh-TW.png" alt="Project PM v1.4.0 一頁圖解：你從 Claude Code 桌面版或 CLI 跟 PM 說話，兩邊用同一個共用核心；PM 把工作交給 Session 或 Agent；結案和 push 前都要過 QA 關卡；v1.4 新增星系看板，PM 是黑洞，每個 Session、Agent 和進行中的工作項目都是對應真實狀態的天體，每個天體都會動、點開看工作內容，以及核心比 mod 舊時的「更新」；以及每次派工的實測成本。" width="100%">
+  <img src="docs/images/overview-zh-TW.png" alt="Project PM v1.5.0 一頁圖解：你從 Claude Code 桌面版或 CLI 跟 PM 說話，兩邊用同一個共用核心；PM 把工作交給 Session 或 Agent；結案和 push 前都要過 QA 關卡；v1.5 新增宇宙年表，在桌面版面板和網頁看板上用宇宙的歷史讀專案的歷史，紅移、溫度、宇宙時期和金屬豐度都由交辦清單和 git 的發布標籤算出，星系背後還有隨歷史長大的宇宙，每件完成的工作是一顆星；以及每次派工的實測成本。" width="100%">
 </p>
 
 ## 解決什麼問題
@@ -22,13 +22,13 @@
 
 Project PM 讓專案裡的一個 Session 擔任 PM。它即時掌握每個 Session 和 Agent 的狀態，記下你交辦的每件事；只要還有事在等你、沒做完、等 CI，或還沒 push、還沒發布，它就不會說「都完成了」。
 
-## v1.4 新功能
+## v1.5 新功能
 
-- **星系看板。** PM 是一個黑洞，吸積盤亮到工作完成的比例；每個 Session、Agent 和進行中的工作項目，都是一種天體，對應它真實的狀態。桌面版面板和網頁看板都有。
-- **每個天體都會動。** 正在做的繞內圈，其他的在外圈慢慢漂。擴散的環是等你回覆、抖動是壞了、閃爍是待接手，不看顏色也分得出來。點一下天體（面板上是它的按鈕），就看到它在做什麼。
-- **一鍵更新核心。** 核心比 mod 舊時，設定卡片會顯示**更新**：下載、核對 SHA-256 後重新設定，失敗就維持原本的設定。之後看板會提醒你重新開啟已經開著的 Session。
+- **星系下方的宇宙年表。** 用宇宙的歷史來讀專案的歷史：完成的工作、發布和專案年齡，讓它從最初之光走過黑暗時期、宇宙黎明，一路走向今天。看一眼就知道專案走到哪裡。桌面版面板和網頁看板都有。
+- **每個數字都來自你的專案。** 紅移、宇宙背景溫度、宇宙時期和金屬豐度，都由交辦清單和 git 的 `vX.Y.Z` 標籤算出，每次發布標一個 ◆。公式和出處：[運作方式](docs/how-it-works.zh-TW.md)。
+- **星系背後的宇宙。** 背景輻射隨歷史冷卻，宇宙網跟著長大；每件完成的工作都是一顆星，形狀看它誕生時的星族；1+z 則用外星的十二進位錶盤記數。
 
-v1.3（會動的看板、每種狀態各有動態、動態開關）和更早的版本：[CHANGELOG](CHANGELOG.md)
+v1.4（星系看板、每個天體都會動、一鍵更新核心）和更早的版本：[CHANGELOG](CHANGELOG.md)
 
 ## 安裝
 
@@ -70,7 +70,7 @@ v1.3（會動的看板、每種狀態各有動態、動態開關）和更早的�
 ³ 設定好之後；設定之前，桌面版用自己的一份。
 ⁴ GitHub Actions，在你的 repo 每次 push 和 pull request 時執行。
 
-這張表是 v1.4 的狀態，每次推版都會更新。
+這張表是 v1.5 的狀態，每次推版都會更新。
 
 ## PM 幫你守住什麼
 
@@ -85,7 +85,7 @@ v1.3（會動的看板、每種狀態各有動態、動態開關）和更早的�
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark-zh-TW.png">
-    <img src="docs/images/board-light-zh-TW.png" alt="示範專案的 Project PM 看板：星系裡 PM 是黑洞，每個 Session、Agent 和進行中的工作項目各是一個天體，每個天體有一個按鈕，打開的是等你回覆的 Session；工作項目完成 55%，負責人有 Session 也有 Agent；Agents 區塊有一個執行中、一個待驗收、一個已完成；Session 有待回覆、CI 失敗、未完成、待發布和執行中。" width="420">
+    <img src="docs/images/board-light-zh-TW.png" alt="示範專案的 Project PM 看板：星系裡 PM 是黑洞，每個 Session、Agent 和進行中的工作項目各是一個天體，星系下方是宇宙年表（宇宙正午，z 2.55，發布 8 次），每個天體有一個按鈕，打開的是等你回覆的 Session；工作項目完成 55%，負責人有 Session 也有 Agent；Agents 區塊有一個執行中、一個待驗收、一個已完成；Session 有待回覆、CI 失敗、未完成、待發布和執行中。" width="420">
   </picture>
 </p>
 </details>
@@ -110,7 +110,7 @@ v1.3（會動的看板、每種狀態各有動態、動態開關）和更早的�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-board-dark-zh-TW.png">
-  <img src="docs/images/web-board-light-zh-TW.png" alt="CLI 的網頁看板（示範資料）：12 項完成 6 項；星系裡每個 Session、Agent 和進行中的工作項目各是一個天體；「需要處理」列出待回覆、CI 失敗、未完成、待發布和待 QA。" width="100%">
+  <img src="docs/images/web-board-light-zh-TW.png" alt="CLI 的網頁看板（示範資料）：12 項完成 6 項；星系裡每個 Session、Agent 和進行中的工作項目各是一個天體；星系下方是標出 8 次發布的宇宙年表和讀數：紅移 z 2.55、宇宙背景溫度 9.66 K、宇宙正午、[Fe/H] −0.37、第一星族；「需要處理」列出待回覆、CI 失敗、未完成、待發布和待 QA。" width="100%">
 </picture>
 
 <details>

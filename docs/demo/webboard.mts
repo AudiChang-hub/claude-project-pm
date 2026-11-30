@@ -61,6 +61,13 @@ const ID = {
 }
 /** Each session's context, tokens (T-48). */
 const CONTEXT = { coupon: 118_000, tax: 96_000, search: 186_000, banner: 74_000, payouts: 64_000, emails: 52_000 }
+// The project's history (T-80), the same as board.html's: begun AGE days ago, its six done items closed on CLOSED_ON's
+// days, and a release on each of RELEASED_ON's days, the made-up git tags v0.1.0 to v0.8.0 that `git` answers below.
+const DAY = 86_400_000
+const AGE = 240
+const BORN = Date.now() - AGE * DAY
+const CLOSED_ON = [10, 35, 90, 150, 215, 236]
+const RELEASED_ON = [20, 50, 80, 110, 140, 170, 200, 230]
 const C = 'completed'
 const P = 'in_progress'
 const _ = 'pending'
@@ -166,8 +173,13 @@ async function seed(home: string, lang: Lang, scene: Scene, now: number) {
   }
   if (scene === 'board') {
     actors = [...Object.values(all), pm]
+    // The done items carry the history's times (the first one opened the project); the open ones keep today's.
+    const closedOn = (i: number) => {
+      const at = BORN + CLOSED_ON[i]! * DAY
+      return { createdAt: i ? at - 3 * DAY : BORN, updatedAt: at, closedAt: at, ...passed(at - DAY / 4) }
+    }
     ledger = [
-      ...[1, 2, 3, 4, 5, 9].map(id => item(id, null, 'done', passed(min(400 - id * 20)))),
+      ...[1, 2, 3, 4, 5, 9].map((id, i) => item(id, null, 'done', closedOn(i))),
       item(6, ID.tax, 'open'), item(7, ID.coupon, 'open'), item(8, ID.search, 'open'),
       item(10, ID.payouts, 'open'), item(11, ID.banner, 'open', passed(min(19))), item(12, ID.emails, 'open'),
     ]
@@ -199,10 +211,15 @@ async function write(file: string, value: unknown) {
   await writeFile(file, JSON.stringify(value, null, 2))
 }
 
-/** git and gh as the board asks them: gh reports the run as failed (without its commit, which git could not find); git knows nothing (the folder is made up). */
+/**
+ * git and gh as the board asks them: gh reports the run as failed (without its commit, which git could not find); git
+ * knows only the made-up release tags (core/src/releases.ts asks for them), nothing else (the folder is made up).
+ */
 const run = async (argv: string[]) => {
   if (argv[0] === 'gh' && argv[1] === 'run' && argv[2] === 'view') return JSON.stringify({ status: 'completed', conclusion: 'failure', workflowName: 'CI' })
   if (argv[0] === 'gh' && argv[1] === 'run' && argv[2] === 'list') return JSON.stringify([{ status: 'completed', conclusion: 'failure', workflowName: 'CI' }])
+  if (argv[0] === 'git' && argv[1] === 'for-each-ref' && argv.includes('refs/tags'))
+    return RELEASED_ON.map((day, i) => `v0.${i + 1}.0\t${Math.floor((BORN + day * DAY) / 1000)}`).join('\n')
 
   return null
 }
