@@ -55,6 +55,9 @@ import { activeAt, projectSessions, trackOf } from './actors'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, hasWorkLeft, needsHandoff } from '../../hooks/context'
 import { BODY_CLASS, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg, phaseOf } from '../../hooks/galaxy'
 import type { BodyClass, BodyType, CosmosCard, CosmosInput } from '../../hooks/galaxy'
+import { cosmicBackdrop, cosmicJson, cosmicOf } from '../../hooks/cosmic'
+import type { CosmicJson } from '../../hooks/cosmic'
+import { keptReleases } from './releases'
 import type { Cosmos } from '../../types'
 import { coreThresholds } from './quota'
 import type { Ctx, ToolResult } from './context'
@@ -525,6 +528,8 @@ export type CosmosBodyJson = { key: string; ref: string | null; isSession: boole
  * the bodies it shows; `phase`, `since` and `lastOpen` as the project file keeps them (since 0: not known, nothing to play).
  */
 export type CosmosJson = Cosmos & {
+  /** The project's history (T-80): its cosmic timeline at both sizes, the readouts and their words (hooks/cosmic.ts). */
+  history: CosmicJson
   isSingular: boolean
   alt: string
   wide: { svg: string; bodies: CosmosBodyJson[] }
@@ -825,9 +830,12 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const kept: Cosmos = project.cosmos ?? { phase: phaseOf(project.ledger), since: 0, lastOpen: openItems.length }
   const bodyJson = (list: ReturnType<typeof galaxySvg>['bodies']): CosmosBodyJson[] =>
     list.map(b => ({ key: b.key, ref: b.ref, isSession: !!b.ref && !b.isAgent, type: b.type, typeName: bodyName(b.type), cls: BODY_CLASS[b.type], clsWord: classWord(BODY_CLASS[b.type]), word: b.word, name: b.name, card: b.card }))
-  const wide = galaxySvg(scene, 'web', { mode: 'web', id: 'gw', isInteractive: true, lastOpen: kept.lastOpen })
-  const narrow = galaxySvg(scene, 'pane', { mode: 'web', id: 'gn', isInteractive: true, lastOpen: kept.lastOpen })
+  // The project's history (T-80): its ledger and the releases git holds (kept in the project file, which the pane reads).
+  const history = cosmicOf(project.ledger, await keptReleases(ctx, ref, project), now)
+  const wide = galaxySvg(scene, 'web', { mode: 'web', id: 'gw', isInteractive: true, lastOpen: kept.lastOpen, cosmic: { back: cosmicBackdrop(history, 'web', { mode: 'web' }) } })
+  const narrow = galaxySvg(scene, 'pane', { mode: 'web', id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, cosmic: { back: cosmicBackdrop(history, 'pane', { mode: 'web' }) } })
   const cosmos: CosmosJson = {
+    history: cosmicJson(history),
     phase: kept.phase,
     since: kept.since,
     lastOpen: kept.lastOpen,
