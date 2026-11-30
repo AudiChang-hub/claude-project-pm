@@ -273,31 +273,25 @@
     motionLabel()
   }
 
-  // ── The field and the core (T-58) ──
-  // Two canvases behind the words, never over them: #field, neurons drifting across the whole page, and #core, the PM
-  // as a core around the progress dial, its sessions as nodes on an orbit and its agents as diamonds close in. A
-  // session's status gives its node its hue (the pane's) and its own motion; a status that changes sends a pulse down
-  // the node's link. While moving, the field draws at most 15 times a second and the core 24 (calm: 3.75 and 12); out of
-  // sight (the tab hidden, or the core scrolled away) it draws nothing. Still (the switch off, or reduced motion), each holds one frame.
+  // ── The field (T-58) ──
+  // One canvas behind the words, never over them: #field, neurons drifting across the whole page. While moving, it draws
+  // at most 15 times a second (calm: 3.75); out of sight (the tab hidden) it draws nothing. Still (the switch off, or
+  // reduced motion), it holds one frame. The core is the galaxy now (T-73): see below.
   const fx = (() => {
     const field = $('field')
-    const core = $('core')
-    const slot = $('core-slot')
     const f = field.getContext ? field.getContext('2d') : null
-    const c = core.getContext ? core.getContext('2d') : null
-    if (!f || !c) return { motion() {}, retheme() {}, update() {}, light() {} }
+    if (!f) return { motion() {}, retheme() {}, wake() {} }
     const TAU = Math.PI * 2
-    /** The moment a still frame shows: the statuses' motions caught mid-way, where each reads best. */
+    /** The moment a still frame shows. */
     const STILL = 1250
-    /** Frame intervals while moving: the field drifts slowly, so 15 a second is plenty; the core 24. */
+    /** Frame interval while moving: the field drifts slowly, so 15 a second is plenty. */
     const FIELD_MS = 66
     /**
-     * Calm: after a minute with no pointer, key or scroll (a board left open on a second screen), the core draws half as
-     * often and the field, which only drifts, a quarter as often.
+     * Calm: after a minute with no pointer, key or scroll (a board left open on a second screen), the field, which only
+     * drifts, draws a quarter as often.
      */
     const CALM_AFTER = 60000
     const CALM_FIELD = 4
-    const CALM_CORE = 2
     let lastStir = performance.now()
     /** Calm, said on the page (html[data-calm]) for the CSS that holds then: the glyph stream (T-63). */
     const showCalm = isCalm => {
@@ -311,12 +305,9 @@
     }
     /** The field is drawn at half the page's resolution and stretched: its glows are soft anyway, and it costs a quarter. */
     const FIELD_SCALE = 0.5
-    const CORE_MS = 41
     let moving = false
     let raf = 0
-    let coreSeen = true
     let lastField = 0
-    let lastCore = 0
     let look = null
     const sprites = new Map()
     let fw = 0
@@ -325,24 +316,6 @@
     let sparks = []
     let nextSpark = 0
     let pointer = null
-    let cw = 0
-    let ch = 0
-    let ratio = 1
-    let cx = 0
-    let cy = 0
-    let r0 = 80
-    let rx = 200
-    let ry = 100
-    let shell = 120
-    let globe = []
-    let edges = []
-    let fires = []
-    let nextFire = 0
-    const nodes = new Map()
-    let agents = []
-    let pulses = []
-    let lit = ''
-    let running = 0
 
     // Any CSS color as [r, g, b, alpha], read back from a pixel.
     const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
@@ -360,10 +333,8 @@
       const style = getComputedStyle(document.documentElement)
       const v = name => style.getPropertyValue(name).trim()
       const blend = v('--fx-blend') === 'lighter' ? 'lighter' : 'source-over'
-      look = { a: rgbOf(v('--fx-a')), b: rgbOf(v('--fx-b')), c: rgbOf(v('--fx-c')), line: rgbOf(v('--fx-line')), dot: rgbOf(v('--fx-dot')), track: rgbOf(v('--m-track')), blend, glow: Number(v('--fx-glow')) || 1, isDark: blend === 'lighter' }
+      look = { a: rgbOf(v('--fx-a')), b: rgbOf(v('--fx-b')), c: rgbOf(v('--fx-c')), line: rgbOf(v('--fx-line')), dot: rgbOf(v('--fx-dot')), blend, glow: Number(v('--fx-glow')) || 1 }
       sprites.clear()
-      for (const n of nodes.values()) n.rgb = rgbOf(n.hex)
-      for (const a of agents) a.rgb = rgbOf(a.hex)
     }
 
     /** A soft round glow in one color, drawn once and then stamped. */
@@ -385,8 +356,6 @@
       ctx.drawImage(one, x - r, y - r, r * 2, r * 2)
       ctx.globalAlpha = 1
     }
-
-    // ── The field ──
 
     function newDot() {
       const tint = Math.random()
@@ -492,367 +461,6 @@
       f.globalCompositeOperation = 'source-over'
     }
 
-    // ── The core ──
-
-    function sizeCore() {
-      const box = slot.getBoundingClientRect()
-      const dial = slot.querySelector('.dial').getBoundingClientRect()
-      cw = box.width
-      ch = box.height
-      if (!cw || !ch) return false
-      ratio = Math.min(window.devicePixelRatio || 1, 2)
-      core.width = Math.round(cw * ratio)
-      core.height = Math.round(ch * ratio)
-      cx = dial.left - box.left + dial.width / 2
-      cy = dial.top - box.top + dial.height / 2
-      r0 = dial.width / 2
-      shell = Math.min(r0 * 1.5, ch / 2 - 6)
-      rx = Math.max(r0 + 30, Math.min(cx - 24, cw - cx - 24, r0 * 2.7))
-      ry = Math.max(r0 + 10, Math.min(cy - 20, ch - cy - 20, r0 * 1.12))
-      if (!globe.length) {
-        // A shell of neurons, evenly spread (a Fibonacci sphere), each linked to its three nearest.
-        const n = 72
-        for (let i = 0; i < n; i++) {
-          const y = 1 - (i / (n - 1)) * 2
-          const r = Math.sqrt(1 - y * y)
-          const th = i * 2.399963
-          globe.push([Math.cos(th) * r, y, Math.sin(th) * r])
-        }
-        const seen = new Set()
-        globe.forEach((p, i) => {
-          globe
-            .map((q, j) => [j, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2])
-            .filter(([j]) => j !== i)
-            .sort((a, b) => a[1] - b[1])
-            .slice(0, 3)
-            .forEach(([j]) => {
-              const key = i < j ? `${i}-${j}` : `${j}-${i}`
-              if (!seen.has(key)) {
-                seen.add(key)
-                edges.push([i, j])
-              }
-            })
-        })
-      }
-      return true
-    }
-
-    /** Where node n sits now, and its link from the dial's rim: a slight curve. */
-    function place(n, now) {
-      const th = n.ang + (moving ? now : STILL) * ((TAU / 160000) * 1)
-      const x = cx + Math.cos(th) * rx
-      const y = cy + Math.sin(th) * ry
-      const phi = Math.atan2(y - cy, x - cx)
-      const sx = cx + Math.cos(phi) * (r0 - 2)
-      const sy = cy + Math.sin(phi) * (r0 - 2)
-      const mx = (sx + x) / 2
-      const my = (sy + y) / 2
-      const bend = 0.16
-      n.at = { x, y, sx, sy, qx: mx - (y - sy) * bend, qy: my + (x - sx) * bend, depth: Math.sin(th) }
-      return n.at
-    }
-    const onCurve = (a, p) => {
-      const u = 1 - p
-      return [u * u * a.sx + 2 * u * p * a.qx + p * p * a.x, u * u * a.sy + 2 * u * p * a.qy + p * p * a.y]
-    }
-
-    function drawCore(now, dt) {
-      c.setTransform(ratio, 0, 0, ratio, 0, 0)
-      c.clearRect(0, 0, cw, ch)
-      c.globalCompositeOperation = look.blend
-      const t = moving ? now : STILL
-      const breathe = 0.5 + 0.5 * Math.sin(t * 0.0012)
-      // The halo the core gives off.
-      glow(c, look.a, cx, cy, r0 * 2.3, (0.22 + 0.12 * breathe) * look.glow + 0.05)
-      glow(c, look.b, cx + r0 * 0.4, cy - r0 * 0.3, r0 * 1.7, 0.16 * look.glow + 0.04)
-
-      // The shell of neurons, turning; links behind the dial are hidden by it.
-      const a = t * 0.00011
-      const tilt = 0.42
-      const ca = Math.cos(a)
-      const sa = Math.sin(a)
-      const ct = Math.cos(tilt)
-      const st = Math.sin(tilt)
-      const flat = globe.map(([x, y, z]) => {
-        const x1 = x * ca + z * sa
-        const z1 = -x * sa + z * ca
-        const y2 = y * ct - z1 * st
-        const z2 = y * st + z1 * ct
-        return [cx + x1 * shell, cy + y2 * shell, z2]
-      })
-      c.lineWidth = 0.8
-      for (const front of [false, true]) {
-        c.beginPath()
-        for (const [i, j] of edges) {
-          if (flat[i][2] + flat[j][2] > 0 !== front) continue
-          c.moveTo(flat[i][0], flat[i][1])
-          c.lineTo(flat[j][0], flat[j][1])
-        }
-        c.strokeStyle = rgba(look.line, look.line[3] * (front ? 1.25 : 0.55))
-        c.stroke()
-      }
-      // Neurons firing: more of them the more sessions run.
-      if (moving && now > nextFire) {
-        fires.push({ e: edges[Math.floor(Math.random() * edges.length)], at: now })
-        nextFire = now + 520 / (1 + running * 0.7) + Math.random() * 300
-      }
-      fires = fires.filter(one => now - one.at < 650)
-      const firing = moving ? fires : [{ e: edges[7], at: t - 300 }, { e: edges[40], at: t - 200 }, { e: edges[88], at: t - 360 }]
-      for (const one of firing) {
-        if (!one.e) continue
-        const p = (t - one.at) / 650
-        const [i, j] = one.e
-        const x = flat[i][0] + (flat[j][0] - flat[i][0]) * p
-        const y = flat[i][1] + (flat[j][1] - flat[i][1]) * p
-        c.beginPath()
-        c.moveTo(flat[i][0], flat[i][1])
-        c.lineTo(flat[j][0], flat[j][1])
-        c.strokeStyle = rgba(look.a, (0.5 * look.glow + 0.25) * Math.sin(p * Math.PI))
-        c.lineWidth = 1.4
-        c.stroke()
-        glow(c, look.a, x, y, 9, 0.9 * Math.sin(p * Math.PI))
-      }
-      c.beginPath()
-      for (const [x, y, z] of flat) {
-        if (z < -0.2) continue
-        c.moveTo(x + 1.3, y)
-        c.arc(x, y, 1.3, 0, TAU)
-      }
-      c.fillStyle = rgba(look.dot, look.dot[3])
-      c.fill()
-
-      // The HUD rings: a tick ring hugging the dial, three arcs farther out, turning against each other.
-      c.lineWidth = 1
-      c.beginPath()
-      const tick = t * 0.00005
-      for (let k = 0; k < 72; k++) {
-        const ang = tick + (k / 72) * TAU
-        const long = k % 6 === 0 ? 7 : 3
-        c.moveTo(cx + Math.cos(ang) * (r0 + 4), cy + Math.sin(ang) * (r0 + 4))
-        c.lineTo(cx + Math.cos(ang) * (r0 + 4 + long), cy + Math.sin(ang) * (r0 + 4 + long))
-      }
-      c.strokeStyle = rgba(look.a, 0.45)
-      c.stroke()
-      const outer = Math.min(shell + 12, ch / 2 - 3)
-      c.lineWidth = 1.6
-      for (let k = 0; k < 3; k++) {
-        const from = -t * 0.00008 + (k * TAU) / 3
-        c.beginPath()
-        c.arc(cx, cy, outer, from, from + 0.7)
-        c.strokeStyle = rgba(look.b, 0.6)
-        c.stroke()
-      }
-
-      // The orbit the sessions ride.
-      c.beginPath()
-      c.ellipse(cx, cy, rx, ry, 0, 0, TAU)
-      c.setLineDash([2, 6])
-      c.lineWidth = 1
-      c.strokeStyle = rgba(look.line, look.line[3] * 0.9)
-      c.stroke()
-      c.setLineDash([])
-
-      // The agents: diamonds skimming the dial's rim, the running ones trailing light.
-      agents.forEach((one, i) => {
-        const ang = (i / Math.max(1, agents.length)) * TAU + t * (TAU / 26000) + 0.6
-        const r = r0 + 18
-        const x = cx + Math.cos(ang) * r
-        const y = cy + Math.sin(ang) * r
-        if (one.running) {
-          c.beginPath()
-          c.arc(cx, cy, r, ang - 0.9, ang)
-          const grad = c.createLinearGradient(cx + Math.cos(ang - 0.9) * r, cy + Math.sin(ang - 0.9) * r, x, y)
-          grad.addColorStop(0, rgba(one.rgb, 0))
-          grad.addColorStop(1, rgba(one.rgb, 0.85))
-          c.strokeStyle = grad
-          c.lineWidth = 2
-          c.stroke()
-        }
-        glow(c, one.rgb, x, y, 14, 0.55 * look.glow + 0.15)
-        c.save()
-        c.translate(x, y)
-        c.rotate(Math.PI / 4)
-        c.fillStyle = rgba(one.rgb, 1)
-        c.fillRect(-3.2, -3.2, 6.4, 6.4)
-        c.restore()
-      })
-
-      // The sessions: a link from the core, then the node, then its status's own motion.
-      for (const n of nodes.values()) {
-        if (moving) {
-          let diff = (((n.target - n.ang) % TAU) + TAU * 1.5) % TAU - Math.PI
-          n.ang += diff * Math.min(1, dt * 0.004)
-        } else n.ang = n.target
-        const p = place(n, now)
-        const fade = n.gone ? Math.max(0, 1 - (now - n.gone) / 700) : 1
-        const born = moving ? Math.max(0, Math.min(1, (now - n.born) / 900)) : 1
-        const grow = born < 1 ? 1 + 2.70158 * (born - 1) ** 3 + 1.70158 * (born - 1) ** 2 : 1
-        const isLit = lit === n.key
-        const quiet = n.status === 'done' || n.status === 'stale'
-        const strength = fade * (quiet ? 0.45 : 1) * Math.max(0, born)
-        const grad = c.createLinearGradient(p.sx, p.sy, p.x, p.y)
-        grad.addColorStop(0, rgba(look.a, 0.5 * strength))
-        grad.addColorStop(1, rgba(n.rgb, (isLit ? 1 : 0.75) * strength))
-        c.beginPath()
-        c.moveTo(p.sx, p.sy)
-        c.quadraticCurveTo(p.qx, p.qy, p.x, p.y)
-        c.strokeStyle = grad
-        c.lineWidth = isLit ? 2.2 : 1.2
-        c.stroke()
-        if (n.status === 'running' && moving) {
-          c.setLineDash([3, 11])
-          c.lineDashOffset = -t * 0.04
-          c.strokeStyle = rgba(n.rgb, 0.95 * strength)
-          c.lineWidth = 2
-          c.stroke()
-          c.setLineDash([])
-        }
-        if (n.status === 'running' && moving && now > n.nextPulse) {
-          pulses.push({ key: n.key, at: now, dur: 1300, big: false })
-          n.nextPulse = now + 2200 + Math.random() * 1600
-        }
-        const scale = (0.85 + 0.2 * p.depth) * grow
-        drawNode(n, p.x, p.y, scale, strength, t, isLit)
-      }
-      for (const [key, n] of nodes) if (n.gone && now - n.gone > 700) nodes.delete(key)
-
-      // Pulses down the links: a bright head with a tail; a status change sends a big one that bursts on arrival.
-      pulses = pulses.filter(one => now - one.at < one.dur + (one.big ? 700 : 0) && nodes.has(one.key))
-      for (const one of pulses) {
-        const n = nodes.get(one.key)
-        if (!n.at) continue
-        const p = (now - one.at) / one.dur
-        if (p <= 1) {
-          for (let k = 0; k < 4; k++) {
-            const q = p - k * 0.05
-            if (q < 0) continue
-            const [x, y] = onCurve(n.at, q)
-            glow(c, k ? n.rgb : look.a, x, y, (one.big ? 16 : 10) * (1 - k * 0.2), (one.big ? 1 : 0.8) * (1 - k * 0.22))
-          }
-        } else {
-          const q = (now - one.at - one.dur) / 700
-          c.beginPath()
-          c.arc(n.at.x, n.at.y, 8 + q * 34, 0, TAU)
-          c.strokeStyle = rgba(n.rgb, 1 - q)
-          c.lineWidth = 2
-          c.stroke()
-        }
-      }
-      c.globalCompositeOperation = 'source-over'
-    }
-
-    function drawNode(n, x, y, scale, strength, t, isLit) {
-      const s = n.status
-      const ph = n.ph
-      let jx = 0
-      if (s === 'failed' && moving) {
-        const k = (t + ph * 400) % 2800
-        if (k > 2380 && k < 2520) jx = (Math.random() - 0.5) * 4
-      }
-      x += jx
-      glow(c, n.rgb, x, y, 26 * scale * (isLit ? 1.35 : 1), (0.6 * look.glow + 0.25) * strength)
-      c.lineWidth = 1.4
-      if (s === 'running') {
-        for (let k = 0; k < 2; k++) {
-          const ang = t * 0.004 + ph + k * Math.PI
-          glow(c, n.rgb, x + Math.cos(ang) * 12 * scale, y + Math.sin(ang) * 12 * scale, 6, 0.95 * strength)
-        }
-      } else if (s === 'asking') {
-        for (let k = 0; k < 2; k++) {
-          const p = (t / 1600 + k / 2 + ph) % 1
-          c.beginPath()
-          c.arc(x, y, (6 + 24 * p) * scale, 0, TAU)
-          c.strokeStyle = rgba(n.rgb, (1 - p) * 0.9 * strength)
-          c.stroke()
-        }
-      } else if (s === 'failed') {
-        const flick = 0.55 + 0.45 * Math.sin(t * 0.009 + ph) * Math.sin(t * 0.0031)
-        c.beginPath()
-        for (let k = 0; k < 3; k++) {
-          const ang = ph + (k * TAU) / 3 + Math.sin(t * 0.002 + k) * 0.3
-          let px = x + Math.cos(ang) * 7 * scale
-          let py = y + Math.sin(ang) * 7 * scale
-          c.moveTo(px, py)
-          for (let m = 1; m <= 3; m++) {
-            const r = (7 + m * 5) * scale
-            const wob = (m % 2 ? 0.35 : -0.35) * (moving ? Math.sin(t * 0.013 + m + k) : 1)
-            px = x + Math.cos(ang + wob * 0.4) * r
-            py = y + Math.sin(ang + wob * 0.4) * r
-            c.lineTo(px, py)
-          }
-        }
-        c.strokeStyle = rgba(n.rgb, 0.8 * flick * strength)
-        c.stroke()
-      } else if (s === 'limit') {
-        const fill = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(t * 0.0014 + ph))
-        c.beginPath()
-        c.arc(x, y, 12 * scale, -Math.PI / 2, -Math.PI / 2 + fill * TAU)
-        c.strokeStyle = rgba(n.rgb, 0.85 * strength)
-        c.lineWidth = 2
-        c.stroke()
-      } else if (s === 'open') {
-        c.beginPath()
-        c.setLineDash([3, 4])
-        c.lineDashOffset = -t * 0.01
-        c.arc(x, y, 12 * scale, 0, TAU * 0.78)
-        c.strokeStyle = rgba(n.rgb, 0.85 * strength)
-        c.stroke()
-        c.setLineDash([])
-      } else if (s === 'unreleased') {
-        // Chevrons streaming outward, away from the core: ready to go out.
-        const ang = Math.atan2(y - cy, x - cx)
-        for (let k = 0; k < 3; k++) {
-          const p = (t / 1400 + k / 3) % 1
-          const d = (12 + p * 22) * scale
-          const hx = x + Math.cos(ang) * d
-          const hy = y + Math.sin(ang) * d
-          c.beginPath()
-          c.moveTo(hx + Math.cos(ang + 2.4) * 5, hy + Math.sin(ang + 2.4) * 5)
-          c.lineTo(hx, hy)
-          c.lineTo(hx + Math.cos(ang - 2.4) * 5, hy + Math.sin(ang - 2.4) * 5)
-          c.strokeStyle = rgba(n.rgb, (1 - p) * 0.95 * strength)
-          c.stroke()
-        }
-      } else if (s === 'ci') {
-        // A radar sweep: the session waits on a check somewhere else.
-        const ang = t * 0.0035 + ph
-        c.beginPath()
-        c.moveTo(x, y)
-        c.arc(x, y, 18 * scale, ang - 0.9, ang)
-        c.closePath()
-        const grad = c.createRadialGradient(x, y, 0, x, y, 18 * scale)
-        grad.addColorStop(0, rgba(n.rgb, 0.05))
-        grad.addColorStop(1, rgba(n.rgb, 0.45 * strength))
-        c.fillStyle = grad
-        c.fill()
-        c.beginPath()
-        c.arc(x, y, 18 * scale, 0, TAU)
-        c.strokeStyle = rgba(n.rgb, 0.35 * strength)
-        c.lineWidth = 1
-        c.stroke()
-      } else if (s === 'waiting') {
-        const ang = t * 0.0016 + ph
-        glow(c, n.rgb, x + Math.cos(ang) * 13 * scale, y + Math.sin(ang) * 13 * scale, 5, 0.85 * strength)
-      }
-      if (isLit) {
-        c.beginPath()
-        c.arc(x, y, 19 * scale, 0, TAU)
-        c.strokeStyle = rgba(n.rgb, 0.9)
-        c.lineWidth = 1.5
-        c.stroke()
-      }
-      c.beginPath()
-      c.arc(x, y, 4.6 * scale, 0, TAU)
-      c.fillStyle = rgba(n.rgb, strength)
-      c.fill()
-      if (look.isDark) {
-        c.beginPath()
-        c.arc(x, y, 1.8 * scale, 0, TAU)
-        c.fillStyle = rgba([255, 255, 255], 0.9 * strength)
-        c.fill()
-      }
-    }
-
     // ── Running it ──
 
     // Each wake draws what is due, then sleeps (a timer, not every screen refresh) until the next one is.
@@ -863,20 +471,17 @@
       const isCalm = now - lastStir > CALM_AFTER
       showCalm(isCalm)
       const fieldMs = FIELD_MS * (isCalm ? CALM_FIELD : 1)
-      const coreMs = CORE_MS * (isCalm ? CALM_CORE : 1)
       if (now - lastField >= fieldMs - 6) {
         drawField(now, Math.min(300, now - lastField))
         lastField = now
       }
-      if (coreSeen && cw && now - lastCore >= coreMs - 6) {
-        drawCore(now, Math.min(100, now - lastCore))
-        lastCore = now
-      }
-      const due = Math.min(lastField + fieldMs, coreSeen && cw ? lastCore + coreMs : Infinity)
-      wait = setTimeout(() => {
-        wait = 0
-        raf = requestAnimationFrame(frame)
-      }, Math.max(0, due - performance.now() - 4))
+      wait = setTimeout(
+        () => {
+          wait = 0
+          raf = requestAnimationFrame(frame)
+        },
+        Math.max(0, lastField + fieldMs - performance.now() - 4),
+      )
     }
     function stop() {
       clearTimeout(wait)
@@ -886,14 +491,13 @@
     function start() {
       field.dataset.fx = moving ? (document.hidden ? 'paused' : 'live') : 'still'
       if (raf || wait || !moving || document.hidden) return
-      lastField = lastCore = performance.now() - CORE_MS
+      lastField = performance.now() - FIELD_MS
       raf = requestAnimationFrame(frame)
     }
     function still() {
       stop()
       if (!look) return
       drawField(STILL, 0)
-      if (cw) drawCore(STILL, 0)
     }
     function redraw() {
       if (!moving) still()
@@ -906,14 +510,6 @@
       sizeField()
       redraw()
     })
-    if (window.ResizeObserver)
-      new ResizeObserver(() => {
-        if (sizeCore()) redraw()
-      }).observe(slot)
-    if (window.IntersectionObserver)
-      new IntersectionObserver(entries => {
-        coreSeen = entries.some(e => e.isIntersecting)
-      }).observe(slot)
     addEventListener(
       'pointermove',
       e => {
@@ -925,7 +521,7 @@
     for (const type of ['keydown', 'scroll', 'wheel', 'pointerdown']) addEventListener(type, stir, { passive: true })
     document.addEventListener('pointerleave', () => (pointer = null))
     document.addEventListener('visibilitychange', () => {
-      // Out of sight, nothing is drawn and the CSS motion holds; back in sight, both carry on.
+      // Out of sight, nothing is drawn and the CSS motion holds (the galaxy's too); back in sight, both carry on.
       if (document.hidden) {
         document.documentElement.dataset.hidden = ''
         stop()
@@ -948,58 +544,229 @@
         readLook()
         redraw()
       },
-      /** The board's sessions and agents, as nodes; a node whose status changed gets a pulse. */
-      update(actors, agentCards) {
-        const now = performance.now()
-        // Whether the core shows anything new: a node come or gone, a status or hue changed, the agents changed. A poll
-        // whose only change is the words ("5 min ago") leaves a calm board calm.
-        let isChanged = false
-        const active = actors.filter(a => a.isActive)
-        const seen = new Set()
-        running = active.filter(a => a.status === 'running').length
-        const isFirst = !nodes.size
-        active.forEach((one, i) => {
-          const key = `s${one.id}`
-          const target = -Math.PI / 2 + 0.35 + (i / active.length) * TAU
-          const hex = hue(one.hex) || '#9ca3af'
-          let n = nodes.get(key)
-          if (!n) {
-            n = { key, ang: target, born: now + (isFirst ? i * 140 : 0), ph: Math.random(), nextPulse: now + 900 + Math.random() * 2000, status: one.status, hex, rgb: rgbOf(hex) }
-            nodes.set(key, n)
-            isChanged = true
-          } else if (n.status !== one.status) {
-            pulses.push({ key, at: now, dur: 1100, big: true })
-            n.status = one.status
-            isChanged = true
-          }
-          if (n.hex !== hex || n.target !== target || n.gone) isChanged = true
-          n.hex = hex
-          n.rgb = rgbOf(hex)
-          n.target = target
-          n.gone = 0
-          seen.add(key)
-        })
-        for (const [key, n] of nodes) {
-          if (seen.has(key)) continue
-          if (!moving) nodes.delete(key)
-          else if (!n.gone) {
-            n.gone = now
-            isChanged = true
-          }
-        }
-        const next = (agentCards || []).map(a => ({ hex: hue(a.hex) || '#9ca3af', rgb: rgbOf(hue(a.hex) || '#9ca3af'), running: !!a.isRunning }))
-        const agentsKey = list => list.map(a => `${a.hex}${a.running ? '+' : ''}`).join()
-        if (agentsKey(next) !== agentsKey(agents)) isChanged = true
-        agents = next
-        // A change to show wakes it for a while, so its pulses run smooth.
-        if (isChanged) lastStir = Math.max(lastStir, now - CALM_AFTER + 5000)
-        if (!cw) sizeCore()
-        redraw()
+      /** Something new on the board: out of calm for a while. */
+      wake() {
+        lastStir = Math.max(lastStir, performance.now() - CALM_AFTER + 5000)
       },
-      /** A card under the pointer lights its node. */
-      light(key) {
-        lit = key
-        redraw()
+    }
+  })()
+
+  // ── The galaxy (T-73) ──
+  // The board server draws it (hooks/galaxy.ts, data.cosmos) as SVG on a dark space of its own, at two sizes: wide, with
+  // names, and the pane's, for a phone. It is parsed as XML and only the drawing elements and attributes it is made of
+  // are kept (GX_TAGS, GX_ATTRS), so nothing in it can run; its words are text. Each body is a button: pointing at it
+  // names it, a click or Enter opens its card (kind, status, title and code, owner, last report, next step, time: names
+  // only, never an id, T-43), Esc closes it and gives the focus back. The body pointed at, focused or open holds still.
+  // The orbits' delays come from the clock (--gx-t), so a galaxy drawn again carries on where it was. The big bang and
+  // the big crunch play once per phase change in this browser (remembered here, so a reload does not play them again).
+  const GX_TAGS = new Set(['svg', 'g', 'circle', 'ellipse', 'path', 'rect', 'text', 'title', 'style', 'defs', 'radialGradient', 'linearGradient', 'stop'])
+  const GX_ATTRS = new Set([
+    'xmlns', 'width', 'height', 'viewBox', 'class', 'id', 'transform', 'style', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+    'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
+    'offset', 'stop-color', 'stop-opacity', 'pathLength', 'text-anchor', 'font-family', 'font-size', 'font-weight', 'tabindex', 'role', 'data-key',
+  ])
+  /** What a value must not hold: a link, a script, a load, an escape; url() only to the picture's own gradients. */
+  const GX_BAD = /javascript:|expression\s*\(|@import|\\|<|url\(\s*(?!#[\w-]+\s*\))/i
+  /** The galaxy as elements of this page, or null for anything that is not one: its drawing elements and attributes only. */
+  function galaxyNode(text) {
+    if (!window.DOMParser || typeof text !== 'string' || !text) return null
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+    const root = doc.documentElement
+    if (!root || root.localName !== 'svg' || root.namespaceURI !== SVG || doc.getElementsByTagName('parsererror').length) return null
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      if (node.namespaceURI !== SVG || !GX_TAGS.has(node.localName)) return null
+      for (const attr of [...node.attributes]) if (!GX_ATTRS.has(attr.name) || GX_BAD.test(attr.value)) node.removeAttribute(attr.name)
+      if (node.localName === 'style' && GX_BAD.test(node.textContent)) node.textContent = ''
+    }
+    return document.importNode(root, true)
+  }
+
+  const galaxy = (() => {
+    const box = $('galaxy')
+    const slot = $('core-slot')
+    const screen = $('gx-screen')
+    const tip = $('gx-tip')
+    const card = $('gx-card')
+    /** How long a bang or a crunch plays, ms (hooks/galaxy.ts ONE_SHOT_S, and a little more). */
+    const ONE_SHOT_MS = 4200
+    /** Below this width the galaxy is the pane's size, without names, and its card sits under it. */
+    const WIDE_FROM = 640
+    let cosmos = null
+    let project = ''
+    let size = ''
+    let drawn = ''
+    let open = ''
+    let opener = null
+    let lit = ''
+    let playing = 0
+
+    const bodies = () => (cosmos ? cosmos[size || 'wide'].bodies : [])
+    const bodyOf = key => bodies().find(b => b.key === key)
+    const nodesOf = key => [...box.querySelectorAll('.gx-body')].filter(n => n.getAttribute('data-key') === key)
+    /** A body held: its orbit stops and its ring shows (pointed at, focused, open or lit from its card in the list). */
+    function hold(key, on) {
+      for (const node of nodesOf(key)) {
+        node.classList.toggle('is-held', on)
+        for (let p = node.parentElement; p && p !== box; p = p.parentElement) if (p.classList.contains('gx-orb')) p.classList.toggle('is-held', on)
+      }
+    }
+    const held = () => new Set([open, lit].filter(Boolean))
+    function rehold() {
+      for (const node of box.querySelectorAll('.is-held')) node.classList.remove('is-held')
+      for (const key of held()) hold(key, true)
+    }
+
+    function close(isBack) {
+      if (card.hidden) return
+      card.hidden = true
+      card.replaceChildren()
+      open = ''
+      rehold()
+      if (isBack && opener && opener.isConnected) opener.focus()
+    }
+    /** The card of body `key`, on the side away from it (under the galaxy on a phone). */
+    function show(key, node) {
+      const b = bodyOf(key)
+      if (!b) return close(false)
+      const words = cosmos.words
+      const kind = el('p', 'gx-card__kind')
+      kind.append(document.createTextNode(`${b.card.what} · ${b.typeName} · `), el('b', `is-${b.cls}`, b.word))
+      if (b.clsWord) kind.append(document.createTextNode(` (${b.clsWord})`))
+      const rows = el('dl', 'gx-card__rows')
+      for (const [label, value] of [
+        [words.code, b.card.code],
+        [words.owner, b.card.owner],
+        [words.said, b.card.said],
+        [words.next, b.card.next],
+        [words.time, b.card.time],
+      ]) {
+        if (!value) continue
+        const row = el('div')
+        row.append(el('dt', '', label), el('dd', '', value))
+        rows.append(row)
+      }
+      const shut = el('button', 'gx-close', `${words.close} Esc`)
+      shut.type = 'button'
+      shut.addEventListener('click', () => close(true))
+      // Drawn again with the board (its words may have changed), it keeps the focus it held.
+      const hadFocus = card.contains(document.activeElement)
+      card.replaceChildren(kind, el('h3', 'gx-card__title', b.card.title || b.name), rows)
+      // A session: the board cannot open it, so the card says where to.
+      if (b.isSession) card.append(el('p', 'gx-card__open', words.open))
+      card.append(shut)
+      if (hadFocus) shut.focus()
+      card.hidden = false
+      open = key
+      if (node) {
+        const frame = screen.getBoundingClientRect()
+        const at = node.getBoundingClientRect()
+        card.classList.toggle('is-left', at.left + at.width / 2 - frame.left > frame.width / 2)
+        opener = node
+      }
+      tip.hidden = true
+      rehold()
+    }
+    function point(node) {
+      if (!node || !card.hidden) return
+      const title = node.querySelector('title')
+      tip.textContent = title ? title.textContent : ''
+      tip.hidden = !tip.textContent
+      const frame = screen.getBoundingClientRect()
+      const at = node.getBoundingClientRect()
+      const x = Math.min(Math.max(8, at.left - frame.left + at.width / 2 - tip.offsetWidth / 2), frame.width - tip.offsetWidth - 8)
+      tip.style.left = `${Math.max(0, x)}px`
+      tip.style.top = `${Math.max(8, at.top - frame.top - tip.offsetHeight - 8)}px`
+    }
+
+    box.addEventListener('click', e => {
+      const node = e.target.closest && e.target.closest('.gx-body')
+      if (node) show(node.getAttribute('data-key'), node)
+    })
+    box.addEventListener('keydown', e => {
+      const node = e.target.closest && e.target.closest('.gx-body')
+      if (node && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault()
+        show(node.getAttribute('data-key'), node)
+      }
+    })
+    slot.addEventListener('keydown', e => {
+      if (e.key === 'Escape') close(true)
+    })
+    box.addEventListener('pointerover', e => {
+      const node = e.target.closest && e.target.closest('.gx-body')
+      if (node) point(node)
+    })
+    box.addEventListener('pointerout', e => {
+      if (e.target.closest && e.target.closest('.gx-body')) tip.hidden = true
+    })
+    box.addEventListener('focusin', e => {
+      const node = e.target.closest && e.target.closest('.gx-body')
+      if (node) point(node)
+    })
+    box.addEventListener('focusout', () => (tip.hidden = true))
+
+    /** The big bang (a galaxy began) or the big crunch (it went back to a point), once per change in this browser. */
+    function play() {
+      const svg = box.firstElementChild
+      if (!svg || !cosmos || !cosmos.since) return
+      const key = `pm-cosmos:${project}`
+      if (store.local(key) === String(cosmos.since)) return
+      store.local(key, String(cosmos.since))
+      if (!isMoving()) return
+      const kind = cosmos.phase === 'galaxy' ? (cosmos.isSingular ? '' : 'is-bang') : 'is-crunch'
+      if (!kind) return
+      clearTimeout(playing)
+      svg.classList.add(kind)
+      playing = setTimeout(() => svg.classList.remove(kind), ONE_SHOT_MS)
+    }
+
+    function draw(isForced) {
+      if (!cosmos) return
+      const next = slot.clientWidth && slot.clientWidth < WIDE_FROM ? 'narrow' : 'wide'
+      const text = cosmos[next].svg
+      slot.classList.toggle('is-narrow', next === 'narrow')
+      if (!isForced && next === size && text === drawn) return
+      const node = galaxyNode(text)
+      const hadFocus = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : ''
+      size = next
+      drawn = text
+      // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
+      box.style.setProperty('--gx-t', `${((Date.now() / 1000) % 25200).toFixed(2)}s`)
+      box.replaceChildren(...(node ? [node] : []))
+      if (open && !bodyOf(open)) close(false)
+      else if (open) show(open, nodesOf(open)[0] || null)
+      rehold()
+      if (hadFocus) {
+        const again = nodesOf(hadFocus)[0]
+        if (again) again.focus()
+      }
+    }
+
+    if (window.ResizeObserver) new ResizeObserver(() => draw(false)).observe(slot)
+
+    return {
+      /** The board's galaxy: drawn again only when it changed; an open card follows its body. */
+      update(next, projectKey) {
+        if (!next || !next.wide) return
+        cosmos = next
+        project = projectKey || ''
+        box.setAttribute('aria-label', next.words.label)
+        $('gx-alt').textContent = next.alt
+        const hint = $('gx-hint')
+        hint.textContent = next.words.hint
+        hint.hidden = !!next.isSingular
+        $('gx-legend').textContent = next.words.legend
+        const before = drawn
+        draw(false)
+        if (drawn !== before) fx.wake()
+        else if (open) show(open, nodesOf(open)[0] || null)
+        play()
+      },
+      /** A session's card in the list under the pointer lights its body. */
+      light(ref) {
+        const b = ref ? bodies().find(one => one.ref === ref) : null
+        lit = b ? b.key : ''
+        rehold()
       },
     }
   })()
@@ -1192,7 +959,7 @@
     renderItems(data)
     renderAgents(data)
     renderSessions(data)
-    fx.update(data.actors, data.agentCards)
+    galaxy.update(data.cosmos, data.project.key)
     // The first draw: the panels rise in (only while the page moves; CSS stops it otherwise).
     if (!hasDrawn) {
       hasDrawn = true
@@ -1250,10 +1017,8 @@
 
   function renderProgress(data) {
     const { pane, breakdown } = data
-    const ratio = pane.percent === null ? 0 : pane.percent / 100
-    const circumference = 2 * Math.PI * 17
-    $('ring-arc').setAttribute('stroke-dasharray', `${(ratio * circumference).toFixed(2)} ${circumference.toFixed(2)}`)
-    $('ring').setAttribute('aria-label', words.progress(data.progress.done, data.progress.total))
+    // The share done is the galaxy's accretion disk too (T-73); here it is the figure, said in full on hover.
+    $('pct').title = words.progress(data.progress.done, data.progress.total)
     percentTo(pane.percent === null ? null : pane.percent)
     $('ratio-caption').textContent = pane.words.ratioCaption
     // The open items by kind, in the board's own words (T-42): the line the pane and the text board say.
@@ -1453,10 +1218,11 @@
   function sessionCard(one) {
     const li = el('li', `deck scard${/^[a-z]+$/.test(one.status || '') ? ` is-${one.status}` : ''}`)
     if (hue(one.hex)) li.style.setProperty('--hue', hue(one.hex))
-    // Its node in the core lights while the pointer is on the card; a status that just changed flares the card once.
+    // Its body in the galaxy holds and shows its ring while the pointer is on the card (T-73); a status that just changed
+    // flares the card once.
     const key = `s${one.id}`
-    li.addEventListener('pointerenter', () => fx.light(key))
-    li.addEventListener('pointerleave', () => fx.light(''))
+    li.addEventListener('pointerenter', () => galaxy.light(one.id))
+    li.addEventListener('pointerleave', () => galaxy.light(''))
     if (lastStatus.has(key) && lastStatus.get(key) !== one.status) {
       li.classList.add('is-changed')
       li.addEventListener('animationend', () => li.classList.remove('is-changed'), { once: true })

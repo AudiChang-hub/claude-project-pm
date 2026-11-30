@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Added
+- The board's core is now a galaxy seen from above, on the desktop pane and the web board (T-73): the PM is a black hole whose accretion disk is lit as far as the work items are done, with v1.3.3's wireframe shell still turning round it, faster the more is working; every session, PM agent and open work item is a body of its own kind (18 in all, from a main-sequence star for a running session to a stellar nursery for unassigned items), told apart by shape, size and motion as well as color, and only what is working orbits. With nothing in progress it collapses to a breathing singularity; the first item opened plays a big bang and the last one closed a big crunch, once per change (the phase is kept in the project file as `cosmos`, so a reload does not play it again). On the web board each body is a button: point at it for its name, click it or press Enter for its card (kind, status, title and code, owner, last report, next step, time; names only), Esc to close; on the pane a row of buttons under the galaxy opens the same card. Motion stops for reduced motion and with the web board's switch, and the web board no longer draws its core on a canvas.
+
 ## [1.3.3] - 2026-11-29
 
 ### Fixed

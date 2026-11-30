@@ -40,6 +40,7 @@
               <p class="live" id="live"><span class="live__dot" aria-hidden="true"></span><span id="live-text"></span></p>
             </div>
             <div class="kpi" aria-label="Progress">
+              <p class="kpi__pct" id="pct"><span class="kpi__percent" id="percent"></span><span class="kpi__caption" id="ratio-caption"></span></p>
               <dl class="kpi__metrics">
                 <div class="metric is-success" id="m-running"><dt></dt><dd></dd><span class="metric__sub"></span></div>
                 <div class="metric is-warning" id="m-asking"><dt></dt><dd></dd></div>
@@ -49,24 +50,14 @@
             </div>
           </div>
           <div class="core" id="core-slot">
-            <canvas class="core__canvas" id="core" aria-hidden="true"></canvas>
-            <div class="dial">
-              <svg class="ring" id="ring" viewBox="0 0 42 42" role="img">
-                <defs>
-                  <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
-                    <stop class="ring__stop-a" offset="0" />
-                    <stop class="ring__stop-b" offset="1" />
-                  </linearGradient>
-                </defs>
-                <circle class="ring__orbit" cx="21" cy="21" r="20.2" />
-                <circle class="ring__track" cx="21" cy="21" r="17" />
-                <circle class="ring__arc" id="ring-arc" cx="21" cy="21" r="17" transform="rotate(-90 21 21)" />
-              </svg>
-              <div class="dial__text">
-                <p class="kpi__percent" id="percent"></p>
-                <p class="kpi__caption" id="ratio-caption"></p>
-              </div>
+            <div class="gx-screen" id="gx-screen">
+              <div class="gx" id="galaxy" role="group" aria-describedby="gx-alt"></div>
+              <p class="visually-hidden" id="gx-alt"></p>
+              <div class="gx-tip" id="gx-tip" role="tooltip" hidden></div>
+              <section class="gx-card" id="gx-card" hidden aria-live="polite"></section>
             </div>
+            <p class="gx-hint" id="gx-hint" hidden></p>
+            <p class="gx-legend" id="gx-legend"></p>
           </div>
         </section>
 

@@ -9,12 +9,14 @@ import { join } from 'node:path'
 import { t } from '../../hooks/messages'
 import type { MessageKey } from '../../hooks/messages'
 import { agentName, settledAgents } from '../../hooks/agents'
-import { isAgentId, isSameId, openBreakdown, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
+import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
   AGENT_STATUS,
   STATUS,
   agentTime,
+  ago,
+  backgroundOf,
   boardText,
   cardSummary,
   caveatOf,
@@ -49,7 +51,10 @@ import {
 import type { BoardInput, Kpi, Status } from '../../hooks/sessions'
 import type { AgentRecord, AgentState, CiCheck, LastWord, PushCheck, Session, Step, Track } from '../../types'
 import { activeAt, projectSessions, trackOf } from './actors'
-import { compactedLine, contextLine } from '../../hooks/context'
+import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, hasWorkLeft, needsHandoff } from '../../hooks/context'
+import { BODY_CLASS, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg, phaseOf } from '../../hooks/galaxy'
+import type { BodyClass, BodyType, CosmosCard, CosmosInput } from '../../hooks/galaxy'
+import type { Cosmos } from '../../types'
 import { coreThresholds } from './quota'
 import type { Ctx, ToolResult } from './context'
 import { projectOf } from './context'
@@ -446,6 +451,8 @@ export type BoardJson = {
   progress: { done: number; total: number }
   /** The open items by kind, in the board's words (T-42): `text` is the line the pane and the text board say. */
   breakdown: OpenBreakdown
+  /** The galaxy (T-73): its phase, the pictures the board inlines, and each body's card in the board's words. */
+  cosmos: CosmosJson
   boardUrl: string | null
   revision: number
   sessionsError: string | null
@@ -487,6 +494,21 @@ export type BoardActor = {
   compacted: string | null
 }
 
+/** A body of the galaxy as the web board's card shows it: `key` names it in the picture; `ref` the session or agent, for programs. */
+export type CosmosBodyJson = { key: string; ref: string | null; isSession: boolean; type: BodyType; typeName: string; cls: BodyClass; clsWord: string; word: string; name: string; card: CosmosCard }
+
+/**
+ * The galaxy for the web board (T-73): `wide` for a wide screen and `narrow` (the pane's size) for a phone, each with
+ * the bodies it shows; `phase`, `since` and `lastOpen` as the project file keeps them (since 0: not known, nothing to play).
+ */
+export type CosmosJson = Cosmos & {
+  isSingular: boolean
+  alt: string
+  wide: { svg: string; bodies: CosmosBodyJson[] }
+  narrow: { svg: string; bodies: CosmosBodyJson[] }
+  words: Record<'label' | 'hint' | 'legend' | 'code' | 'owner' | 'said' | 'next' | 'time' | 'close' | 'open', string>
+}
+
 /** `status`: the session status of the same meaning (AGENT_STATUS), whose rune the web board draws for it (T-63). */
 export type AgentCard = { id: string; name: string; state: AgentState; status: Status; label: string; look: string; hex: string; time: string; meta: string[]; line: string; usage: string | null; isRunning: boolean }
 
@@ -511,10 +533,17 @@ export async function boardTool(ctx: Ctx, input: Record<string, unknown>, isForP
   try {
     const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true)
 
-    return { text: isForPeople ? peopleText : text, structured: json as unknown as Record<string, unknown> }
+    return { text: isForPeople ? peopleText : text, structured: withoutGalaxy(json) }
   } catch (err) {
     return failed(err)
   }
+}
+
+/** The board as the tool answers it: the galaxy's pictures are the web board's alone (T-73), kept out of the model's answer. */
+function withoutGalaxy(json: BoardJson): Record<string, unknown> {
+  const { cosmos: _cosmos, ...rest } = json
+
+  return rest
 }
 
 /** Every project the core keeps, one board after another. */
@@ -529,7 +558,7 @@ async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boole
       boards.push(await boardOf(ctx, projectRefOf(file.path), isIncludingDone))
     }
 
-    return { text: boards.length ? boards.map(b => (isForPeople ? b.peopleText : b.text)).join('\n\n---\n\n') : t('board.none'), structured: { projects: boards.map(b => b.json) } }
+    return { text: boards.length ? boards.map(b => (isForPeople ? b.peopleText : b.text)).join('\n\n---\n\n') : t('board.none'), structured: { projects: boards.map(b => withoutGalaxy(b.json)) } }
   } catch (err) {
     return failed(err)
   }
@@ -722,6 +751,75 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
 
     return { ownerLine: t('pane.owner', { title: sessionName(one, found.tracks[one.id]), status: statusText(status, status === 'limit' ? limitOf(one, found.tracks[one.id], words[one.id]) : null, 'label'), elsewhere }), ownerLook: null, ...plain, ownerStatus: status }
   }
+  // ── The galaxy (T-73), as the pane draws it (hooks/view.tsx), from the same sessions, agents and items ──
+  const handoffAt = (input.thresholds ?? DEFAULT_THRESHOLDS).handoff
+  const galaxyOwner = (id: string | null) => {
+    if (!id?.trim()) return t('galaxy.ownerNone')
+    if (isAgentId(id)) {
+      const agent = agents.find(a => isSameId(`agent:${a.id}`, id))
+
+      return agent ? agentName(agent) : t('pane.ownerGone')
+    }
+    const one = found.everyone.find(s => isSameId(s.id, id))
+
+    return one ? sessionName(one, found.tracks[one.id]) : t('pane.ownerGone')
+  }
+  const cosmosInput: CosmosInput = {
+    sessions: actors
+      .filter(a => a.isActive)
+      .map(a => {
+        const track = trackFor(found.sessions.find(s => s.id === a.id)!)
+        const left = openSteps(hasReport(track) ? track : undefined)
+        const current = left.find(step => step.status === 'in_progress') ?? left[0]
+
+        return {
+          ref: a.id,
+          name: a.title,
+          status: a.status,
+          isHandoff: needsHandoff(contextOf(track, undefined), track, handoffAt, hasWorkLeft(a.id, track, project.ledger)),
+          background: backgroundOf(track, now).length,
+          said: a.caveat ?? a.summary,
+          next: track?.report?.next || current?.content || '',
+          time: ago(a.at, now),
+          codes: openItems.filter(item => isSameId(item.owner, a.id)).map(item => itemCode(item.id)),
+        }
+      }),
+    agents: listedAgents.map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    items: openItems.map(item => {
+      const shown = qaShown(item, isDelivered(item.owner))
+
+      return { uid: String(item.id), code: itemCode(item.id), title: item.text, kind: openKindOf(item, shown), owner: item.owner, ownerName: galaxyOwner(item.owner), said: shown ? qaText(item, shown, false, who) : item.note }
+    }),
+    done: itemsDone,
+    ratio: hasRatio ? ratio : null,
+  }
+  const scene = cosmosScene(cosmosInput)
+  const kept: Cosmos = project.cosmos ?? { phase: phaseOf(project.ledger), since: 0, lastOpen: openItems.length }
+  const bodyJson = (list: ReturnType<typeof galaxySvg>['bodies']): CosmosBodyJson[] =>
+    list.map(b => ({ key: b.key, ref: b.ref, isSession: !!b.ref && !b.isAgent, type: b.type, typeName: bodyName(b.type), cls: BODY_CLASS[b.type], clsWord: classWord(BODY_CLASS[b.type]), word: b.word, name: b.name, card: b.card }))
+  const wide = galaxySvg(scene, 'web', { mode: 'web', id: 'gw', isInteractive: true, lastOpen: kept.lastOpen })
+  const narrow = galaxySvg(scene, 'pane', { mode: 'web', id: 'gn', isInteractive: true, lastOpen: kept.lastOpen })
+  const cosmos: CosmosJson = {
+    phase: kept.phase,
+    since: kept.since,
+    lastOpen: kept.lastOpen,
+    isSingular: wide.isSingular,
+    alt: galaxyAlt(wide),
+    wide: { svg: wide.svg, bodies: bodyJson(wide.bodies) },
+    narrow: { svg: narrow.svg, bodies: bodyJson(narrow.bodies) },
+    words: {
+      label: t('galaxy.label'),
+      hint: t('galaxy.hint'),
+      legend: t('galaxy.legend'),
+      code: t('galaxy.card.code'),
+      owner: t('galaxy.card.owner'),
+      said: t('galaxy.card.said'),
+      next: t('galaxy.card.next'),
+      time: t('galaxy.card.time'),
+      close: t('galaxy.card.close'),
+      open: t('galaxy.card.webOpen'),
+    },
+  }
   const json: BoardJson = {
     project: { name: ref.name, path: ref.path, key: ref.key, pmId: project.pmId, pmName: project.pmId ? sessionName(pmSession ?? { id: project.pmId, title: pmTrack?.title }, pmTrack) : null },
     attention: attentionOf(forPeople).map(line => {
@@ -764,6 +862,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     },
     progress: { done: counted.filter(i => i.status === 'done').length, total: counted.length },
     breakdown,
+    cosmos,
     boardUrl: url,
     revision: project.revision ?? 0,
     sessionsError,

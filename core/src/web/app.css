@@ -11,6 +11,10 @@
  * strips in a made-up script stand beside the titles (decoration, aria-hidden), and one stream of them runs down the
  * hero. Only small icons and that stream move; the stream holds while the tab is hidden or the board is calm.
  *
+ * T-73, the galaxy: the core is no longer drawn on a canvas. The board server draws the PM as a black hole and every
+ * session, agent and open work item as a body of its own kind (hooks/galaxy.ts); the page inlines it and makes each
+ * body a button with its card.
+ *
  * Readability first: every word sits on a near-opaque glass panel (its base color is what the contrast test composites),
  * every text color meets WCAG AA on it in light and dark, and the animation only ever draws behind or around the words.
  * Motion stops for prefers-reduced-motion and for the page's own switch (html[data-motion]); the canvases stop drawing
@@ -835,96 +839,153 @@ ol {
   font-size: 13px;
 }
 
-/* The core: the PM, drawn on #core around the progress dial; the dial's face is solid so its figure always reads. */
-.core {
-  grid-area: core;
-  position: relative;
-  height: 270px;
-  margin: 4px -22px 0;
-  display: grid;
-  place-items: center;
-  min-width: 0;
-}
-.core__canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.dial {
-  position: relative;
-  width: 164px;
-  height: 164px;
-  display: grid;
-  place-items: center;
-}
-.dial::before {
-  content: '';
-  position: absolute;
-  inset: 14px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 40%, var(--panel-2), var(--panel-solid) 70%);
-  box-shadow:
-    0 0 0 1px var(--line-strong),
-    0 0 40px -6px color-mix(in srgb, var(--fx-a) calc(var(--fx-glow) * 55%), transparent);
-}
-.ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.ring__track {
-  fill: none;
-  stroke: var(--m-track);
-  stroke-opacity: 0.45;
-  stroke-width: 2.2;
-  stroke-dasharray: 0.7 1.42;
-}
-.ring__arc {
-  fill: none;
-  stroke: url(#ring-grad);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-  transition: stroke-dasharray 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
-  filter: drop-shadow(0 0 1.2px var(--fx-a));
-}
-.ring__orbit {
-  fill: none;
-  stroke: var(--fx-b);
-  stroke-opacity: 0.55;
-  stroke-width: 0.35;
-  stroke-dasharray: 5 3 1 3;
-}
-.ring__stop-a {
-  stop-color: var(--fx-a);
-}
-.ring__stop-b {
-  stop-color: var(--fx-b);
-}
-.dial__text {
-  position: relative;
-  text-align: center;
-  max-width: 118px;
+/* The progress: the share of work items done, big, with what it counts beside it. */
+.kpi__pct {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
 }
 .kpi__percent {
-  font: 600 36px/1 var(--font-tech);
+  font: 600 46px/1 var(--font-tech);
   letter-spacing: 0.01em;
   color: var(--ink);
 }
 .kpi__caption {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13.5px;
   line-height: 1.3;
-  margin-top: 5px;
 }
 
-/* The core sits beside the deck (below it on a phone), on the page's own field. */
+/* The galaxy (T-73): the PM as a black hole and its work as bodies, drawn by the board server (hooks/galaxy.ts) on a
+   dark space of its own, so it reads alike in both themes. Inlined, so each body is a button: hover for its name, click
+   or Enter for its card, Esc to close it. The card sits on the side away from the body; on a phone, under the galaxy. */
 .core {
-  grid-area: auto;
-  height: 280px;
-  margin: 0 calc(var(--gutter) * -1);
+  position: relative;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.gx-screen {
+  position: relative;
+  min-width: 0;
+}
+.gx svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.gx-tip {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  max-width: min(280px, calc(100% - 16px));
+  background: #0b1120;
+  color: #e8f7ff;
+  border: 1px solid #3fe0ff;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.gx-card {
+  --cut: 10px;
+  position: absolute;
+  z-index: 4;
+  top: 14px;
+  right: 14px;
+  width: min(340px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  background: #0b1120;
+  color: #e8f7ff;
+  border: 1px solid rgba(196, 245, 80, 0.55);
+  padding: 14px 16px 12px;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.gx-card.is-left {
+  right: auto;
+  left: 14px;
+}
+.gx-card__kind {
+  font-size: 13px;
+  color: #c6d0e9;
+  overflow-wrap: anywhere;
+}
+.gx-card__kind b {
+  font-weight: 600;
+}
+.gx-card__title {
+  font: 600 18px/1.3 var(--font-tech);
+  margin: 6px 0 6px;
+  overflow-wrap: anywhere;
+}
+.gx-card__rows {
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+}
+.gx-card__rows div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+.gx-card__rows dt {
+  color: #9aa5bb;
+}
+.gx-card__rows dd {
+  overflow-wrap: anywhere;
+}
+.gx-card__open {
+  font-size: 12.5px;
+  color: #9aa5bb;
+  margin-top: 8px;
+}
+.gx-card .is-doing {
+  color: #4cd387;
+}
+.gx-card .is-ask,
+.gx-card .is-pickup {
+  color: #f5b44a;
+}
+.gx-card .is-broken {
+  color: #ff8a8a;
+}
+.gx-card .is-parked {
+  color: #f0a088;
+}
+.gx-close {
+  margin-top: 10px;
+  font: 600 12.5px/1 var(--font);
+  color: #0b1120;
+  background: #c4f550;
+  border: 0;
+  border-radius: 2px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.gx-close:hover {
+  background: #d6ff7a;
+}
+.gx-close:focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+.gx-hint,
+.gx-legend {
+  font-size: 13px;
+  color: var(--muted);
+}
+.gx-legend {
+  font-size: 12.5px;
+}
+/* The galaxy at a phone's width: the pane's size, and the card under it. */
+.core.is-narrow .gx-card {
+  position: static;
+  width: 100%;
+  max-height: none;
+  margin-top: 10px;
 }
 
 /* The figures: a honeycomb of three cells, the middle one set down half a cell; then the open items by kind. */
@@ -1026,25 +1087,12 @@ ol {
   font-weight: 600;
 }
 
-@media (min-width: 900px) {
+/* From a laptop across, the deck beside the galaxy; narrower, the galaxy under it, as wide as the page. */
+@media (min-width: 1200px) {
   .hero {
-    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.95fr);
-    gap: 0 28px;
-  }
-  .core {
-    height: auto;
-    min-height: 360px;
-    margin: 0;
-  }
-  .dial {
-    width: 184px;
-    height: 184px;
-  }
-  .dial__text {
-    max-width: 132px;
-  }
-  .kpi__percent {
-    font-size: 42px;
+    grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+    gap: 0 24px;
+    align-items: start;
   }
 }
 
@@ -1717,8 +1765,8 @@ ol {
   .hero__deck {
     padding: 18px 40px 16px 16px;
   }
-  .core {
-    height: 250px;
+  .kpi__percent {
+    font-size: 40px;
   }
   .kpi__metrics {
     justify-content: center;
