@@ -569,6 +569,8 @@
     'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
     'offset', 'stop-color', 'stop-opacity', 'pathLength', 'text-anchor', 'font-family', 'font-size', 'font-weight', 'tabindex', 'role', 'data-key',
     'data-gx', 'data-gx-d', 'data-gx-n', 'data-gx-o', 'data-gx-at',
+    // The cosmic timeline's photon (T-80): where its streak stands in a still frame.
+    'stroke-dashoffset',
   ])
   /** What a value must not hold: a link, a script, a load, an escape; url() only to the picture's own gradients. */
   const GX_BAD = /javascript:|expression\s*\(|@import|\\|<|url\(\s*(?!#[\w-]+\s*\))/i
@@ -608,12 +610,50 @@
     return node
   }
 
+  /**
+   * The project's history in words (T-80): the readouts (redshift, CMB temperature, epoch, metallicity), (1+z) as the
+   * alien count says it, the epoch's line, and what each element means. The timeline itself is drawn with the galaxy.
+   */
+  let shownHistory = ''
+  function showHistory(h) {
+    const section = $('mx')
+    section.hidden = !h
+    if (!h) return
+    const key = JSON.stringify([h.readouts, h.plain, h.collapsed, h.alien, h.plusZ, h.why, h.legend, h.label, h.alt])
+    if (key === shownHistory) return
+    shownHistory = key
+    $('mx-h').textContent = h.label
+    $('mx-line').setAttribute('aria-label', h.alt)
+    const list = $('mx-ro')
+    list.replaceChildren(
+      ...(Array.isArray(h.readouts) ? h.readouts : []).map(r => {
+        const cell = el('div', `mx__cell is-${String(r.key).replace(/[^a-z]/g, '')}`)
+        const value = el('dd', 'mx__value')
+        if (r.sym) value.append(el('span', 'mx__sym', r.sym), document.createTextNode(' '))
+        value.append(el('b', '', r.value))
+        if (r.unit) value.append(document.createTextNode(' '), el('span', 'mx__sym', r.unit))
+        cell.append(el('dt', '', r.label), value, el('dd', 'mx__sub', r.sub))
+        return cell
+      }),
+    )
+    $('mx-alien').textContent = h.alien
+    $('mx-plusz').textContent = h.plusZ
+    $('mx-alien-note').textContent = h.alienNote || ''
+    $('mx-plain').textContent = h.plain
+    $('mx-why').textContent = h.why
+    $('mx-legend').textContent = h.legend
+  }
+
   const galaxy = (() => {
     const box = $('galaxy')
     const slot = $('core-slot')
     const screen = $('gx-screen')
     const tip = $('gx-tip')
     const card = $('gx-card')
+    // The project's history (T-80): its cosmic timeline, drawn with the galaxy (the same clock, so their steps meet).
+    const line = $('mx-line')
+    let history = null
+    let drawnLine = ''
     /** How long a bang or a crunch plays, ms (hooks/galaxy.ts ONE_SHOT_S, and a little more). */
     const ONE_SHOT_MS = 4200
     /** Below this width the galaxy is the pane's size, without names, and its card sits under it. */
@@ -751,8 +791,9 @@
       if (!cosmos) return
       const next = slot.clientWidth && slot.clientWidth < WIDE_FROM ? 'narrow' : 'wide'
       const text = cosmos[next].svg
+      const lineText = history ? history[next] : ''
       slot.classList.toggle('is-narrow', next === 'narrow')
-      if (!isForced && next === size && text === drawn) return
+      if (!isForced && next === size && text === drawn && lineText === drawnLine) return
       const node = galaxyNode(text)
       const hadFocus = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : ''
       size = next
@@ -760,8 +801,14 @@
       // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
       // On the half second, a step of both of the board's grids (8 and 6 a second, hooks/galaxy.ts WEB_FPS and
       // DENSE_WEB_FPS): the orbits, whose delays count from it, then change frame on the same steps as the other parts.
-      box.style.setProperty('--gx-t', `${(Math.round(((Date.now() / 1000) % 25200) * 2) / 2).toFixed(1)}s`)
+      const clock = `${(Math.round(((Date.now() / 1000) % 25200) * 2) / 2).toFixed(1)}s`
+      box.style.setProperty('--gx-t', clock)
       box.replaceChildren(...(node ? [node] : []))
+      // The timeline in the same task: its motions start with the galaxy's and count from the same clock.
+      const lineNode = lineText ? galaxyNode(lineText) : null
+      drawnLine = lineText
+      line.style.setProperty('--gx-t', clock)
+      line.replaceChildren(...(lineNode ? [lineNode] : []))
       if (open && !bodyOf(open)) close(false)
       else if (open) show(open, nodesOf(open)[0] || null)
       rehold()
@@ -785,6 +832,8 @@
         hint.textContent = next.words.hint
         hint.hidden = !!next.isSingular
         $('gx-legend').textContent = next.words.legend
+        history = next.history || null
+        showHistory(history)
         const before = drawn
         draw(false)
         if (drawn !== before) fx.wake()

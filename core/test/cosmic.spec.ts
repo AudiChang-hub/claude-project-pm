@@ -1,0 +1,232 @@
+/**
+ * T-80, the cosmic timeline: the releases the core reads from git and keeps in the project file, the history the board
+ * JSON carries (the same the pane draws from that file), and the web board that shows it (a real headless Edge or
+ * Chrome under the board's own CSP; without one those tests are skipped and say so). Acme data in a temporary home only.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf } from '../../hooks/cosmic'
+import type { Served } from '../src/http'
+import { boardAddress, serve } from '../src/http'
+import { resolveProject } from '../src/project'
+import { gitReleases, keptReleases } from '../src/releases'
+import { loadProject } from '../src/store'
+import { boardOf, ledgerTool, pmTool, reportTool } from '../src/tools'
+import { browserPath, openBrowser } from './browser'
+import type { World } from './helpers'
+import { git, hostWith, world } from './helpers'
+
+const DEV = 'claude-code:1c7e9a40-5b2d-4e8f-a316-27d0b9e4c5f1'
+const DAY = 86_400_000
+
+describe('the releases are the git tags vX.Y.Z reachable from HEAD, kept in the project file (T-80)', () => {
+  let w: World
+  beforeEach(() => {
+    w = world('en')
+  })
+  afterEach(() => w.done())
+
+  test('annotated and lightweight tags count, other names and tags off HEAD do not, oldest first with their dates', async () => {
+    w.commit('a.txt', 'a', 'Acme first')
+    // A lightweight tag: its commit's date; an annotated one: its own (the committer date git writes it with).
+    const env = (iso: string) => ({ ...process.env, GIT_COMMITTER_DATE: iso, GIT_AUTHOR_DATE: iso })
+    const { execFileSync } = await import('node:child_process')
+    const run = (iso: string, ...args: string[]) => execFileSync('git', args, { cwd: w.repo, env: env(iso), windowsHide: true })
+    run('2026-01-02T00:00:00Z', 'commit', '-q', '--allow-empty', '-m', 'Acme v0.1')
+    run('2026-01-02T00:00:00Z', 'tag', 'v0.1.0')
+    run('2026-02-03T00:00:00Z', 'commit', '-q', '--allow-empty', '-m', 'Acme v0.2')
+    run('2026-02-04T00:00:00Z', '-c', 'tag.gpgsign=false', 'tag', '-a', '-m', 'Acme 0.2', 'v0.2.0')
+    run('2026-02-05T00:00:00Z', 'tag', 'nightly')
+    run('2026-02-05T00:00:00Z', 'tag', 'v0.3.0-rc.1')
+    // A tag on a branch HEAD does not hold is not this project's release.
+    run('2026-02-06T00:00:00Z', 'checkout', '-q', '-b', 'side')
+    run('2026-02-06T00:00:00Z', 'commit', '-q', '--allow-empty', '-m', 'Acme side')
+    run('2026-02-06T00:00:00Z', 'tag', 'v9.0.0')
+    run('2026-02-06T00:00:00Z', 'checkout', '-q', 'main')
+    const ref = (await resolveProject(w.repo))!
+    const found = await gitReleases(w.ctx(), ref)
+    assert.deepEqual(found, [
+      { tag: 'v0.1.0', at: Date.parse('2026-01-02T00:00:00Z') },
+      { tag: 'v0.2.0', at: Date.parse('2026-02-04T00:00:00Z') },
+    ])
+  })
+
+  test('a change is written as upkeep (no new revision), the same list is not written again, and a git that cannot answer keeps the list quietly', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon' })
+    const ref = (await resolveProject(w.repo))!
+    const before = await loadProject(ref, w.env)
+    // No tag yet: none kept, nothing written (R = 0).
+    assert.deepEqual(await keptReleases(w.ctx(), ref, before), [])
+    assert.equal((await loadProject(ref, w.env)).releases, undefined)
+    git(w.repo, 'tag', 'v1.0.0')
+    const now = await keptReleases(w.ctx(), ref, await loadProject(ref, w.env))
+    assert.deepEqual(now.map(r => r.tag), ['v1.0.0'])
+    const after = await loadProject(ref, w.env)
+    assert.deepEqual(after.releases, now)
+    assert.equal(after.revision, before.revision)
+    assert.deepEqual(after.cosmos, before.cosmos)
+    // git gone: what the file holds stands, and nothing fails.
+    const noGit = w.ctx(undefined, { run: async () => null })
+    assert.deepEqual(await keptReleases(noGit, ref, after), now)
+    assert.deepEqual((await loadProject(ref, w.env)).releases, now)
+    // Outside git altogether (no tags, no file): R = 0.
+    assert.deepEqual(await keptReleases(noGit, ref, { ...after, releases: undefined }), [])
+  })
+
+  test('a list read from a file keeps only releases of the form vX.Y.Z with a date', () => {
+    assert.deepEqual(releasesOf([{ tag: 'v1.2.0', at: 20 }, { tag: 'v1.1.0', at: 10 }, { tag: 'nightly', at: 5 }, { tag: 'v2.0.0' }, null, 'v3.0.0', { tag: 'v1.3.0', at: 'x' }]), [
+      { tag: 'v1.1.0', at: 10 },
+      { tag: 'v1.2.0', at: 20 },
+    ])
+    assert.deepEqual(releasesOf(undefined), [])
+    assert.deepEqual(releasesOf({ tag: 'v1.0.0', at: 1 }), [])
+  })
+})
+
+describe('the board JSON carries the history the pane draws from the same project file (T-80)', () => {
+  let w: World
+  beforeEach(() => {
+    w = world('en')
+  })
+  afterEach(() => w.done())
+
+  test('releases, readouts and the timelines: the board\'s figures are the ones the project file gives the pane', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    for (const text of ['Acme coupon', 'Acme tax', 'Acme search']) await ledgerTool(w.ctx(), { action: 'add', text })
+    w.advance(3 * DAY)
+    await ledgerTool(w.ctx(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:qa1' })
+    git(w.repo, 'tag', 'v0.1.0')
+    const ref = (await resolveProject(w.repo))!
+    const { json } = await boardOf(w.ctx(), ref, false)
+    const file = await loadProject(ref, w.env)
+    assert.equal(file.releases?.length, 1)
+    const pane = cosmicOf(file.ledger, releasesOf(file.releases), w.ctx().now())
+    assert.deepEqual(json.cosmos.history.readouts, readoutsOf(pane))
+    assert.equal(pane.R, 1)
+    assert.equal(pane.D, 1)
+    assert.match(json.cosmos.history.releases, /^1 release · latest v0\.1\.0$/)
+    for (const svg of [json.cosmos.history.wide, json.cosmos.history.narrow, json.cosmos.wide.svg, json.cosmos.narrow.svg]) {
+      assert.ok(!/<style|\sstyle=|data:|<image|href=/.test(svg), 'an inline style, an image or a link in the board\'s picture')
+    }
+    // The layers sit behind the galaxy's bodies; the narrow galaxy keeps the pane's size.
+    assert.ok(json.cosmos.wide.svg.indexOf('mx-back') < json.cosmos.wide.svg.indexOf('gx-scene'))
+    assert.match(json.cosmos.narrow.svg, /viewBox="0 0 428 236"/)
+    assert.match(json.cosmos.history.narrow, /viewBox="0 0 360 130"/)
+  })
+
+  test('app.css has the history\'s rules word for word, every step and delay on the board\'s half-second grid', () => {
+    const css = readFileSync(fileURLToPath(new URL('../src/web/app.css', import.meta.url)), 'utf8')
+    for (const rule of COSMIC_WEB_CSS) assert.ok(css.includes(rule), `app.css lacks ${rule}`)
+    for (const rule of COSMIC_WEB_CSS.filter(r => r.startsWith('.mx-'))) {
+      const m = /animation:mx-[a-z]+ (\d+)s steps\((\d+)\) calc\(0s - var\(--gx-t,0s\)\) infinite/.exec(rule)
+      assert.ok(m, rule)
+      const step = Number(m[1]) / Number(m[2])
+      // A whole number of half seconds: on the 8 and 6 a second grids alike.
+      assert.ok(Math.abs(step * 2 - Math.round(step * 2)) < 1e-9 && step >= 0.5, rule)
+    }
+  })
+})
+
+describe('the cosmic timeline on the web board (T-80)', () => {
+  let w: World
+  let served: Served
+  let url: string
+  const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && !!document.querySelector('#mx-line svg') && !!document.querySelector('#galaxy svg .mx-back')`
+
+  beforeEach(async () => {
+    w = world('en')
+    served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+    await pmTool(w.ctx(), { action: 'claim' })
+    for (const text of ['Acme coupon', 'Acme sitemap', 'Acme tax']) await ledgerTool(w.ctx(), { action: 'add', text, owner: DEV })
+    await ledgerTool(w.ctx(), { action: 'update', id: 3, status: 'done', qa: 'pass', qa_by: 'agent:qa1' })
+    git(w.repo, 'tag', 'v0.1.0')
+    await reportTool(w.ctx(DEV), { status: 'waiting_user', summary: 'Acme: drop the v1 coupon columns?', title: 'Acme coupon' })
+    url = boardAddress(served.info, (await resolveProject(w.repo))!.key)
+  })
+  afterEach(async () => {
+    await served.close()
+    w.done()
+  })
+
+  const moving = `[...document.querySelectorAll('#galaxy .mx-back *, #mx-line svg *')].filter(n => getComputedStyle(n).animationName !== 'none' && n.getAnimations().some(a => a.playState === 'running')).length`
+
+  test('everything in it moves, under the board\'s own CSP, with no violation; the readouts say the figures in text', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ moving: number; names: string[]; violations: number; cells: string[]; plain: string; label: string; differs: boolean }>(
+        url,
+        ready,
+        `(async () => {
+          let violations = 0
+          document.addEventListener('securitypolicyviolation', () => violations++)
+          const names = [...new Set(document.getAnimations().map(a => a.animationName).filter(n => n && n.startsWith('mx-')))].sort()
+          const shot = () => [...document.querySelectorAll('#galaxy .mx-back [class^=mx-], #mx-line [class^=mx-]')].map(n => getComputedStyle(n).transform + getComputedStyle(n).strokeDashoffset + getComputedStyle(n).opacity).join('|')
+          const one = shot()
+          await new Promise(ok => setTimeout(ok, 2100))
+          const two = shot()
+          return { moving: ${moving}, names, violations, cells: [...document.querySelectorAll('#mx-ro .mx__cell')].map(n => n.textContent), plain: document.getElementById('mx-plain').textContent, label: document.getElementById('mx-line').getAttribute('aria-label'), differs: one !== two }
+        })()`,
+      )
+      assert.deepEqual(seen.names, ['mx-drift', 'mx-flow', 'mx-lamp', 'mx-run', 'mx-turn'])
+      assert.ok(seen.moving >= 5, JSON.stringify(seen))
+      assert.equal(seen.differs, true)
+      assert.equal(seen.violations, 0)
+      assert.equal(seen.cells.length, 4)
+      assert.match(seen.cells[0]!, /^Redshiftz [\d.]+a = /)
+      assert.match(seen.cells[1]!, /^CMB temperature[\d,.]+ KT = 2\.7255 K × \(1\+z\)$/)
+      assert.match(seen.cells[3]!, /^Metallicity\[Fe\/H\] −3\.96Population II$/)
+      assert.ok(seen.plain.length > 10)
+      assert.match(seen.label, /^Cosmic timeline: .*1 release · latest v0\.1\.0\.$/)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('one still frame for reduced motion and with the switch off: nothing changes between two frames half a second apart', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    const frames = `(async () => {
+      const shot = () => new XMLSerializer().serializeToString(document.querySelector('#mx-line svg')) + [...document.querySelectorAll('#galaxy .mx-back *, #mx-line svg *')].map(n => getComputedStyle(n).transform + getComputedStyle(n).strokeDashoffset + getComputedStyle(n).opacity).join('|')
+      const one = shot()
+      await new Promise(ok => setTimeout(ok, 600))
+      return { moving: ${moving}, same: one === shot() }
+    })()`
+    try {
+      assert.deepEqual(await page.evaluate(url, ready, frames, { reducedMotion: true }), { moving: 0, same: true })
+      const off = await page.evaluate<{ moving: number; same: boolean }>(url, ready, `(async () => { document.getElementById('motion').click(); return await ${frames} })()`)
+      assert.deepEqual(off, { moving: 0, same: true })
+      await page.evaluate(url, ready, `document.getElementById('motion').click()`)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('at 375px and on a laptop, light and dark, nothing scrolls sideways and the timeline is the phone\'s size on a phone', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    const page = await openBrowser(exe)
+    try {
+      for (const width of [375, 1280])
+        for (const scheme of ['light', 'dark'] as const) {
+          const seen = await page.evaluate<{ overflow: number; view: string; right: number; width: number }>(
+            url,
+            ready,
+            `(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, view: document.querySelector('#mx-line svg').getAttribute('viewBox'), right: Math.max(...[...document.querySelectorAll('#mx, #mx *')].map(n => n.getBoundingClientRect().right)), width: innerWidth }))()`,
+            { width, scheme },
+          )
+          assert.equal(seen.overflow, 0, `${width} ${scheme}`)
+          assert.ok(seen.right <= seen.width, JSON.stringify(seen))
+          assert.equal(seen.view, width === 375 ? '0 0 360 130' : '0 0 900 189', `${width} ${scheme}`)
+        }
+    } finally {
+      await page.close()
+    }
+  })
+})
