@@ -8,7 +8,8 @@
 import type { ChildProcess } from 'node:child_process'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import type { Socket } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -167,7 +168,7 @@ if (process.platform !== 'win32')
 async function askToClose(port: number) {
   try {
     const version = (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5_000) })).json()) as { webSocketDebuggerUrl: string }
-    const ws = new WebSocket(version.webSocketDebuggerUrl)
+    const ws = new WebSocket(at(version.webSocketDebuggerUrl, port))
     await new Promise((ok, fail) => {
       ws.onopen = ok
       ws.onerror = fail
@@ -178,6 +179,47 @@ async function askToClose(port: number) {
     // the sweep ends it
   }
 }
+
+/** The Fetch standard's bad ports (https://fetch.spec.whatwg.org/#port-blocking), which Node's fetch and WebSocket refuse to reach ("bad port"). */
+const BAD_PORTS = new Set([
+  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531,
+  532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+])
+
+export const isBadPort = (port: number) => BAD_PORTS.has(port)
+
+/**
+ * The port to reach the browser's DevTools on, and how to let it go (T-75). The system may give the browser a bad port
+ * (Windows' dynamic range can start at 1024): then a relay on 127.0.0.1, on a port that is not bad, passes every
+ * connection through to it. It does not keep the test process running. Closing it takes no new connection; the ones
+ * open (as the one that just sent Browser.close) end when the browser does.
+ */
+async function reach(port: number): Promise<{ port: number; close: () => void }> {
+  if (!isBadPort(port)) return { port, close: () => {} }
+  const pass = (from: Socket, to: Socket) => {
+    from.unref()
+    from.pipe(to)
+    from.on('error', () => to.destroy())
+    from.on('close', () => to.destroy())
+  }
+  for (let tries = 0; tries < 10; tries++) {
+    const relay = createServer(socket => {
+      const browser = connect(port, '127.0.0.1')
+      pass(socket, browser)
+      pass(browser, socket)
+    })
+    await new Promise<void>((ok, fail) => relay.once('error', fail).listen(0, '127.0.0.1', ok))
+    relay.unref()
+    const close = () => void relay.close()
+    const relayPort = (relay.address() as AddressInfo).port
+    if (!isBadPort(relayPort)) return { port: relayPort, close }
+    close()
+  }
+  throw new Error(`no port to reach the browser's DevTools (${port}) on`)
+}
+
+/** `url` (a DevTools WebSocket address) at `port` on 127.0.0.1, where the relay may be. */
+const at = (url: string, port: number) => Object.assign(new URL(url), { host: `127.0.0.1:${port}` }).href
 
 /** How long a closing browser may take to end its processes before they are ended for it, and how long they may take to be gone. Slow on a busy Windows machine: a browser told to close, or a process ended by force, took from 15 s to over 80 s to be gone there. */
 const CLOSE_GRACE_MS = 20_000
@@ -191,10 +233,10 @@ export type Browser = {
   profile: string
 }
 
-/** `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how long it may take to say where it listens. A failed start throws once none of its processes runs, with the profile it had as `profile`. */
-export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000 }: { before?: string[]; startTimeoutMs?: number } = {}): Promise<Browser> {
+/** `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick one). A failed start throws once none of its processes runs, with the profile it had as `profile`. */
+export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, port: askedPort = 0 }: { before?: string[]; startTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), 'pm-browser-'))
-  const child: ChildProcess = spawn(exe, [...before, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], {
+  const child: ChildProcess = spawn(exe, [...before, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--remote-debugging-port=${askedPort}`, `--user-data-dir=${profile}`, 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
     env: REAL_ENV,
@@ -202,7 +244,7 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
     detached: process.platform !== 'win32',
   })
   OPEN.set(child, profile)
-  const port = await new Promise<number>((ok, fail) => {
+  const devtools = await new Promise<number>((ok, fail) => {
     let said = ''
     child.stderr!.on('data', chunk => {
       said += String(chunk)
@@ -211,7 +253,7 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
     })
     child.on('exit', code => fail(new Error(`the browser ended (${code}) before it listened`)))
     setTimeout(() => fail(new Error('the browser did not say where it listens')), startTimeoutMs).unref()
-  }).catch(async (err: Error) => {
+  }).then(reach).catch(async (err: Error) => {
     // A browser that ended before it listened may have handed over to processes it started, whose parent is now
     // gone (taskkill /T finds no tree under an ended id): they are found by the profile on their command line. endNow
     // ends the tree of one that still runs (it timed out) and leaves the id of one that ended alone.
@@ -227,8 +269,8 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
   ;(child.stderr as Socket).unref()
 
   const evaluate = async <T>(url: string, ready: string, expression: string, options: { width?: number; scheme?: 'light' | 'dark'; reducedMotion?: boolean } = {}): Promise<T> => {
-    const target = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }
-    const ws = new WebSocket(target.webSocketDebuggerUrl)
+    const target = (await (await fetch(`http://127.0.0.1:${devtools.port}/json/new?about:blank`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }
+    const ws = new WebSocket(at(target.webSocketDebuggerUrl, devtools.port))
     await new Promise((ok, fail) => {
       ws.onopen = ok
       ws.onerror = fail
@@ -273,7 +315,8 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
     /** Returns once no process with this browser's profile runs and the profile is removed; throws when some did not end. */
     close: async () => {
       if (!OPEN.delete(child)) return
-      await askToClose(port)
+      await askToClose(devtools.port)
+      devtools.close()
       const left = await sweep(profile, { graceMs: CLOSE_GRACE_MS, limitMs: GONE_LIMIT_MS })
       removeProfile(profile)
       if (left.length) throw new Error(`the browser's processes ${left.join(', ')} did not end`)
