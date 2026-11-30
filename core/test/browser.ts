@@ -242,6 +242,9 @@ function lastSaid(said: string): string {
   return text ? `; it said:\n${text.length > 4_000 ? `…${text.slice(-4_000)}` : text}` : '; it said nothing'
 }
 
+/** How long an ended browser's stderr may stay open, held by a helper, before the start fails without the rest of what it says. */
+const STDERR_END_MS = 2_000
+
 /** `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick one). A failed start throws once none of its processes runs, with the profile it had as `profile`. */
 export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, port: askedPort = 0 }: { before?: string[]; startTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), 'pm-browser-'))
@@ -260,7 +263,15 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
       const m = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(said)
       if (m) ok(Number(m[1]))
     })
-    child.on('exit', code => fail(new Error(`the browser ended (${code}) before it listened${lastSaid(said)}`)))
+    // Node may tell of the end before the last of stderr has been read, and a helper the browser started may still
+    // write to it: the start fails once stderr has ended, or after STDERR_END_MS when a helper keeps it open (T-79 QA).
+    // Not on 'close', which waits for every holder of stderr: a helper left running would hold the failure until the timeout.
+    child.on('exit', code => {
+      const ended = () => fail(new Error(`the browser ended (${code}) before it listened${lastSaid(said)}`))
+      if (child.stderr!.readableEnded) return ended()
+      child.stderr!.once('end', ended)
+      setTimeout(ended, STDERR_END_MS)
+    })
     setTimeout(() => fail(new Error(`the browser did not say where it listens within ${startTimeoutMs / 1000} s${lastSaid(said)}`)), startTimeoutMs).unref()
   }).then(reach).catch(async (err: Error) => {
     // A browser that ended before it listened may have handed over to processes it started, whose parent is now
