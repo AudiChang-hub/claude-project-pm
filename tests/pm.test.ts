@@ -5195,8 +5195,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const olderLog = { version: '1.1.0', entries: [{ kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] }, { kind: 'text', project: projectKey(PROJECT) }, { kind: 'prepush', project: projectKey(PROJECT), command: '"C:/home/.project-pm/bin/project-pm-1.1.0.exe"' }] }
   const upgradeWords =
     lang === 'en'
-      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. Run /reload-plugins; sessions you start from now on use it too.', failed: /^The update didn’t finish\. Every change it made was put back/ }
-      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。請執行 /reload-plugins；之後開的 Session 也會用新版。', failed: /^更新沒有完成，這次的改動都已還原/ }
+      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. Sessions you start from now on use it; sessions already open (this PM too) keep the old core for their project-pm tools and board until you reopen them, which /reload-plugins does not do, so reopen them.', failed: /^The update didn’t finish\. Every change it made was put back/ }
+      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。之後開的 Session 會用新版；已經開著的 Session（包括這個 PM）在重新開啟之前，project-pm 工具和看板都還是舊版核心，/reload-plugins 不會換掉它，請把它們重新開啟。', failed: /^更新沒有完成，這次的改動都已還原/ }
 
   test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's init`, options, async ($, on) => {
     const { ui, world: w } = await setupPane($, on, 'fine', undefined, olderLog)

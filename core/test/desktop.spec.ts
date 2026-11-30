@@ -12,14 +12,17 @@ import { t } from '../../hooks/messages'
 import { STATUS, boardText, keyFile, kpiOf, projectKey } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
 import { ROUND_FRESH_MS, projectSessions } from '../src/actors'
+import { boardCommand } from '../src/cli'
 import { runHook } from '../src/hook'
 import { actorFile } from '../src/host'
 import { connectionActor } from '../src/identity'
 import { McpSession } from '../src/mcp'
+import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { projectRefOf, resolveProject } from '../src/project'
 import { changeActor, closedAtMissing, fillClosedAt, loadProject, paths } from '../src/store'
 import { boardOf, ledgerTool, reportTool } from '../src/tools'
+import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, NOW, hostWith, world } from './helpers'
 
@@ -383,6 +386,36 @@ for (const lang of LANGS) {
       roundOf([...list, listed('local_t74_wip', '', 60), listed('local_t74_rel', 'T-58 look, round 2', 60)])
       const shown = Object.fromEntries((await boardOf(w.ctx('local_pm'), ref, false)).json.actors.map(a => [a.id, a.status]))
       assert.deepEqual([shown.local_t74_wip, shown.local_t74_rel], ['open', 'unreleased'])
+    })
+
+    test('a core older than the one the settings now start says so on the board the PM calls, over MCP and on the command line (T-74)', async () => {
+      const logFile = paths(w.env).installLog
+      const logWith = (version: string) => write(logFile, { version, entries: [{ kind: 'mcp', command: [join(w.home, '.project-pm', 'bin', `project-pm-${version}.exe`), 'mcp'], at: NOW }] })
+      // What the PM's session gets from its own MCP server: a tools/call of board.
+      const viaMcp = async () => {
+        const session = new McpSession({ cwd: w.repo, env: desktopEnv('local_pm'), run: hostWith(), now: () => NOW })
+        await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } } })
+        const out = (await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'board', arguments: {} } })) as { result: { content: { text: string }[] } }
+
+        return out.result.content.map(c => c.text).join('\n')
+      }
+      const viaCli = async () => (await boardCommand(w.ctx('cli'), [])).text
+      const outdated = (configured: string) => ct('board.coreOutdated', { running: VERSION, configured })
+      // Updated since this program started (its session was opened before): every board it answers says so.
+      logWith('99.0.0')
+      // Each answer in the language its call set (the MCP server and the command line take the system's): read in it.
+      for (const call of [viaMcp, viaCli, async () => (await boardOf(w.ctx('local_pm'), ref, false)).text]) {
+        const board = await call()
+        const attention = board.slice(board.indexOf(t('board.section.attention')), board.indexOf(t('board.section.items')))
+        assert.ok(attention.includes(outdated('99.0.0')), board)
+      }
+      assert.ok((await boardOf(w.ctx('local_pm'), ref, false)).json.attention.some(line => line.text === outdated('99.0.0')))
+      // The program the settings start, or an older one there: nothing to say.
+      for (const version of [VERSION, '1.2.0']) {
+        logWith(version)
+        assert.ok(!(await viaMcp()).includes(outdated(version)))
+        assert.ok(!(await viaCli()).includes(outdated(version)))
+      }
     })
 
     test('the PM marks its own ended agent handled through the core (agent_done): every board takes it, and a wrong id, a running one or another session is refused (T-74)', async () => {
