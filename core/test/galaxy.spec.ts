@@ -358,6 +358,98 @@ describe('the galaxy on the web board (T-73)', () => {
     }
   })
 
+  test('a motion the board does not draw is dropped: an unknown name, a lap or steps not in the board\'s form, and nothing from the data runs (T-76)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // Each part: its data-gx, -d, -n and -o, as a picture from elsewhere could carry them. Only the first is the board's form.
+    const parts: [string, string, string, string, string][] = [
+      ['ok', 'spin', '2s', '16', '0s'],
+      ['name-unknown', 'evil', '2s', '16', '0s'],
+      ['name-case', 'SPIN', '2s', '16', '0s'],
+      ['name-space', 'spin ', '2s', '16', '0s'],
+      ['name-two', 'spin;ping', '2s', '16', '0s'],
+      ['name-proto', '__proto__', '2s', '16', '0s'],
+      ['name-empty', '', '2s', '16', '0s'],
+      ['d-rule', 'spin', '2s;animation:gx-ping 1s infinite', '16', '0s'],
+      ['d-unitless', 'spin', '2', '16', '0s'],
+      ['d-other-unit', 'spin', '2000ms', '16', '0s'],
+      ['d-negative', 'spin', '-2s', '16', '0s'],
+      ['d-var', 'spin', 'var(--gx-t)', '16', '0s'],
+      ['d-calc', 'spin', 'calc(2s)', '16', '0s'],
+      ['d-exponent', 'spin', '1e3s', '16', '0s'],
+      ['d-newline', 'spin', '2s&#10;', '16', '0s'],
+      ['d-empty', 'spin', '', '16', '0s'],
+      ['n-zero', 'spin', '2s', '0', '0s'],
+      ['n-negative', 'spin', '2s', '-4', '0s'],
+      ['n-fraction', 'spin', '2s', '1.5', '0s'],
+      ['n-exponent', 'spin', '2s', '1e3', '0s'],
+      ['n-paren', 'spin', '2s', '16)', '0s'],
+      ['n-rule', 'spin', '2s', '16;color:red', '0s'],
+      ['n-big', 'spin', '2s', '1234567', '0s'],
+      ['n-empty', 'spin', '2s', '', '0s'],
+      ['o-rule', 'spin', '2s', '16', '0s;color:red'],
+    ]
+    const PWN = `document.body.setAttribute('data-pwned','gx')`
+    const g = ([id, gx, d, n, o]: (typeof parts)[number]) => `<g id="gx-probe-${id}" data-gx="${gx}" data-gx-d="${d}" data-gx-n="${n}" data-gx-o="${o}" onload="${PWN}" onanimationstart="${PWN}"><circle r="4" fill="#fff"/></g>`
+    // Without its data-gx-n and -o: a lap alone is no motion either.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 470" class="gx-svg" onload="${PWN}">${parts.map(g).join('')}<g id="gx-probe-d-only" data-gx="spin" data-gx-d="2s"><circle r="4"/></g><text x="10" y="10">&lt;img src=x onerror="${PWN}"&gt;</text></svg>`
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ drawn: boolean; parts: Record<string, { gx: string | null; vars: string; animation: string; running: number }>; pwned: string | null; handlers: number; made: number; text: string }>(
+        url,
+        ready,
+        `(async () => {
+          // The board's next answer carries this picture at both sizes (the page asks again every 5 s).
+          const svg = ${JSON.stringify(svg)}
+          const real = window.fetch
+          window.fetch = async (input, init) => {
+            if (!String(input).startsWith('/api/board')) return real(input, init)
+            const headers = { ...(init && init.headers) }
+            delete headers['If-None-Match']
+            const data = await (await real(input, { ...init, headers })).json()
+            data.cosmos = { ...data.cosmos, wide: { svg, bodies: [] }, narrow: { svg, bodies: [] } }
+            return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"probe"' } })
+          }
+          for (let i = 0; i < 100 && !document.getElementById('gx-probe-ok'); i++) await new Promise(ok => setTimeout(ok, 100))
+          await new Promise(ok => setTimeout(ok, 300))
+          window.fetch = real
+          const parts = {}
+          for (const node of document.querySelectorAll('#galaxy [id^="gx-probe-"]')) {
+            parts[node.id.slice('gx-probe-'.length)] = {
+              gx: node.getAttribute('data-gx'),
+              vars: ['d', 'n', 'o'].map(name => node.style.getPropertyValue('--gx-' + name)).join('|'),
+              animation: getComputedStyle(node).animationName,
+              running: node.getAnimations().length,
+            }
+          }
+          const box = document.getElementById('galaxy')
+          return {
+            drawn: !!document.getElementById('gx-probe-ok'),
+            parts,
+            pwned: document.body.getAttribute('data-pwned'),
+            handlers: [...box.querySelectorAll('*')].filter(n => [...n.attributes].some(a => /^on/i.test(a.name))).length,
+            made: box.querySelectorAll('img, script, foreignObject, image, a, iframe').length,
+            text: box.querySelector('svg text').textContent,
+          }
+        })()`,
+      )
+      assert.equal(seen.drawn, true, 'the probe picture was not drawn')
+      // The board's form moves, its figures set as the variables the rules read.
+      assert.deepEqual(seen.parts.ok, { gx: 'spin', vars: '2s|16|0s', animation: 'gx-spin', running: 1 })
+      // Everything else stands still: its data-gx taken off, no variable set, no animation.
+      const dropped = [...parts.slice(1).map(p => p[0]), 'd-only']
+      assert.deepEqual(Object.keys(seen.parts).sort(), ['ok', ...dropped].sort())
+      for (const id of dropped) assert.deepEqual(seen.parts[id], { gx: null, vars: '||', animation: 'none', running: 0 }, id)
+      // Nothing from the data ran or became an element; its words are text.
+      assert.equal(seen.pwned, null)
+      assert.equal(seen.handlers, 0)
+      assert.equal(seen.made, 0)
+      assert.equal(seen.text, `<img src=x onerror="${PWN}">`)
+    } finally {
+      await page.close()
+    }
+  })
+
   test('the orbits change frame on the same steps as every other motion, whatever the clock says when it is drawn (T-76)', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
