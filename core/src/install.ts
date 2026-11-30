@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -532,14 +532,16 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return async () => undefined
     default: {
       const prior = await textOf(change.file)
+      // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
+      const mode = prior === null ? null : (await stat(change.file)).mode & 0o7777
       const aside = join(dirname(change.file), 'pre-push.local')
       const wasAside = change.kind === 'prepush' && existsSync(aside)
 
       return async () => {
         if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
         if (prior === null) return unlink(change.file).catch(() => undefined)
-
-        return writeAtomic(change.file, prior)
+        await writeAtomic(change.file, prior)
+        if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
       }
     }
   }
