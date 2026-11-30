@@ -876,6 +876,19 @@ ol {
   width: 100%;
   height: auto;
 }
+/* The project's history (T-80) under the galaxy: a picture of its own, the galaxy's frame unfilled over it. */
+.gx {
+  position: relative;
+}
+.gx > .gx-svg {
+  position: relative;
+  z-index: 1;
+}
+.gx > .mx-under {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
 /* The galaxy's own rules, word for word as hooks/galaxy.ts has them (GALAXY_CSS, then GALAXY_WEB_CSS; core/test/galaxy.spec.ts
    checks it). Here, not in the picture: the board's CSP takes no inline style (src/http.ts). Each moving part says its
    motion in data-gx and its figures in data-gx-d, -n, -o and -at, which app.js sets as these variables (the CSSOM). The
@@ -914,15 +927,19 @@ ol {
    hooks/cosmic.ts has them (COSMIC_WEB_CSS; core/test/cosmic.spec.ts checks it). Every step on the half-second grid, every
    delay from the board's clock (--gx-t, which app.js sets on the galaxy and on the timeline alike). */
 @keyframes mx-drift{from{transform:translate(0,0)}to{transform:translate(-12px,6px)}}
-@keyframes mx-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-16}}
 @keyframes mx-turn{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-@keyframes mx-run{from{stroke-dashoffset:4}to{stroke-dashoffset:-100}}
 @keyframes mx-lamp{from{opacity:.45}to{opacity:1}}
-.mx-drift{animation:mx-drift 30s steps(30) calc(0s - var(--gx-t,0s)) infinite alternate}
-.mx-flow{animation:mx-flow 4s steps(4) calc(0s - var(--gx-t,0s)) infinite}
-.mx-turn{animation:mx-turn 600s steps(600) calc(0s - var(--gx-t,0s)) infinite}
-.mx-run{animation:mx-run 4s steps(8) calc(0s - var(--gx-t,0s)) infinite}
-.mx-lamp{animation:mx-lamp 1s steps(2) calc(0s - var(--gx-t,0s)) infinite alternate}
+@keyframes mx-flow{0%{opacity:1}25%,100%{opacity:0}}
+@keyframes mx-run{from{transform:translateX(0)}to{transform:translateX(100%)}}
+.mx-run{transform-box:fill-box}
+.mx-drift{animation:mx-drift 30s steps(15) calc(0s - var(--gx-t,0s)) infinite alternate}
+.mx-turn{animation:mx-turn 600s steps(300) calc(0s - var(--gx-t,0s)) infinite}
+.mx-lamp{animation:mx-lamp 2s steps(2) calc(0s - var(--gx-t,0s)) infinite alternate}
+.mx-flow{animation:mx-flow 8s steps(4) calc(0s - var(--gx-t,0s)) infinite}
+.mx-run{animation:mx-run 8s steps(8) calc(0s - var(--gx-t,0s)) infinite}
+.mx-flow.mx-k1{animation-delay:calc(-6s - var(--gx-t,0s))}
+.mx-flow.mx-k2{animation-delay:calc(-4s - var(--gx-t,0s))}
+.mx-flow.mx-k3{animation-delay:calc(-2s - var(--gx-t,0s))}
 .gx-tip {
   position: absolute;
   z-index: 3;

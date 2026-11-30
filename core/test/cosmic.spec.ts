@@ -109,11 +109,15 @@ describe('the board JSON carries the history the pane draws from the same projec
     assert.equal(pane.R, 1)
     assert.equal(pane.D, 1)
     assert.match(json.cosmos.history.releases, /^1 release · latest v0\.1\.0$/)
-    for (const svg of [json.cosmos.history.wide, json.cosmos.history.narrow, json.cosmos.wide.svg, json.cosmos.narrow.svg]) {
+    for (const svg of [json.cosmos.history.wide, json.cosmos.history.narrow, json.cosmos.history.backWide, json.cosmos.history.backNarrow, json.cosmos.wide.svg, json.cosmos.narrow.svg]) {
       assert.ok(!/<style|\sstyle=|data:|<image|href=/.test(svg), 'an inline style, an image or a link in the board\'s picture')
     }
     // The layers sit behind the galaxy's bodies; the narrow galaxy keeps the pane's size.
-    assert.ok(json.cosmos.wide.svg.indexOf('mx-back') < json.cosmos.wide.svg.indexOf('gx-scene'))
+    // The layers are a picture of their own under the galaxy, the galaxy's frame unfilled over them, at both sizes.
+    assert.ok(!json.cosmos.wide.svg.includes('mx-back') && json.cosmos.history.backWide.includes('class="mx-back"'))
+    assert.match(json.cosmos.wide.svg, /^<svg [^>]*><defs>.*?<\/defs><path d="M14 \.5H899\.5V456L886 469\.5H\.5V14Z" fill="none" stroke="#2c3a57"\/>/)
+    assert.match(json.cosmos.history.backWide, /viewBox="0 0 900 470" class="mx-under"><path [^>]*fill="#060a12"\/>/)
+    assert.match(json.cosmos.history.backNarrow, /viewBox="0 0 428 236" class="mx-under"/)
     assert.match(json.cosmos.narrow.svg, /viewBox="0 0 428 236"/)
     assert.match(json.cosmos.history.narrow, /viewBox="0 0 360 130"/)
   })
@@ -121,13 +125,21 @@ describe('the board JSON carries the history the pane draws from the same projec
   test('app.css has the history\'s rules word for word, every step and delay on the board\'s half-second grid', () => {
     const css = readFileSync(fileURLToPath(new URL('../src/web/app.css', import.meta.url)), 'utf8')
     for (const rule of COSMIC_WEB_CSS) assert.ok(css.includes(rule), `app.css lacks ${rule}`)
-    for (const rule of COSMIC_WEB_CSS.filter(r => r.startsWith('.mx-'))) {
+    for (const rule of COSMIC_WEB_CSS.filter(r => r.includes('{animation:'))) {
       const m = /animation:mx-[a-z]+ (\d+)s steps\((\d+)\) calc\(0s - var\(--gx-t,0s\)\) infinite/.exec(rule)
       assert.ok(m, rule)
       const step = Number(m[1]) / Number(m[2])
       // A whole number of half seconds: on the 8 and 6 a second grids alike.
       assert.ok(Math.abs(step * 2 - Math.round(step * 2)) < 1e-9 && step >= 0.5, rule)
     }
+    // Each phase of a motion made of phases starts a whole number of half seconds on, from the same clock.
+    for (const rule of COSMIC_WEB_CSS.filter(r => r.includes('{animation-delay:'))) {
+      const m = /^\.mx-[a-z]+\.mx-k\d\{animation-delay:calc\((-?[\d.]+)s - var\(--gx-t,0s\)\)\}$/.exec(rule)
+      assert.ok(m, rule)
+      assert.equal(Number(m[1]) * 2, Math.round(Number(m[1]) * 2), rule)
+    }
+    // Only transform and opacity move (an animated stroke-dashoffset is serviced every frame: measured in T-80).
+    for (const rule of COSMIC_WEB_CSS.filter(r => r.startsWith('@keyframes'))) assert.ok(!/stroke-dashoffset/.test(rule), rule)
   })
 })
 
@@ -135,7 +147,7 @@ describe('the cosmic timeline on the web board (T-80)', () => {
   let w: World
   let served: Served
   let url: string
-  const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && !!document.querySelector('#mx-line svg') && !!document.querySelector('#galaxy svg .mx-back')`
+  const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && !!document.querySelector('#mx-line svg') && !!document.querySelector('#galaxy > svg.mx-under .mx-back') && document.querySelector('#galaxy > svg').classList.contains('gx-svg')`
 
   beforeEach(async () => {
     w = world('en')
@@ -215,14 +227,16 @@ describe('the cosmic timeline on the web board (T-80)', () => {
     try {
       for (const width of [375, 1280])
         for (const scheme of ['light', 'dark'] as const) {
-          const seen = await page.evaluate<{ overflow: number; view: string; right: number; width: number }>(
+          const seen = await page.evaluate<{ overflow: number; view: string; right: number; width: number; under: string; over: string }>(
             url,
             ready,
-            `(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, view: document.querySelector('#mx-line svg').getAttribute('viewBox'), right: Math.max(...[...document.querySelectorAll('#mx, #mx *')].map(n => n.getBoundingClientRect().right)), width: innerWidth }))()`,
+            `(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, view: document.querySelector('#mx-line svg').getAttribute('viewBox'), right: Math.max(...[...document.querySelectorAll('#mx, #mx *')].map(n => n.getBoundingClientRect().right)), width: innerWidth, under: JSON.stringify(document.querySelector('#galaxy > .mx-under').getBoundingClientRect()), over: JSON.stringify(document.querySelector('#galaxy > .gx-svg').getBoundingClientRect()) }))()`,
             { width, scheme },
           )
           assert.equal(seen.overflow, 0, `${width} ${scheme}`)
           assert.ok(seen.right <= seen.width, JSON.stringify(seen))
+          // The layers lie exactly under the galaxy.
+          assert.equal(seen.under, seen.over)
           assert.equal(seen.view, width === 375 ? '0 0 360 130' : '0 0 900 189', `${width} ${scheme}`)
         }
     } finally {

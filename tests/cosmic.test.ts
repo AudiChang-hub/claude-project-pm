@@ -193,7 +193,7 @@ test('the pane: the history behind the bodies and its timeline under them, at mo
     // Behind the bodies: the layers come before the galaxy's scene.
     expect(g.indexOf('mx-back')).toBeLessThan(g.indexOf('gx-scene'))
     // Every part's delay from the clock, on the half-second grid.
-    const delays = [...g.matchAll(/class="mx-[a-z]+" style="animation-delay:-([\d.]+)s"/g)].map(m => Number(m[1]))
+    const delays = [...g.matchAll(/class="mx-[a-z]+(?: mx-k\d)?"(?: opacity="0")? style="animation-delay:-([\d.]+)s"/g)].map(m => Number(m[1]))
     expect(delays.length).toBeGreaterThanOrEqual(c.D ? 3 : 2)
     for (const d of delays) expect(d * 2).toBe(Math.round(d * 2))
     // The same galaxy without the history: v1.4's picture, untouched.
@@ -227,7 +227,9 @@ test('the timeline says it without color: lived bands solid, ahead hatched, a di
   const { svg } = timelineSvg(c, 'pane', { mode: 'pane', clock: 0, isFull: true })
   expect((svg.match(/l3 3l-3 3l-3 -3z/g) ?? []).length).toBe(c.R)
   expect(svg).toContain('stroke="#6b789a" stroke-opacity=".7"')
-  expect(svg).toContain('pathLength="100"')
+  // The photon: one dot in a group spanning the way, moved by an eighth of the group's own width a step.
+  expect((svg.match(/class="mx-run"/g) ?? []).length).toBe(1)
+  expect(COSMIC_PANE_CSS).toContain('.mx-run{transform-box:fill-box}')
   expect(svg).toContain('class="mx-lamp"')
   expect(svg).toContain(MESSAGES['zh-TW'][`cosmic.epoch.${c.epoch}` as MessageKey])
   expect(svg).toContain('大霹靂')

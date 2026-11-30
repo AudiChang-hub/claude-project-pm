@@ -23,8 +23,8 @@
 // Each done item is a star with the [Fe/H] of the gas it was born in: the releases before it closed, as galactic
 // archaeology reads real stars. The epochs are bands of redshift (EPOCHS), their bounds cited in the docs.
 //
-// Pure vector, no script; CSS animation of transform, opacity and stroke-dashoffset only, every step on the half-second
-// grid the galaxy's own steps share (the web board's 8 and 6 a second, the pane's 12), so it adds no paint of its own:
+// Pure vector, no script; CSS animation of transform and opacity only, every step on the half-second
+// grid the galaxy's own steps share (the web board's 8 and 6 a second, the pane's 12), so it adds no step of its own:
 // the pane's picture carries the rules in its <style>, the web board has them in core/src/web/app.css word for word.
 
 import { escapeText } from './galaxy'
@@ -272,45 +272,69 @@ function alienGlyph(v: number, x: number, y: number, h: number, color: string): 
 
 // ── Motion: the rules both pictures share, and each one's own ──
 
-/** The keyframes: the CMB drifting, matter flowing along the filaments, the disk turning, the photon running, the lamp. */
+/**
+ * The keyframes: the CMB drifting, the disk turning, the lamp breathing (transform and opacity only), and two motions
+ * made of phases: matter flowing along the filaments (four copies of the dashes, each a quarter of a dash period on, lit
+ * one after another; a phase is an opacity step), and the photon running to the marker (a translation by its own width).
+ * Measured (T-80): an animated stroke-dashoffset is serviced on every frame whatever its steps, which doubled the
+ * board's main thread; opacity and transform step only on their steps.
+ */
 const COSMIC_KEYFRAMES = [
   '@keyframes mx-drift{from{transform:translate(0,0)}to{transform:translate(-12px,6px)}}',
-  '@keyframes mx-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-16}}',
   '@keyframes mx-turn{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}',
-  '@keyframes mx-run{from{stroke-dashoffset:4}to{stroke-dashoffset:-100}}',
   '@keyframes mx-lamp{from{opacity:.45}to{opacity:1}}',
+  '@keyframes mx-flow{0%{opacity:1}25%,100%{opacity:0}}',
+  '@keyframes mx-run{from{transform:translateX(0)}to{transform:translateX(100%)}}',
+  '.mx-run{transform-box:fill-box}',
 ]
 /**
- * Each motion: name, seconds a lap, steps, there and back. The layers behind the galaxy cover all of it, so they step
- * once a second (each step paints the whole picture once); the timeline's small parts twice. Every step on the
- * half-second grid of the galaxy's own steps.
+ * Each motion: name, seconds a lap, steps, there and back, and its phases. The layers behind the galaxy cover all of it,
+ * so they step every two seconds, all on the same steps (each step records the whole picture's paint once: measured,
+ * once a second cost the board's main thread a sixth more); the timeline's small parts once a second. Every step on
+ * the half-second grid of the galaxy's own steps.
  */
 const COSMIC_MOVES = [
-  ['drift', 'mx-drift', 30, 30, true],
-  ['flow', 'mx-flow', 4, 4, false],
-  ['turn', 'mx-turn', 600, 600, false],
-  ['run', 'mx-run', 4, 8, false],
-  ['lamp', 'mx-lamp', 1, 2, true],
+  ['drift', 'mx-drift', 30, 15, true, 1],
+  ['turn', 'mx-turn', 600, 300, false, 1],
+  ['lamp', 'mx-lamp', 2, 2, true, 1],
+  ['flow', 'mx-flow', 8, 4, false, 4],
+  ['run', 'mx-run', 8, 8, false, 1],
 ] as const
 type CosmicMove = (typeof COSMIC_MOVES)[number][0]
-const moveRule = ([cls, name, d, n, alt]: (typeof COSMIC_MOVES)[number], delay: string) => `.mx-${cls}{animation:${name} ${d}s steps(${n})${delay} infinite${alt ? ' alternate' : ''}}`
+const moveOf = (cls: CosmicMove) => COSMIC_MOVES.find(m => m[0] === cls)!
+/** Phase k of a motion of n phases is lit k steps after phase 0: its delay, seconds (before the clock). */
+const phaseDelay = (cls: CosmicMove, k: number) => {
+  const [, , d, , , n] = moveOf(cls)
+
+  return -(((n - k) % n) * d) / n
+}
+const moveRule = ([cls, name, d, n, alt]: (typeof COSMIC_MOVES)[number], delay: (s: number) => string) => `.mx-${cls}{animation:${name} ${d}s steps(${n})${delay(0)} infinite${alt ? ' alternate' : ''}}`
+const phaseRules = (delay: (s: number) => string) =>
+  COSMIC_MOVES.flatMap(([cls, , , , , n]) => Array.from({ length: n - 1 }, (_, i) => `.mx-${cls}.mx-k${i + 1}{animation-delay:${delay(phaseDelay(cls, i + 1)).trim()}}`))
+const webDelay = (s: number) => ` calc(${n2(s)}s - var(--gx-t,0s))`
 /** The pane's picture: in its own <style>; each part's delay from the pane's clock, in a style attribute of its own. */
-export const COSMIC_PANE_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, ''))]
+export const COSMIC_PANE_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, () => ''))]
 /**
  * The web board's (its CSP takes no inline style): in core/src/web/app.css word for word (core/test/cosmic.spec.ts),
  * every delay from the board's half-second clock (--gx-t), so a picture drawn again carries on where it was.
  */
-export const COSMIC_WEB_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, ' calc(0s - var(--gx-t,0s))'))]
+export const COSMIC_WEB_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, webDelay)), ...phaseRules(webDelay)]
 
 export type CosmicOptions = { mode: 'pane' | 'web'; clock?: number }
-/** A part's motion: its class, and on the pane its delay from the clock (on the grid), so it carries on where it was. */
-function moving(cls: CosmicMove, o: CosmicOptions): string {
-  if (o.mode === 'web') return ` class="mx-${cls}"`
-  const [, , d, , alt] = COSMIC_MOVES.find(m => m[0] === cls)!
+/**
+ * A part's motion: its class (and phase k's), and on the pane its delay from the clock (on the grid), so it carries on
+ * where it was. A phase other than the first stands unlit in a still frame (opacity 0, which the motion overrides).
+ */
+function moving(cls: CosmicMove, o: CosmicOptions, k = 0): string {
+  const still = k ? ' opacity="0"' : ''
+  const names = k ? `mx-${cls} mx-k${k}` : `mx-${cls}`
+  if (o.mode === 'web') return ` class="${names}"${still}`
+  const [, , d, , alt] = moveOf(cls)
   const lap = alt ? 2 * d : d
-  const delay = Math.round((((o.clock ?? 0) % lap) + lap) % lap * 2) / 2
+  const at = (o.clock ?? 0) - phaseDelay(cls, k)
+  const delay = Math.round((((at % lap) + lap) % lap) * 2) / 2
 
-  return ` class="mx-${cls}" style="animation-delay:-${n2(delay)}s"`
+  return ` class="${names}"${still} style="animation-delay:-${n2(delay)}s"`
 }
 
 // ── The layers behind the galaxy ──
@@ -416,7 +440,7 @@ export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web', o: CosmicOpt
   const lit = shown.map(line).join('')
   const web =
     `<g class="mx-web" fill="none"><path d="${edges.map(line).join('')}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` +
-    (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n2(0.8 * Math.sqrt(k))}"/><path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n2(Math.sqrt(k))}" stroke-dasharray="2 14"${moving('flow', o)}/>` : '') +
+    (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n2(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map(q => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n2(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ''}${moving('flow', o, q)}/>`).join('')}` : '') +
     (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : '') +
     '</g>'
 
@@ -574,8 +598,13 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   const years = [Z_FIRST, 30, 6, 0].map(z => text(X(z), by + bh + 36 * s, fmtYears(cosmicTime(z), true), 9.5, FAINT, ` text-anchor="${z === 0 ? 'end' : z === Z_FIRST ? 'start' : 'middle'}"`)).join('')
   // A diamond per release, where it shipped.
   const releases = c.releases.map(r => `<path d="M${n2(X(r.z))} ${n2(by - 2 * s)}l${n2(3 * s)} ${n2(3 * s)}l${n2(-3 * s)} ${n2(3 * s)}l${n2(-3 * s)} ${n2(-3 * s)}z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join('')
-  // The photon, a short streak running from first light to the marker (its dash measured on the path: any length).
-  const photon = now - x0 > 6 * s ? `<path d="M${n2(x0)} ${n2(by + bh / 2)}H${n2(now)}" pathLength="100" stroke="#f4f8ff" stroke-width="${n2(2.4 * s)}" stroke-linecap="round" stroke-dasharray="4 200" stroke-dashoffset="-60"${moving('run', o)}/>` : ''
+  // The photon running from first light to the marker in eight steps: its group spans the way (an unfilled rect), so a
+  // step of an eighth of its own width (transform-box: fill-box) is an eighth of the way, whatever the way's length.
+  const run = now - x0
+  const photon =
+    run > 6 * s
+      ? `<g${moving('run', o)}><rect x="${n2(x0)}" y="${n2(by + bh / 2 - 2.2 * s)}" width="${n2(run - 4.4 * s)}" height="${n2(4.4 * s)}" fill="none"/><circle cx="${n2(x0 + 2.2 * s)}" cy="${n2(by + bh / 2)}" r="${n2(2.2 * s)}" fill="#f4f8ff"/></g>`
+      : ''
   const marker = `<path d="M${n2(now)} ${n2(by - 4 * s)}V${n2(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n2(2.2 * s)}"/><path d="M${n2(now)} ${n2(by + bh + 3 * s)}l${n2(-6 * s)} ${n2(9 * s)}h${n2(12 * s)}z" fill="${LIME}"${moving('lamp', o)}/>`
 
   // The pane: the epoch's line (two lines at most), and the singularity's when everything is done.
@@ -598,8 +627,22 @@ export function timelinePicture(c: Cosmic, size: TimelineSize): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-svg">${svg}</svg>`
 }
 
-/** The history as the web board shows it: the timelines, the readouts and every line in words (core/src/tools.ts). */
+/**
+ * The layers behind the galaxy as a picture of their own, on the galaxy's space and in its frame (the web board's): the
+ * page lays the galaxy, its frame unfilled, over it. Measured (T-80): inlined in the galaxy's picture, every step of a
+ * body paints the layers again; under it, only their own steps do.
+ */
+export function backdropPicture(c: Cosmic, specName: 'pane' | 'web'): string {
+  const { w, h, cut } = FRAMES[specName]
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName, { mode: 'web' })}</g></svg>`
+}
+
+/** The history as the web board shows it: the timelines, the layers behind the galaxy, the readouts and every line in words (core/src/tools.ts). */
 export type CosmicJson = {
+  /** The layers behind the galaxy, at the wide galaxy's size and the narrow (the pane's) one. */
+  backWide: string
+  backNarrow: string
   label: string
   alt: string
   wide: string
@@ -616,6 +659,8 @@ export type CosmicJson = {
 }
 export function cosmicJson(c: Cosmic): CosmicJson {
   return {
+    backWide: backdropPicture(c, 'web'),
+    backNarrow: backdropPicture(c, 'pane'),
     label: t('cosmic.label'),
     alt: cosmicAlt(c),
     wide: timelinePicture(c, 'wide'),

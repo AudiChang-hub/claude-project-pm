@@ -473,8 +473,10 @@ export type GalaxyOptions = {
   /**
    * The project's history (T-80, hooks/cosmic.ts): `back` drawn behind the bodies inside the frame (centred on it),
    * `below` a picture of the same width under the galaxy, `css` the rules they need (the pane's picture only).
+   * `isUnder` (the web board): the history is a picture of its own under this one (hooks/cosmic.ts backdropPicture), so
+   * the frame is left unfilled and the space shows from it: each step of the galaxy then paints its own picture only.
    */
-  cosmic?: { back: string; below?: { h: number; svg: string }; css?: readonly string[] }
+  cosmic?: { back: string; below?: { h: number; svg: string }; css?: readonly string[]; isUnder?: boolean }
 }
 
 export type Galaxy = { svg: string; bodies: CosmosBody[]; isSingular: boolean }
@@ -806,7 +808,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const defs =
     `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`
   const cut = 14
-  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${C.space}" stroke="${C.edge}"/>`
+  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.cosmic?.isUnder ? 'none' : C.space}" stroke="${C.edge}"/>`
   // The pane's corner: the share done, or the singularity's name (the picture may stay drawn long after a crunch).
   const hud = spec.labels ? '' : plate(10, h - 10, isSingular ? bodyName('singularity') : scene.ratio === null ? '—' : `${Math.round(ratio * 100)}%`, { size: 11, anchor: 'start', fill: C.lime, weight: 600 })
   // The history (T-80): behind the bodies, and the timeline under the galaxy (a gap of 6 between them).

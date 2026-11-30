@@ -569,7 +569,7 @@
     'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
     'offset', 'stop-color', 'stop-opacity', 'pathLength', 'text-anchor', 'font-family', 'font-size', 'font-weight', 'tabindex', 'role', 'data-key',
     'data-gx', 'data-gx-d', 'data-gx-n', 'data-gx-o', 'data-gx-at',
-    // The cosmic timeline's photon (T-80): where its streak stands in a still frame.
+    // The cosmic web's flowing dashes (T-80): each phase's dashes a quarter period on.
     'stroke-dashoffset',
   ])
   /** What a value must not hold: a link, a script, a load, an escape; url() only to the picture's own gradients. */
@@ -654,6 +654,7 @@
     const line = $('mx-line')
     let history = null
     let drawnLine = ''
+    let drawnBack = ''
     /** How long a bang or a crunch plays, ms (hooks/galaxy.ts ONE_SHOT_S, and a little more). */
     const ONE_SHOT_MS = 4200
     /** Below this width the galaxy is the pane's size, without names, and its card sits under it. */
@@ -792,8 +793,9 @@
       const next = slot.clientWidth && slot.clientWidth < WIDE_FROM ? 'narrow' : 'wide'
       const text = cosmos[next].svg
       const lineText = history ? history[next] : ''
+      const backText = history ? history[next === 'wide' ? 'backWide' : 'backNarrow'] : ''
       slot.classList.toggle('is-narrow', next === 'narrow')
-      if (!isForced && next === size && text === drawn && lineText === drawnLine) return
+      if (!isForced && next === size && text === drawn && lineText === drawnLine && backText === drawnBack) return
       const node = galaxyNode(text)
       const hadFocus = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : ''
       size = next
@@ -803,7 +805,11 @@
       // DENSE_WEB_FPS): the orbits, whose delays count from it, then change frame on the same steps as the other parts.
       const clock = `${(Math.round(((Date.now() / 1000) % 25200) * 2) / 2).toFixed(1)}s`
       box.style.setProperty('--gx-t', clock)
-      box.replaceChildren(...(node ? [node] : []))
+      // The history's layers: a picture of their own under the galaxy (after it in the page, drawn behind it), so a step of
+      // a body paints the galaxy's picture alone.
+      const backNode = node && backText ? galaxyNode(backText) : null
+      drawnBack = backText
+      box.replaceChildren(...(node ? [node] : []), ...(backNode ? [backNode] : []))
       // The timeline in the same task: its motions start with the galaxy's and count from the same clock.
       const lineNode = lineText ? galaxyNode(lineText) : null
       drawnLine = lineText

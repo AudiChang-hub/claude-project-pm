@@ -360,7 +360,7 @@ function isAgentId(id) {
 }
 // ── hooks/galaxy.ts, compiled (T-73): the PM as a black hole, its sessions, agents and open items as bodies ──
 // galaxy:begin
-const { BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, EPOCHS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, ONE_SHOT_S, PLANCK, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, alienDigits, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, experience, fmtA, fmtFeh, fmtT, fmtYears, fmtZ, galaxyAlt, galaxySvg, itemBody, metallicityOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, sessionBody, shellSeconds, timelineHeight, timelinePicture, timelineSvg } = (() => {
+const { BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, EPOCHS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, ONE_SHOT_S, PLANCK, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, alienDigits, backdropPicture, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, experience, fmtA, fmtFeh, fmtT, fmtYears, fmtZ, galaxyAlt, galaxySvg, itemBody, metallicityOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, sessionBody, shellSeconds, timelineHeight, timelinePicture, timelineSvg } = (() => {
 const getLang = () => lang;
 var TAU = Math.PI * 2;
 var n2 = (v) => (Math.round(v * 100) / 100).toString();
@@ -876,7 +876,7 @@ function galaxySvg(scene, specName, o) {
   ].join("");
   const defs = `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`;
   const cut = 14;
-  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${C.space}" stroke="${C.edge}"/>`;
+  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.cosmic?.isUnder ? "none" : C.space}" stroke="${C.edge}"/>`;
   const hud = spec.labels ? "" : plate(10, h - 10, isSingular ? bodyName("singularity") : scene.ratio === null ? "\u2014" : `${Math.round(ratio * 100)}%`, { size: 11, anchor: "start", fill: C.lime, weight: 600 });
   const back = o.cosmic?.back ? `<g transform="translate(${w / 2} ${h / 2})">${o.cosmic.back}</g>` : "";
   const below = o.cosmic?.below;
@@ -1043,27 +1043,38 @@ function alienGlyph(v, x, y, h, color) {
 }
 var COSMIC_KEYFRAMES = [
   "@keyframes mx-drift{from{transform:translate(0,0)}to{transform:translate(-12px,6px)}}",
-  "@keyframes mx-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-16}}",
   "@keyframes mx-turn{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}",
-  "@keyframes mx-run{from{stroke-dashoffset:4}to{stroke-dashoffset:-100}}",
-  "@keyframes mx-lamp{from{opacity:.45}to{opacity:1}}"
+  "@keyframes mx-lamp{from{opacity:.45}to{opacity:1}}",
+  "@keyframes mx-flow{0%{opacity:1}25%,100%{opacity:0}}",
+  "@keyframes mx-run{from{transform:translateX(0)}to{transform:translateX(100%)}}",
+  ".mx-run{transform-box:fill-box}"
 ];
 var COSMIC_MOVES = [
-  ["drift", "mx-drift", 30, 30, true],
-  ["flow", "mx-flow", 4, 4, false],
-  ["turn", "mx-turn", 600, 600, false],
-  ["run", "mx-run", 4, 8, false],
-  ["lamp", "mx-lamp", 1, 2, true]
+  ["drift", "mx-drift", 30, 15, true, 1],
+  ["turn", "mx-turn", 600, 300, false, 1],
+  ["lamp", "mx-lamp", 2, 2, true, 1],
+  ["flow", "mx-flow", 8, 4, false, 4],
+  ["run", "mx-run", 8, 8, false, 1]
 ];
-var moveRule = ([cls, name, d, n, alt], delay) => `.mx-${cls}{animation:${name} ${d}s steps(${n})${delay} infinite${alt ? " alternate" : ""}}`;
-var COSMIC_PANE_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, ""))];
-var COSMIC_WEB_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, " calc(0s - var(--gx-t,0s))"))];
-function moving(cls, o) {
-  if (o.mode === "web") return ` class="mx-${cls}"`;
-  const [, , d, , alt] = COSMIC_MOVES.find((m) => m[0] === cls);
+var moveOf = (cls) => COSMIC_MOVES.find((m) => m[0] === cls);
+var phaseDelay = (cls, k) => {
+  const [, , d, , , n] = moveOf(cls);
+  return -((n - k) % n * d) / n;
+};
+var moveRule = ([cls, name, d, n, alt], delay) => `.mx-${cls}{animation:${name} ${d}s steps(${n})${delay(0)} infinite${alt ? " alternate" : ""}}`;
+var phaseRules = (delay) => COSMIC_MOVES.flatMap(([cls, , , , , n]) => Array.from({ length: n - 1 }, (_, i) => `.mx-${cls}.mx-k${i + 1}{animation-delay:${delay(phaseDelay(cls, i + 1)).trim()}}`));
+var webDelay = (s) => ` calc(${n22(s)}s - var(--gx-t,0s))`;
+var COSMIC_PANE_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, () => ""))];
+var COSMIC_WEB_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, webDelay)), ...phaseRules(webDelay)];
+function moving(cls, o, k = 0) {
+  const still = k ? ' opacity="0"' : "";
+  const names = k ? `mx-${cls} mx-k${k}` : `mx-${cls}`;
+  if (o.mode === "web") return ` class="${names}"${still}`;
+  const [, , d, , alt] = moveOf(cls);
   const lap = alt ? 2 * d : d;
-  const delay = Math.round(((o.clock ?? 0) % lap + lap) % lap * 2) / 2;
-  return ` class="mx-${cls}" style="animation-delay:-${n22(delay)}s"`;
+  const at = (o.clock ?? 0) - phaseDelay(cls, k);
+  const delay = Math.round((at % lap + lap) % lap * 2) / 2;
+  return ` class="${names}"${still} style="animation-delay:-${n22(delay)}s"`;
 }
 function rng(seed) {
   let s = seed >>> 0 || 1;
@@ -1141,7 +1152,7 @@ function cosmicBackdrop(c, specName, o) {
   }
   const halos = c.m > 0.3 ? [...degree].filter(([, d]) => d >= 3).map(([i, d]) => `<circle cx="${n22(nodes[i][0])}" cy="${n22(nodes[i][1])}" r="${n22((0.6 + d * 0.25) * k)}"/>`).join("") : "";
   const lit = shown.map(line).join("");
-  const web = `<g class="mx-web" fill="none"><path d="${edges.map(line).join("")}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` + (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n22(0.8 * Math.sqrt(k))}"/><path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n22(Math.sqrt(k))}" stroke-dasharray="2 14"${moving("flow", o)}/>` : "") + (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : "") + "</g>";
+  const web = `<g class="mx-web" fill="none"><path d="${edges.map(line).join("")}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` + (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n22(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map((q) => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n22(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ""}${moving("flow", o, q)}/>`).join("")}` : "") + (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : "") + "</g>";
   const [R0, R1, flat] = FRAMES[specName].disk;
   const per = Math.max(1, Math.ceil(c.stars.length / MAX_STARS));
   const order = clamp(c.m * 1.1);
@@ -1256,7 +1267,8 @@ function timelineSvg(c, size, o) {
   const ticks = [Z_FIRST, 100, 30, 10, 3, 1, 0].map((z) => `<path d="M${n22(X(z))} ${n22(by + bh)}V${n22(by + bh + 4 * s)}" stroke="#6b789a" stroke-width="${n22(s)}"/>` + text(X(z), by + bh + 24 * s, z === 0 ? "z 0" : String(z), 10, DIM, ` text-anchor="${z === 0 ? "end" : z === Z_FIRST ? "start" : "middle"}"`)).join("");
   const years = [Z_FIRST, 30, 6, 0].map((z) => text(X(z), by + bh + 36 * s, fmtYears(cosmicTime(z), true), 9.5, FAINT, ` text-anchor="${z === 0 ? "end" : z === Z_FIRST ? "start" : "middle"}"`)).join("");
   const releases = c.releases.map((r) => `<path d="M${n22(X(r.z))} ${n22(by - 2 * s)}l${n22(3 * s)} ${n22(3 * s)}l${n22(-3 * s)} ${n22(3 * s)}l${n22(-3 * s)} ${n22(-3 * s)}z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join("");
-  const photon = now - x0 > 6 * s ? `<path d="M${n22(x0)} ${n22(by + bh / 2)}H${n22(now)}" pathLength="100" stroke="#f4f8ff" stroke-width="${n22(2.4 * s)}" stroke-linecap="round" stroke-dasharray="4 200" stroke-dashoffset="-60"${moving("run", o)}/>` : "";
+  const run = now - x0;
+  const photon = run > 6 * s ? `<g${moving("run", o)}><rect x="${n22(x0)}" y="${n22(by + bh / 2 - 2.2 * s)}" width="${n22(run - 4.4 * s)}" height="${n22(4.4 * s)}" fill="none"/><circle cx="${n22(x0 + 2.2 * s)}" cy="${n22(by + bh / 2)}" r="${n22(2.2 * s)}" fill="#f4f8ff"/></g>` : "";
   const marker = `<path d="M${n22(now)} ${n22(by - 4 * s)}V${n22(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n22(2.2 * s)}"/><path d="M${n22(now)} ${n22(by + bh + 3 * s)}l${n22(-6 * s)} ${n22(9 * s)}h${n22(12 * s)}z" fill="${LIME}"${moving("lamp", o)}/>`;
   let plain = "";
   if (o.isFull) {
@@ -1270,8 +1282,14 @@ function timelinePicture(c, size) {
   const { svg, w, h } = timelineSvg(c, size, { mode: "web", isFull: false });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-svg">${svg}</svg>`;
 }
+function backdropPicture(c, specName) {
+  const { w, h, cut } = FRAMES[specName];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName, { mode: "web" })}</g></svg>`;
+}
 function cosmicJson(c) {
   return {
+    backWide: backdropPicture(c, "web"),
+    backNarrow: backdropPicture(c, "pane"),
     label: t("cosmic.label"),
     alt: cosmicAlt(c),
     wide: timelinePicture(c, "wide"),
@@ -1287,7 +1305,7 @@ function cosmicJson(c) {
     legend: t("cosmic.legend")
   };
 }
-return { BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, EPOCHS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, ONE_SHOT_S, PLANCK, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, alienDigits, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, experience, fmtA, fmtFeh, fmtT, fmtYears, fmtZ, galaxyAlt, galaxySvg, itemBody, metallicityOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, sessionBody, shellSeconds, timelineHeight, timelinePicture, timelineSvg }
+return { BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, EPOCHS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, ONE_SHOT_S, PLANCK, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, alienDigits, backdropPicture, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, experience, fmtA, fmtFeh, fmtT, fmtYears, fmtZ, galaxyAlt, galaxySvg, itemBody, metallicityOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, sessionBody, shellSeconds, timelineHeight, timelinePicture, timelineSvg }
 })()
 // galaxy:end
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──
