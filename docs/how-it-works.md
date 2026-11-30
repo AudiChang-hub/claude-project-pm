@@ -32,7 +32,7 @@ At the top is the PM's core, drawn as a galaxy seen from above. Every body in it
 - With too many bodies, the ones that do not need you fold into clusters. With none, a single breathing singularity is left. The first work item opened plays a big bang once, and the last one closed a big crunch.
 - The desktop pane lists a button per body under the galaxy (the first seven, and **Show all** for the rest), which shows what it is working on. On the web board, click a body, or Tab to it and press Enter.
 
-**The cosmic timeline.** The bodies show the work now; behind them and under them is the project's whole history, read as the universe's. It only grows: when everything is done the galaxy collapses to its singularity, but the history keeps its place. Every figure comes from the project's data:
+**The cosmic timeline.** The bodies show the work now; behind them and under them is the project's whole history, read as the universe's. It moves on with the work: items done, releases and the project's age move it forward, and closing the last item does not move it back (the galaxy collapses to its singularity, the history keeps its place). It goes back only when the data does: reopening a done item lowers D, and R counts the tags reachable from the HEAD of the project's main folder, so checking out an older commit or deleting a tag lowers R. Every figure comes from the project's data:
 
 | Symbol | What it is | Where it comes from |
 | --- | --- | --- |
