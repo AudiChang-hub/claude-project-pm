@@ -17,7 +17,9 @@ import {
   epochOf,
   experience,
   fmtFeh,
+  fmtYears,
   metallicityOf,
+  plainLine,
   populationOf,
   progressOf,
   readoutsOf,
@@ -236,4 +238,51 @@ test('the timeline says it without color: lived bands solid, ahead hatched, a di
   // An escape for every word: a project's words never become markup.
   expect(svg).not.toMatch(/<(?!\/?(path|text|rect|circle|g)\b)/)
   setLang('en')
+})
+
+// T-80 QA: Chinese cosmic time switched from 萬年 to 億年 at 0.01 billion years, so 10–50 million years read "0 億年".
+const yearsOf = (text: string): number => {
+  const zh = /([\d.]+) (萬|億)年/.exec(text)
+  if (zh) return Number(zh[1]) * (zh[2] === '萬' ? 1e4 : 1e8)
+  const en = /([\d.]+) (thousand years|million years|billion years|kyr|Myr|Gyr)/.exec(text)
+  if (!en) throw new Error(`no years in ${text}`)
+  return Number(en[1]) * (/^(thousand|kyr)/.test(en[2]!) ? 1e3 : /^(million|Myr)/.test(en[2]!) ? 1e6 : 1e9)
+}
+
+test('cosmic time never reads 0 and never goes back as the project grows, across 萬年 and 億年 (T-80 QA)', () => {
+  setLang('zh-TW')
+  // A young project (10 done items, one release): z between 45 and 130, 10 to 50 million years after the Big Bang.
+  const young = history(10, 2, 10)
+  const c = cosmicOf(young.ledger, young.releases, NOW)
+  expect(c.z).toBeGreaterThan(45)
+  expect(c.z).toBeLessThan(130)
+  const sub = readoutsOf(c).find(r => r.key === 'epoch')!.sub
+  expect(sub).not.toMatch(/ 0 億年/)
+  expect(yearsOf(sub)).toBeGreaterThan(0)
+  for (const z of [50, 60, 80, 100]) expect(yearsOf(fmtYears(cosmicTime(z)))).toBeGreaterThan(0)
+  // From first light to today, in both languages and both lengths: what is said only ever grows, and is never 0.
+  for (const lang of ['zh-TW', 'en'] as const) {
+    setLang(lang)
+    for (const isShort of [false, true]) {
+      let last = 0
+      for (let i = 0; i <= 400; i++) {
+        const z = Math.exp(Math.log(1 + Z_FIRST) * (1 - i / 400)) - 1
+        const said = yearsOf(fmtYears(cosmicTime(z), isShort))
+        expect(said).toBeGreaterThan(0)
+        expect(said).toBeGreaterThanOrEqual(last)
+        last = said
+      }
+    }
+  }
+  setLang('en')
+})
+
+test('an empty ledger is first light, not "all work done"; one done item and none open is (T-80 QA)', () => {
+  setLang('en')
+  const none = cosmicOf([], [], NOW)
+  expect(none.isAllDone).toBe(false)
+  expect(plainLine(none)).not.toContain(MESSAGES.en['cosmic.collapsed'])
+  const one = cosmicOf([{ status: 'done', createdAt: born, updatedAt: born + DAY, closedAt: born + DAY }], [], NOW)
+  expect(one.isAllDone).toBe(true)
+  expect(plainLine(one)).toContain(MESSAGES.en['cosmic.collapsed'])
 })

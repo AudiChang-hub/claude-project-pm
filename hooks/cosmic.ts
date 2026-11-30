@@ -88,16 +88,18 @@ export function cosmicTime(z: number): number {
  * star-formation peak, cosmic noon, z ≈ 3–1 (Madau & Dickinson 2014); then the late universe: still decelerating to
  * Z_ACCEL, accelerating from it, dark energy the larger density from Z_LAMBDA (both from Planck 2018's Ωm).
  */
+// Each epoch's hue, a band lived through filled with it and one ahead outlined in it: every one 3:1 or more on the
+// timeline's space (#060a12, the same in both themes; non-text contrast, WCAG AA: T-80 QA), and the lime marker 3:1 on each.
 export const EPOCHS = [
   { id: 'first', hi: Infinity, lo: Z_FIRST, hue: '#c8641f' },
-  { id: 'dark', hi: Z_FIRST, lo: 30, hue: '#323c5e' },
-  { id: 'dawn', hi: 30, lo: 15, hue: '#5a3f93' },
-  { id: 'reion', hi: 15, lo: 6, hue: '#22627f' },
-  { id: 'assembly', hi: 6, lo: 3, hue: '#22705f' },
-  { id: 'noon', hi: 3, lo: 1, hue: '#7d5e12' },
-  { id: 'late', hi: 1, lo: Z_ACCEL, hue: '#5c4a7a' },
-  { id: 'accel', hi: Z_ACCEL, lo: Z_LAMBDA, hue: '#3d4f80' },
-  { id: 'lambda', hi: Z_LAMBDA, lo: 0, hue: '#2f5e74' },
+  { id: 'dark', hi: Z_FIRST, lo: 30, hue: '#56648f' },
+  { id: 'dawn', hi: 30, lo: 15, hue: '#7d5fc0' },
+  { id: 'reion', hi: 15, lo: 6, hue: '#2f80a4' },
+  { id: 'assembly', hi: 6, lo: 3, hue: '#2e8b74' },
+  { id: 'noon', hi: 3, lo: 1, hue: '#97741b' },
+  { id: 'late', hi: 1, lo: Z_ACCEL, hue: '#7e69a3' },
+  { id: 'accel', hi: Z_ACCEL, lo: Z_LAMBDA, hue: '#5b70ab' },
+  { id: 'lambda', hi: Z_LAMBDA, lo: 0, hue: '#3f7f9a' },
 ] as const
 export type EpochId = (typeof EPOCHS)[number]['id']
 export const epochOf = (z: number): EpochId => EPOCHS.find(e => z >= e.lo && z < e.hi)?.id ?? (z >= Z_FIRST ? 'first' : 'lambda')
@@ -141,7 +143,7 @@ export type Cosmic = {
   releases: { tag: string; at: number; z: number }[]
   /** Each done item, oldest first: the population it was born in. */
   stars: Population[]
-  /** No work item open: the galaxy is a singularity, its history kept. */
+  /** Work items, none of them open: the galaxy is a singularity, its history kept. */
   isAllDone: boolean
 }
 
@@ -182,7 +184,8 @@ export function cosmicOf(ledger: readonly HistoryItem[], releases: readonly Rele
     gyr: cosmicTime(z),
     releases: list.map((r, i) => ({ tag: r.tag, at: r.at, z: redshiftOf(experience(shippedBy(r.at), i + 1, days(r.at))) })),
     stars,
-    isAllDone: !items.some(i => i.status === 'open'),
+    // A ledger with no work item yet is first light, not "all work done" (T-80 QA).
+    isAllDone: items.length > 0 && !items.some(i => i.status === 'open'),
   }
 }
 
@@ -192,12 +195,20 @@ export const fmtZ = (z: number) => (z >= 100 ? String(Math.round(z)) : z >= 10 ?
 export const fmtT = (T: number) => (T >= 100 ? Math.round(T).toLocaleString('en-US') : T >= 10 ? (Math.round(T * 10) / 10).toFixed(1) : T.toFixed(2))
 export const fmtFeh = (f: number | null) => (f === null ? '−∞' : `${f < -0.005 ? '−' : '+'}${Math.abs(f).toFixed(2)}`)
 export const fmtA = (a: number) => (a < 0.01 ? a.toExponential(2).replace(/e-(\d+)/, (_, d: string) => `×10⁻${[...d].map(c => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]).join('')}`) : a.toFixed(3))
-/** Years since the Big Bang in the language's own units: 萬 and 億 in Chinese, thousand, million and billion in English. */
+/**
+ * Years since the Big Bang in the language's own units: 萬 and 億 in Chinese, thousand, million and billion in English.
+ * Each unit holds until its rounded figure reaches the next one (9,999 萬年, then 1 億年), so what is said is never 0 and
+ * never goes back as the project grows (T-80 QA: 億年 from 0.01 billion years read "0 億年" for 10 to 50 million).
+ */
 export function fmtYears(gyr: number, isShort = false): string {
   const k = (key: string) => (isShort ? `cosmic.yrShort.${key}` : `cosmic.yr.${key}`) as MessageKey
-  if (getLang() === 'zh-TW') return gyr < 0.01 ? t(k('small'), { n: Math.round(gyr * 1e5) }) : t(k('mid'), { n: Math.round(gyr * 10) })
-  if (gyr < 0.001) return t(k('small'), { n: Math.round(gyr * 1e6) })
-  if (gyr < 1) return t(k('mid'), { n: Math.round(gyr * 1000) })
+  if (getLang() === 'zh-TW') {
+    const wan = Math.round(gyr * 1e5)
+
+    return wan < 10_000 ? t(k('small'), { n: wan }) : t(k('mid'), { n: Math.round(gyr * 10) })
+  }
+  if (Math.round(gyr * 1e6) < 1000) return t(k('small'), { n: Math.round(gyr * 1e6) })
+  if (Math.round(gyr * 1000) < 1000) return t(k('mid'), { n: Math.round(gyr * 1000) })
 
   return t(k('big'), { n: (Math.round(gyr * 10) / 10).toFixed(1) })
 }
