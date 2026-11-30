@@ -521,4 +521,126 @@ describe('the galaxy on the web board (T-73)', () => {
       await page.close()
     }
   })
+
+  test('an hour on, every part of the galaxy and of its history still changes frame on the one grid (T-83)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // Each part changes frame where the page's timeline meets its start (less its delay) plus a whole number of steps of
+    // its lap. Now and an hour from now, those frames must fall on one grid for every part, the galaxy's and its
+    // history's (the layers under it and the timeline): a lap said a fraction of a millisecond long would carry its part
+    // further off the grid every lap.
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const wait = () => new Promise(ok => setTimeout(ok, 300))
+      const mod = (a, b) => ((a % b) + b) % b
+      const out = []
+      try {
+        for (const width of ['400px', '']) {
+          slot.style.width = width
+          await wait()
+          const galaxy = document.querySelector('#galaxy > svg.gx-svg')
+          const roots = [galaxy, ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
+          const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
+          const figures = a => {
+            const s = getComputedStyle(a.effect.target)
+            const n = parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10)
+            return { lap: parseFloat(s.animationDuration) * 1000, n }
+          }
+          const fps = Math.round(Math.max(...anims.filter(a => a.effect.target.hasAttribute('data-gx')).map(a => { const f = figures(a); return (f.n * 1000) / f.lap })))
+          const grid = 1000 / fps
+          const now = document.timeline.currentTime
+          // Where on the grid each part's next frame change falls, at a moment and an hour after it.
+          const phasesAt = at => anims.map(a => {
+            const { lap, n } = figures(a)
+            const step = lap / n
+            const start = a.startTime + a.effect.getTiming().delay
+            return mod(start + Math.ceil((at - start) / step) * step, grid)
+          })
+          const spread = phases => Math.max(...phases.map(p => Math.max(...phases.map(q => { const d = mod(p - q, grid); return Math.min(d, grid - d) }))))
+          out.push({ size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', fps, parts: anims.length, history: anims.filter(a => !galaxy.contains(a.effect.target)).length, now: spread(phasesAt(now)), hour: spread(phasesAt(now + 3600000)), laps: [...new Set(anims.map(a => getComputedStyle(a.effect.target).animationDuration))].sort() })
+        }
+      } finally {
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { size: string; fps: number; parts: number; history: number; now: number; hour: number; laps: string[] }[]
+    const check = (seen: Seen, grids: Record<string, number>) => {
+      assert.equal(seen.length, 2)
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        assert.equal(one.fps, grids[one.size], at)
+        assert.ok(one.history > 0 && one.parts > one.history, at)
+        // Within 4 ms of each other, now and an hour on (a screen frame is 16.7 ms).
+        assert.ok(one.now <= 4, at)
+        assert.ok(one.hour <= 4, at)
+      }
+    }
+    const page = await openBrowser(exe)
+    try {
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 8 })
+      // Dense (more than 12 bodies), the wide picture steps 6 times a second.
+      for (let i = 0; i < 13; i++) await reportTool(w.ctx(`claude-code:3c5d7e9f-0a1b-4c2d-8e3f-${String(i).padStart(12, '0')}`), { status: 'in_progress', summary: `Acme step ${i}`, title: `Acme part ${i}` })
+      check(await page.evaluate<Seen>(url, ready, probe), { narrow: 8, wide: 6 })
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('drawn again at any moment, an orbit carries on where it was, within a step of the grid (T-83)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // The picture is drawn again (here, at another size and back) at moments the wall clock is on, a fifth or three fifths
+    // of a second past, the half second. Each orbit's place in its lap, read off the page's timeline (its start and
+    // delay), must be the same after each drawing as before it, to within one step of the grid (8 a second, 6 dense).
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const mod = (a, b) => ((a % b) + b) % b
+      const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+      const orbits = () => document.querySelector('#galaxy > svg.gx-svg').getAnimations({ subtree: true }).filter(a => a.playState === 'running' && /gx-orb/.test(a.effect.target.getAttribute('class') || ''))
+      // Where each orbit's lap begins on the page's timeline, and how long the lap is.
+      const laps = () => orbits().map(a => ({ start: a.startTime + a.effect.getTiming().delay, lap: parseFloat(getComputedStyle(a.effect.target).animationDuration) * 1000 }))
+      const out = []
+      try {
+        let before = null
+        for (const past of [0, 200, 300, 0, 200]) {
+          slot.style.width = '400px'
+          await sleep(150)
+          // Back to the wide picture, drawn anew, when the clock is \`past\` ms after a half second.
+          await sleep(mod(past - (Date.now() % 500), 500))
+          slot.style.width = ''
+          await sleep(200)
+          const after = laps()
+          const fps = Math.round(Math.max(...orbits().map(a => { const s = getComputedStyle(a.effect.target); return parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10) / parseFloat(s.animationDuration) })))
+          if (before) {
+            const jumps = after.map((o, i) => { const d = mod(o.start - before[i].start, o.lap); return Math.min(d, o.lap - d) })
+            out.push({ past, fps, orbits: after.length, same: before.length === after.length && after.every((o, i) => o.lap === before[i].lap), jump: Math.max(...jumps) })
+          }
+          before = after
+        }
+      } finally {
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { past: number; fps: number; orbits: number; same: boolean; jump: number }[]
+    const check = (seen: Seen, fps: number) => {
+      assert.equal(seen.length, 4)
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        assert.equal(one.fps, fps, at)
+        assert.ok(one.orbits > 0 && one.same, at)
+        // Less than one step of the grid: 125 ms at 8 a second, 167 ms at 6.
+        assert.ok(one.jump < 1000 / fps, at)
+      }
+    }
+    const page = await openBrowser(exe)
+    try {
+      check(await page.evaluate<Seen>(url, ready, probe), 8)
+      for (let i = 0; i < 13; i++) await reportTool(w.ctx(`claude-code:3c5d7e9f-0a1b-4c2d-8e3f-${String(i).padStart(12, '0')}`), { status: 'in_progress', summary: `Acme step ${i}`, title: `Acme part ${i}` })
+      check(await page.evaluate<Seen>(url, ready, probe), 6)
+    } finally {
+      await page.close()
+    }
+  })
 })

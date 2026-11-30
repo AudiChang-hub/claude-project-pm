@@ -346,6 +346,18 @@ const DENSE_WEB_FPS = 6
 /** Three decimals: a delay on a grid of 6 or 8 a second stays on it (two would put some steps a few ms off). */
 const n3 = (v: number) => (Math.round(v * 1000) / 1000).toString()
 const onGrid = (seconds: number, fps = FPS) => Math.round(seconds * fps) / fps
+/**
+ * The web board's laps (T-83): a whole number of steps that is also a whole number of milliseconds, so the lap the page
+ * reads is the lap exactly (an eighth of a second on the grid of 8; half a second on the grid of 6, where a lap such as
+ * 1.667 s is 0.33 ms over its ten steps, and every lap carries its part further off the grid: 0.7 s an hour).
+ */
+const lapUnit = (fps: number) => {
+  let k = 1
+  while ((1000 * k) % fps) k++
+
+  return k / fps
+}
+const onLap = (seconds: number, fps: number) => Math.max(lapUnit(fps), Math.round(seconds / lapUnit(fps)) * lapUnit(fps))
 /** How many steps a turn of `T` seconds takes on the grid. */
 const stepCount = (T: number, fps = FPS) => Math.max(1, Math.round(T * fps))
 
@@ -492,25 +504,32 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const isWeb = o.mode === 'web'
   const clock = o.clock ?? 0
 
+  /**
+   * The web board's delays all count from its clock (--gx-t, the time it was drawn, T-83), an orbit's and every other
+   * motion's alike: each part then carries on where it was when the picture is drawn again, and all of them change frame
+   * on the same steps whatever the clock says.
+   */
+  const fromClock = (s: number) => `calc(${n3(s)}s - var(--gx-t,0s))`
   /** An orbit's delay: from the pane's clock, or from the board's (--gx-t). */
-  const orbitDelay = (offset: number, period: number) => (isWeb ? `calc(${n3(-onGrid(mod(offset, period), fps))}s - var(--gx-t,0s))` : `${n2(-onGrid(mod(offset + clock, period)))}s`)
+  const orbitDelay = (offset: number, period: number) => (isWeb ? fromClock(-onGrid(mod(offset, period), fps)) : `${n2(-onGrid(mod(offset + clock, period)))}s`)
   /** A delay that is not an orbit's: on the web board's grid there. */
-  const delayOf = (s: number) => (isWeb ? `${n3(onGrid(s, fps))}s` : `${n2(s)}s`)
+  const delayOf = (s: number) => (isWeb ? fromClock(onGrid(s, fps)) : `${n2(s)}s`)
   /**
    * A part's motion: keyframes `name`, `d` seconds a lap in `n` steps, from `o` (a delay). The pane's picture says it in
    * a style attribute; the web board's in data-gx-*, which the page turns into CSS variables (its CSP: no inline style).
    */
   const move = (name: MoveName, d: number, n: number, o?: string) => {
     if (!isWeb) return ` style="animation:gx-${name} ${n2(d)}s steps(${n}) ${o ? `${o} ` : ''}infinite${MOVES[name] ? ' alternate' : ''}"`
-    // The web board's grid: a lap of whole steps (a blink's half too, where it changes), the shake of that grid.
-    const lap = name === 'jit' ? d : name === 'blink' ? 2 * Math.max(1 / fps, onGrid(d / 2, fps)) : Math.max(1 / fps, onGrid(d, fps))
+    // The web board's grid: a lap of whole steps said exactly (a blink's half too, where it changes), the shake of that
+    // grid, and a delay from the board's clock.
+    const lap = name === 'jit' ? d : name === 'blink' ? 2 * onLap(d / 2, fps) : onLap(d, fps)
     const steps = n === 1 ? 1 : stepCount(lap, fps)
     const shown: MoveName = name === 'jit' && fps !== FPS ? (`jit${fps}` as MoveName) : name
 
-    return ` data-gx="${shown}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o ?? '0s'}"`
+    return ` data-gx="${shown}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o ?? fromClock(0)}"`
   }
   /** A turn about the body's own centre: `T` seconds a lap. */
-  const spin = (T: number) => move('spin', T, stepCount(T, fps), '0s')
+  const spin = (T: number) => move('spin', T, stepCount(T, fps), isWeb ? fromClock(0) : '0s')
   /**
    * An ellipse orbit: a frame flattened to the ellipse turns, and the body turns back and unflattens, so it stays round
    * and upright. Still, it stands at its phase.

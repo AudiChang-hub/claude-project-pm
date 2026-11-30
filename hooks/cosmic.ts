@@ -316,7 +316,7 @@ const webDelay = (s: number) => ` calc(${n2(s)}s - var(--gx-t,0s))`
 export const COSMIC_PANE_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, () => ''))]
 /**
  * The web board's (its CSP takes no inline style): in core/src/web/app.css word for word (core/test/cosmic.spec.ts),
- * every delay from the board's half-second clock (--gx-t), so a picture drawn again carries on where it was.
+ * every delay from the board's clock (--gx-t, to the millisecond), so a picture drawn again carries on where it was.
  */
 export const COSMIC_WEB_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, webDelay)), ...phaseRules(webDelay)]
 
