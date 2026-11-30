@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf } from '../../hooks/cosmic'
+import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf, timelinePicture, timelineSvg } from '../../hooks/cosmic'
+import type { Run } from '../src/host'
 import type { Served } from '../src/http'
 import { boardAddress, serve } from '../src/http'
 import { resolveProject } from '../src/project'
@@ -77,6 +78,43 @@ describe('the releases are the git tags vX.Y.Z reachable from HEAD, kept in the 
     assert.deepEqual(await keptReleases(noGit, ref, { ...after, releases: undefined }), [])
   })
 
+  test('a board loaded again with nothing changed asks git nothing; a new tag or a new HEAD is read again (T-80 QA)', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon' })
+    const ref = (await resolveProject(w.repo))!
+    let asked = 0
+    const host = hostWith()
+    const run: Run = async (argv, cwd, ms) => {
+      if (argv[0] === 'git' && argv[1] === 'for-each-ref') asked++
+      return host(argv, cwd, ms)
+    }
+    const ctx = w.ctx(undefined, { run })
+    const tags = async () => (await keptReleases(ctx, ref, await loadProject(ref, w.env))).map(r => r.tag)
+    git(w.repo, 'tag', 'v0.1.0')
+    assert.deepEqual(await tags(), ['v0.1.0'])
+    assert.equal(asked, 1)
+    // Nothing changed: the board (every 5 s while it is open) asks git nothing more.
+    assert.deepEqual(await tags(), ['v0.1.0'])
+    await boardOf(ctx, ref, false)
+    await boardOf(ctx, ref, false)
+    assert.equal(asked, 1)
+    // A new tag is read.
+    git(w.repo, 'tag', 'v0.2.0')
+    assert.deepEqual(await tags(), ['v0.1.0', 'v0.2.0'])
+    assert.equal(asked, 2)
+    assert.deepEqual(await tags(), ['v0.1.0', 'v0.2.0'])
+    assert.equal(asked, 2)
+    // A new HEAD is read too (a tag reachable from it or not), and so is a branch checked out.
+    w.commit('b.txt', 'b', 'Acme second')
+    await tags()
+    assert.equal(asked, 3)
+    git(w.repo, 'checkout', '-q', '-b', 'side')
+    await tags()
+    assert.equal(asked, 4)
+    await tags()
+    assert.equal(asked, 4)
+  })
+
   test('a list read from a file keeps only releases of the form vX.Y.Z with a date', () => {
     assert.deepEqual(releasesOf([{ tag: 'v1.2.0', at: 20 }, { tag: 'v1.1.0', at: 10 }, { tag: 'nightly', at: 5 }, { tag: 'v2.0.0' }, null, 'v3.0.0', { tag: 'v1.3.0', at: 'x' }]), [
       { tag: 'v1.1.0', at: 10 },
@@ -120,6 +158,37 @@ describe('the board JSON carries the history the pane draws from the same projec
     assert.match(json.cosmos.history.backNarrow, /viewBox="0 0 428 236" class="mx-under"/)
     assert.match(json.cosmos.narrow.svg, /viewBox="0 0 428 236"/)
     assert.match(json.cosmos.history.narrow, /viewBox="0 0 360 130"/)
+  })
+
+  test('the timeline\'s bands and outlines are 3:1 on its space (non-text, WCAG AA), in the pane and on the web board (T-80 QA)', () => {
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    /** `hex` at `opacity` over the timeline's space, as the screen shows it. */
+    const over = (hex: string, opacity: number) =>
+      `#${[1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * opacity + parseInt(SPACE.slice(i, i + 2), 16) * (1 - opacity)).toString(16).padStart(2, '0')).join('')}`
+    const ratio = (a: string, b: string) => {
+      const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p)
+      return (x! + 0.05) / (y! + 0.05)
+    }
+    const SPACE = '#060a12'
+    const now = Date.UTC(2026, 10, 30)
+    const item = (k: number) => ({ status: 'done', createdAt: now - 200 * DAY, updatedAt: now - (200 - k) * DAY, closedAt: now - (200 - k) * DAY })
+    // Young (most epochs ahead: outlined and hatched) and mature (most lived through: filled).
+    for (const ledger of [[item(1), item(2)], Array.from({ length: 120 }, (_, k) => item(k))]) {
+      const c = cosmicOf(ledger, Array.from({ length: ledger.length > 10 ? 12 : 0 }, (_, i) => ({ tag: `v0.${i + 1}.0`, at: now - (190 - i * 15) * DAY })), now)
+      for (const svg of [timelineSvg(c, 'pane', { mode: 'pane', clock: 0, isFull: true }).svg, timelinePicture(c, 'wide'), timelinePicture(c, 'narrow')]) {
+        const marks: [string, number][] = []
+        for (const m of svg.matchAll(/<rect ([^>]*)\/>/g)) {
+          const attr = (name: string) => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(m[1]!)?.[1]
+          if (attr('fill')?.startsWith('#')) marks.push([attr('fill')!, Number(attr('fill-opacity') ?? 1)])
+          if (attr('stroke')?.startsWith('#')) marks.push([attr('stroke')!, Number(attr('stroke-opacity') ?? 1)])
+        }
+        assert.ok(marks.length >= 4, svg)
+        for (const [hex, opacity] of marks) assert.ok(ratio(over(hex, opacity), SPACE) >= 3, `${hex} at ${opacity}: ${ratio(over(hex, opacity), SPACE).toFixed(2)}:1`)
+      }
+    }
   })
 
   test('app.css has the history\'s rules word for word, every step and delay on the board\'s half-second grid', () => {
