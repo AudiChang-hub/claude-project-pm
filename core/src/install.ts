@@ -18,7 +18,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { paths, readJsonFile, writeAtomic } from './store'
+import { closedAtMissing, fillClosedAt, paths, readJsonFile, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -501,6 +501,50 @@ export async function writeLog(env: NodeJS.ProcessEnv, log: InstallLog) {
 
 export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[] }
 
+/**
+ * How to put back what `change` is about to change (T-74), read before it runs: a file's text (or that it was not
+ * there; a git hook someone else's file was moved aside for, moved back), a program not there yet removed, the MCP
+ * server as the log had it, the git alias as it was. A v1.0 section taken out stays out: it is not ours to bring back.
+ */
+async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog): Promise<() => Promise<unknown>> {
+  switch (change.kind) {
+    case 'copy': {
+      const wasThere = existsSync(change.file)
+
+      return async () => (wasThere || change.from === change.file ? undefined : unlink(change.file))
+    }
+    case 'mcp': {
+      const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
+
+      return async () => {
+        if (old) return apply({ kind: 'mcp', command: old.command }, ie, ref)
+        const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
+
+        return ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
+      }
+    }
+    case 'alias': {
+      const was = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+
+      return async () => ie.run(was === null ? ['git', 'config', '--local', '--unset', 'alias.pm'] : ['git', 'config', '--local', 'alias.pm', was], change.repo)
+    }
+    case 'retire':
+      return async () => undefined
+    default: {
+      const prior = await textOf(change.file)
+      const aside = join(dirname(change.file), 'pre-push.local')
+      const wasAside = change.kind === 'prepush' && existsSync(aside)
+
+      return async () => {
+        if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
+        if (prior === null) return unlink(change.file).catch(() => undefined)
+
+        return writeAtomic(change.file, prior)
+      }
+    }
+  }
+}
+
 /** init: lists the changes; with `yes`, applies them, records them, and checks Claude Code sees the server. */
 export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: boolean; ci: boolean }, say: (text: string) => void): Promise<InitResult> {
   const { changes, notes } = await planInstall(ref, ie, { ci: options.ci })
@@ -508,16 +552,28 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   for (const change of changes) say(describe(change))
   for (const note of notes) say(`! ${note}`)
   const listed = changes.map(change => describe(change))
+  // Items an older core closed without closedAt get their last update as it, every project's, once (T-74).
+  const missing = await closedAtMissing(ie.env)
+  if (missing.length) {
+    const fill = ct('init.fillClosedAt', { items: missing.reduce((n, one) => n + one.items, 0), projects: missing.length, backups: join(paths(ie.env).home, 'backups') })
+    say(fill)
+    listed.push(fill)
+  }
   if (!options.yes) {
     say(ct('init.dryRun'))
 
     return { applied: [], notes, failed: [], changes: listed }
   }
   const log = await readLog(ie.env)
+  // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
+  const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
+  const isReinstall = log.entries.some(e => e.project === ref.key)
+  const undoSteps: (() => Promise<unknown>)[] = []
   const applied: Done[] = []
   const failed: string[] = []
   let retired = 0
   for (const change of changes) {
+    if (isReinstall) undoSteps.push(await undoStepOf(change, ie, ref, before))
     try {
       if (change.kind === 'retire') {
         // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
@@ -553,7 +609,26 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
       failed.push(ct('init.mcpNotListed'))
     }
   }
-  say(failed.length ? ct('init.partly', { n: applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
+  if (failed.length && isReinstall) {
+    // Each change back as it was before this run, the last first, and the log as it was.
+    for (const step of undoSteps.reverse()) await step().catch(() => undefined)
+    await writeLog(ie.env, before)
+    failed.push(ct('init.rolledBack'))
+  } else if (!failed.length) {
+    // The version whose program the settings now start (an update from an older core keeps its log, T-74).
+    await writeLog(ie.env, { ...log, version: VERSION })
+    // Not part of the settings: one that fails leaves the projects as they were (each is written only after its backup).
+    const filled = missing.length
+      ? await fillClosedAt(ie.env, ie.now).catch(err => {
+          notes.push(ct('init.fillFailed', { reason: err instanceof Error ? err.message : String(err) }))
+          say(`! ${notes.at(-1)}`)
+
+          return null
+        })
+      : null
+    if (filled?.items) say(ct('init.filledClosedAt', { items: filled.items, projects: filled.projects }))
+  }
+  say(failed.length ? ct('init.partly', { n: isReinstall ? 0 : applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
 
   return { applied, notes, failed, changes: listed }
 }

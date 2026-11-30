@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { emptyProject } from '../../hooks/sessions'
@@ -17,7 +17,7 @@ import { mergeLegacy } from './merge'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import type { Actor, CoreProject } from './types'
+import type { Actor, CoreItem, CoreProject } from './types'
 
 /** A lock older than this was left by a process that died: it may be taken. */
 export const STALE_LOCK_MS = 10_000
@@ -206,6 +206,56 @@ export async function changeProject<R>(
 
     return { project: next, result: changed.result }
   })
+}
+
+/** The work items an older core or mod closed without keeping when (T-59): done or dropped, and no closedAt. */
+function lacksClosedAt(item: CoreItem): boolean {
+  return item.status !== 'open' && item.closedAt === undefined
+}
+
+/** Every project the core keeps whose ledger still has items closed without closedAt, and how many each (T-74). */
+export async function closedAtMissing(env: NodeJS.ProcessEnv = process.env): Promise<{ ref: ProjectRef; items: number }[]> {
+  const found: { ref: ProjectRef; items: number }[] = []
+  for (const project of await keptProjects(env)) {
+    if (project.closedAtFilledAt !== undefined) continue
+    const items = project.ledger.filter(lacksClosedAt).length
+    if (items > 0) found.push({ ref: projectRefOf(project.path), items })
+  }
+
+  return found
+}
+
+/**
+ * Gives each item closed without closedAt (by a core before v1.2.3) its last update as the time it closed (T-74), once
+ * per project: the project then records when it was done (closedAtFilledAt), and it is never done there again. Both
+ * copies of each project are copied into `<data>/backups/<now>/` first; nothing but closedAt changes on an item.
+ */
+export async function fillClosedAt(env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ projects: number; items: number }> {
+  const p = paths(env)
+  const backups = join(p.home, 'backups', String(now))
+  let projects = 0
+  let items = 0
+  for (const { ref } of await closedAtMissing(env)) {
+    await changeProject(
+      ref,
+      async current => {
+        if (current.closedAtFilledAt !== undefined || !current.ledger.some(lacksClosedAt)) return null
+        for (const [file, folder] of [[p.project(ref), 'projects'], [p.legacyProject(ref), 'legacy-projects']] as const) {
+          if (!existsSync(file)) continue
+          await mkdir(join(backups, folder), { recursive: true })
+          await copyFile(file, join(backups, folder, `${ref.file}.json`))
+        }
+        const filled = current.ledger.filter(lacksClosedAt).length
+        projects += 1
+        items += filled
+
+        return { project: { ...current, closedAtFilledAt: now, ledger: current.ledger.map(item => (lacksClosedAt(item) ? { ...item, closedAt: item.updatedAt } : item)) }, result: filled }
+      },
+      env,
+    )
+  }
+
+  return { projects, items }
 }
 
 /** An actor's record, or null. */

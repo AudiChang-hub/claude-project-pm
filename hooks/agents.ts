@@ -1,7 +1,7 @@
 // The PM's agents: what a task notification says of one, the state its reply leaves it in, the brief each one is
 // given, and the notification as the PM reads it. Pure: actions.ts keeps the records and register.tsx the hooks.
 
-import type { AgentRecord, AgentState, LedgerItem } from '../types'
+import type { AgentMark, AgentRecord, AgentState, LedgerItem } from '../types'
 import { t } from './messages'
 import { isSameId, qaBrief } from './qa'
 
@@ -180,6 +180,53 @@ export function settledAgents(agents: AgentRecord[], ledger: LedgerItem[]): Agen
 
     return state ? { ...one, state } : one
   })
+}
+
+/**
+ * The agents as the PM marked them (T-74, the ledger's agent_done): an ended agent takes the state of its mark made
+ * since it ended. An agent that ran again afterwards (sent a message) and ended later says more than the older mark.
+ */
+export function markedAgents(agents: AgentRecord[], marks: readonly AgentMark[] = []): AgentRecord[] {
+  if (marks.length === 0) return agents
+
+  return agents.map(one => {
+    const mark = markOf(one, marks)
+
+    return mark && mark.state !== one.state ? { ...one, state: mark.state } : one
+  })
+}
+
+/** The PM's latest mark of an ended agent that still stands (made at or after it ended), or undefined. */
+export function markOf(one: AgentRecord, marks: readonly AgentMark[]): AgentMark | undefined {
+  if (one.state === 'running' || one.endedAt === undefined) return undefined
+  const endedAt = one.endedAt
+
+  return marks.filter(m => m.id === one.id && m.at >= endedAt).sort((a, b) => b.at - a.at)[0]
+}
+
+/**
+ * The PM's own agent a mark names (`a1b2c3` or `agent:a1b2c3`, however spaced or cased), or why it cannot be marked: no
+ * such agent of this PM's, or one still running (its own end will say where it stands).
+ */
+export function agentToMark(agents: readonly AgentRecord[], written: string): { one: AgentRecord } | { error: 'notFound' | 'running' } {
+  const id = written.trim().replace(/^agent:/i, '')
+  const one = id ? agents.find(a => isSameId(`agent:${a.id}`, `agent:${id}`)) : undefined
+  if (!one) return { error: 'notFound' }
+
+  return one.state === 'running' ? { error: 'running' } : { one }
+}
+
+/** Why agent_done marked nothing, in words: the agent still runs, or none of the PM's has that id (and which have one). */
+export function agentMarkRefusal(error: 'notFound' | 'running', written: string, agents: readonly AgentRecord[]): string {
+  if (error === 'running') return t('ledger.agentRunning', { id: written.trim() })
+  const known = agents.filter(a => a.state !== 'running').slice(-5).map(a => `${a.id} (${agentName(a)})`)
+
+  return known.length ? t('ledger.agentNotFound', { id: written.trim(), known: known.join('; ') }) : t('ledger.agentNoneToMark', { id: written.trim() })
+}
+
+/** The marks once `mark` is added: one per agent, the latest. */
+export function withMark(marks: readonly AgentMark[] | undefined, mark: AgentMark): AgentMark[] {
+  return [...(marks ?? []).filter(m => m.id !== mark.id), mark]
 }
 
 /** States an agent's work ends in: it needs nothing more, and folds away after a while. */

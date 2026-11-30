@@ -93,6 +93,42 @@ export function isProjectSetUp(log: unknown, projectKey: string): boolean {
   return Array.isArray(entries) && entries.some(entry => !!entry && typeof entry === 'object' && (entry as { project?: unknown }).project === projectKey)
 }
 
+/** A version's numbers (1.2.0 → [1, 2, 0]), or null for anything else. */
+function versionParts(version: string): number[] | null {
+  const at = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())
+
+  return at ? at.slice(1).map(Number) : null
+}
+
+/** Whether version `a` comes before `b` (both x.y.z); false when either is not one. */
+export function isOlderVersion(a: string, b: string): boolean {
+  const x = versionParts(a)
+  const y = versionParts(b)
+  if (!x || !y) return false
+  const at = x.findIndex((n, i) => n !== y[i])
+
+  return at >= 0 && x[at]! < y[at]!
+}
+
+/**
+ * The core's version this project's settings start (T-74): the oldest program (`project-pm-1.2.0.exe`) the MCP server,
+ * Claude Code's hooks and this project's git hook and alias name, as the install log records them; else the log's own
+ * version (a core before 1.3.3 kept the first one's there); null when the log names none.
+ */
+export function installedCoreVersion(log: unknown, projectKey: string): string | null {
+  const record = log && typeof log === 'object' ? (log as { version?: unknown; entries?: unknown }) : null
+  const entries = Array.isArray(record?.entries) ? (record.entries as Record<string, unknown>[]) : []
+  const found: string[] = []
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || entry.kind === 'copy') continue
+    if (entry.project !== undefined && entry.project !== projectKey) continue
+    for (const m of JSON.stringify([entry.command, entry.value]).matchAll(/project-pm-(\d+\.\d+\.\d+)/g)) found.push(m[1]!)
+  }
+  if (found.length) return found.reduce((oldest, one) => (isOlderVersion(one, oldest) ? one : oldest))
+
+  return typeof record?.version === 'string' && versionParts(record.version) ? record.version : null
+}
+
 async function homeOf($: EngineInterface): Promise<string> {
   return ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '.').replace(/\\/g, '/')
 }
@@ -341,6 +377,15 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
     if (!isRetry && now.project === projectKey && now.phase !== 'unknown') return
     const log = await $.fs.read(`${await coreHome($)}/install-log.json`).then(text => JSON.parse(text) as unknown, () => null)
     if (isProjectSetUp(log, projectKey)) {
+      // Set up by an older core (T-74): 更新 gets this version's program and runs its init, as 設定 does. Nothing is
+      // downloaded before the press.
+      const from = installedCoreVersion(log, projectKey)
+      const to = await modVersion($)
+      if (from && to && isOlderVersion(from, to)) {
+        await update($, setup, (): Setup => ({ phase: 'ready', project: projectKey, changes: [], notes: [], error: null, failed: [], upgrade: { from, to } }))
+
+        return
+      }
       await update($, setup, (): Setup => ({ phase: 'set', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
 
       return
@@ -379,20 +424,24 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
 export async function applySetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   const now = await read($, setup)
   if (now.phase !== 'ready' || now.project !== projectKey) return
-  await update($, setup, (s): Setup => ({ ...s, phase: 'applying' }))
+  await update($, setup, (s): Setup => ({ ...s, phase: 'applying', error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return fail($, projectKey, places)
-  const program = await programOf($, places)
+  // An update (T-74) gets the program only now: the card says so while curl downloads.
+  const program = await programOf($, places, async bytes => {
+    await update($, setup, (s): Setup => ({ ...s, download: { version: places.version, bytes } }))
+  })
   if (program !== places.installed && program !== places.downloaded) return fail($, projectKey, program as SetupError)
   // Checked once more right before it changes anything: a file changed since its check is never run.
   if (!(await isStillTheSame($, program, places))) return fail($, projectKey, 'checksum')
   markSetUpHere()
+  // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
   const ran = await runCore($, program, ['init', '--yes', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const failed = texts(out?.failed)
   if (!out || failed.length || ran?.exitCode !== 0) return fail($, projectKey, 'init', failed)
-  await update($, setup, (): Setup => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
+  await update($, setup, (s): Setup => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }

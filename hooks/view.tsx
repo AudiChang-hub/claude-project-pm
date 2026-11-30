@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
-import { agentName } from './agents'
+import { agentName, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
@@ -121,7 +121,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const working = await read($, busy)
   const note = await read($, notice)
   const isEndedOpen = await read($, isEndedShown)
-  const myAgents = self?.isPm ? await read($, agents) : []
+  // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
+  const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const detail = await read($, detailShown)
   const isWebOpening = await read($, webOpening)
   const isWebHelp = await read($, webHelp)
@@ -729,6 +730,14 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     }
     const isFailed = phase === 'failed'
     const canRetry = isFailed && setupNow.error !== 'platform'
+    // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
+    const upgrade = setupNow.upgrade
+    const readyText = () => {
+      if (!upgrade) return t('setup.intro')
+      if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
+
+      return t('setup.upgradeIntro', upgrade)
+    }
 
     return (
       <Box key="setup" flexDirection="column" rowGap="xs" borderStyle="round" borderColor={isFailed ? 'error' : phase === 'done' ? 'success' : undefined} borderDimColor={!isFailed && phase !== 'done'} paddingX="sm" paddingY="xs" marginTop="sm">
@@ -737,11 +746,11 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         </Text>
         {phase === 'done' ? (
           <Text size="footnote" wrap="wrap">
-            {isAskingRemove ? t('setup.removeAsk') : t('setup.done')}
+            {isAskingRemove ? t('setup.removeAsk') : upgrade ? t('setup.upgraded', { version: upgrade.to }) : t('setup.done')}
           </Text>
         ) : isFailed ? (
           <Text size="footnote" color="error" wrap="wrap">
-            {t(`setup.error.${setupNow.error ?? 'download'}`)}
+            {upgrade && setupNow.error === 'init' ? t('setup.error.upgradeInit') : t(`setup.error.${setupNow.error ?? 'download'}`)}
           </Text>
         ) : phase === 'fetching' ? (
           <Text size="footnote" dimColor wrap="wrap">
@@ -749,7 +758,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           </Text>
         ) : (
           <Text size="footnote" wrap="wrap">
-            {t('setup.intro')}
+            {readyText()}
           </Text>
         )}
         {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
@@ -781,10 +790,10 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           ))}
         {(phase === 'ready' || phase === 'applying' || canRetry) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-            {phase === 'ready' && <Button key="setup:apply" variant="primary" label={t('setup.button')} onPress={() => applySetup($, path, key)} />}
+            {phase === 'ready' && <Button key="setup:apply" variant="primary" label={upgrade ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key)} />}
             {phase === 'applying' && (
               <Text size="footnote" dimColor>
-                {t('setup.applying')}
+                {upgrade ? t('setup.upgrading') : t('setup.applying')}
               </Text>
             )}
             {canRetry && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}

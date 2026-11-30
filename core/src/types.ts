@@ -30,6 +30,8 @@ export type CoreProject = Omit<ProjectFile, 'ledger'> & {
   schema?: 2
   /** One more on every write: the board redraws when it moves. */
   revision?: number
+  /** When the items an older core closed without closedAt were given their last update as it (T-74): done once. */
+  closedAtFilledAt?: number
 }
 
 /** A session (or agent) as the core keeps it: where it works, and what it last reported (the mod's Track). */

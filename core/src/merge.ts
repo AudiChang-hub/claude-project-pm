@@ -57,6 +57,8 @@ export function mergeLegacy(core: CoreProject, legacy: CoreProject, isLegacyNewe
   }
   ledger.sort((a, b) => a.id - b.id)
   const highest = ledger.reduce((max, item) => Math.max(max, item.id), 0)
+  // The PM's marks of its agents (T-74), from either copy: one per agent, the latest.
+  const marks = [...(core.agentMarks ?? []), ...(legacy.agentMarks ?? [])].filter((m, _, all) => !all.some(o => o.id === m.id && o.at > m.at)).filter((m, i, all) => all.findIndex(o => o.id === m.id) === i)
 
   return {
     ...core,
@@ -64,5 +66,6 @@ export function mergeLegacy(core: CoreProject, legacy: CoreProject, isLegacyNewe
     isDismissed: isLegacyNewer ? legacy.isDismissed : core.isDismissed,
     ledger,
     nextId: Math.max(core.nextId, legacy.nextId, highest + 1),
+    ...(marks.length ? { agentMarks: marks } : {}),
   }
 }

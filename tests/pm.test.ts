@@ -6,12 +6,12 @@ import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt,
 import type { Status } from '../hooks/sessions'
 import { closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
-import { commitOfLine, isSettledAgent, itemOf, noticesOf, settledAgentState, settledAgents, stateOf } from '../hooks/agents'
+import { agentToMark, commitOfLine, isSettledAgent, itemOf, markedAgents, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
 import { boardAddressOf, coreProgramOf, isPlainProgram } from '../hooks/webboard'
-import { MAX_PROGRAM_BYTES, assetFor, curlFailure, isGithubUrl, isProjectSetUp, jsonOf, sumFor } from '../hooks/setup'
+import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithubUrl, isOlderVersion, isProjectSetUp, jsonOf, sumFor } from '../hooks/setup'
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
 
@@ -3041,6 +3041,57 @@ test('an agent waiting on a decision is let go once the PM starts another agent 
   for (const state of ['failed', 'lost'] as const) expect(settledAgentState({ ...asked, state }, open, open, [{ ...asked, state }, next])).toBe(null)
 })
 
+test("the PM's marks of its ended agents: the latest since it ended stands; an id is found however written (T-74)", () => {
+  const ended = { id: 'd1', description: 'T-15 date format', item: 15, type: 'Explore', isolated: false, state: 'decide', startedAt: 100, endedAt: 200 } as const
+  const running = { id: 'r2', description: 'T-16 export', item: 16, type: 'Explore', isolated: false, state: 'running', startedAt: 150 } as const
+  expect(markedAgents([ended, running], [{ id: 'd1', state: 'done', at: 300 }]).map(a => a.state)).toEqual(['done', 'running'])
+  expect(markedAgents([ended], [{ id: 'd1', state: 'done', at: 300 }, { id: 'd1', state: 'dropped', at: 400 }])[0]!.state).toBe('dropped')
+  // Made before it ended (it ran again since, and ended later): its own end says more. A running one is never marked.
+  expect(markedAgents([ended], [{ id: 'd1', state: 'done', at: 150 }])[0]!.state).toBe('decide')
+  expect(markedAgents([running], [{ id: 'r2', state: 'done', at: 300 }])[0]!.state).toBe('running')
+  expect(agentToMark([ended, running], ' agent:D1 ')).toEqual({ one: ended })
+  expect(agentToMark([ended, running], 'd1')).toEqual({ one: ended })
+  expect(agentToMark([ended, running], 'r2')).toEqual({ error: 'running' })
+  expect(agentToMark([ended, running], 'd9')).toEqual({ error: 'notFound' })
+  expect(agentToMark([ended], '')).toEqual({ error: 'notFound' })
+  expect(withMark([{ id: 'd1', state: 'done', at: 300 }, { id: 'x', state: 'done', at: 1 }], { id: 'd1', state: 'dropped', at: 400 })).toEqual([{ id: 'x', state: 'done', at: 1 }, { id: 'd1', state: 'dropped', at: 400 }])
+})
+
+for (const lang of ['zh', 'en'] as const) {
+  test(`T-74 (${lang}): the PM marks an agent that waited on a decision as handled with agent_done; a wrong or running id is refused in plain words`, lang === 'zh' ? ZH : { options: { language: 'en' } }, async ($, on) => {
+    const files: Files = new Map()
+    const clock = mock.clock(on, { now: NOW })
+    agentWorld(on, files, () => null)
+    await $.session.start(START)
+    // The words below in the test's language, as the mod speaks it.
+    setLang(lang === 'zh' ? 'zh-TW' : 'en')
+    const ledger = async (input: object) => String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', ...input } as never)) as { result?: unknown }).result)
+    const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+    const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string }[]
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'Check old date format', prompt: 'x', subagent_type: 'Explore' } as never)
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'call-2', description: 'Speed up the export', prompt: 'x', subagent_type: 'Explore' } as never)
+    await clock.advance(1000)
+    await $.prompt.submit({ text: notice('a1', '[waiting_user] 312 rows use day-first dates: convert them?'), isMeta: true } as never)
+    const decide = t('board.attention.agentDecide', { name: 'Check old date format', line: '[waiting_user] 312 rows use day-first dates: convert them?' })
+    // No work item: nothing settles it on its own.
+    await clock.advance(31_000)
+    expect(await board()).toContain(decide)
+    // A wrong id names the PM's ended agents; a running one waits for its end. Nothing is marked.
+    expect(await ledger({ action: 'agent_done', agent: 'a9' })).toBe(t('ledger.agentNotFound', { id: 'a9', known: 'a1 (Check old date format)' }))
+    expect(await ledger({ action: 'agent_done', agent: 'a2' })).toBe(t('ledger.agentRunning', { id: 'a2' }))
+    expect(await ledger({ action: 'agent_done', agent: 'a1', status: 'open' })).toBe(t('ledger.agentBadState'))
+    expect(agents().map(a => a.state)).toEqual(['decide', 'running'])
+    await clock.advance(1000)
+    expect(await ledger({ action: 'agent_done', agent: 'agent:a1' })).toBe(t('ledger.agentMarked', { name: 'Check old date format', state: t('agent.state.done') }))
+    expect(agents().map(a => a.state)).toEqual(['done', 'running'])
+    expect(JSON.parse(files.get(PROJECT_FILE)!).agentMarks).toEqual([{ id: 'a1', state: 'done', at: NOW + 33_000 }])
+    expect(await board()).not.toContain(decide)
+    // The next check keeps it so.
+    await clock.advance(31_000)
+    expect(agents().map(a => a.state)).toEqual(['done', 'running'])
+  })
+}
+
 // ── QA: the verdict a work item needs before it closes (docs/design/qa.md) ──
 
 /** What the QA tests read, in each language. */
@@ -4878,9 +4929,11 @@ type SetupWorld = { ran: (readonly string[])[]; files: Files; logs: string[]; fe
  * download goes (fine, offline, a file that does not match, a redirect off GitHub, the host's policy refusing GitHub
  * while curl gets through, a file over the size cap).
  */
-async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offline' | 'tampered' | 'elsewhere' | 'blocked' | 'huge', sizeAnswered?: Promise<void>) {
+async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offline' | 'tampered' | 'elsewhere' | 'blocked' | 'huge' | 'initFails', sizeAnswered?: Promise<void>, installLog?: unknown) {
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  // Set up before by an older core (T-74): its install log.
+  if (installLog) files.set('C:/home/.project-pm/install-log.json', JSON.stringify(installLog))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
   const sums = `${'a'.repeat(64)}  project-pm-linux-x64\n${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n`
   const ran: (readonly string[])[] = []
@@ -4951,6 +5004,10 @@ async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offl
       return { exitCode: 0, stdout: '200 ' }
     }
     if (argv[0] === DOWNLOADED) {
+      if (argv[1] === 'init' && argv.includes('--yes') && net === 'initFails') {
+        // The core's init took its changes back (T-74): the log stays as it was.
+        return { exitCode: 1, stdout: JSON.stringify({ changes: [], notes: [], applied: 0, failed: ['claude mcp list does not show project-pm', 'Every change of this run was put back'] }) }
+      }
       if (argv[1] === 'init' && argv.includes('--yes')) {
         files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.2.0', entries: [{ kind: 'text', project: projectKey(PROJECT) }] }))
 
@@ -5133,7 +5190,62 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(w.fetched.filter(url => url === SUMS_URL).length).toBe(2)
     await ui.unmount()
   })
+
+  // ── T-74: set up by an older core than this mod (1.2.0 here) ──
+  const olderLog = { version: '1.1.0', entries: [{ kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] }, { kind: 'text', project: projectKey(PROJECT) }, { kind: 'prepush', project: projectKey(PROJECT), command: '"C:/home/.project-pm/bin/project-pm-1.1.0.exe"' }] }
+  const upgradeWords =
+    lang === 'en'
+      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. Run /reload-plugins; sessions you start from now on use it too.', failed: /^The update didn’t finish\. Every change it made was put back/ }
+      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。請執行 /reload-plugins；之後開的 Session 也會用新版。', failed: /^更新沒有完成，這次的改動都已還原/ }
+
+  test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's init`, options, async ($, on) => {
+    const { ui, world: w } = await setupPane($, on, 'fine', undefined, olderLog)
+    expect(await ui.find({ type: 'Text', text: upgradeWords.intro })).toBeDefined()
+    expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(upgradeWords.button)
+    expect(curlRuns(w)).toEqual([])
+    expect(w.fetched).toEqual([])
+    expect(w.ran.some(argv => argv[0] === DOWNLOADED)).toBe(false)
+    await ui.press({ key: 'setup:apply' })
+    // The same download and check as a first setup, then init --yes with the checked program: no command typed.
+    expect(w.fetched[0]).toBe(SUMS_URL)
+    expect(curlRuns(w).map(argv => argv.at(-1))).toEqual([ASSET_URL, CDN_URL])
+    expect(w.ran.filter(argv => argv[0] === DOWNLOADED)).toEqual([[DOWNLOADED, 'init', '--yes', '--json']])
+    expect(await ui.find({ type: 'Text', text: upgradeWords.done })).toBeDefined()
+    await ui.unmount()
+  })
+
+  for (const net of ['offline', 'tampered', 'initFails'] as const) {
+    test(`T-74 (${lang}): an update that fails (${net}) says why, leaves the older core's setup as it was, and can be tried again`, options, async ($, on) => {
+      const { ui, world: w } = await setupPane($, on, net, undefined, olderLog)
+      await ui.press({ key: 'setup:apply' })
+      const why = net === 'offline' ? words.offline : net === 'tampered' ? words.checksum : upgradeWords.failed
+      expect(await ui.find({ type: 'Text', text: why })).toBeDefined()
+      // Only a checked program runs init; the log stays the older core's.
+      expect(w.ran.some(argv => argv[0] === DOWNLOADED)).toBe(net === 'initFails')
+      expect(JSON.parse(w.files.get('C:/home/.project-pm/install-log.json')!)).toEqual(olderLog)
+      if (net === 'initFails') expect(await ui.find({ type: 'Text', text: 'Every change of this run was put back' })).toBeDefined()
+      expect(await ui.find({ key: 'setup:retry' })).toBeDefined()
+      await ui.press({ key: 'setup:retry' })
+      // Tried again: Update is offered again, still nothing downloaded for it.
+      expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(upgradeWords.button)
+      await ui.unmount()
+    })
+  }
 }
+
+test('T-74: the core version a project runs is the oldest program its settings start, else the log\'s', () => {
+  const key = projectKey(PROJECT)
+  const mcp = (v: string) => ({ kind: 'mcp', command: [`C:\\home\\.project-pm\\bin\\project-pm-${v}.exe`, 'mcp'] })
+  expect(installedCoreVersion({ version: '1.2.0', entries: [mcp('1.3.3'), { kind: 'hooks', command: 'C:/home/.project-pm/bin/project-pm-1.3.3.exe' }] }, key)).toBe('1.3.3')
+  // This project's git hook still starts the older one; another project's does not count.
+  expect(installedCoreVersion({ version: '1.3.3', entries: [mcp('1.3.3'), { kind: 'prepush', project: key, command: '"C:/x/project-pm-1.2.0.exe"' }] }, key)).toBe('1.2.0')
+  expect(installedCoreVersion({ version: '1.3.3', entries: [mcp('1.3.3'), { kind: 'prepush', project: 'elsewhere', command: '"C:/x/project-pm-1.2.0.exe"' }] }, key)).toBe('1.3.3')
+  // An old program copy left in bin is not what runs.
+  expect(installedCoreVersion({ version: '1.3.3', entries: [{ kind: 'copy', file: 'C:/x/project-pm-1.2.0.exe' }, mcp('1.3.3')] }, key)).toBe('1.3.3')
+  expect(installedCoreVersion({ version: '1.2.0', entries: [{ kind: 'mcp', command: ['node', 'project-pm.cjs', 'mcp'] }] }, key)).toBe('1.2.0')
+  expect(installedCoreVersion(null, key)).toBeNull()
+  expect([isOlderVersion('1.2.0', '1.3.3'), isOlderVersion('1.10.0', '1.9.9'), isOlderVersion('1.3.3', '1.3.3'), isOlderVersion('x', '1.0.0')]).toEqual([true, false, false, false])
+})
 
 test('T-51: a project set up before shows Remove setup, and gets no program', ZH, async ($, on) => {
   const files: Files = new Map()
