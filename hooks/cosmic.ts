@@ -576,6 +576,8 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   const taken: [number, number][][] = [[], [], []]
   const big = t('cosmic.bigBang')
   taken[0]!.push([pad - 2, pad + wide(big, 10 * s) + 2])
+  // The lamp under the marker keeps its place in the row below the bar.
+  taken[1]!.push([now - 8 * s, now + 8 * s])
   let names = text(pad, rows[0]!, big, 10, DIM)
   const order = [...EPOCHS.slice(1)].sort((a, b) => Number(b.id === c.epoch) - Number(a.id === c.epoch))
   for (const e of order) {
