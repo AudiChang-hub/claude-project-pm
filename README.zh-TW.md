@@ -9,11 +9,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark-zh-TW.png">
-  <img src="docs/images/hero-light-zh-TW.png" alt="Claude Code 桌面版（示範資料）：問 PM 有沒有漏掉的工作，PM 讀看板後列出等你回覆的、CI 失敗的、沒做完的和待 QA 的；右邊是桌面版的看板面板。" width="100%">
+  <img src="docs/images/hero-light-zh-TW.png" alt="Claude Code 桌面版（示範資料）：問 PM 有沒有漏掉的工作，PM 讀看板後列出等你回覆的、CI 失敗的、沒做完的和待 QA 的；右邊是桌面版的看板面板：星系裡每個 Session、Agent 和進行中的工作項目各是一個天體，下方打開的是等你回覆的那個 Session。" width="100%">
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview-zh-TW.png" alt="Project PM v1.3.0 一頁圖解：你從 Claude Code 桌面版或 CLI 跟 PM 說話，兩邊用同一個共用核心；PM 把工作交給 Session 或 Agent；結案和 push 前都要過 QA 關卡；v1.3 新增會動的看板，PM 是一顆核心、Session 在它的軌道上，每種狀態各有動態，還有動態開關；以及每次派工的實測成本。" width="100%">
+  <img src="docs/images/overview-zh-TW.png" alt="Project PM v1.4.0 一頁圖解：你從 Claude Code 桌面版或 CLI 跟 PM 說話，兩邊用同一個共用核心；PM 把工作交給 Session 或 Agent；結案和 push 前都要過 QA 關卡；v1.4 新增星系看板，PM 是黑洞，每個 Session、Agent 和進行中的工作項目都是對應真實狀態的天體，每個天體都會動、點開看工作內容，以及核心比 mod 舊時的「更新」；以及每次派工的實測成本。" width="100%">
 </p>
 
 ## 解決什麼問題
@@ -22,13 +22,13 @@
 
 Project PM 讓專案裡的一個 Session 擔任 PM。它即時掌握每個 Session 和 Agent 的狀態，記下你交辦的每件事；只要還有事在等你、沒做完、等 CI，或還沒 push、還沒發布，它就不會說「都完成了」。
 
-## v1.3 新功能
+## v1.4 新功能
 
-- **會動的看板。** 網頁看板背後有神經元流動，PM 是一顆核心：每個進行中的 Session 是軌道上的節點，每個 Agent 是一顆菱形。桌面版面板最上面也是同一顆核心。
-- **每種狀態各有動態。** 執行中會送出資料、待回覆會發出信號、CI 失敗會迸出火花，核心和卡片上都看得到。狀態一變，就有一道脈衝跑向它的節點。
-- **動態開關。** 網頁看板頂列的**動態**。系統要求減少動態時一開始就是關的；關掉後看板停在一個畫面。每個字在淺色和深色下都仍符合 WCAG AA 對比。
+- **星系看板。** PM 是一個黑洞，吸積盤亮到工作完成的比例；每個 Session、Agent 和進行中的工作項目，都是一種天體，對應它真實的狀態。桌面版面板和網頁看板都有。
+- **每個天體都會動。** 正在做的繞內圈，其他的在外圈慢慢漂。擴散的環是等你回覆、抖動是壞了、閃爍是待接手，不看顏色也分得出來。點一下天體（面板上是它的按鈕），就看到它在做什麼。
+- **一鍵更新核心。** 核心比 mod 舊時，設定卡片會顯示**更新**：下載、核對 SHA-256 後重新設定，失敗就維持原本的設定。之後看板會提醒你重新開啟已經開著的 Session。
 
-v1.2（在桌面版看板一鍵設定、一鍵移除）和更早的版本：[CHANGELOG](CHANGELOG.md)
+v1.3（會動的看板、每種狀態各有動態、動態開關）和更早的版本：[CHANGELOG](CHANGELOG.md)
 
 ## 安裝
 
@@ -70,7 +70,7 @@ v1.2（在桌面版看板一鍵設定、一鍵移除）和更早的版本：[CHA
 ³ 設定好之後；設定之前，桌面版用自己的一份。
 ⁴ GitHub Actions，在你的 repo 每次 push 和 pull request 時執行。
 
-這張表是 v1.3 的狀態，每次推版都會更新。
+這張表是 v1.4 的狀態，每次推版都會更新。
 
 ## PM 幫你守住什麼
 
@@ -85,7 +85,7 @@ v1.2（在桌面版看板一鍵設定、一鍵移除）和更早的版本：[CHA
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark-zh-TW.png">
-    <img src="docs/images/board-light-zh-TW.png" alt="示範專案的 Project PM 看板：工作項目完成 55%，負責人有 Session 也有 Agent；Agents 區塊有一個執行中、一個待驗收、一個已完成；Session 有待回覆、CI 失敗、未完成、待發布和執行中。" width="420">
+    <img src="docs/images/board-light-zh-TW.png" alt="示範專案的 Project PM 看板：星系裡 PM 是黑洞，每個 Session、Agent 和進行中的工作項目各是一個天體，每個天體有一個按鈕，打開的是等你回覆的 Session；工作項目完成 55%，負責人有 Session 也有 Agent；Agents 區塊有一個執行中、一個待驗收、一個已完成；Session 有待回覆、CI 失敗、未完成、待發布和執行中。" width="420">
   </picture>
 </p>
 </details>
@@ -110,7 +110,7 @@ v1.2（在桌面版看板一鍵設定、一鍵移除）和更早的版本：[CHA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-board-dark-zh-TW.png">
-  <img src="docs/images/web-board-light-zh-TW.png" alt="CLI 的網頁看板（示範資料）：12 項完成 6 項；「需要處理」列出待回覆、CI 失敗、未完成、待發布和待 QA。" width="100%">
+  <img src="docs/images/web-board-light-zh-TW.png" alt="CLI 的網頁看板（示範資料）：12 項完成 6 項；星系裡每個 Session、Agent 和進行中的工作項目各是一個天體；「需要處理」列出待回覆、CI 失敗、未完成、待發布和待 QA。" width="100%">
 </picture>
 
 <details>
