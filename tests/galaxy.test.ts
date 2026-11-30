@@ -318,6 +318,32 @@ test('the web board draws the pane\'s picture with the pane\'s motions, said as 
   for (const m of galaxySvg(dense, 'web', { mode: 'pane', id: 'g', clock: 0 }).svg.matchAll(/animation:gx-spinr? ([\d.]+)s steps\((\d+)\)/g)) expect(Number(m[2])).toBe(Math.round(Number(m[1]) * 12))
 })
 
+test('the web board says every lap exactly, a whole number of its grid\'s steps, and every motion from its clock (T-83)', () => {
+  const plain = cosmosScene(input({ sessions: [session('s1', 'running'), session('s2', 'asking'), session('s3', 'failed'), session('s4', 'waiting', { background: 2 })], items: [item('1', 'qaAwaiting'), item('2', 'qaFailed'), item('3', 'unassigned'), item('4', 'normal', 's1')], done: 40 }))
+  const dense = cosmosScene(
+    input({
+      sessions: [...Array.from({ length: 16 }, (_, i) => session(`d${i}`, i % 2 ? 'running' : 'open')), session('k1', 'asking'), session('f1', 'failed'), session('h1', 'running', { isHandoff: true })],
+      items: [...Array.from({ length: 8 }, (_, i) => item(`${300 + i}`, 'normal', `d${i}`)), item('9', 'unassigned'), item('10', 'qaAwaiting')],
+    }),
+  )
+  const pictures = ([[plain, 8], [dense, 6]] as const).map(([scene, fps]) => {
+    const svg = galaxySvg(scene, 'web', { mode: 'web', id: 'g' }).svg
+    return { fps, steady: svg.slice(0, svg.indexOf('<g class="gx-fx')) }
+  })
+  for (const { fps, steady } of pictures) {
+    const laps = [...steady.matchAll(/ data-gx-d="([\d.]+)s"/g)].map(m => m[1]!)
+    expect(laps.length).toBeGreaterThan(20)
+    // In whole milliseconds, a whole number of steps: an hour on (thousands of laps), each still changes frame on the grid.
+    for (const lap of laps) expect((Math.round(Number(lap) * 1000) * fps) % 1000 === 0 ? 'exact' : `${lap}s on a grid of ${fps}`).toBe('exact')
+  }
+  for (const { steady } of pictures) {
+    // Every motion counts from the board's clock (--gx-t), so a picture drawn again carries on where it was.
+    const delays = [...steady.matchAll(/ data-gx-o="([^"]*)"/g)].map(m => m[1]!)
+    expect(delays.length).toBe((steady.match(/ data-gx-d="/g) ?? []).length)
+    for (const o of delays) expect(o).toMatch(/^calc\(-?[\d.]+s - var\(--gx-t,0s\)\)$/)
+  }
+})
+
 test('the phase follows the ledger: the first item opened is a bang, the last one closed a crunch (T-73)', () => {
   const open = { status: 'open' }
   const done = { status: 'done' }

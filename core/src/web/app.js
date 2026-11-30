@@ -800,10 +800,10 @@
       const hadFocus = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : ''
       size = next
       drawn = text
-      // The clock the orbits' delays count from: the same for every drawing, so one drawn again carries on.
-      // On the half second, a step of both of the board's grids (8 and 6 a second, hooks/galaxy.ts WEB_FPS and
-      // DENSE_WEB_FPS): the orbits, whose delays count from it, then change frame on the same steps as the other parts.
-      const clock = `${(Math.round(((Date.now() / 1000) % 25200) * 2) / 2).toFixed(1)}s`
+      // The clock every motion's delay counts from: the same for every drawing, so one drawn again carries on where it
+      // was. To the millisecond (T-83): rounded, an orbit would jump by what was rounded off. Every part counts from it
+      // (hooks/galaxy.ts, hooks/cosmic.ts), so all of them still change frame on the same steps, whatever it says.
+      const clock = `${((Date.now() % 25200000) / 1000).toFixed(3)}s`
       box.style.setProperty('--gx-t', clock)
       // The history's layers: a picture of their own under the galaxy (after it in the page, drawn behind it), so a step of
       // a body paints the galaxy's picture alone.
