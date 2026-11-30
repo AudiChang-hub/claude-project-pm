@@ -231,6 +231,15 @@ export type Browser = {
   close: () => Promise<void>
   /** The browser's own temporary profile (--user-data-dir). */
   profile: string
+  /** What the browser has written to stderr so far: on Linux each line carries its time, so a slow start shows what it waited on (T-79). */
+  said: () => string
+}
+
+/** The end of what a browser wrote to stderr, for an error that says why it did not start (T-79). */
+function lastSaid(said: string): string {
+  const text = said.trim()
+
+  return text ? `; it said:\n${text.length > 4_000 ? `…${text.slice(-4_000)}` : text}` : '; it said nothing'
 }
 
 /** `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick one). A failed start throws once none of its processes runs, with the profile it had as `profile`. */
@@ -244,15 +253,15 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
     detached: process.platform !== 'win32',
   })
   OPEN.set(child, profile)
+  let said = ''
   const devtools = await new Promise<number>((ok, fail) => {
-    let said = ''
     child.stderr!.on('data', chunk => {
       said += String(chunk)
       const m = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(said)
       if (m) ok(Number(m[1]))
     })
-    child.on('exit', code => fail(new Error(`the browser ended (${code}) before it listened`)))
-    setTimeout(() => fail(new Error('the browser did not say where it listens')), startTimeoutMs).unref()
+    child.on('exit', code => fail(new Error(`the browser ended (${code}) before it listened${lastSaid(said)}`)))
+    setTimeout(() => fail(new Error(`the browser did not say where it listens within ${startTimeoutMs / 1000} s${lastSaid(said)}`)), startTimeoutMs).unref()
   }).then(reach).catch(async (err: Error) => {
     // A browser that ended before it listened may have handed over to processes it started, whose parent is now
     // gone (taskkill /T finds no tree under an ended id): they are found by the profile on their command line. endNow
@@ -312,6 +321,7 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
   return {
     evaluate,
     profile,
+    said: () => said,
     /** Returns once no process with this browser's profile runs and the profile is removed; throws when some did not end. */
     close: async () => {
       if (!OPEN.delete(child)) return

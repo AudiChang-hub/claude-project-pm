@@ -39,6 +39,11 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      # Chrome's first start on a new Linux runner can take over a minute, and every start made meanwhile waits with it
+      # (T-79): started once here, it is not counted against a browser test's 30 s. It says how long it took.
+      - name: Start the test browser once
+        if: runner.os == 'Linux'
+        run: node --import tsx test/warm-browser.ts
       - name: Test the source
         run: npm test
       - name: Build the bundle and the single executable
