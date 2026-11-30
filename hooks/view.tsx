@@ -20,6 +20,8 @@ import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
 import { BODY_CLASS, ONE_SHOT_S, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg } from './galaxy'
 import type { BodyClass, CosmosInput, CosmosScene, Galaxy } from './galaxy'
+import { COSMIC_PANE_CSS, cosmicAlt, cosmicBackdrop, cosmicOf, releasesOf, timelineSvg } from './cosmic'
+import type { Cosmic } from './cosmic'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -97,11 +99,15 @@ function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' |
  * The pane's galaxy: its orbits' delays from the clock, so a frame drawn again carries on where it was; the same picture
  * as last time while nothing it shows changed (the clock alone does not redraw it).
  */
-function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number): Galaxy {
+function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number, history: Cosmic | null): Galaxy {
   const base = { mode: 'pane', id: 'gp', lastOpen } as const
-  const plain = galaxySvg(scene, 'pane', { ...base, clock: 0, oneShot: oneShot && { kind: oneShot.kind, age: 0 } })
+  // The project's history (T-80): behind the bodies, and its timeline under them; its motions carry on from the clock too.
+  const cosmic = (clock: number) =>
+    history ? { back: cosmicBackdrop(history, 'pane', { mode: 'pane', clock }), below: timelineSvg(history, 'pane', { mode: 'pane', clock, isFull: true }), css: COSMIC_PANE_CSS } : undefined
+  const plain = galaxySvg(scene, 'pane', { ...base, clock: 0, oneShot: oneShot && { kind: oneShot.kind, age: 0 }, cosmic: cosmic(0) })
   const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.svg}`
-  if (drawn?.mark !== mark) drawn = { mark, svg: galaxySvg(scene, 'pane', { ...base, clock: (now / 1000) % 25200, oneShot }).svg }
+  const clock = (now / 1000) % 25200
+  if (drawn?.mark !== mark) drawn = { mark, svg: galaxySvg(scene, 'pane', { ...base, clock, oneShot, cosmic: cosmic(clock) }).svg }
 
   return { ...plain, svg: drawn.svg }
 }
@@ -322,8 +328,11 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const scene = cosmosScene(cosmosInput)
   // Its phase's big bang or crunch: one project's, read from its file (the core writes it with the ledger).
   const cosmos = !isAll && self ? files[self.projectKey]?.cosmos : undefined
-  const galaxy = paneGalaxy(scene, oneShotOf(cosmos, now), cosmos?.lastOpen ?? 0, now)
-  const sky = svg('galaxy', galaxy.svg, galaxyAlt(galaxy), undefined, true)
+  // Its history (T-80): one project's, from its ledger and the releases the core found in git (the project file).
+  const historyFile = !isAll && self ? files[self.projectKey] : undefined
+  const history = historyFile ? cosmicOf(historyFile.ledger, releasesOf(historyFile.releases), now) : null
+  const galaxy = paneGalaxy(scene, oneShotOf(cosmos, now), cosmos?.lastOpen ?? 0, now, history)
+  const sky = svg('galaxy', galaxy.svg, history ? `${galaxyAlt(galaxy)} ${cosmicAlt(history)}` : galaxyAlt(galaxy), undefined, true)
   // The Svg takes no clicks: a button per body below it (what needs you first) opens what it is working on.
   const picks = galaxy.isSingular ? [] : galaxy.bodies
   const picked = picks.find(b => b.key === pick)

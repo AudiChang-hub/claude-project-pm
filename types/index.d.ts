@@ -243,6 +243,11 @@ export type ProjectFile = {
   agentMarks?: AgentMark[]
   /** The galaxy's phase (T-73): written by every write of the ledger, read by the pane and the web board. */
   cosmos?: Cosmos
+  /**
+   * The project's releases (T-80): its git tags vX.Y.Z reachable from HEAD, each with its date (ms; a tag's own, else
+   * its commit's), oldest first. The core writes them when it draws the board; the pane and the web board read them.
+   */
+  releases?: { tag: string; at: number }[]
 }
 
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
