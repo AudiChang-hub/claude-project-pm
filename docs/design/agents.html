@@ -3,6 +3,10 @@
   Mockup for docs/design/agents.md: the PM pane with agents beside sessions, as hooks/view.tsx draws it. Not wired to anything.
   Tokens, marks and type follow docs/demo/board.html (which follows hooks/view.tsx), so the page reads as the real pane.
   Views: agents.html  ·  ?lang=zh-TW  ·  ?theme=dark  (combine with &).
+  A design record of v0.8.0 (T-24), kept as it was: the pane, its dot and its diamond are the pane of that time
+  (dotSvg is gone from hooks/view.tsx). Since v1.3 (T-58, T-63) a session card leads with its status rune and an
+  agent card has its diamond inside a sweep ring; since v1.4 (T-73) the top of the board is the galaxy
+  (hooks/galaxy.ts), every session and agent a body of its own kind. The note at the top of the page says so.
 -->
 <html lang="en">
 <head>
@@ -42,6 +46,7 @@
   .page { max-width: 1120px; margin: 0 auto; padding: 48px 32px 64px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); column-gap: 64px; row-gap: 32px; align-items: start; }
   .notes h1 { font: 700 30px/1.2 var(--sans); letter-spacing: -.015em; }
   .notes .kicker { font: 600 12px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--claude); margin-bottom: 14px; }
+  .notes .record { margin: 0 0 24px; padding: 2px 0 2px 12px; border-left: 2px solid var(--claude); font-size: 13px; line-height: 1.55; color: var(--ink-2); max-width: 480px; }
   .notes p { margin-top: 14px; font-size: 15px; line-height: 1.6; color: var(--ink-2); max-width: 480px; }
   .legend { list-style: none; margin-top: 28px; display: grid; row-gap: 14px; }
   .legend li { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: start; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
@@ -113,6 +118,7 @@ const LOOK = {
 }
 const W = {
   en: {
+    record: 'A design record of v0.8.0 (T-24), the pane as it was then. Since v1.3 a session card leads with its status rune and an agent card has its diamond inside a sweep ring; since v1.4 the top of the board is a galaxy, with the PM as a black hole and every session, agent and open work item a body of its own kind.',
     kicker: 'Design · T-24 · mockup', h1: 'Agents on the PM board',
     lede: 'The PM can hand work to a background agent as well as to a session. You still talk only to the PM. Agents get their own section, and a diamond where sessions have a dot, so an owner always shows which kind it is.',
     legendSession: '<b>Session</b>: a conversation you can open; it remembers, commits, pushes and waits on CI.',
@@ -144,6 +150,7 @@ const W = {
     ],
   },
   'zh-TW': {
+    record: '這是 v0.8.0（T-24）的設計紀錄，畫的是當時的面板。v1.3 起，Session 卡片以狀態符文開頭，Agent 卡片把菱形放在步驟環中間；v1.4 起，看板上方是星系：PM 是黑洞，每個 Session、Agent 和進行中的工作項目，都是一種天體。',
     kicker: '設計 · T-24 · 示意', h1: 'PM 看板上的 Agent',
     lede: 'PM 派工時，除了開 Session，也可以交給背景 Agent。你仍然只跟 PM 說話。Agent 有自己的區塊，Session 用圓點、Agent 用菱形，所以負責人是哪一種，一眼就看得出來。',
     legendSession: '<b>Session</b>：可以打開來對話；記得做過什麼，會 commit、push、等 CI。',
@@ -227,6 +234,7 @@ const link = (label, params, isCurrent) => `<a href="?${new URLSearchParams(para
 document.getElementById('app').innerHTML = `
 <main class="page">
   <section class="notes">
+    <p class="record" role="note">${W.record}</p>
     <div class="kicker">${W.kicker}</div>
     <h1>${W.h1}</h1>
     <p>${W.lede}</p>
