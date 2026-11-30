@@ -42,7 +42,7 @@ Or **+** next to the prompt box → **Plugins** → **Add marketplace** → `Aud
 
 Then open a new session in your project and make it the PM (the button above the prompt box, or `/pm`). At the top of the board, press **Set up** (設定). That's all: the board lists what will change first, and **Remove setup** (移除設定) undoes it. If you're offline, or the download fails, the board says so and offers **Try again**. Opening the board in a project that isn't set up starts the core's download (about 100 MB) on its own; nothing changes until you press **Set up**.
 
-To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**.
+To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**. The core does not update with it: when the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. Afterwards, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
 
 **Claude Code CLI** (no desktop app): download the file for your computer from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) and run it with `init` in your project's folder. It changes nothing until you add `--yes`. Or put the file in your project's folder and double-click it: it lists what will change, sets up when you press Enter, and opens the board once set up. Setup copies the program to `~/.project-pm/bin`, so you can then delete the file from your project's folder. An npm version (`npx`) comes in a later release.
 

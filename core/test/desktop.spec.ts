@@ -364,11 +364,11 @@ for (const lang of LANGS) {
       // Each reported through the core before it was archived: one handing over midway, one done but not released.
       const holding = (id: string, title: string, report: Record<string, string>, when: number) =>
         changeActor(id, () => ({ id, tool: 'claude-code', title, cwd: w.repo, projectKey: ref.key, lastSeenAt: when, report: report as never, reportAt: when }), w.env)
-      await holding('local_t74_wip', '', { status: 'in_progress', summary: '[hand-over, 65ca96e] T-58 board look committed on its branch; the person still has to try it.', commit: '65ca96e' }, NOW - 2 * 24 * 3_600_000)
-      await holding('local_t74_rel', 'T-58 look, round 2', { status: 'done', delivery: 'pending', summary: '[hand-over, d29848d] T-58 QA round 1 fixes are in; the PM merges and releases.', commit: 'd29848d' }, NOW - 2 * 24 * 3_600_000 + 3_600_000)
-      // T-58 went to an agent and was closed after both, by a core that kept no closedAt.
-      ledgerOf([item(1, 'local_word', 'open', NOW - 3_600_000), { ...item(58, 'agent:z58', 'done', NOW - 2 * 24 * 3_600_000 + 2 * 3_600_000, 'Board look', null), formerOwners: ['local_t74_wip', 'local_t74_rel'] }], 75)
-      const titles = ['local_t74_wip', 'T-58 look, round 2']
+      await holding('local_t74_wip', '', { status: 'in_progress', summary: '[hand-over, 4f1e2a7] T-41 gift-card field is on its branch; the shop owner has yet to try it at checkout.', commit: '4f1e2a7' }, NOW - 2 * 24 * 3_600_000)
+      await holding('local_t74_rel', 'T-41 gift cards, round 2', { status: 'done', delivery: 'pending', summary: '[hand-over, 7c9b0d3] T-41 review notes on the gift-card field are answered; ready to ship.', commit: '7c9b0d3' }, NOW - 2 * 24 * 3_600_000 + 3_600_000)
+      // T-41 went to an agent and was closed after both, by a core that kept no closedAt.
+      ledgerOf([item(1, 'local_word', 'open', NOW - 3_600_000), { ...item(41, 'agent:z41', 'done', NOW - 2 * 24 * 3_600_000 + 2 * 3_600_000, 'Gift-card field at checkout', null), formerOwners: ['local_t74_wip', 'local_t74_rel'] }], 42)
+      const titles = ['local_t74_wip', 'T-41 gift cards, round 2']
       const attentionOf = (board: string) => board.slice(board.indexOf(t('board.section.attention')), board.indexOf(t('board.section.items')))
       // Archived: the app's list (the PM's round, 4 sessions, fetched at NOW) leaves both out.
       const gone = await boardOf(w.ctx('local_pm'), ref, false)
@@ -383,7 +383,7 @@ for (const lang of LANGS) {
       }
       assert.ok(!gone.json.attention.some(line => titles.some(title => line.text.includes(title))))
       // Still listed, the same reports would count: the round's list is what tells them archived.
-      roundOf([...list, listed('local_t74_wip', '', 60), listed('local_t74_rel', 'T-58 look, round 2', 60)])
+      roundOf([...list, listed('local_t74_wip', '', 60), listed('local_t74_rel', 'T-41 gift cards, round 2', 60)])
       const shown = Object.fromEntries((await boardOf(w.ctx('local_pm'), ref, false)).json.actors.map(a => [a.id, a.status]))
       assert.deepEqual([shown.local_t74_wip, shown.local_t74_rel], ['open', 'unreleased'])
     })
@@ -461,8 +461,8 @@ for (const lang of LANGS) {
       const coreFile = paths(w.env).project(ref)
       const legacyFile = paths(w.env).legacyProject(ref)
       const original = readFileSync(legacyFile, 'utf8')
-      assert.deepEqual(await closedAtMissing(w.env), [{ ref: projectRefOf(ref.path), items: 2 }])
-      assert.deepEqual(await fillClosedAt(w.env, NOW + 1000), { projects: 1, items: 2 })
+      assert.equal(await closedAtMissing(ref, w.env), 2)
+      assert.equal(await fillClosedAt(ref, w.env, NOW + 1000), 2)
       // The copy the mod kept, as it was, in the backups.
       assert.equal(readFileSync(join(paths(w.env).home, 'backups', String(NOW + 1000), 'legacy-projects', `${ref.file}.json`), 'utf8'), original)
       const after = await loadProject(ref, w.env)
@@ -479,8 +479,8 @@ for (const lang of LANGS) {
       const changed = JSON.parse(readFileSync(coreFile, 'utf8'))
       write(coreFile, { ...changed, ledger: changed.ledger.map((i: { id: number }) => (i.id === 17 ? { ...i, closedAt: undefined } : i)) })
       write(legacyFile, { ...changed, ledger: changed.ledger.map((i: { id: number }) => (i.id === 17 ? { ...i, closedAt: undefined } : i)) })
-      assert.deepEqual(await closedAtMissing(w.env), [])
-      assert.deepEqual(await fillClosedAt(w.env, NOW + 2000), { projects: 0, items: 0 })
+      assert.equal(await closedAtMissing(ref, w.env), 0)
+      assert.equal(await fillClosedAt(ref, w.env, NOW + 2000), 0)
       assert.ok(!existsSync(join(paths(w.env).home, 'backups', String(NOW + 2000))))
     })
 

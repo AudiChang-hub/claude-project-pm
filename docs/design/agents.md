@@ -107,6 +107,12 @@ type AgentRecord = {
 
 同一個 agentId 可能收到不只一次通知（Agent 被追加訊息後再次結束），所以是更新同一筆，不會新增。
 
+結束後什麼時候算處理掉（變成 `done` 或 `dropped`，一小時後收起，不再列進需要處理；`hooks/agents.ts` 的 `settledAgentState`、`markedAgents`）。mod 的檢查（面板、mod 的 board 工具）存回紀錄，core（網頁看板、core 的 board 工具）在讀取時套用同一個函式，所以三處一致：
+
+- 它負責的工作項目（沒有負責項目時看它自己的 `item`）在它結束後全部結案：有 `done` 就是 `done`，全部 `dropped` 就是 `dropped`（T-49）。
+- `decide` 的 Agent 結束後，PM 又對同一個工作項目（`item`）啟動了另一個 Agent：`dropped`，工作項目還沒結案也一樣（T-74）。它如果還是負責人，結案檢查照樣擋下。沒有工作項目編號、在它結束之前就啟動的 Agent、其他項目的 Agent 都不算；`failed`、`lost` 不套用這條。
+- PM 用 ledger 的 `agent_done`（`agent`：id 或 `agent:<id>`；`status`：`done` 或 `dropped`，預設 `done`）手動標記（T-74）。只有這個專案的 PM 能標記，而且只能標記自己已結束的 Agent；打錯 id（會列出最近結束的 Agent）、還在執行、`status` 不對都會拒絕，什麼都不寫入。標記存在專案檔的 `agentMarks: [{ id, state, at }]`（mod 和 core 共用、有鎖、會合併；每個 Agent 只留最新一筆），只在晚於 Agent 結束時間時有效：Agent 之後被喚醒、再次結束，以它最新的結果為準。
+
 ### 4.3 省 token：完整結果不進 PM 的對話
 
 `<task-notification>` 的 `<result>` 會帶 Agent 最後一則訊息的全文。PM 的 `prompt.submit` hook 會把全文存成詳細檔，只在對話裡保留第一行和「詳細：路徑」。即使 Agent 沒有照短格式寫，PM 也只讀到一行。
@@ -116,6 +122,7 @@ type AgentRecord = {
 - 負責人可以寫 `agent:<agentId>`，`add` 和 `update` 照樣接受。
 - 結案檢查（`ownerBlocker`）：`running`、`failed`、`lost`、`decide` 會擋下；`verify` 也會擋，理由是「Agent 的 commit 還沒合併，請先驗收」；只有 `done` 可以結案。`force` 照舊可用。
 - 一個工作項目可以先交給 Agent、之後改交給 Session，換人就是改負責人。
+- `agent_done`：PM 把自己已結束的 Agent 標成 `done` 或 `dropped`（見 4.2）。結案檢查也套用這個標記。
 
 ## 5. 看板
 

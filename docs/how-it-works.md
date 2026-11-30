@@ -65,6 +65,13 @@ For the PM's own Agent calls the mod:
 
 Each agent is tracked in the PM's record: running, done, *to verify* (it committed on its worktree branch and the PM has not merged it yet), *needs decision*, failed, *interrupted* (the PM's process ended while it ran), or *dropped* (its work items were dropped after it ended, or no branch holds its commit any more). A work item's owner can be an agent (`agent:<agentId>`); the ledger closes it only once the agent is done, a commit counting once it is merged into the project's branch. The board has an *Agents* section, agents are drawn with a diamond where sessions have a dot, and an agent that failed, needs a decision, waits to be verified or was interrupted shows under *Needs attention*. The design and its tests: [docs/design/agents.md](design/agents.md).
 
+Besides the two ways to *dropped* above, an ended agent is also handled, and leaves *Needs attention*, when:
+
+- it waited on a decision and the PM has since started another agent on the same work item (the T-xx its description starts with): it shows as dropped and folds away after an hour, even while that item is still open. While it still owns the item, the ledger still will not close it.
+- the PM marks it with the ledger's `agent_done` (`agent`: its id; `status`: `done` or `dropped`, `done` by default). Only the PM can mark, and only its own agents that have ended: a wrong id, a running agent or another session is refused with the reason, and nothing is written. The mark is kept in the project's file; an agent woken again that ends later goes by its new result.
+
+The web board, the board tool and the desktop pane all read this the same way.
+
 ## How delivery is judged
 
 
@@ -94,7 +101,7 @@ What this lets through: a plain "沒有 commit" of changes that really are uncom
 The PM has two tools of its own, which you do not call directly:
 
 - `mcp__project-pm__board`: the project status report (what needs attention, the ledger, every session). Pass `scope: "all"` for every project, `include_done: true` to list finished sessions and items too.
-- `mcp__project-pm__ledger`: `add`, `update` (owner, status `open` / `done` / `dropped`, note) and `list` the work items. `add` and `update` answer with the one item they changed; `list` shows the open items, `include_done: true` every item, and an `id` one item with its text and note in full. In a list each text and note is cut to one short line, so a ledger of hundreds of items costs the PM a few hundred characters a call.
+- `mcp__project-pm__ledger`: `add`, `update` (owner, status `open` / `done` / `dropped`, note) and `list` the work items, and `agent_done` to mark one of the PM's own ended agents as handled (see *Sessions or agents*). `add` and `update` answer with the one item they changed; `list` shows the open items, `include_done: true` every item, and an `id` one item with its text and note in full. In a list each text and note is cut to one short line, so a ledger of hundreds of items costs the PM a few hundred characters a call.
 
 A project is the folder a session works in; a git worktree under `.claude/worktrees/` or `.worktrees/` counts as its repository.
 
@@ -145,6 +152,8 @@ Every string lives in [`hooks/messages.ts`](../hooks/messages.ts), one table per
 - In a project with a PM, the other sessions get one short instruction each turn and the `report` tool: report where the work stands, or end the recap with a delivery line (see *How delivery is judged*). They send the PM a one-line update naming themselves when they report or end a turn. Sessions of other projects get nothing.
 - Sessions opened before the install keep no record; the board shows their last message, read from the transcript.
 - When the engine drops the PM's `board` and `ledger` tools (after `/reload-plugins`, or when the mod's folder changed and a command of it such as `/board` reloads it), they come back on the PM's next turn (your next message or a notification) or within 30 seconds while the PM is idle; no need to restart the session.
+- The core does not update with the mod. When the core this project's settings start is older than the mod, the setup card at the top of the board offers **Update** (更新): nothing is downloaded before you press it; then it downloads the core of the mod's version from GitHub, checks it against `SHA256SUMS` and runs its `init --yes`. A download that fails, a SHA that does not match or an `init` that fails says why and can be tried again, and `init` puts every change of that run back, so the older core's setup still works. `init` also records, once, when this project's work items that an older core closed without it were closed (their last update), after backing the project up to `~/.project-pm/backups/<time>/`; other projects get theirs when `init` runs there (their own Update).
+- A session opened before the update (the PM too) keeps the old core for its `project-pm` tools and board, which `/reload-plugins` does not replace; reopen the session to use the new one. From this version on, when the core answering is older than the one the settings start, the board tool, `git pm board` and the web board say so at the top of *Needs attention* and ask you to reopen the session.
 - The board stays as you leave it: `/board` or `/pm` opens it, `/board` or the pane's close closes it. When the desktop app stops an idle session to free memory and resumes it later, or the engine drops the pane, a board you left open comes back as the session resumes, drawn from its last round.
 - The desktop app stops every session idle for a minute or more whenever free memory falls under 5%, counting Windows' commit limit (memory plus page file) as well as free memory. A board that keeps disappearing usually means the commit limit runs short: a larger page file, or fewer heavy processes, keeps sessions running. The mod itself adds about 40 MB of commit per session; each PM asks git and GitHub only about its own project (every project while the board shows them all), asks again about CI GitHub knows nothing of every ten minutes, and redraws the board only when something changed or while it is on screen.
 
