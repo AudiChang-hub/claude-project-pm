@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- The web board's browser tests no longer fail now and then with "fetch failed" ("bad port"): when the system gives the test browser a DevTools port that the Fetch standard blocks (Windows may hand out 6000, 6665–6669, 10080 and others), the tests reach it through a relay on a port that is allowed (T-75).
+
 ## [1.3.3] - 2026-11-29
 
 ### Fixed
