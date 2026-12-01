@@ -1304,12 +1304,13 @@ function bandReadouts(c, w) {
   else svg += bandText(0, y += 17, rel, 11, DIM);
   return { svg, h: y + 4 };
 }
-function bandTimeline(c, o, w, withTimes) {
+function bandTimeline(c, o, w, names) {
+  const isAll = names === "all";
   const cap = 20;
   const x0 = cap;
   const x1 = w;
   const X = (z) => x0 + progressOf(z) * (x1 - x0);
-  const by = 38;
+  const by = isAll ? 38 : 22;
   const bh = 14;
   const now = X(c.z);
   let bands = `<rect x="0" y="${by}" width="${cap - 3}" height="${bh}" fill="#c8641f" fill-opacity=".8"/>`;
@@ -1331,52 +1332,73 @@ function bandTimeline(c, o, w, withTimes) {
     bands += `<path d="M${n22(a)} ${by - 3}V${by + bh}" stroke="${SPACE}" stroke-width="1.5"/>`;
   }
   if (hatch) bands += `<path class="mx-hatch" d="${hatch}" stroke="#6b789a" stroke-width=".9"/>`;
-  const rows = [
-    { y: 31, isAbove: true },
-    { y: 66, isAbove: false },
-    { y: 16, isAbove: true },
-    { y: 81, isAbove: false }
-  ];
-  const taken = rows.map(() => []);
-  const big = t("cosmic.bigBang");
-  taken[0].push([-2, wide(big, 11.5) + 3]);
-  taken[1].push([now - 8, now + 8]);
-  let names = bandText(0, rows[0].y, big, 11.5, DIM);
+  const boxOf = (cx, y, tw) => [cx - tw / 2 - 2, y - 12, cx + tw / 2 + 2, y + 4];
+  const hits = (a, b) => a[0] < b[2] + 3 && a[2] > b[0] - 3 && a[1] < b[3] + 3 && a[3] > b[1] - 3;
+  const cuts = (s, b) => {
+    for (let i = 1; i < 30; i++) {
+      const x = s[0] + (s[2] - s[0]) * i / 30;
+      const y = s[1] + (s[3] - s[1]) * i / 30;
+      if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return true;
+    }
+    return false;
+  };
+  const boxes = [];
+  const lines = [];
+  let labels = "";
   let leaders = "";
   const dropped = [];
-  const order = [...EPOCHS.slice(1)].sort((a, b) => Number(b.id === c.epoch) - Number(a.id === c.epoch) || X(a.lo) - X(a.hi) - (X(b.lo) - X(b.hi)));
-  const free = (row, l, r) => taken[row].every(([a, b]) => r <= a || l >= b);
-  for (const e of order) {
-    const here = e.id === c.epoch;
-    const size = here ? 12.5 : 12;
-    const word = t(`cosmic.epoch.${e.id}`);
-    const nw = wide(word, size) + 6;
-    const mid = (X(e.hi) + X(e.lo)) / 2;
-    const lo = x0 + nw / 2;
-    const hi = x1 - nw / 2;
-    let row = -1;
-    let cx = 0;
-    let cost = Infinity;
-    for (let r = 0; r < rows.length; r++) {
-      const tries = [mid, ...taken[r].flatMap(([a, b]) => [a - nw / 2, b + nw / 2])].map((v) => clamp(v, lo, hi));
-      for (const at of tries) {
-        const how = Math.abs(at - mid) + r * 40;
-        if (how < cost && free(r, at - nw / 2, at + nw / 2)) [row, cx, cost] = [r, at, how];
+  boxes.push([now - 7, by + bh + 2, now + 7, by + bh + 13]);
+  if (isAll) {
+    const rows = [
+      { y: 30, isAbove: true },
+      { y: 66, isAbove: false },
+      { y: 12, isAbove: true },
+      { y: 85, isAbove: false }
+    ];
+    const big = t("cosmic.bigBang");
+    boxes.push([0, rows[0].y - 12, wide(big, 11.5) + 2, rows[0].y + 4]);
+    labels += bandText(0, rows[0].y, big, 11.5, DIM);
+    const order = [...EPOCHS.slice(1)].sort((a, b) => Number(b.id === c.epoch) - Number(a.id === c.epoch) || X(a.lo) - X(a.hi) - (X(b.lo) - X(b.hi)));
+    for (const e of order) {
+      const here = e.id === c.epoch;
+      const size = here ? 12.5 : 12;
+      const word = t(`cosmic.epoch.${e.id}`);
+      const tw = wide(word, size);
+      const mid = (X(e.hi) + X(e.lo)) / 2;
+      const lo = x0 + tw / 2 + 2;
+      const hi = x1 - tw / 2 - 2;
+      let best = null;
+      rows.forEach(({ y: y2, isAbove }, row2) => {
+        const tries = [mid];
+        for (let at = lo; at <= hi; at += 6) tries.push(at);
+        for (const at of tries.map((v) => clamp(v, lo, hi))) {
+          const cost = Math.abs(at - mid) + row2 * 40;
+          if (best && cost >= best.cost) continue;
+          const box = boxOf(at, y2, tw);
+          if (boxes.some((b) => hits(box, b)) || lines.some((s) => cuts(s, box))) continue;
+          const line2 = Math.abs(at - mid) > tw / 2 - 2 || row2 > 1 ? [mid, isAbove ? by - 1 : by + bh + 1, at, isAbove ? y2 + 4 : y2 - 12] : null;
+          if (line2 && boxes.some((b) => cuts(line2, b))) continue;
+          best = { row: row2, cx: at, line: line2, cost };
+        }
+      });
+      if (!best) {
+        dropped.push(word);
+        continue;
+      }
+      const { row, cx, line } = best;
+      const { y } = rows[row];
+      boxes.push(boxOf(cx, y, tw));
+      const past = X(e.lo) <= now;
+      labels += bandText(cx, y, word, size, here ? LIME : past ? INK : DIM, ` text-anchor="middle" font-weight="${here ? 700 : 500}"`);
+      if (line) {
+        lines.push(line);
+        leaders += `<path class="mx-leader" d="M${n22(line[0])} ${n22(line[1])}L${n22(line[2])} ${n22(line[3])}" stroke="#6b789a" fill="none"/>`;
       }
     }
-    if (row < 0) {
-      dropped.push(word);
-      continue;
-    }
-    taken[row].push([cx - nw / 2, cx + nw / 2]);
-    const { y, isAbove } = rows[row];
-    const past = X(e.lo) <= now;
-    names += bandText(cx, y, word, size, here ? LIME : past ? INK : DIM, ` text-anchor="middle" font-weight="${here ? 700 : 500}"`);
-    if (Math.abs(cx - mid) > nw / 2 - 3 || row > 1) {
-      const from = isAbove ? by - 1 : by + bh + 1;
-      const to = isAbove ? y + 3 : y - 11;
-      leaders += `<path d="M${n22(mid)} ${from}L${n22(cx)} ${to}" stroke="#6b789a" fill="none"/>`;
-    }
+  } else {
+    const word = t(`cosmic.epoch.${c.epoch}`);
+    const tw = wide(word, 12.5);
+    labels += bandText(clamp(now, tw / 2 + 2, w - tw / 2 - 2), by - 8, word, 12.5, LIME, ' text-anchor="middle" font-weight="700"');
   }
   const figures = (zs, y, size, fill, say) => {
     const placed = [];
@@ -1391,13 +1413,14 @@ function bandTimeline(c, o, w, withTimes) {
     }).join("");
   };
   const ZS = [Z_FIRST, 100, 30, 10, 3, 1, 0];
-  const ticks = ZS.map((z) => `<path d="M${n22(X(z))} ${by + bh}V${by + bh + 4}" stroke="#6b789a"/>`).join("") + figures([0, Z_FIRST, 30, 3, 100, 10, 1], 98, 11, DIM, (z) => z === 0 ? "z 0" : String(z));
-  const years = withTimes ? figures([0, Z_FIRST, 30, 6], 112, 11, FAINT, (z) => fmtYears(cosmicTime(z), true)) : "";
+  const zy = isAll ? 102 : by + bh + 26;
+  const ticks = ZS.map((z) => `<path d="M${n22(X(z))} ${by + bh}V${by + bh + 4}" stroke="#6b789a"/>`).join("") + figures([0, Z_FIRST, 30, 3, 100, 10, 1], zy, 11, DIM, (z) => z === 0 ? "z 0" : String(z));
+  const years = isAll ? figures([0, Z_FIRST, 30, 6], zy + 14, 11, FAINT, (z) => fmtYears(cosmicTime(z), true)) : "";
   const releases = c.releases.map((r) => `<path d="M${n22(X(r.z))} ${by - 2}l3 3l-3 3l-3 -3z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join("");
   const run = now - x0;
   const photon = run > 6 ? `<g${moving("run", o)}><rect x="${n22(x0)}" y="${by + bh / 2 - 2.2}" width="${n22(run - 4.4)}" height="4.4" fill="none"/><circle cx="${n22(x0 + 2.2)}" cy="${by + bh / 2}" r="2.2" fill="#f4f8ff"/></g>` : "";
   const marker = `<path d="M${n22(now)} ${by - 4}V${by + bh + 4}" stroke="${LIME}" stroke-width="2.2"/><path d="M${n22(now)} ${by + bh + 3}l-6 9h12z" fill="${LIME}"${moving("lamp", o)}/>`;
-  return { svg: `${bands}${leaders}${ticks}${years}${releases}${photon}${marker}${names}`, h: withTimes ? 116 : 102, dropped };
+  return { svg: `<g class="mx-bar">${bands}</g>${leaders}${ticks}${years}${releases}${photon}${marker}${labels}`, h: isAll ? 120 : zy + 4, dropped };
 }
 function bandKey(items, w, lines) {
   const rows = [{ x: 0, svg: "" }];
@@ -1450,7 +1473,7 @@ var PAD = 10;
 var GAP = 12;
 var SIDE_GALAXY_H = 160;
 var TIMELINE_MIN = 440;
-var COMPACT_GALAXY_H = 76;
+var READOUTS_MIN = 232;
 var CLASS_HUE = { doing: "#3fe0ff", ask: "#f5b44a", broken: "#ff8a8a", pickup: "#c4f550", parked: "#9aa5bb" };
 function bandSky(scene, history, o, width) {
   const galaxy = galaxyOf(scene, history, o, "gb");
@@ -1458,34 +1481,18 @@ function bandSky(scene, history, o, width) {
   const sideW = width - 2 * PAD - gw(SIDE_GALAXY_H) - GAP;
   const layout = sideW >= TIMELINE_MIN ? "side" : "compact";
   const items = ["doing", "ask", "broken", "pickup", "parked"].map((cls) => ({ word: classWord(cls), hue: CLASS_HUE[cls] }));
-  const nest = (x, y, h) => galaxy.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+"/, `<svg xmlns="http://www.w3.org/2000/svg" x="${x}" y="${y}" width="${gw(h)}" height="${h}"`);
-  let body;
-  let height;
-  let dropped;
-  let hasKey;
-  if (layout === "side") {
-    const x = PAD + gw(SIDE_GALAXY_H) + GAP;
-    const ro = bandReadouts(history, sideW);
-    const line = bandTimeline(history, { mode: "pane", clock: o.clock }, sideW, true);
-    const key = bandKey(items, gw(SIDE_GALAXY_H), 2);
-    hasKey = !!key;
-    height = Math.max(SIDE_GALAXY_H + (key ? 6 + key.h : 0), ro.h + 8 + line.h) + 2 * PAD;
-    body = nest(PAD, PAD, SIDE_GALAXY_H) + (key ? `<g transform="translate(${PAD} ${PAD + SIDE_GALAXY_H + 6})">${key.svg}</g>` : "") + `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${x} ${PAD + ro.h + 8})">${line.svg}</g>`;
-    dropped = line.dropped;
-  } else {
-    const small = Math.max(110, Math.min(gw(COMPACT_GALAXY_H), width - 2 * PAD - GAP - 260));
-    const smallH = Math.round(small * SPECS.pane.h / SPECS.pane.w);
-    const x = PAD + small + GAP;
-    const ro = bandReadouts(history, width - x - PAD);
-    const top = Math.max(smallH, ro.h);
-    const line = bandTimeline(history, { mode: "pane", clock: o.clock }, width - 2 * PAD, false);
-    const key = bandKey(items, width - 2 * PAD, 1);
-    hasKey = !!key;
-    const y = PAD + top + 6;
-    height = y + line.h + (key ? 4 + key.h : 0) + 6;
-    body = nest(PAD, PAD + Math.round((top - smallH) / 2), smallH) + `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${PAD} ${y})">${line.svg}</g>` + (key ? `<g transform="translate(${PAD} ${y + line.h + 4})">${key.svg}</g>` : "");
-    dropped = line.dropped;
-  }
+  const nest = (x2, y, h) => galaxy.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+"/, `<svg xmlns="http://www.w3.org/2000/svg" x="${x2}" y="${y}" width="${Math.round(h * SPECS.pane.w / SPECS.pane.h)}" height="${h}"`);
+  const g = layout === "side" ? gw(SIDE_GALAXY_H) : Math.min(gw(SIDE_GALAXY_H), width - 2 * PAD - GAP - READOUTS_MIN);
+  const gh = Math.round(g * SPECS.pane.h / SPECS.pane.w);
+  const x = PAD + g + GAP;
+  const rw = width - x - PAD;
+  const ro = bandReadouts(history, rw);
+  const line = bandTimeline(history, { mode: "pane", clock: o.clock }, rw, layout === "side" ? "all" : "now");
+  const key = bandKey(items, g, layout === "side" ? 2 : 3);
+  const hasKey = !!key;
+  const height = Math.max(gh + (key ? 6 + key.h : 0), ro.h + 6 + line.h) + 2 * PAD;
+  const body = nest(PAD, PAD, gh) + (key ? `<g transform="translate(${PAD} ${PAD + gh + 6})">${key.svg}</g>` : "") + `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${x} ${PAD + ro.h + 6})">${line.svg}</g>`;
+  const dropped = line.dropped;
   const style = ["svg:root{width:100%;height:100%}", ".gx-svg>rect,.gx-svg>text{display:none}", "@media (prefers-reduced-motion: reduce){.mx-svg *{animation:none!important}}"].join("");
   const frame = `<path d="M14 .5H${width - 0.5}V${height - 14}L${width - 14} ${height - 0.5}H.5V14Z" fill="#060a12" stroke="#2c3a57"/>`;
   const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="mx-svg"><title>${escapeText(t("galaxy.legend"))}</title><style>${style}</style>${frame}${body}</svg>`;

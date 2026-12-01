@@ -31,23 +31,25 @@ function galaxyOf(scene: CosmosScene, history: Cosmic | null, o: SkyOptions, id:
  */
 export const bandWidth = (bodyColumns: number) => Math.max(360, Math.min(1200, Math.floor(bodyColumns * 7.2)))
 
-/** The band's layouts: the galaxy beside the readouts and the timeline (`side`), or small beside the readouts above it. */
+/** The band's layouts: the galaxy beside the readouts and the whole timeline (`side`), or beside the readouts and a timeline of the epoch now (`compact`). */
 export type BandLayout = 'side' | 'compact'
 const PAD = 10
 const GAP = 12
 /** The side layout's galaxy is this tall, its key under it; its timeline needs at least TIMELINE_MIN beside it. */
 const SIDE_GALAXY_H = 160
 const TIMELINE_MIN = 440
-const COMPACT_GALAXY_H = 76
+/** The narrow band's readouts need this much beside the galaxy; the galaxy takes the rest, up to the wide one's size. */
+const READOUTS_MIN = 232
 /** The key's swatches: each class in a hue of its own, on the band's space. */
 const CLASS_HUE: Partial<Record<BodyClass, string>> = { doing: '#3fe0ff', ask: '#f5b44a', broken: '#ff8a8a', pickup: '#c4f550', parked: '#9aa5bb' }
 
 /**
- * The band's picture (T-88), `width` px wide: the galaxy with the history behind it, a key of its five classes, and the
- * cosmic timeline with every epoch named. Wide enough, the galaxy stands at the left with the key under it, the readouts
- * and the timeline beside it; narrower, a small galaxy beside the readouts, the timeline under both across the band
- * (without the cosmic times, to stay short) and the key on one line under it. A key that does not fit at 11 px is left
- * out (`hasKey`); the full legend is the picture's tooltip either way. One picture, so its parts share one frame; its
+ * The band's picture (T-88), `width` px wide: the galaxy with the history behind it and a key of its five classes under
+ * it at the left, the readouts and the cosmic timeline beside them. Wide enough, the timeline names every epoch and
+ * gives the cosmic times; narrower (option A, the user's), the galaxy keeps the wide band's 290 × 160 while the readouts
+ * have READOUTS_MIN beside it (narrower still, it is as wide as that leaves), and the timeline names the epoch now alone,
+ * with its ticks and release marks. A key that does not fit at 11 px is left out (`hasKey`); the full legend is the
+ * picture's tooltip either way. One picture, so its parts share one frame; its
  * motions in its own <style>, stilled for reduce motion.
  */
 export function bandSky(scene: CosmosScene, history: Cosmic, o: SkyOptions, width: number): { leaf: SkyLeaf; layout: BandLayout; dropped: string[]; hasKey: boolean } {
@@ -58,40 +60,22 @@ export function bandSky(scene: CosmosScene, history: Cosmic, o: SkyOptions, widt
   const items = (['doing', 'ask', 'broken', 'pickup', 'parked'] as const).map(cls => ({ word: classWord(cls), hue: CLASS_HUE[cls]! }))
   // The galaxy nested at (x, y), h tall: its own <svg>, its rules and ids its own (prefixed gb).
   const nest = (x: number, y: number, h: number) =>
-    galaxy.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+"/, `<svg xmlns="http://www.w3.org/2000/svg" x="${x}" y="${y}" width="${gw(h)}" height="${h}"`)
-  let body: string
-  let height: number
-  let dropped: string[]
-  let hasKey: boolean
-  if (layout === 'side') {
-    const x = PAD + gw(SIDE_GALAXY_H) + GAP
-    const ro = bandReadouts(history, sideW)
-    const line = bandTimeline(history, { mode: 'pane', clock: o.clock }, sideW, true)
-    const key = bandKey(items, gw(SIDE_GALAXY_H), 2)
-    hasKey = !!key
-    height = Math.max(SIDE_GALAXY_H + (key ? 6 + key.h : 0), ro.h + 8 + line.h) + 2 * PAD
-    body =
-      nest(PAD, PAD, SIDE_GALAXY_H) +
-      (key ? `<g transform="translate(${PAD} ${PAD + SIDE_GALAXY_H + 6})">${key.svg}</g>` : '') +
-      `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${x} ${PAD + ro.h + 8})">${line.svg}</g>`
-    dropped = line.dropped
-  } else {
-    const small = Math.max(110, Math.min(gw(COMPACT_GALAXY_H), width - 2 * PAD - GAP - 260))
-    const smallH = Math.round((small * SPECS.pane.h) / SPECS.pane.w)
-    const x = PAD + small + GAP
-    const ro = bandReadouts(history, width - x - PAD)
-    const top = Math.max(smallH, ro.h)
-    const line = bandTimeline(history, { mode: 'pane', clock: o.clock }, width - 2 * PAD, false)
-    const key = bandKey(items, width - 2 * PAD, 1)
-    hasKey = !!key
-    const y = PAD + top + 6
-    height = y + line.h + (key ? 4 + key.h : 0) + 6
-    body =
-      nest(PAD, PAD + Math.round((top - smallH) / 2), smallH) +
-      `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${PAD} ${y})">${line.svg}</g>` +
-      (key ? `<g transform="translate(${PAD} ${y + line.h + 4})">${key.svg}</g>` : '')
-    dropped = line.dropped
-  }
+    galaxy.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+"/, `<svg xmlns="http://www.w3.org/2000/svg" x="${x}" y="${y}" width="${Math.round((h * SPECS.pane.w) / SPECS.pane.h)}" height="${h}"`)
+  // The galaxy at the left, `g` wide, its key under it; the readouts and the timeline beside it.
+  const g = layout === 'side' ? gw(SIDE_GALAXY_H) : Math.min(gw(SIDE_GALAXY_H), width - 2 * PAD - GAP - READOUTS_MIN)
+  const gh = Math.round((g * SPECS.pane.h) / SPECS.pane.w)
+  const x = PAD + g + GAP
+  const rw = width - x - PAD
+  const ro = bandReadouts(history, rw)
+  const line = bandTimeline(history, { mode: 'pane', clock: o.clock }, rw, layout === 'side' ? 'all' : 'now')
+  const key = bandKey(items, g, layout === 'side' ? 2 : 3)
+  const hasKey = !!key
+  const height = Math.max(gh + (key ? 6 + key.h : 0), ro.h + 6 + line.h) + 2 * PAD
+  const body =
+    nest(PAD, PAD, gh) +
+    (key ? `<g transform="translate(${PAD} ${PAD + gh + 6})">${key.svg}</g>` : '') +
+    `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${x} ${PAD + ro.h + 6})">${line.svg}</g>`
+  const dropped = line.dropped
   // The galaxy's corner plate (the share done) would be under 11 px at this size: the pane showed it, the band does not.
   const style = ['svg:root{width:100%;height:100%}', '.gx-svg>rect,.gx-svg>text{display:none}', '@media (prefers-reduced-motion: reduce){.mx-svg *{animation:none!important}}'].join('')
   const frame = `<path d="M14 .5H${width - 0.5}V${height - 14}L${width - 14} ${height - 0.5}H.5V14Z" fill="#060a12" stroke="#2c3a57"/>`

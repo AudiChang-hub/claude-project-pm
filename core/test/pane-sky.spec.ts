@@ -78,7 +78,8 @@ function page(leaves: SkyLeaf[], slot: number): string {
   </script></body></html>`
 }
 
-type Seen = { slot: number; overflow: number; frames: { key: string; box: [number, number, number, number]; scale: number; texts: { text: string; px: number; box: [number, number, number, number] }[]; running: number }[] }
+type Box = [number, number, number, number]
+type Seen = { slot: number; overflow: number; frames: { key: string; box: Box; scale: number; texts: { text: string; px: number; box: Box }[]; leaders: [number, number, number, number][]; bars: Box[]; galaxy: Box | null; running: number }[] }
 
 /** Each frame: its box in the page, the picture's scale, every word drawn (its size on screen and its box), what moves. */
 const MEASURE = `(async () => {
@@ -92,19 +93,45 @@ const MEASURE = `(async () => {
       const b = n.getBoundingClientRect()
       return { text: n.textContent, px: n.getScreenCTM().a * parseFloat(n.getAttribute('font-size')), box: [b.left, b.top, b.right, b.bottom] }
     })
+    // The lines from a name to its band, as drawn: their two ends on screen.
+    const leaders = [...svg.querySelectorAll('path.mx-leader')].map(n => {
+      const [x1, y1, x2, y2] = (n.getAttribute('d').match(/-?[\d.]+/g) || []).map(Number)
+      const m = n.getScreenCTM()
+      const a = new DOMPoint(x1, y1).matrixTransform(m)
+      const b = new DOMPoint(x2, y2).matrixTransform(m)
+      return [a.x, a.y, b.x, b.y]
+    })
+    const bars = [...svg.querySelectorAll('.mx-bar')].map(n => { const b = n.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] })
+    const g = svg.querySelector('svg.gx-svg')
+    const gb = g && g.getBoundingClientRect()
     const running = doc.getAnimations().filter(a => a.playState === 'running').length
-    return { key: frame.dataset.key, box: [r.left, r.top, r.right, r.bottom], scale: svg.getScreenCTM().a, texts, running }
+    return { key: frame.dataset.key, box: [r.left, r.top, r.right, r.bottom], scale: svg.getScreenCTM().a, texts, leaders, bars, galaxy: gb ? [gb.left, gb.top, gb.right, gb.bottom] : null, running }
   })
   return { slot: slot.getBoundingClientRect().width, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, frames }
 })()`
 
-/** Words that overlap, or that the frame cuts off. */
+const overlaps = (a: Box, b: Box) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.5 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.5
+/** Whether the segment (x1, y1)-(x2, y2) crosses the box, shrunk by a pixel (a line may end at its own name's edge). */
+function crosses([x1, y1, x2, y2]: [number, number, number, number], box: Box): boolean {
+  const [l, t, r, b] = [box[0] + 1, box[1] + 1, box[2] - 1, box[3] - 1]
+  for (let i = 0; i <= 40; i++) {
+    const x = x1 + ((x2 - x1) * i) / 40
+    const y = y1 + ((y2 - y1) * i) / 40
+    if (x > l && x < r && y > t && y < b) return true
+  }
+
+  return false
+}
+/** Words that overlap one another, a line to a band or the bar, or that the frame cuts off. */
 function faults(f: Seen['frames'][number]): string[] {
   const [w, h] = [f.box[2] - f.box[0], f.box[3] - f.box[1]]
   const out = f.texts.filter(x => x.box[0] < -0.5 || x.box[1] < -0.5 || x.box[2] > w + 0.5 || x.box[3] > h + 0.5).map(x => `"${x.text}" cut off`)
-  for (const [i, a] of f.texts.entries())
-    for (const b of f.texts.slice(i + 1))
-      if (Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]) > 0.5 && Math.min(a.box[3], b.box[3]) - Math.max(a.box[1], b.box[1]) > 0.5) out.push(`"${a.text}" over "${b.text}"`)
+  for (const [i, a] of f.texts.entries()) {
+    // Two words keep 2 px apart: none presses on another.
+    for (const b of f.texts.slice(i + 1)) if (overlaps([a.box[0] - 2, a.box[1] - 2, a.box[2] + 2, a.box[3] + 2], b.box)) out.push(`"${a.text}" on "${b.text}"`)
+    for (const line of f.leaders) if (crosses(line, a.box)) out.push(`a line through "${a.text}"`)
+    for (const bar of f.bars) if (overlaps(a.box, bar)) out.push(`"${a.text}" on the bar`)
+  }
 
   return out
 }
@@ -140,6 +167,7 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
       const bands = COLUMNS.map(column => ({ column, ...bandSky(scene, history, { clock: 1234.5, lastOpen: 0 }, bandWidth(cellsOf(bandBox(column)))) }))
       const keyWords = (['doing', 'ask', 'broken', 'pickup', 'parked'] as const).map(classWord)
       for (const band of bands) assert.ok(band.leaf.alt.includes(cosmicAlt(history)))
+      const now = MESSAGES[lang][`cosmic.epoch.${history.epoch}` as MessageKey]
       setLang('en')
       await withBrowser(t, async (browser, dir) => {
         for (const { column, leaf, layout, dropped } of bands) {
@@ -151,7 +179,7 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
             const [w, h] = [f.box[2] - f.box[0], f.box[3] - f.box[1]]
             const smallest = Math.min(...f.texts.map(x => x.px))
             const where = `${lang} column ${column} ${scheme}`
-            t.diagnostic(`${where}: box ${seen.slot}, ${layout}, picture ${w.toFixed(0)}×${h.toFixed(0)}, smallest word ${smallest.toFixed(1)} px, names left out: ${dropped.join(', ') || 'none'}`)
+            t.diagnostic(`${where}: box ${seen.slot}, ${layout}, picture ${w.toFixed(0)}×${h.toFixed(0)}, smallest word ${smallest.toFixed(1)} px, galaxy ${f.galaxy ? (f.galaxy[2] - f.galaxy[0]).toFixed(0) + "×" + (f.galaxy[3] - f.galaxy[1]).toFixed(0) : "none"}, names left out: ${dropped.join(', ') || 'none'}`)
             assert.equal(seen.overflow, 0, where)
             // Drawn at its own size (never scaled down), within the band's room and short enough to show whole.
             assert.equal(f.scale, 1, `${where}: scaled ${f.scale}`)
@@ -159,12 +187,16 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
             assert.ok(h <= BAND_MAX_H, `${where}: ${h} px tall`)
             assert.ok(smallest >= 11, `${where}: the smallest word is ${smallest.toFixed(1)} px (${f.texts.find(x => x.px === smallest)!.text})`)
             assert.deepEqual(faults(f), [], where)
-            // Every epoch named, the Big Bang too.
+            // Wide, every epoch named, the Big Bang too; compact, the epoch now (option A).
             assert.deepEqual(
-              words.filter(word => !f.texts.some(x => x.text === word)),
+              (layout === 'side' ? words : [now]).filter(word => !f.texts.some(x => x.text === word)),
               [],
               where,
             )
+            // The galaxy: 290 px wide or more, as in the wide layout, or as wide as the band leaves it beside the
+            // readouts (232 px of them) when it is narrower.
+            const gw = f.galaxy ? f.galaxy[2] - f.galaxy[0] : 0
+            assert.ok(gw >= Math.min(290, w - 2 * 10 - 12 - 232) - 1, `${where}: the galaxy is ${gw.toFixed(0)} px wide in ${w}`)
             // The legend's key: the five classes, each drawn.
             assert.deepEqual(
               keyWords.filter(word => !f.texts.some(x => x.text === word)),

@@ -47,14 +47,19 @@ test('the band: one picture as wide as the room the band says, short enough to s
           expect(hasKey).toBe(true)
           for (const cls of ['doing', 'ask', 'broken', 'pickup', 'parked'] as const) expect(leaf.source).toContain(`>${classWord(cls)}</text>`)
         }
-        // Every epoch named, the Big Bang too (from about 450 px of room).
-        if (width >= 450) {
-          expect(`${where}: ${dropped.join(', ')}`).toBe(`${where}: `)
-          for (const word of [MESSAGES[lang]['cosmic.bigBang'], ...EPOCHS.slice(1).map(e => MESSAGES[lang][`cosmic.epoch.${e.id}` as MessageKey])]) expect(leaf.source).toContain(`>${word}</text>`)
-        }
+        // Wide, every epoch named, the Big Bang too; narrow (option A), the epoch now alone, and the galaxy at the wide
+        // band's 290 px or as wide as the readouts leave it.
+        expect(`${where}: ${dropped.join(', ')}`).toBe(`${where}: `)
+        const named = [MESSAGES[lang]['cosmic.bigBang'], ...EPOCHS.slice(1).map(e => MESSAGES[lang][`cosmic.epoch.${e.id}` as MessageKey])]
+        const now = MESSAGES[lang][`cosmic.epoch.${c.epoch}` as MessageKey]
+        expect(leaf.source).toContain(`>${now}</text>`)
+        if (layout === 'side') for (const word of named) expect(leaf.source).toContain(`>${word}</text>`)
+        else for (const word of named.filter(w => w !== now)) expect(leaf.source).not.toContain(`>${word}</text>`)
+        const nested = Number(/<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" x="\d+" y="\d+" width="(\d+)"/.exec(leaf.source)![1])
+        expect(Math.abs(nested - (layout === 'side' ? 290 : Math.min(290, width - 10 - 12 - 232 - 10)))).toBeLessThanOrEqual(1)
         // Drawn at its own size: every word's own size is 11 or more (the galaxy's corner plate is not shown).
         const sizes = [...leaf.source.slice(leaf.source.indexOf('</svg>')).matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map(m => Number(m[1]))
-        expect(sizes.length).toBeGreaterThanOrEqual(15)
+        expect(sizes.length).toBeGreaterThanOrEqual(layout === 'side' ? 15 : 10)
         for (const size of sizes) expect(size).toBeGreaterThanOrEqual(11)
         expect(leaf.source).toContain('.gx-svg>rect,.gx-svg>text{display:none}')
         // A picture the Svg takes: pure vector, its motions from the clock on the half-second grid, stilled for reduce motion.
