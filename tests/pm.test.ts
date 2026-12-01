@@ -144,6 +144,8 @@ function world(on: On, self: string, files: Files, archived: string[] = [], host
 }
 
 const START = { cwd: PROJECT, surface: 'desktop', isInteractive: true } as const
+/** The band above the prompt as the desktop app asks for it, in a conversation column of 118 cells (T-88). */
+const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } }
 
 test('a session keeps its own task list and recap on disk', ZH, async ($, on) => {
   const files: Files = new Map()
@@ -230,7 +232,7 @@ test('the pane shows the project, and archives after a confirm', ZH, async ($, o
 })
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the pane's core draws a node for every session the list keeps in sight, a done one that owns open work too (T-58 QA, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the band's galaxy draws a node for every session the list keeps in sight, a done one that owns open work too (T-58 QA, T-88, ${language})`, { options: { language } }, async ($, on) => {
     const files: Files = new Map()
     const item = (id: number, status: string, owner: string) => ({ id, text: `項目 ${id}`, owner, status, note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
     files.set(
@@ -251,13 +253,8 @@ for (const language of ['zh-TW', 'en'] as const) {
     await $.session.start(START)
     await clock.advance(400)
 
-    const ui = await $.ui.mount({
-      plugin: 'project-pm',
-      surface: 'desktop',
-      component: 'Pane',
-      requestId: 'project-pm',
-      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
-    } as never)
+    // The galaxy is in the PM's band above the prompt since T-88.
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
     // The core keeps in sight what the list does: one body, the owner's; the other done session is none.
     // The core is the galaxy (T-73): a session's body is named s and a hash of its id.
     const core = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
@@ -324,13 +321,13 @@ for (const language of ['zh-TW', 'en'] as const) {
     // The figures are the pane's Text, under the galaxy that took the honeycomb's place (T-73).
     expect(svgs.some(one => one.source.includes('viewBox="0 0 134 72"'))).toBe(false)
     expect(await ui.find({ type: 'Text', text: t('pane.kpiAsking') })).toBeDefined()
-    expect(svgs.some(one => one.source.includes('class="gx-svg'))).toBe(true)
+    expect(svgs.some(one => one.source.includes('class="gx-svg'))).toBe(false)
     await ui.unmount()
   })
 }
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the pane draws the galaxy, a button per body under it, and the body's work in a box when pressed (T-73, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the band's galaxy names each body in its alt, the one waiting on you first; the pane lists no button per body (T-73, T-88, ${language})`, { options: { language } }, async ($, on) => {
     const files: Files = new Map()
     const item = (id: number, owner: string | null) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
     files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_ask'), item(2, 'local_run'), item(3, null)], nextId: 4 }))
@@ -345,16 +342,11 @@ for (const language of ['zh-TW', 'en'] as const) {
     await $.session.start(START)
     await clock.advance(400)
 
-    const ui = await $.ui.mount({
-      plugin: 'project-pm',
-      surface: 'desktop',
-      component: 'Pane',
-      requestId: 'project-pm',
-      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
-    } as never)
+    // The galaxy is in the PM's band above the prompt since T-88: one live Svg, its alt naming each body by kind, word
+    // and name, the one waiting on you first.
+    const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
     setLang(language)
-    // One live Svg, its alt naming each body by kind, word and name: the one waiting on you first.
-    const galaxy = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
+    const galaxy = (await band.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
     expect(galaxy).toBeDefined()
     expect(galaxy!.props.isInteractive).toBe(true)
     const alt = String(galaxy!.props.alt)
@@ -362,80 +354,19 @@ for (const language of ['zh-TW', 'en'] as const) {
     expect(alt).toContain('優惠券欄位')
     expect(alt.indexOf(t('galaxy.type.beacon'))).toBeLessThan(alt.indexOf(t('galaxy.type.star')))
     expect(alt).toContain(t('galaxy.type.nursery'))
-    // A button per body (the Svg takes no clicks); pressed, its work in a box: kind, status, title, code, last report, next.
-    const asking = `gx:${bodyKey('s', 'local_ask')}`
-    expect(String((await ui.find({ key: asking }))?.props.label)).toContain(t('galaxy.type.beacon'))
-    expect(await ui.find({ key: `gx:${bodyKey('s', 'local_run')}` })).toBeDefined()
-    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
-    await ui.press({ key: asking })
-    expect(await ui.find({ key: 'gx:detail' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '優惠券欄位' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'T-01' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: t('galaxy.card.said') + '　' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '等你決定' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: t('galaxy.card.paneOpen') })).toBeDefined()
-    // No id on the pane's card (T-43).
-    expect(await ui.find({ type: 'Text', text: /local_ask/ })).toBeUndefined()
-    // Pressed again, or Hide, it closes.
-    await ui.press({ key: asking })
-    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
-    await ui.press({ key: asking })
-    await ui.press({ key: 'gx:hide' })
-    expect(await ui.find({ key: 'gx:detail' })).toBeUndefined()
-    // The three figures are still the pane's own Text.
+    // No id in it (T-43).
+    expect(alt).not.toContain('local_ask')
+    await band.unmount()
+    // The pane lists no button per body and opens no body's card; its three figures are its own Text.
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never)
+    expect(await ui.find({ key: `gx:${bodyKey('s', 'local_ask')}` })).toBeUndefined()
+    expect(await ui.find({ key: 'gx:picks' })).toBeUndefined()
     for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await ui.find({ key })).toBeDefined()
     await ui.unmount()
   })
 }
 
-test('every body of the galaxy can be opened on the pane: the first seven listed, a button lists them all (T-73 QA)', ZH, async ($, on) => {
-  const files: Files = new Map()
-  // Nine sessions waiting on the person: nine beacons, none of which ever folds into a cluster.
-  const ids = Array.from({ length: 9 }, (_, i) => `local_k${i + 1}`)
-  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
-  for (const [i, id] of ids.entries()) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { report: { status: 'waiting_user', summary: `Acme 問題 ${i + 1}：要用哪一版？`, next: `Acme 決定 ${i + 1}` }, reportAt: NOW - 600000 - i * 1000 })))
-  const sessions = ids.map((id, i) => ({ sessionId: id, title: `Acme 問題 ${i + 1}`, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600000 - i * 1000).toISOString() }))
-  const clock = mock.clock(on, { now: NOW })
-  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
-  await $.session.start(START)
-  await clock.advance(400)
-
-  const ui = await $.ui.mount({
-    plugin: 'project-pm',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'project-pm',
-    props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
-  } as never)
-  setLang('zh-TW')
-  const listed = async () => (await ui.findAll({ type: 'Button' })).map(one => String(one.props.label)).filter(label => label.includes('Acme 問題'))
-  // At first, seven of the nine, and a button that says how many more there are.
-  expect((await listed()).length).toBe(7)
-  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.more', { n: 2 }))
-  // Pressed, all nine; the last one opens its box like any other.
-  await ui.press({ key: 'gx:all' })
-  expect((await listed()).length).toBe(9)
-  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.fewer', { n: 7 }))
-  // Which two the first list leaves out.
-  const unlisted: string[] = []
-  await ui.press({ key: 'gx:all' })
-  for (const id of ids) if (!(await ui.find({ key: `gx:${bodyKey('s', id)}` }))) unlisted.push(id)
-  expect(unlisted.length).toBe(2)
-  await ui.press({ key: 'gx:all' })
-  await ui.press({ key: `gx:${bodyKey('s', unlisted[1]!)}` })
-  expect(await ui.find({ key: 'gx:detail' })).toBeDefined()
-  const n = ids.indexOf(unlisted[1]!) + 1
-  expect(await ui.find({ type: 'Text', text: `Acme 決定 ${n}` })).toBeDefined()
-  // Listed again as the first seven, the one open stays listed with them.
-  await ui.press({ key: 'gx:all' })
-  expect(await ui.find({ key: `gx:${bodyKey('s', unlisted[1]!)}` })).toBeDefined()
-  expect(await ui.find({ key: `gx:${bodyKey('s', unlisted[0]!)}` })).toBeUndefined()
-  expect((await listed()).length).toBe(8)
-  expect(String((await ui.find({ key: 'gx:all' }))?.props.label)).toBe(t('galaxy.more', { n: 1 }))
-  await ui.unmount()
-})
-
-test('the pane plays the big bang once, when it first sees a new phase, and the steady galaxy after it (T-73, A)', ZH, async ($, on) => {
+test('the band plays the big bang once, when it first sees a new phase, and the steady galaxy after it (T-73, A; T-88)', ZH, async ($, on) => {
   const files: Files = new Map()
   const item = (id: number) => ({ id, text: `項目 ${id}`, owner: 'local_run', status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
   // The core wrote the phase a second ago: the first item was opened.
@@ -447,14 +378,8 @@ test('the pane plays the big bang once, when it first sees a new phase, and the 
   world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
   await $.session.start(START)
   await clock.advance(400)
-  const mount = () =>
-    $.ui.mount({
-      plugin: 'project-pm',
-      surface: 'desktop',
-      component: 'Pane',
-      requestId: 'project-pm',
-      props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
-    } as never)
+  // The galaxy is in the PM's band above the prompt since T-88.
+  const mount = () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
   const source = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))?.props.source)
   let ui = await mount()
   const first = await source(ui)
@@ -5416,7 +5341,7 @@ test('T-51: a project set up before shows Remove setup, and gets no program', ZH
   await ui.unmount()
 })
 
-test('the PM session draws its galaxy and cosmic timeline in the band above the prompt, as wide as the column; the pane its galaxy at its own size (T-88)', ZH, async ($, on) => {
+test('the PM session draws its galaxy and cosmic timeline in the band above the prompt, as wide as the column; the pane draws neither (T-88)', ZH, async ($, on) => {
   const files: Files = new Map()
   const day = 86_400_000
   const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
@@ -5449,10 +5374,13 @@ test('the PM session draws its galaxy and cosmic timeline in the band above the 
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
-  const galaxy = (await pane.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
-  expect(galaxy).toBeDefined()
-  expect([galaxy!.props.width, galaxy!.props.height]).toEqual([428, 236])
-  // The timeline is the band's now.
-  expect(String(galaxy!.props.source)).not.toContain(`>${t('cosmic.title')}</text>`)
+  // The pane draws neither the galaxy nor the timeline, nor the legend or a button per body.
+  const svgs = (await pane.findAll({ type: 'Svg' })).map(one => String(one.props.source))
+  expect(svgs.some(source => source.includes('class="gx-svg') || source.includes(`>${t('cosmic.title')}</text>`))).toBe(false)
+  expect(await pane.find({ key: 'gx:legend' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: t('galaxy.legend') })).toBeUndefined()
+  expect((await pane.findAll({ type: 'Button' })).some(one => String(one.props.key ?? '').startsWith('gx:'))).toBe(false)
+  // The rest of the board stays: the share done and the three figures.
+  for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await pane.find({ key })).toBeDefined()
   await pane.unmount()
 })

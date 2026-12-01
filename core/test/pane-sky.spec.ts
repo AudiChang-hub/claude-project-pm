@@ -1,7 +1,6 @@
 /**
- * T-88, the PM's galaxy in the pane and the galaxy with the cosmic timeline in the band above the prompt, as the desktop
- * app draws them: each Svg leaf (hooks/sky.ts, as renderPane() and renderBand() give it) laid out the way the app lays
- * one out, in a real headless Edge or Chrome (without one these tests are skipped and say so). Acme data only.
+ * T-88, the PM's galaxy with the cosmic timeline in the band above the prompt (the pane draws neither), as the desktop
+ * app draws it: the Svg leaf (hooks/sky.ts, as renderBand() gives it) laid out the way the app lays one out, in a real headless Edge or Chrome (without one these tests are skipped and say so). Acme data only.
  *
  * The desktop app (Claude 6.28899, its engine surface) draws a live Svg (isInteractive) as an <iframe sandbox srcdoc>
  * styled "display:block;max-width:100%;border:0", plus width and height in px when the leaf gives them; the srcdoc is
@@ -18,11 +17,11 @@ import { pathToFileURL } from 'node:url'
 
 import { EPOCHS, cosmicAlt, cosmicOf } from '../../hooks/cosmic'
 import type { Cosmic } from '../../hooks/cosmic'
-import { cosmosScene, galaxyAlt } from '../../hooks/galaxy'
+import { classWord, cosmosScene } from '../../hooks/galaxy'
 import type { CosmosInput } from '../../hooks/galaxy'
 import { MESSAGES, setLang } from '../../hooks/messages'
 import type { MessageKey } from '../../hooks/messages'
-import { bandSky, bandWidth, paneSky } from '../../hooks/sky'
+import { bandSky, bandWidth } from '../../hooks/sky'
 import type { SkyLeaf } from '../../hooks/sky'
 import { browserPath, openBrowser } from './browser'
 
@@ -110,9 +109,6 @@ function faults(f: Seen['frames'][number]): string[] {
   return out
 }
 
-/** The pane widths asked for (T-88), and the KPI box's content in each: the pane's padding and the box's (as docs/demo/board.html). */
-const PANES = [360, 470, 600] as const
-const paneBox = (pane: number) => pane - 76
 /** The conversation column widths asked for, and the band's room in each: its padding and the engine's [-] (5 cells). */
 const COLUMNS = [1000, 760, 600] as const
 const bandBox = (column: number) => column - 56
@@ -120,7 +116,6 @@ const bandBox = (column: number) => column - 56
 const cellsOf = (box: number) => Math.floor(box / 8)
 /** The tallest the band shows whole on the desktop: 11 lines (about 20 px) and its 40 px, less its own padding. */
 const BAND_MAX_H = 220
-const GALAXY_W = 428
 
 const withBrowser = async (t: { skip: (why: string) => void }, run: (b: Awaited<ReturnType<typeof openBrowser>>, dir: string) => Promise<void>) => {
   const exe = browserPath()
@@ -136,31 +131,6 @@ const withBrowser = async (t: { skip: (why: string) => void }, run: (b: Awaited<
 }
 
 describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
-  test('the pane: at panes 360, 470 and 600 px, light and dark, the galaxy fills its box up to its own 428 px, not 300 × 150', async t => {
-    setLang('en')
-    const { galaxy, leaves } = paneSky(acmeScene(), acmeHistory(), { clock: 1234.5, lastOpen: 0 })
-    assert.deepEqual(
-      leaves.map(leaf => leaf.key),
-      ['galaxy'],
-    )
-    assert.equal(leaves[0]!.alt, galaxyAlt(galaxy))
-    await withBrowser(t, async (browser, dir) => {
-      for (const pane of PANES) {
-        const file = join(dir, `pane-${pane}.html`)
-        writeFileSync(file, page(leaves, paneBox(pane)))
-        for (const scheme of ['light', 'dark'] as const) {
-          const seen = await browser.evaluate<Seen>(pathToFileURL(file).href, 'window.framed === true', MEASURE, { width: pane, scheme })
-          const sky = seen.frames[0]!
-          const drawn = GALAXY_W * sky.scale
-          t.diagnostic(`pane ${pane} ${scheme}: box ${seen.slot}, frame ${(sky.box[2] - sky.box[0]).toFixed(0)}×${(sky.box[3] - sky.box[1]).toFixed(0)}, galaxy drawn ${drawn.toFixed(0)} px wide`)
-          assert.equal(seen.overflow, 0)
-          assert.ok(drawn >= Math.min(seen.slot, GALAXY_W) - 1, `pane ${pane} ${scheme}: the galaxy is drawn ${drawn.toFixed(0)} px wide in a box of ${seen.slot}`)
-          assert.ok(sky.running > 0, 'nothing moves')
-        }
-      }
-    })
-  })
-
   for (const lang of ['en', 'zh-TW'] as const)
     test(`the band: at columns 1000, 760 and 600 px, light and dark, the whole sky shows without scrolling, its every word 11 px or more, none over another (${lang})`, async t => {
       setLang(lang)
@@ -168,6 +138,7 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
       const scene = acmeScene()
       const words = [MESSAGES[lang]['cosmic.bigBang'], ...EPOCHS.slice(1).map(e => MESSAGES[lang][`cosmic.epoch.${e.id}` as MessageKey])]
       const bands = COLUMNS.map(column => ({ column, ...bandSky(scene, history, { clock: 1234.5, lastOpen: 0 }, bandWidth(cellsOf(bandBox(column)))) }))
+      const keyWords = (['doing', 'ask', 'broken', 'pickup', 'parked'] as const).map(classWord)
       for (const band of bands) assert.ok(band.leaf.alt.includes(cosmicAlt(history)))
       setLang('en')
       await withBrowser(t, async (browser, dir) => {
@@ -194,22 +165,28 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
               [],
               where,
             )
+            // The legend's key: the five classes, each drawn.
+            assert.deepEqual(
+              keyWords.filter(word => !f.texts.some(x => x.text === word)),
+              [],
+              where,
+            )
             assert.ok(f.running > 0, `${where}: nothing moves`)
           }
         }
       })
     })
 
-  test('with reduce motion nothing in the pane\'s galaxy or the band moves', async t => {
+  test('with reduce motion nothing in the band moves', async t => {
     setLang('en')
-    const leaves = [...paneSky(acmeScene(), acmeHistory(), { clock: 1234.5, lastOpen: 0 }).leaves, bandSky(acmeScene(), acmeHistory(), { clock: 1234.5, lastOpen: 0 }, 900).leaf]
+    const leaves = [bandSky(acmeScene(), acmeHistory(), { clock: 1234.5, lastOpen: 0 }, 900).leaf]
     await withBrowser(t, async (browser, dir) => {
       const file = join(dir, 'still.html')
       writeFileSync(file, page(leaves, 1000))
       const seen = await browser.evaluate<Seen>(pathToFileURL(file).href, 'window.framed === true', MEASURE, { width: 1000, reducedMotion: true })
       assert.deepEqual(
         seen.frames.map(f => f.running),
-        [0, 0],
+        [0],
       )
     })
   })

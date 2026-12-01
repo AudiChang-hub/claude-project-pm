@@ -18,11 +18,11 @@ import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
-import { BODY_CLASS, ONE_SHOT_S, bodyName, classWord, cosmosScene } from './galaxy'
-import type { BodyClass, CosmosInput, CosmosScene, Galaxy } from './galaxy'
+import { ONE_SHOT_S, cosmosScene } from './galaxy'
+import type { CosmosInput, CosmosScene } from './galaxy'
 import { cosmicOf, releasesOf } from './cosmic'
 import type { Cosmic } from './cosmic'
-import { bandSky, bandWidth, paneSky } from './sky'
+import { bandSky, bandWidth } from './sky'
 import type { SkyLeaf } from './sky'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -40,8 +40,6 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
-const galaxyPick = atom({ plugin: 'project-pm', key: 'galaxyPick' } as const, null as string | null)
-const galaxyPicksAll = atom({ plugin: 'project-pm', key: 'galaxyPicksAll' } as const, false)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
@@ -84,8 +82,6 @@ const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qa
 const NOTICE_MS = 120_000
 /** The phase change this copy of the module last saw, and when it first did: the one-shot plays from then. */
 let noticed: { since: number; at: number } | null = null
-/** The pictures the pane drew last: drawn again only when what they show changes, so their frames are not reloaded for nothing. */
-let drawn: { mark: string; leaves: SkyLeaf[] } | null = null
 
 /** The big bang or crunch to play now, and how far in: once per phase change, for ONE_SHOT_S from when the pane first sees it. */
 function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' | 'crunch'; age: number; at: number } | undefined {
@@ -96,25 +92,6 @@ function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' |
 
   return { kind: cosmos.phase === 'galaxy' ? 'bang' : 'crunch', age, at: noticed.at }
 }
-
-/**
- * The pane's galaxy and the project's history (T-80; hooks/sky.ts): its orbits' delays from the clock, so a frame drawn
- * again carries on where it was; the same pictures as last time while nothing they show changed (the clock alone does
- * not redraw them). Each picture at its own size (T-88).
- */
-function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number, history: Cosmic | null): { galaxy: Galaxy; leaves: SkyLeaf[] } {
-  const plain = paneSky(scene, history, { clock: 0, lastOpen, oneShot: oneShot && { kind: oneShot.kind, age: 0 } })
-  const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.leaves.map(leaf => leaf.source).join('|')}`
-  const clock = (now / 1000) % 25200
-  if (drawn?.mark !== mark) drawn = { mark, leaves: paneSky(scene, history, { clock, lastOpen, oneShot }).leaves }
-
-  return { galaxy: plain.galaxy, leaves: drawn.leaves }
-}
-
-/** A class's theme color on the pane: the statuses' of the same meaning. */
-const CLASS_COLOR: Partial<Record<BodyClass, string>> = { doing: 'success', ask: 'warning', broken: 'error', pickup: 'warning', parked: 'claude' }
-/** How many of the galaxy's bodies the pane lists as buttons at first; a button lists them all (T-73 QA). */
-const PICKS_SHOWN = 7
 
 /** The band's picture as drawn last, as the pane's (`drawn`): drawn again only when what it shows or its width changes. */
 let bandDrawn: { mark: string; leaf: SkyLeaf } | null = null
@@ -349,8 +326,6 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const note = await read($, notice)
   const isEndedOpen = await read($, isEndedShown)
   const detail = await read($, detailShown)
-  const pick = await read($, galaxyPick)
-  const isAllPicks = await read($, galaxyPicksAll)
   const isWebOpening = await read($, webOpening)
   const isWebHelp = await read($, webHelp)
   const setupNow = await read($, setup)
@@ -373,7 +348,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const svg = (key: string, source: string, alt: string, size?: { width?: number; height?: number }, isInteractive = false) =>
     Svg ? <Svg key={key} source={source} alt={alt} width={size?.width} height={size?.height} isInteractive={isInteractive || undefined} /> : null
 
-  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, scene, cosmos, history } = paneModel(inputs, view)
+  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role } = paneModel(inputs, view)
   // Each figure in its color (T-58); a zero one stays dim. Below the galaxy (T-73), each is a line: figure and word.
   const metric = (key: string, value: number, label: string, color: string, sub?: string) => (
     <Box key={key} flexDirection="row" alignItems="center" columnGap="sm">
@@ -386,78 +361,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
       </Text>
     </Box>
   )
-  const { galaxy, leaves } = paneGalaxy(scene, oneShotOf(cosmos, now), cosmos?.lastOpen ?? 0, now, history)
-  // Each picture at its own size: a live Svg given none is drawn 300 × 150 by the desktop app, scaled down into it (T-88).
-  const sky = Svg ? leaves.map(leaf => svg(leaf.key, leaf.source, leaf.alt, { width: leaf.width, height: leaf.height }, true)) : null
-  // The Svg takes no clicks: a button per body below it (what needs you first) opens what it is working on.
-  const picks = galaxy.isSingular ? [] : galaxy.bodies
-  const picked = picks.find(b => b.key === pick)
-  const short = (text: string) => ([...text].length > 12 ? `${[...text].slice(0, 12).join('')}…` : text)
-  // Every body can be opened: the first few listed, and a button for all of them (the one open stays listed).
-  const listed = isAllPicks ? picks : picks.filter((b, i) => i < PICKS_SHOWN || b.key === picked?.key)
-  const pickRow = picks.length > 0 && (
-    <Box key="gx:picks" flexDirection="row" flexWrap="wrap" columnGap="xs" rowGap="xs" alignItems="center">
-      {listed.map(b => (
-        <Button key={`gx:${b.key}`} variant={picked?.key === b.key ? 'primary' : 'secondary'} label={`${bodyName(b.type)}・${short(b.name)}`} onPress={() => update($, galaxyPick, v => (v === b.key ? null : b.key))} />
-      ))}
-      {picks.length > PICKS_SHOWN && (isAllPicks || listed.length < picks.length) && (
-        <Button
-          key="gx:all"
-          plain
-          dimColor
-          label={isAllPicks ? t('galaxy.fewer', { n: PICKS_SHOWN }) : t('galaxy.more', { n: picks.length - listed.length })}
-          onPress={() => update($, galaxyPicksAll, v => !v)}
-        />
-      )}
-    </Box>
-  )
-  const pickedBox = picked && (
-    <Box key="gx:detail" flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
-      <Text size="caption" wrap="wrap">
-        <Text dimColor>{`${picked.card.what}・${bodyName(picked.type)}・`}</Text>
-        <Text color={CLASS_COLOR[BODY_CLASS[picked.type]]} weight="medium">
-          {picked.word}
-        </Text>
-        {classWord(BODY_CLASS[picked.type]) ? <Text dimColor>{`（${classWord(BODY_CLASS[picked.type])}）`}</Text> : null}
-      </Text>
-      <Text weight="semibold" wrap="wrap">
-        {picked.card.title}
-      </Text>
-      {(
-        [
-          ['code', picked.card.code],
-          ['owner', picked.card.owner],
-          ['said', picked.card.said],
-          ['next', picked.card.next],
-          ['time', picked.card.time],
-        ] as const
-      )
-        .filter(([, value]) => value)
-        .map(([field, value]) => (
-          <Text key={`gx:row:${field}`} size="footnote" wrap="wrap">
-            <Text dimColor>{`${t(`galaxy.card.${field}`)}　`}</Text>
-            {clip(value, 300)}
-          </Text>
-        ))}
-      {picked.ref && !picked.isAgent && (
-        <Text key="gx:open" size="caption" dimColor wrap="wrap">
-          {t('galaxy.card.paneOpen')}
-        </Text>
-      )}
-      <Box flexDirection="row">
-        <Button key="gx:hide" plain dimColor label={t('galaxy.card.hide')} onPress={() => update($, galaxyPick, () => null)} />
-      </Box>
-    </Box>
-  )
   const progress = (
     <Box key="kpi" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" borderDimColor paddingX="md" paddingY="sm">
-      {sky && (
-        <Box key="core" flexDirection="column" alignItems="center" rowGap="xs">
-          {sky}
-        </Box>
-      )}
-      {sky && pickRow}
-      {sky && pickedBox}
       <Box flexDirection="row" alignItems="center" columnGap="md">
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text size="title" weight="semibold" tabular>
@@ -488,11 +393,6 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {metric('kpi:asking', kpi.asking, t('pane.kpiAsking'), 'warning')}
         {metric('kpi:open', kpi.open, t('pane.kpiOpen'), 'claude')}
       </Box>
-      {sky && (
-        <Text key="gx:legend" size="caption" dimColor wrap="wrap">
-          {t('galaxy.legend')}
-        </Text>
-      )}
     </Box>
   )
 

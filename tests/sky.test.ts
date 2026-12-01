@@ -2,13 +2,13 @@ import { expect, test } from 'claude-code/testing'
 
 import { COSMIC_PANE_CSS, EPOCHS, cosmicAlt, cosmicOf } from '../hooks/cosmic'
 import type { HistoryItem, Release } from '../hooks/cosmic'
-import { SPECS, cosmosScene, galaxyAlt, galaxySvg } from '../hooks/galaxy'
+import { classWord, cosmosScene } from '../hooks/galaxy'
 import { MESSAGES, setLang } from '../hooks/messages'
 import type { MessageKey } from '../hooks/messages'
-import { bandSky, bandWidth, paneSky } from '../hooks/sky'
+import { bandSky, bandWidth } from '../hooks/sky'
 
-// T-88, the PM's sky as Svg leaves of their own sizes: the galaxy in the pane, the galaxy and the cosmic timeline in the
-// band above the prompt. Synthetic Acme history only. How the desktop app lays them out (and the 11 px words on screen)
+// T-88, the PM's sky: the galaxy and the cosmic timeline as one Svg leaf of its own size in the band above the prompt (the
+// pane draws neither; tests/pm.test.ts). Synthetic Acme history only. How the desktop app lays them out (and the 11 px words on screen)
 // is measured in a real browser in core/test/pane-sky.spec.ts.
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 10, 30, 12)
@@ -26,27 +26,6 @@ const scene = (open: number) =>
   cosmosScene({ sessions: [{ ref: 's1', name: 'Acme s1', status: 'running' as const, isHandoff: false, background: 0, said: '', next: '', time: '', codes: [] }].slice(0, open ? 1 : 0), agents: [], items: [], done: 3, ratio: open ? 0.5 : 1 })
 const STAGES = [[0, 2, 0], [4, 3, 0], [26, 7, 8], [110, 5, 7], [110, 0, 7]] as const
 
-test('the pane draws the galaxy alone at its own 428 × 236, the history behind its bodies; said as before (T-88)', () => {
-  setLang('en')
-  for (const [done, open, per] of STAGES) {
-    const h = history(done, open, per)
-    const c = cosmicOf(h.ledger, h.releases, NOW)
-    const { galaxy, leaves } = paneSky(scene(open), c, { clock: 1234.5, lastOpen: 0 })
-    expect(leaves.length).toBe(1)
-    const [sky] = leaves as [(typeof leaves)[0]]
-    expect([sky.key, sky.width, sky.height]).toEqual(['galaxy', SPECS.pane.w, SPECS.pane.h])
-    expect(sky.source).toMatch(new RegExp(`^<svg [^>]*width="${SPECS.pane.w}" height="${SPECS.pane.h}" viewBox="0 0 ${SPECS.pane.w} ${SPECS.pane.h}"`))
-    expect(sky.source.indexOf('mx-back')).toBeLessThan(sky.source.indexOf('gx-scene'))
-    // The timeline is the band's now.
-    expect(sky.source).not.toContain(`>${MESSAGES.en['cosmic.title']}</text>`)
-    expect(sky.alt).toBe(galaxyAlt(galaxy))
-  }
-  // No history (all projects): v1.4.1's galaxy, at its size.
-  const alone = paneSky(scene(1), null, { clock: 0, lastOpen: 0 }).leaves[0]!
-  expect(alone.source).toBe(galaxySvg(scene(1), 'pane', { mode: 'pane', id: 'gp', clock: 0, lastOpen: 0 }).svg)
-  expect([alone.width, alone.height]).toEqual([SPECS.pane.w, SPECS.pane.h])
-})
-
 test('the band: one picture as wide as the room the band says, short enough to show whole, every epoch named, every word 11 or more (T-88)', () => {
   for (const lang of ['en', 'zh-TW'] as const) {
     setLang(lang)
@@ -55,13 +34,19 @@ test('the band: one picture as wide as the room the band says, short enough to s
         const h = history(done, open, per)
         const c = cosmicOf(h.ledger, h.releases, NOW)
         const width = bandWidth(cells)
-        const { leaf, layout, dropped } = bandSky(scene(open), c, { clock: 1234.5, lastOpen: 0 }, width)
+        const { leaf, layout, dropped, hasKey } = bandSky(scene(open), c, { clock: 1234.5, lastOpen: 0 }, width)
         const where = `${lang} ${done}/${open}/${per} at ${cells} cells (${width} px, ${layout})`
         expect(leaf.width).toBe(width)
         expect(width).toBeLessThanOrEqual(cells * 7.5)
         expect(leaf.height).toBeLessThanOrEqual(220)
         expect(leaf.source).toMatch(new RegExp(`^<svg [^>]*width="${width}" height="${leaf.height}" viewBox="0 0 ${width} ${leaf.height}"`))
-        expect(layout).toBe(width >= 10 + 327 + 12 + 440 + 10 ? 'side' : 'compact')
+        expect(layout).toBe(width >= 10 + 290 + 12 + 440 + 10 ? 'side' : 'compact')
+        // The legend: a key of the five classes in the picture (from about 450 px of room), the whole of it as its tooltip.
+        expect(leaf.source).toContain(`<title>${MESSAGES[lang]['galaxy.legend'].replace(/'/g, '&#39;')}</title>`)
+        if (width >= 450) {
+          expect(hasKey).toBe(true)
+          for (const cls of ['doing', 'ask', 'broken', 'pickup', 'parked'] as const) expect(leaf.source).toContain(`>${classWord(cls)}</text>`)
+        }
         // Every epoch named, the Big Bang too (from about 450 px of room).
         if (width >= 450) {
           expect(`${where}: ${dropped.join(', ')}`).toBe(`${where}: `)

@@ -784,6 +784,26 @@ export function bandTimeline(c: Cosmic, o: CosmicOptions, w: number, withTimes: 
   return { svg: `${bands}${leaders}${ticks}${years}${releases}${photon}${marker}${names}`, h: withTimes ? 116 : 102, dropped }
 }
 
+/**
+ * A key of `items` (a swatch in its hue and its word, 11 px), `w` wide, top-left at 0 0: as many to a line as fit, at
+ * most `lines` lines; null when they do not fit in that many.
+ */
+export function bandKey(items: readonly { word: string; hue: string }[], w: number, lines: number): { svg: string; h: number } | null {
+  const rows: { x: number; svg: string }[] = [{ x: 0, svg: '' }]
+  for (const { word, hue } of items) {
+    const ww = 13 + wide(word, 11)
+    let row = rows[rows.length - 1]!
+    if (row.x > 0 && row.x + ww > w) rows.push((row = { x: 0, svg: '' }))
+    if (ww > w) return null
+    const y = (rows.length - 1) * 15
+    row.svg += `<circle cx="${n2(row.x + 4.5)}" cy="${y + 7}" r="4" fill="${hue}"/>` + bandText(row.x + 13, y + 11, word, 11, INK2)
+    row.x += ww + 14
+  }
+  if (rows.length > lines) return null
+
+  return { svg: rows.map(r => r.svg).join(''), h: rows.length * 15 }
+}
+
 /** The timeline as a picture of its own (the web board's, beside its readouts in text): no style in it, its rules in app.css. */
 export function timelinePicture(c: Cosmic, size: TimelineSize): string {
   const { svg, w, h } = timelineSvg(c, size, { mode: 'web', isFull: false })
