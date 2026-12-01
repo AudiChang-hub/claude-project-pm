@@ -6,11 +6,11 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import type { Project, Status } from './sessions'
-import { archive, claim, dismissBand, getMine, refresh, startPmSession } from './actions'
+import { archive, claim, dataDir, dismissBand, getMine, readJson, refresh, startPmSession } from './actions'
 import { t } from './messages'
 import { openWebBoard } from './webboard'
 import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
@@ -18,12 +18,10 @@ import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
-import { ONE_SHOT_S, cosmosScene } from './galaxy'
-import type { CosmosInput, CosmosScene } from './galaxy'
-import { cosmicOf, releasesOf } from './cosmic'
-import type { Cosmic } from './cosmic'
-import { bandSky, bandWidth } from './sky'
-import type { SkyLeaf } from './sky'
+import type { CosmosInput } from './galaxy'
+import { bandWidth } from './sky'
+import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
+import type { Growth, OrganismLeaf, Seen } from './organism'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -76,50 +74,68 @@ const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: '
 /** An open item's kind by its theme color (T-42): the QA colors, unassigned amber, on track dimmed (none). */
 const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qaAwaiting: 'warning', unassigned: 'warning', normal: undefined }
 
-// ── SVG pictures: the runes and the sweep rings are hooks/scifi.ts (T-58, T-63), the galaxy hooks/galaxy.ts (T-73) ──
+// ── The creature in the band (T-92, hooks/organism.ts) ──
 
-/** How long after a phase began the pane still plays its big bang or crunch, once, when it first sees it (A, T-73). */
-const NOTICE_MS = 120_000
-/** The phase change this copy of the module last saw, and when it first did: the one-shot plays from then. */
-let noticed: { since: number; at: number } | null = null
+/** What the band last showed of each project (its file under organisms/), as read or written this run. */
+const seenNow = new Map<string, Seen>()
+/** The evolution moment and the pulse being played, per project, and since when. */
+const playing = new Map<string, { evolve?: { from: number; at: number }; pulse?: { codes: string[]; at: number } }>()
+/** The band's picture as drawn last: drawn again only when what it shows changes. */
+let bandDrawn: { mark: string; leaf: OrganismLeaf } | null = null
 
-/** The big bang or crunch to play now, and how far in: once per phase change, for ONE_SHOT_S from when the pane first sees it. */
-function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' | 'crunch'; age: number; at: number } | undefined {
-  if (!cosmos || cosmos.since <= 0 || now - cosmos.since > NOTICE_MS || now < cosmos.since) return undefined
-  if (noticed?.since !== cosmos.since) noticed = { since: cosmos.since, at: now }
-  const age = (now - noticed.at) / 1000
-  if (age >= ONE_SHOT_S) return undefined
+/**
+ * What the band plays now for project `key`: the evolution moment once when its stage rose, a finished item's pulse once
+ * when one closed since. What the band showed is kept on disk, so a reload plays neither again.
+ */
+async function onceOf($: EngineInterface, key: string, growth: Growth, now: number, done: { code: string; at: number }[]) {
+  const file = `${await dataDir($)}/organisms/${keyFile(key)}.json`
+  const seen = seenNow.has(key) ? seenNow.get(key)! : seenOf(await readJson($, file))
+  const step = evolutionAfter(seen, growth.stage, growth.lastDone?.at ?? 0)
+  if (!seen || step.seen.stage !== seen.stage || step.seen.pulsed !== seen.pulsed) {
+    seenNow.set(key, step.seen)
+    await $.fs.write(file, JSON.stringify(step.seen)).catch(() => undefined)
+  }
+  const play = playing.get(key) ?? {}
+  if (step.evolve) play.evolve = { from: step.evolve.from, at: now }
+  if (step.pulse) play.pulse = { codes: done.filter(d => d.at > (seen?.pulsed ?? Infinity)).map(d => d.code).slice(-3), at: now }
+  playing.set(key, play)
+  const evolve = play.evolve && now - play.evolve.at < EVOLVE_S * 1000 ? play.evolve : undefined
+  const pulse = play.pulse && now - play.pulse.at < PULSE_S * 1000 ? play.pulse : undefined
 
-  return { kind: cosmos.phase === 'galaxy' ? 'bang' : 'crunch', age, at: noticed.at }
-}
-
-/** The band's picture as drawn last, as the pane's (`drawn`): drawn again only when what it shows or its width changes. */
-let bandDrawn: { mark: string; leaf: SkyLeaf } | null = null
-
-/** The band's sky (T-88, hooks/sky.ts bandSky): its motions' delays from the clock, the same picture while nothing it shows changed. */
-function bandLeaf(scene: CosmosScene, history: Cosmic, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number, width: number): SkyLeaf {
-  const plain = bandSky(scene, history, { clock: 0, lastOpen, oneShot: oneShot && { kind: oneShot.kind, age: 0 } }, width)
-  const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.leaf.source}`
-  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: bandSky(scene, history, { clock: (now / 1000) % 25200, lastOpen, oneShot }, width).leaf }
-
-  return bandDrawn.leaf
+  return { evolve, pulse }
 }
 
 // ── The band ──
 
 /**
- * The PM's band (T-88): its project's galaxy and cosmic timeline above the prompt, as wide as the conversation, live; the
- * person collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read.
+ * The PM's band (T-88, T-92): its project as a creature above the prompt, as wide as the conversation, live; the person
+ * collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read.
  */
 async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
   const els = $.ui.resolve(e)
   const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
   if (!Svg) return pass()
   const inputs = await readPaneInputs($)
-  if (inputs.state.fetchedAt === 0) return pass()
-  const { scene, cosmos, history } = paneModel(inputs, 'project')
-  if (!history) return pass()
-  const leaf = bandLeaf(scene, history, oneShotOf(cosmos, inputs.now), cosmos?.lastOpen ?? 0, inputs.now, bandWidth(e.props.bodyColumns))
+  if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
+  const { cosmosInput } = paneModel(inputs, 'project')
+  const key = inputs.self.projectKey
+  const file = inputs.files[key]
+  if (!file) return pass()
+  const now = inputs.now
+  const growth = growthOf(file.ledger, file.releases, inputs.myAgents.map(a => a.id), file.agentMarks ?? [], now)
+  const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
+  const { evolve, pulse } = await onceOf($, key, growth, now, done)
+  const width = bandWidth(e.props.bodyColumns)
+  const draw = (age: (at: number) => number) =>
+    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, width, {
+      evolve: evolve && { from: evolve.from, age: age(evolve.at) },
+      pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
+    }).leaf
+  // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
+  const plain = draw(() => 0)
+  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.source}`
+  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
+  const leaf = bandDrawn.leaf
   const { Box } = els
 
   return (
@@ -304,14 +320,8 @@ function paneModel(d: PaneInputs, view: Scope) {
     done: itemsDone,
     ratio: hasRatio ? ratio : null,
   }
-  const scene = cosmosScene(cosmosInput)
-  // Its phase's big bang or crunch: one project's, read from its file (the core writes it with the ledger).
-  const cosmos = !isAll && self ? files[self.projectKey]?.cosmos : undefined
-  // Its history (T-80): one project's, from its ledger and the releases the core found in git (the project file).
-  const historyFile = !isAll && self ? files[self.projectKey] : undefined
-  const history = historyFile ? cosmicOf(historyFile.ledger, releasesOf(historyFile.releases), now) : null
 
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, scene, cosmos, historyFile, history }
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput }
 }
 
 export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', RenderSurface>) {
