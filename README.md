@@ -9,11 +9,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; above the prompt, the PM's band: a galaxy with a body for each session, agent and open work item and a key of its classes, beside it the readouts (Cosmic Noon, z 2.55, 9.66 K, Population I, eight releases) and the timeline of the epoch now; on the right, the board pane: 55% of work items done, the open work items and the agents." width="100%">
+  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; above the prompt, the PM's band: the project drawn as an alien organism, the PM its beating body and each session and agent an organ on a tendril, labelled asks you, running, to release, to verify, unfinished and CI failed; beside it the vital signs (80 bpm with an ECG, 55% energy, 2 of 7 active, 1 waiting, 1 lesion) and the growth panel: Organism, K 0.26, next form Hive-mind in 73 items or 13 releases, the last mutation v0.8.0 → eye 3, mood Sick · 1 lesion; on the right, the board pane: 55% of work items done, the open work items and the agents." width="100%">
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.5.1 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.5, the cosmic timeline, the project's history read as the universe's in the PM's band and on the web board, every figure (redshift, temperature, epoch, metallicity) from the ledger and git's release tags, and a universe behind the galaxy with a star for every done item; in v1.5.1, a sketch of the desktop window: the galaxy and the timeline in the PM's band above the prompt, the pane on the right the board alone; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.6.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -70,7 +70,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 
-As of v1.5.1. Updated with every release.
+As of v1.6.0. Updated with every release.
 
 ## What the PM guards
 
@@ -85,7 +85,7 @@ As of v1.5.1. Updated with every release.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-    <img src="docs/images/board-light.png" alt="The Project PM board pane for a demo project: 55% of work items done, 2 awaiting QA; work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running. The galaxy and the cosmic timeline are not in the pane: they are in the PM's band above the prompt." width="420">
+    <img src="docs/images/board-light.png" alt="The Project PM board pane for a demo project: 55% of work items done, 2 awaiting QA; work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running. The project's creature is not in the pane: it is in the PM's band above the prompt." width="420">
   </picture>
 </p>
 </details>

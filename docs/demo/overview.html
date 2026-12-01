@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.5.1 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.6.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -15,6 +15,10 @@
   the project's history read as the universe's, every figure from its data (the ledger and git's vX.Y.Z tags), and
   the universe behind the galaxy. Neither way in is new, so neither carries a badge. v1.5.1 (T-88) adds a schematic of the
   desktop window under them: the galaxy and the cosmic timeline in the PM's band above the prompt, the pane the board alone.
+  v1.6.0 (T-92) replaces the pieces with the creature in the PM's band: the project as an alien organism you raise, its
+  evolution on the Kardashev scale (K = log3(1 + X/216), spore to hive-mind, then Type I, II, III and III+ without end),
+  and a genome of its own per project whose traits grow from its history. The window schematic draws the creature in the
+  band with its vital signs and growth panel; the web board keeps the galaxy and the timeline.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -133,7 +137,7 @@
   .piece code { font: 500 17px/1 var(--num); color: var(--violet); }
   .piece p { margin: 0; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
 
-  /* v1.5.1: where the desktop app shows what (T-88): a schematic window, the band above the prompt, the board in the pane. */
+  /* Where the desktop app shows what (T-88, T-92): a schematic window, the creature in the band above the prompt, the board in the pane. */
   .where { display: grid; grid-template-columns: 500px minmax(0, 1fr); gap: 36px; align-items: center; background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 28px; }
   .win { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
   .win .bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 2px solid var(--line); }
@@ -142,13 +146,14 @@
   .win .chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
   .win .msg { height: 10px; border-radius: 5px; background: #2a3350; }
   .win .msg.me { width: 46%; align-self: flex-end; background: #34406a; }
-  .win .sky { border: 3px solid var(--violet); border-radius: 10px; background: #060a12; padding: 10px; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; }
+  .win .sky { border: 3px solid var(--violet); border-radius: 10px; background: #060a12; padding: 10px; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; align-items: center; }
   .win .sky svg { display: block; }
   .win .ro { display: flex; flex-direction: column; gap: 6px; }
   .win .ro i { height: 6px; border-radius: 3px; background: #3a4565; display: block; }
   .win .ro i.lime { background: #c4f550; width: 60%; }
-  .win .line { display: flex; height: 12px; gap: 2px; margin-top: 4px; }
-  .win .line span { display: block; height: 100%; }
+  .win .ecg { display: block; }
+  .win .kbar { height: 9px; border-radius: 5px; border: 1.5px solid #3a4565; padding: 1px; }
+  .win .kbar b { display: block; width: 26%; height: 100%; border-radius: 3px; background: #e8dc7a; }
   .win .prompt { height: 30px; border: 2px solid var(--line); border-radius: 8px; }
   .win .pane { border-left: 2px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #141b30; }
   .win .pane b { font-size: 15px; color: var(--blue); }
@@ -197,17 +202,17 @@ const COPY = {
       ['Independent QA agent', 'Before each push; sees only the diff'],
       ['No pass, no close', 'The ledger won’t close it; git’s <span class="nowrap">pre-push hook</span> holds the push'],
     ],
-    coreTitle: 'New in v1.5',
+    coreTitle: 'New in v1.6',
     pieces: [
-      ['A cosmic timeline', 'PM band · web board', 'Your project’s history, read as the universe’s. Done work, releases and age move it from first light toward today.'],
-      ['Every figure is real', 'z · T · epoch · [Fe/H]', 'Redshift, the microwave background’s temperature, the epoch and metallicity come from the ledger and your git vX.Y.Z tags. A ◆ marks each release.'],
-      ['A universe behind it', 'a star per done item', 'The background cools and the cosmic web grows with the history. Every done item is a star of its population, and 1+z is counted in alien base 12.'],
+      ['A creature you raise', 'PM band · above the prompt', 'Your project as an alien organism: the PM its beating body, each session and agent an organ, open work buds on them. Its mood follows the states now.'],
+      ['It evolves: Kardashev', 'K = log₃(1 + X/216)', 'Done work, releases and age raise K: spore, colony, organism, hive-mind, then Type I planetary, II stellar, III galactic and III+, without end.'],
+      ['A genome of its own', 'one per project', 'Every project grows a different creature. Releases, done items and scars grow plates, eyes, spines and armour on it, and each new form plays once.'],
     ],
-    whereTitle: 'The sky above the prompt',
+    whereTitle: 'Alive above the prompt',
     where: [
-      ['The galaxy and the cosmic timeline', 'now sit in the PM’s band, right above the prompt.', 'violet'],
-      ['The pane is the board alone:', 'progress, work items, agents and sessions.', 'blue'],
-      ['A narrow band', 'shows a bigger galaxy beside the readouts and the timeline of the epoch now.', 'green'],
+      ['The creature', 'lives in the PM’s band, right above the prompt, with its vital signs: heartbeat, energy, active, waiting on you, lesions.', 'violet'],
+      ['The growth panel', 'shows its form, K, the next form and how much is left, and its mood.', 'green'],
+      ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
@@ -236,17 +241,17 @@ const COPY = {
       ['獨立驗收 Agent', 'push 前派出，只看 diff'],
       ['沒通過不能結案', '交辦清單拒絕結案，git 的 <span class="nowrap">pre-push hook</span> 擋下 push'],
     ],
-    coreTitle: 'v1.5 新增',
+    coreTitle: 'v1.6 新增',
     pieces: [
-      ['宇宙年表', '輸入框上方 · 網頁看板', '用宇宙的歷史來讀專案的歷史。完成的工作、發布和專案年齡，讓它從最初之光走向今天。'],
-      ['每個數字都有根據', 'z · T · 宇宙時期 · [Fe/H]', '紅移、宇宙背景溫度、宇宙時期和金屬豐度，都由交辦清單和 git 的 vX.Y.Z 標籤算出。每次發布標<span class="nowrap">一個 ◆。</span>'],
-      ['星系背後的宇宙', '一件完成的工作一顆星', '背景輻射隨歷史冷卻，宇宙網跟著長大。每件完成的工作都是一顆所屬星族的星，1+z 用外星的十二進位記數。'],
+      ['養一個生命體', '輸入框上方', '專案是一個外星生命體：PM 是跳動的身體，每個 Session 和 Agent 是一個器官，未結案的工作是器官旁的小芽。心情反映現在的狀態。'],
+      ['卡達舍夫演化', 'K = log₃(1 + X/216)', '完成的工作、發布和專案年齡讓 K 往上：孢子、菌落、生物體、群體意識，接著是第一型行星、第二型恆星、第三型星系文明和<span class="nowrap">第三型+，沒有盡頭。</span>'],
+      ['每個專案一套基因', '一個專案一種長相', '每個專案長成不同的生命體。發布、完成的工作和疤痕讓它長出甲殼、眼睛、棘和護甲；每次進化的那一刻<span class="nowrap">只播一次。</span>'],
     ],
-    whereTitle: '星空移到輸入框上方',
+    whereTitle: '輸入框上方的生命體',
     where: [
-      ['星系和宇宙年表', '改在 PM 的輸入框正上方。', 'violet'],
-      ['右邊面板只放看板：', '進度、工作項目、Agent 和 Session。', 'blue'],
-      ['寬度不夠時，', '星系放大、擺在讀數旁邊，年表只畫現在所在的宇宙時期。', 'green'],
+      ['生命體', '住在 PM 的輸入框正上方，旁邊是生命徵象：心跳、能量、活躍、等你、病灶。', 'violet'],
+      ['養成欄', '寫出目前的形態、K、下一個形態、還差多少，以及心情。', 'green'],
+      ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
@@ -280,10 +285,10 @@ const ICON = {
     '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
   ],
   pieces: [
-    // A timeline with a release diamond above it and the now marker below; a thermometer (T); a star and two specks.
-    '<rect x="3" y="9" width="18" height="5" rx="1"></rect><path d="M15 9v5"></path><path d="m15 16-2 4h4z"></path><path d="m8 3.5 2 2-2 2-2-2z"></path>',
-    '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"></path><path d="M12 9v8"></path><path d="M17 6h3M17 10h2"></path>',
-    '<path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8z"></path><circle cx="19" cy="18.5" r="1.3"></circle><circle cx="5" cy="19.5" r=".9"></circle>',
+    // A body with two eyes and three tendrils ending in organs; a stair of forms rising without end (K); a double helix (the genome).
+    '<circle cx="12" cy="12" r="5"></circle><circle cx="10.3" cy="11" r=".8"></circle><circle cx="13.7" cy="11" r=".8"></circle><path d="M8.5 8.5 5.2 5.2M15.5 8.5l3.3-3.3M12 17v2.6"></path><circle cx="4" cy="4" r="1.6"></circle><circle cx="20" cy="4" r="1.6"></circle><circle cx="12" cy="21.4" r="1.4"></circle>',
+    '<path d="M3 20h5v-5h5v-5h5V4"></path><path d="m15.5 6.5 2.5-2.5 2.5 2.5"></path>',
+    '<path d="M7 3c0 4 10 5 10 9s-10 5-10 9"></path><path d="M17 3c0 4-10 5-10 9s10 5 10 9"></path><path d="M8.6 6h6.8M10 9h4M10 15h4M8.6 18h6.8"></path>',
   ],
   stats: [
     '<circle cx="12" cy="12" r="3"></circle><circle cx="12" cy="12" r="8"></circle>',
@@ -295,7 +300,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.5.1</div>
+      <div class="eyebrow">PROJECT PM · v1.6.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -323,7 +328,7 @@ document.getElementById('poster').innerHTML = `
   </div>
 
   <div class="core">
-    <h2><span class="badge">v1.5</span>${c.coreTitle}</h2>
+    <h2><span class="badge">v1.6</span>${c.coreTitle}</h2>
     <div class="three">${c.pieces.map(([b, code, t], i) => `<div class="piece">${svg(44, '#b49cff', 1.8, ICON.pieces[i])}<b>${b}</b><code>${dot(code)}</code><p>${t}</p></div>`).join('')}</div>
   </div>
 
@@ -335,9 +340,11 @@ document.getElementById('poster').innerHTML = `
           <div class="msg me"></div><div class="msg" style="width:88%"></div><div class="msg" style="width:70%"></div>
           <div class="tag">${c.whereLabels[0]}</div>
           <div class="sky">
-            <svg width="96" height="54" viewBox="0 0 96 54"><ellipse cx="48" cy="27" rx="44" ry="22" fill="none" stroke="#3a4565" stroke-dasharray="2 3"/><ellipse cx="48" cy="27" rx="26" ry="12" fill="none" stroke="#3a4565" stroke-dasharray="2 3"/><circle cx="48" cy="27" r="7" fill="#000" stroke="#3fe0ff" stroke-width="2"/><path d="M36 25a13 5 0 0 1 24 0" fill="none" stroke="#c4f550" stroke-width="2.5"/><circle cx="20" cy="18" r="2.5" fill="#f5b44a"/><circle cx="74" cy="34" r="2.5" fill="#3fe0ff"/><circle cx="66" cy="12" r="2" fill="#ff8a8a"/><circle cx="28" cy="38" r="2" fill="#c4f550"/><circle cx="84" cy="22" r="1.8" fill="#9aa5bb"/></svg>
-            <div class="ro"><i class="lime"></i><i style="width:80%"></i><i style="width:50%"></i>
-              <div class="line"><span style="flex:1;background:#a04c1c"></span><span style="flex:6;background:#58628f"></span><span style="flex:2;background:#7b58c8"></span><span style="flex:2;background:#2b7ea8"></span><span style="flex:1.5;background:#2a8a70"></span><span style="flex:.4;background:#c4f550"></span><span style="flex:2;background:repeating-linear-gradient(135deg,#58628f 0 2px,transparent 2px 5px)"></span></div></div>
+            <svg width="116" height="75" viewBox="0 0 96 62"><g fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M48 31C38 24 30 17 21 13" stroke="#9fd8a8"/><path d="M48 31C60 22 68 16 76 12" stroke="#9fd8a8"/><path d="M48 31C36 38 26 42 17 44" stroke="#9fd8a8"/><path d="M48 31C60 40 70 44 79 46" stroke="#9fd8a8"/><path d="M48 31C47 42 46 47 45 52" stroke="#ff8a8a"/></g><circle cx="48" cy="31" r="21" fill="rgba(232,220,122,.08)"/><circle cx="48" cy="31" r="12" fill="#2a2a14" stroke="#e8dc7a" stroke-width="2"/><path d="M41 27l7-3 7 3M40 34l8 3 8-3M48 24v13" fill="none" stroke="#e8dc7a" stroke-width="1" opacity=".6"/><circle cx="44" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="48" cy="18.8" r="1.6" fill="#e8dc7a"/><circle cx="52" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="20" cy="12" r="4.4" fill="#060a12" stroke="#f5b44a" stroke-width="1.6"/><path d="M20 9.6v2.6" stroke="#f5b44a" stroke-width="1.5" stroke-linecap="round"/><circle cx="20" cy="14.3" r=".8" fill="#f5b44a"/><circle cx="77" cy="11" r="3.6" fill="#3fe0ff"/><ellipse cx="16" cy="44.5" rx="2.4" ry="4.2" transform="rotate(30 16 44.5)" fill="#c4f550"/><ellipse cx="80" cy="46.5" rx="2.4" ry="4.2" transform="rotate(-30 80 46.5)" fill="#c4f550"/><path d="m44 51 4 1.5-.5 4.5-4.5-.5-1.5-3z" fill="none" stroke="#ff8a8a" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            <div class="ro">
+              <svg class="ecg" width="100%" height="14" viewBox="0 0 120 14" preserveAspectRatio="none"><path d="M0 8h14l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h10" fill="none" stroke="#e8dc7a" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+              <i style="width:80%"></i><i style="width:56%"></i><i class="lime"></i>
+              <div class="kbar"><b></b></div></div>
           </div>
           <div class="prompt"></div>
         </div>
@@ -345,7 +352,7 @@ document.getElementById('poster').innerHTML = `
       </div>
     </div>
     <div>
-      <h3><span class="badge">v1.5.1</span>${c.whereTitle}</h3>
+      <h3><span class="badge">v1.6</span>${c.whereTitle}</h3>
       <ul>${c.where.map(([b, t, hue]) => `<li style="--c:var(--${hue})"><b>${b}</b>${lang === 'zh-TW' ? '' : ' '}${t}</li>`).join('')}</ul>
     </div>
   </div>
