@@ -22,13 +22,13 @@ With several sessions open on one project, work slips: a question waits an hour 
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
 
-## New in v1.5
+## New in v1.6
 
-- **A cosmic timeline under the galaxy.** Your project's history, read as the universe's: done work, releases and the project's age move it from first light through the Dark Ages and Cosmic Dawn toward today. One glance says how far the project has come. In the desktop app it sits with the galaxy in the PM's band above the prompt (since v1.5.1; the pane is the board alone), and on the web board.
-- **Every figure comes from your project.** Redshift, the microwave background's temperature, the epoch and metallicity are worked out from the ledger and your git `vX.Y.Z` tags, and a ◆ marks each release. The formulas and their sources: [How it works](docs/how-it-works.md).
-- **A universe behind the galaxy.** The background cools and the cosmic web grows as the history does, every done item is a star of the population it was born in, and 1+z is counted in alien base-12 dials.
+- **A creature you raise, above the prompt.** In the desktop app the PM's band is now a living alien organism. The PM is its beating core, and each session and agent is an organ whose shape and motion say what it is doing: a cell beating while it runs, a distress ring while it waits on you, a flashing lesion where CI failed. Energy flows along its tendrils, and vital signs read out the pulse, energy, active work and what waits on you.
+- **It evolves along the Kardashev scale.** Done work, releases and the project's age raise its Kardashev index, K = log₃(1 + X/216), from Sagan's formula. The creature grows from spore to colony, organism and hive mind, then becomes a Type I planetary civilization, then Type II stellar and Type III galactic, and keeps going as Type III+ with no final form. The growth panel shows K, the next form, how far off it is, and the creature's mood. Each evolution plays once. The formulas and their sources: [How it works](docs/how-it-works.md).
+- **No two projects grow alike.** Each project has a genome of its own that sets its symmetry, colors, markings and eyes, and its history adds traits: a plate for each release and a spine for each done item.
 
-v1.4 (a galaxy for a board, every body moves, updating the core in one press) and earlier: [CHANGELOG](CHANGELOG.md)
+The web board keeps the galaxy and the cosmic timeline. v1.5 (the cosmic timeline) and earlier: [CHANGELOG](CHANGELOG.md)
 
 ## Install
 

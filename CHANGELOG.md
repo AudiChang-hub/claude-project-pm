@@ -7,6 +7,30 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-01
+
+### Added
+- In the desktop app, the PM's band above the prompt now draws a living alien organism in place of the galaxy and the cosmic timeline (T-92).
+  - **Core and organs.** The PM is its beating core. Each session and agent is an organ whose shape and motion tell its state apart without color, for example:
+    - a cell beating with the heart while it runs;
+    - dividing at a handover;
+    - a distress ring with "!" when it waits on you;
+    - a flashing lesion where CI or an agent failed;
+    - a cocoon on CI;
+    - a pod when it is ready to release;
+    - a dashed dormant cell when unfinished.
+  - **Work items.** Open work items are buds and unassigned ones spores. Energy beads flow along the tendrils, and a finished item sends a pulse back once.
+  - **Readouts.** Vital signs show the pulse, an ECG, energy, active work, what waits on you and lesions.
+  - **Growth panel.** It shows the form, the Kardashev index K, the next form, how much is left, the last mutation and the mood.
+  - **Evolution.** X = done + 6 × releases + min(age in days, 365)/14 maps to power P = 1 MW × (1 + X/216)^(10/log₁₀3). With Sagan's K = (log₁₀P − 6)/10 that gives K = log₃(1 + X/216). The forms run spore, colony, organism and hive mind (K < 1, our own grouping), then Type I planetary at X 432, Type II stellar at X 1,728 and Type III galactic at X 5,616. After that comes Type III+ with a tier for each whole K, without end; it is marked as an extension of Kardashev's scale.
+  - **Genome and traits.** Each project's genome comes from its key and sets symmetry, colors, markings, limbs, eyes and glyphs. History adds traits: a plate per release, an eye every fourth release, a spine per done item, armour per scar, and a symbiote per three agents.
+  - **Evolution moment.** It plays once. What the band last showed is kept in `organisms/` in the data directory, outside the project file, so a reload does not replay it and a project seen for the first time plays nothing.
+  - **Alt text.** The alt opens with what waits on you.
+  - **Guarantees kept.** The band keeps every word at 11 px or more with none overlapping, stays within 220 px, has words at 4.5:1 and marks at 3:1, and stops every motion for reduced motion.
+  - **What did not change.** The web board keeps the galaxy and the timeline, and the pane is still the board alone.
+  - **Sources.** Kardashev 1964 and Sagan 1973, with the mapping, in docs/how-it-works.md.
+- The README images and overview show the organism, and the platform table is as of v1.6.0 (T-94).
+
 ## [1.5.1] - 2026-12-01
 
 ### Changed
