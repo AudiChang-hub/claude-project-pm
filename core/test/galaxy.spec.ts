@@ -643,4 +643,47 @@ describe('the galaxy on the web board (T-73)', () => {
       await page.close()
     }
   })
+
+  test('each drawing starts every motion of the galaxy and its history at once, at the moment its clock says (T-87)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // Left to the browser, new motions start at a later frame or when its compositor says, not always all in the same
+    // one: on a slow machine hundreds of milliseconds after the clock (--gx-t) was read, so an orbit drawn again jumped
+    // and parts stepped on two phases. Drawn again (another size and back), every part is already started, all at one
+    // moment, and that moment on the wall clock is the clock's, within a screen frame.
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const out = []
+      try {
+        for (const width of ['400px', '', '400px', '']) {
+          slot.style.width = width
+          await new Promise(ok => setTimeout(ok, 50))
+          const roots = [document.querySelector('#galaxy > svg.gx-svg'), ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
+          const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
+          const starts = [...new Set(anims.map(a => a.startTime))]
+          const clock = parseFloat(document.getElementById('galaxy').style.getPropertyValue('--gx-t')) * 1000
+          const off = starts[0] === null ? null : ((((performance.timeOrigin + starts[0]) % 25200000) - clock + 37800000) % 25200000) - 12600000
+          out.push({ size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', parts: anims.length, history: anims.filter(a => !roots[0].contains(a.effect.target)).length, pending: anims.filter(a => a.pending).length, starts: starts.length, off: off === null ? null : Math.round(off) })
+        }
+      } finally {
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { size: string; parts: number; history: number; pending: number; starts: number; off: number | null }[]
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<Seen>(url, ready, probe)
+      assert.deepEqual(seen.map(one => one.size), ['narrow', 'wide', 'narrow', 'wide'])
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        assert.ok(one.history > 0 && one.parts > one.history, at)
+        assert.equal(one.pending, 0, at)
+        assert.equal(one.starts, 1, at)
+        assert.ok(one.off !== null && Math.abs(one.off) <= 16, at)
+      }
+    } finally {
+      await page.close()
+    }
+  })
 })

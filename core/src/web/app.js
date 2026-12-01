@@ -804,6 +804,9 @@
       // was. To the millisecond (T-83): rounded, an orbit would jump by what was rounded off. Every part counts from it
       // (hooks/galaxy.ts, hooks/cosmic.ts), so all of them still change frame on the same steps, whatever it says.
       const clock = `${((Date.now() % 25200000) / 1000).toFixed(3)}s`
+      // The same moment on the page's timeline: every motion drawn here starts then (below), not at a frame of the
+      // browser's choosing (T-87).
+      const startAt = performance.now()
       box.style.setProperty('--gx-t', clock)
       // The history's layers: a picture of their own under the galaxy (after it in the page, drawn behind it), so a step of
       // a body paints the galaxy's picture alone.
@@ -815,6 +818,11 @@
       drawnLine = lineText
       line.style.setProperty('--gx-t', clock)
       line.replaceChildren(...(lineNode ? [lineNode] : []))
+      // Left to itself the browser starts new motions at a later frame, or when its compositor says so, and not always
+      // all in the same one: on a slow machine that was hundreds of milliseconds after the clock was read and more,
+      // so an orbit drawn again jumped and parts stepped on two phases (T-87). Each starts at the moment the clock says.
+      for (const root of [node, backNode, lineNode])
+        if (root && root.getAnimations) for (const a of root.getAnimations({ subtree: true })) if (a.pending && a.playState === 'running') a.startTime = startAt
       if (open && !bodyOf(open)) close(false)
       else if (open) show(open, nodesOf(open)[0] || null)
       rehold()
