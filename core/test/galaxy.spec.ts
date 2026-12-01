@@ -651,13 +651,23 @@ describe('the galaxy on the web board (T-73)', () => {
     // one: on a slow machine hundreds of milliseconds after the clock (--gx-t) was read, so an orbit drawn again jumped
     // and parts stepped on two phases. Drawn again (another size and back), every part is already started, all at one
     // moment, and that moment on the wall clock is the clock's, within a screen frame.
+    // Each size is read once the board has drawn it (T-91): its ResizeObserver redraws in a later frame, on a slow machine
+    // (the macos-15-intel runner) more than a fixed 50 ms after the width was set. draw() marks the slot narrow or not and
+    // puts a new picture in, in one task, so both together say the redraw happened; up to 5 s, then it says what it lacked.
     const probe = `(async () => {
       const slot = document.getElementById('core-slot')
+      const picture = () => document.querySelector('#galaxy > svg.gx-svg')
       const out = []
       try {
         for (const width of ['400px', '', '400px', '']) {
+          const was = picture()
+          const narrow = width !== ''
           slot.style.width = width
-          await new Promise(ok => setTimeout(ok, 50))
+          const until = performance.now() + 5000
+          while (slot.classList.contains('is-narrow') !== narrow || picture() === was) {
+            if (performance.now() > until) throw new Error('waited 5000 ms for the board to redraw at width ' + JSON.stringify(width) + ' (the slot ' + (narrow ? '' : 'not ') + 'narrow, a new picture): the slot is ' + (slot.classList.contains('is-narrow') ? '' : 'not ') + 'narrow, and the picture is ' + (picture() === was ? 'the old one' : 'new'))
+            await new Promise(ok => setTimeout(ok, 10))
+          }
           const roots = [document.querySelector('#galaxy > svg.gx-svg'), ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
           const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
           const starts = [...new Set(anims.map(a => a.startTime))]
