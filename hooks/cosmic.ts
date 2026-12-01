@@ -778,10 +778,22 @@ export function bandTimeline(c: Cosmic, o: CosmicOptions, w: number, names: 'all
     }
     keyH = (line + 1) * 15
   } else {
-    // The epoch now alone, over the marker.
-    const word = t(`cosmic.epoch.${c.epoch}` as MessageKey)
+    // The epoch now alone, as the wide band ties a name (T-88 QA): its name centred over its own segment, as near the
+    // marker as the edges allow; where its segment is too narrow or too near an edge for that, a letter centred over
+    // the segment and the name in a key under the ticks.
+    const e = EPOCHS.find(one => one.id === c.epoch) ?? EPOCHS[0]
+    const word = t(`cosmic.epoch.${e.id}` as MessageKey)
     const tw = wide(word, 12.5)
-    labels += bandText(clamp(now, tw / 2 + 2, w - tw / 2 - 2), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${c.epoch}"`)
+    const [a, b] = e.id === 'first' ? [0, cap - 3] : [X(e.hi), X(e.lo)]
+    const [lo, hi] = [Math.max(a, tw / 2 + 2), Math.min(b, w - tw / 2 - 2)]
+    if (lo <= hi) labels += bandText(clamp(now, lo, hi), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${e.id}"`)
+    else {
+      const at = LETTERED.indexOf(e.id)
+      const letter = at >= 0 ? 'ABCDE'[at]! : '*'
+      labels += bandText((a + b) / 2, by - 8, letter, 12.5, LIME, ` text-anchor="middle" font-weight="700" class="mx-tag" data-epoch="${e.id}"`)
+      key = bandText(0, 0, letter, 11.5, LIME, ' font-weight="700"') + bandText(wide(letter, 11.5) + 7, 0, word, 11.5, LIME, ` font-weight="700" class="mx-key" data-epoch="${e.id}"`)
+      keyH = 15
+    }
   }
 
   // The z ticks, and the cosmic time under some of them, in the order given (the ends first); a figure that would touch
@@ -815,7 +827,7 @@ export function bandTimeline(c: Cosmic, o: CosmicOptions, w: number, names: 'all
   const marker = `<path d="M${n2(now)} ${by - 4}V${by + bh + 4}" stroke="${LIME}" stroke-width="2.2"/><path d="M${n2(now)} ${by + bh + 3}l-6 9h12z" fill="${LIME}"${moving('lamp', o)}/>`
   const keyed = key ? `<g transform="translate(0 ${ky})">${key}</g>` : ''
 
-  return { svg: `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`, h: isAll ? ky + keyH - 11 : zy + 4, dropped }
+  return { svg: `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`, h: isAll ? ky + keyH - 11 : keyH ? ky + 4 : zy + 4, dropped }
 }
 
 /**

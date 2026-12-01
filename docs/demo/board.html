@@ -1393,9 +1393,19 @@ function bandTimeline(c, o, w, names) {
     }
     keyH = (line + 1) * 15;
   } else {
-    const word = t(`cosmic.epoch.${c.epoch}`);
+    const e = EPOCHS.find((one) => one.id === c.epoch) ?? EPOCHS[0];
+    const word = t(`cosmic.epoch.${e.id}`);
     const tw = wide(word, 12.5);
-    labels += bandText(clamp(now, tw / 2 + 2, w - tw / 2 - 2), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${c.epoch}"`);
+    const [a, b] = e.id === "first" ? [0, cap - 3] : [X(e.hi), X(e.lo)];
+    const [lo, hi] = [Math.max(a, tw / 2 + 2), Math.min(b, w - tw / 2 - 2)];
+    if (lo <= hi) labels += bandText(clamp(now, lo, hi), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${e.id}"`);
+    else {
+      const at = LETTERED.indexOf(e.id);
+      const letter = at >= 0 ? "ABCDE"[at] : "*";
+      labels += bandText((a + b) / 2, by - 8, letter, 12.5, LIME, ` text-anchor="middle" font-weight="700" class="mx-tag" data-epoch="${e.id}"`);
+      key = bandText(0, 0, letter, 11.5, LIME, ' font-weight="700"') + bandText(wide(letter, 11.5) + 7, 0, word, 11.5, LIME, ` font-weight="700" class="mx-key" data-epoch="${e.id}"`);
+      keyH = 15;
+    }
   }
   const figures = (zs, y, size, fill, say) => {
     const placed = [];
@@ -1420,7 +1430,7 @@ function bandTimeline(c, o, w, names) {
   const photon = run > 6 ? `<g${moving("run", o)}><rect x="${n22(x0)}" y="${by + bh / 2 - 2.2}" width="${n22(run - 4.4)}" height="4.4" fill="none"/><circle cx="${n22(x0 + 2.2)}" cy="${by + bh / 2}" r="2.2" fill="#f4f8ff"/></g>` : "";
   const marker = `<path d="M${n22(now)} ${by - 4}V${by + bh + 4}" stroke="${LIME}" stroke-width="2.2"/><path d="M${n22(now)} ${by + bh + 3}l-6 9h12z" fill="${LIME}"${moving("lamp", o)}/>`;
   const keyed = key ? `<g transform="translate(0 ${ky})">${key}</g>` : "";
-  return { svg: `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`, h: isAll ? ky + keyH - 11 : zy + 4, dropped };
+  return { svg: `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`, h: isAll ? ky + keyH - 11 : keyH ? ky + 4 : zy + 4, dropped };
 }
 function bandKey(items, w, lines) {
   const rows = [{ x: 0, svg: "" }];
