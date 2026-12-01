@@ -643,4 +643,129 @@ describe('the galaxy on the web board (T-73)', () => {
       await page.close()
     }
   })
+
+  test('each drawing starts every motion of the galaxy and its history at once, at the moment its clock says (T-87)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // Left to the browser, new motions start at a later frame or when its compositor says, not always all in the same
+    // one: on a slow machine hundreds of milliseconds after the clock (--gx-t) was read, so an orbit drawn again jumped
+    // and parts stepped on two phases. Drawn again (another size and back), every part is already started, all at one
+    // moment, and that moment on the wall clock is the clock's, within a screen frame.
+    const probe = `(async () => {
+      const slot = document.getElementById('core-slot')
+      const out = []
+      try {
+        for (const width of ['400px', '', '400px', '']) {
+          slot.style.width = width
+          await new Promise(ok => setTimeout(ok, 50))
+          const roots = [document.querySelector('#galaxy > svg.gx-svg'), ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
+          const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
+          const starts = [...new Set(anims.map(a => a.startTime))]
+          const clock = parseFloat(document.getElementById('galaxy').style.getPropertyValue('--gx-t')) * 1000
+          const off = starts[0] === null ? null : ((((performance.timeOrigin + starts[0]) % 25200000) - clock + 37800000) % 25200000) - 12600000
+          out.push({ size: slot.classList.contains('is-narrow') ? 'narrow' : 'wide', parts: anims.length, history: anims.filter(a => !roots[0].contains(a.effect.target)).length, pending: anims.filter(a => a.pending).length, starts: starts.length, off: off === null ? null : Math.round(off) })
+        }
+      } finally {
+        slot.style.width = ''
+      }
+      return out
+    })()`
+    type Seen = { size: string; parts: number; history: number; pending: number; starts: number; off: number | null }[]
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<Seen>(url, ready, probe)
+      assert.deepEqual(seen.map(one => one.size), ['narrow', 'wide', 'narrow', 'wide'])
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        assert.ok(one.history > 0 && one.parts > one.history, at)
+        assert.equal(one.pending, 0, at)
+        assert.equal(one.starts, 1, at)
+        assert.ok(one.off !== null && Math.abs(one.off) <= 16, at)
+      }
+    } finally {
+      await page.close()
+    }
+  })
+
+  /**
+   * The page's steady motions (every part of the galaxy and its history that loops) as the T-87 tests read them: how
+   * many, how many are the history's, how many pending, how many start times, and how far the first one is from the
+   * clock (--gx-t), on the wall clock. A one-shot (the bang's, the crunch's) is not one of them.
+   */
+  const steadyMotions = `() => {
+    const roots = [document.querySelector('#galaxy > svg.gx-svg'), ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
+    const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity)
+    const starts = [...new Set(anims.map(a => a.startTime))]
+    const clock = parseFloat(document.getElementById('galaxy').style.getPropertyValue('--gx-t')) * 1000
+    const off = starts[0] === null || starts[0] === undefined ? null : ((((performance.timeOrigin + starts[0]) % 25200000) - clock + 37800000) % 25200000) - 12600000
+    return { parts: anims.length, history: anims.filter(a => !roots[0].contains(a.effect.target)).length, pending: anims.filter(a => a.pending).length, starts: starts.length, off: off === null ? null : Math.round(off) }
+  }`
+  type Steady = { parts: number; history: number; pending: number; starts: number; off: number | null }
+  const onClock = (one: Steady, at: string) => {
+    assert.ok(one.history > 0 && one.parts > one.history, at)
+    assert.equal(one.pending, 0, at)
+    assert.equal(one.starts, 1, at)
+    assert.ok(one.off !== null && Math.abs(one.off) <= 16, at)
+  }
+
+  test('the motion switch turned off and on again: every motion starts again on the clock, none pending, all at one moment (T-87)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // With the switch off the page has no animation; turned on, the browser makes them anew. Left to it, they would
+    // start at a frame of its choosing, off the clock the picture was drawn with.
+    const probe = `(async () => {
+      const steady = ${steadyMotions}
+      const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+      const button = document.getElementById('motion')
+      const out = []
+      for (let i = 0; i < 3; i++) {
+        button.click()
+        await sleep(150)
+        const still = document.querySelector('#galaxy svg').getAnimations({ subtree: true }).length
+        button.click()
+        await sleep(50)
+        out.push({ still, pressed: button.getAttribute('aria-pressed'), ...steady() })
+      }
+      return out
+    })()`
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<(Steady & { still: number; pressed: string })[]>(url, ready, probe)
+      assert.equal(seen.length, 3)
+      for (const one of seen) {
+        const at = JSON.stringify(one)
+        assert.equal(one.still, 0, at)
+        assert.equal(one.pressed, 'true', at)
+        onClock(one, at)
+      }
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('the big bang over: every motion runs on the clock, none pending, all at one moment (T-87)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    // The first visit plays the bang (the first item was opened a moment ago); when it ends, what it replaced runs again.
+    const probe = `(async () => {
+      const steady = ${steadyMotions}
+      const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+      const svg = document.querySelector('#galaxy > svg.gx-svg')
+      const wasBang = svg.classList.contains('is-bang')
+      for (let i = 0; i < 100 && svg.classList.contains('is-bang'); i++) await sleep(100)
+      const ended = !svg.classList.contains('is-bang') && svg.isConnected
+      await sleep(50)
+      return { wasBang, ended, ...steady() }
+    })()`
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<Steady & { wasBang: boolean; ended: boolean }>(url, ready, probe)
+      const at = JSON.stringify(seen)
+      assert.equal(seen.wasBang, true, at)
+      assert.equal(seen.ended, true, at)
+      onClock(seen, at)
+    } finally {
+      await page.close()
+    }
+  })
 })
