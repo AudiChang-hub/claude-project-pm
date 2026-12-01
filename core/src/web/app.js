@@ -667,6 +667,23 @@
     let opener = null
     let lit = ''
     let playing = 0
+    /** The moment on the page's timeline the clock (--gx-t) was read at, when the picture was last drawn (T-87). */
+    let clockAt = 0
+
+    /**
+     * Left to itself the browser starts new motions at a later frame, or when its compositor says so, and not always
+     * all in the same one: on a slow machine that was hundreds of milliseconds after the clock was read and more, so an
+     * orbit drawn again jumped and parts stepped on two phases (T-87). Each steady motion of the galaxy and its history
+     * that waits to start (drawn, or made again when the motion switch is turned on) starts at the moment the clock says,
+     * as if it had run since; so does one a bang or a crunch made again as it ended (none today: their rules replace only
+     * their own one-shots). One that is paused (held, pointed at, the tab out of sight) is left to its CSS, and so is a
+     * one-shot.
+     */
+    function startOnClock() {
+      for (const root of [...box.children, ...line.children])
+        if (root.getAnimations)
+          for (const a of root.getAnimations({ subtree: true })) if (a.pending && a.playState === 'running' && a.effect && a.effect.getTiming().iterations === Infinity) a.startTime = clockAt
+    }
 
     const bodies = () => (cosmos ? cosmos[size || 'wide'].bodies : [])
     const bodyOf = key => bodies().find(b => b.key === key)
@@ -785,7 +802,10 @@
       if (!kind) return
       clearTimeout(playing)
       svg.classList.add(kind)
-      playing = setTimeout(() => svg.classList.remove(kind), ONE_SHOT_MS)
+      playing = setTimeout(() => {
+        svg.classList.remove(kind)
+        startOnClock()
+      }, ONE_SHOT_MS)
     }
 
     function draw(isForced) {
@@ -804,9 +824,8 @@
       // was. To the millisecond (T-83): rounded, an orbit would jump by what was rounded off. Every part counts from it
       // (hooks/galaxy.ts, hooks/cosmic.ts), so all of them still change frame on the same steps, whatever it says.
       const clock = `${((Date.now() % 25200000) / 1000).toFixed(3)}s`
-      // The same moment on the page's timeline: every motion drawn here starts then (below), not at a frame of the
-      // browser's choosing (T-87).
-      const startAt = performance.now()
+      // The same moment on the page's timeline: every motion drawn here starts then (startOnClock).
+      clockAt = performance.now()
       box.style.setProperty('--gx-t', clock)
       // The history's layers: a picture of their own under the galaxy (after it in the page, drawn behind it), so a step of
       // a body paints the galaxy's picture alone.
@@ -818,11 +837,7 @@
       drawnLine = lineText
       line.style.setProperty('--gx-t', clock)
       line.replaceChildren(...(lineNode ? [lineNode] : []))
-      // Left to itself the browser starts new motions at a later frame, or when its compositor says so, and not always
-      // all in the same one: on a slow machine that was hundreds of milliseconds after the clock was read and more,
-      // so an orbit drawn again jumped and parts stepped on two phases (T-87). Each starts at the moment the clock says.
-      for (const root of [node, backNode, lineNode])
-        if (root && root.getAnimations) for (const a of root.getAnimations({ subtree: true })) if (a.pending && a.playState === 'running') a.startTime = startAt
+      startOnClock()
       if (open && !bodyOf(open)) close(false)
       else if (open) show(open, nodesOf(open)[0] || null)
       rehold()
@@ -860,6 +875,8 @@
         lit = b ? b.key : ''
         rehold()
       },
+      /** The motions made again (the switch turned on) start on the clock. */
+      startOnClock,
     }
   })()
 
@@ -893,6 +910,8 @@
   function applyMotion() {
     const on = isMoving()
     document.documentElement.dataset.motion = on ? 'on' : 'off'
+    // Turned on, the galaxy's motions are made anew: they start on its clock, as if they had run all along (T-87).
+    if (on) galaxy.startOnClock()
     motionLabel()
     fx.motion(on)
   }
