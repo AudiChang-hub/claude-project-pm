@@ -349,8 +349,18 @@ async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: 
         waiting.set(id, message => (message.error ? fail(new Error(message.error.message)) : ok((message.result ?? {}) as Record<string, unknown>)))
         ws.send(JSON.stringify({ id, method, params }))
       })
-    // A promise is waited on, so an expression can watch the page for a while (T-58 QA: the hidden-tab pause).
-    const value = async (expr: string) => ((await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result as { value?: unknown } | undefined)?.value
+    // A promise is waited on, so an expression can watch the page for a while (T-58 QA: the hidden-tab pause). What the
+    // page throws, at once or in that promise, is `thrown`: by value an error comes back as {}, never as a value (T-86).
+    const run = async (expr: string) => {
+      const { result, exceptionDetails } = (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })) as {
+        result?: { value?: unknown }
+        exceptionDetails?: { text?: string; exception?: { description?: string } }
+      }
+
+      return exceptionDetails ? { thrown: exceptionDetails.exception?.description ?? exceptionDetails.text ?? 'an exception' } : { value: result?.value }
+    }
+    // The address without its fragment, which holds the board's token.
+    const where = url.split('#')[0]
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: options.width ?? 1280, height: 900, deviceScaleFactor: 1, mobile: false })
       // Both media features are always set, so a page looks the same on every machine: left unset, the browser takes
@@ -361,11 +371,19 @@ async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: 
           { name: 'prefers-reduced-motion', value: options.reducedMotion ? 'reduce' : 'no-preference' },
         ],
       })
-      await send('Page.navigate', { url })
-      for (let i = 0; i < 150 && !(await value(ready)); i++) await sleep(100)
+      // A page the browser could not open (as one on a bad port: ERR_UNSAFE_PORT) is its error page, not the page (T-86).
+      const { errorText } = (await send('Page.navigate', { url })) as { errorText?: string }
+      if (errorText) throw new Error(`the browser could not open ${where}: ${errorText}`)
+      // The expression runs only once `ready` holds: on a page that is not there yet it reads what is not there (T-86).
+      // A `ready` that throws is a page not ready yet.
+      let check: { value?: unknown; thrown?: string } = {}
+      for (let i = 0; i < 150 && !(check = await run(ready)).value; i++) await sleep(100)
+      if (!check.value) throw new Error(`${where} was not ready: ${ready} ${check.thrown ? `threw ${check.thrown}` : `gave ${JSON.stringify(check.value)}`}`)
       await sleep(300)
+      const { value, thrown } = await run(expression)
+      if (thrown !== undefined) throw new Error(`the page threw: ${thrown}`)
 
-      return (await value(expression)) as T
+      return value as T
     } finally {
       ws.close()
     }
