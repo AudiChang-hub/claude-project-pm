@@ -520,3 +520,53 @@ test('Chinese counts in 萬 and 億 sit tight against their measure word: 再 3.
   for (const text of [leaf.source, leaf.alt]) expect(text).not.toMatch(/[萬億兆] [項次]/)
   setLang('en')
 })
+
+// ── T-92, macOS CI (run 46659348402) ──
+
+/** Full-width punctuation: the CJK symbols block, the half/full-width forms' punctuation, the katakana middle dot. */
+const isFullPunct = (ch: string) => /[　-〿！-／：-＠［-｀｛-･・]/.test(ch)
+const isWide = (ch: string) => ch.charCodeAt(0) > 0x2e7f
+/**
+ * How wide macOS drew a CJK word with Verdana forced (CI run 46659348402, macos-latest): 「平滑身體（發布穩定）」 at 11 px
+ * came out 2.42 px wider than ten em. Whether the full-width parentheses or the ideographs hold the excess, the
+ * metrics here hold both at once: each ideograph 1.022 em, each full-width punctuation mark 1.11 em. The Latin part is
+ * as wideMost has it (the browser test measures that in Verdana on every host).
+ */
+const macWidth = (words: string, size: number, bold: boolean) =>
+  wideMost([...words].filter(ch => !isWide(ch)).join(''), size, bold) + [...words].filter(isWide).reduce((sum, ch) => sum + size * (isFullPunct(ch) ? 1.11 : 1.022), 0)
+
+test('every Chinese word in the band holds macOS\'s wider CJK glyphs in Verdana within its laid-out box (T-92, macOS CI)', () => {
+  const faults: string[] = []
+  setLang('zh-TW')
+  for (const [name, input] of [['acme', acme()], ['busy', busy()], ['quiet', quiet()]] as const)
+    for (const X of [5, 30, 71, 200, 600, 2000, 10_000, 1e6])
+      for (const width of [bandWidth(56), bandWidth(68), bandWidth(80), bandWidth(118), bandWidth(150)]) {
+        const growth = { ...growthAt(X), lastEvent: name === 'quiet' ? ('none' as const) : ('release' as const) }
+        const { leaf, boxes } = organismBand(input as CosmosInput, growth, KEY, 'Acme Storefront', width)
+        const laid = boxes.filter(b => b[5])
+        for (const m of leaf.source.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)) {
+          const attr = (k: string) => new RegExp(`(?:^| )${k}="([^"]*)"`).exec(m[1]!)?.[1]
+          const words = m[2]!.replace(/&#(\d+);/g, (_, d: string) => String.fromCharCode(Number(d)))
+          if (words === 'PM' || ![...words].some(isWide)) continue
+          const size = Number(attr('font-size'))
+          const drawn = macWidth(words, size, attr('font-weight') === '700')
+          const x = Number(attr('x'))
+          const anchor = attr('text-anchor') ?? 'start'
+          const left = anchor === 'middle' ? x - drawn / 2 : anchor === 'end' ? x - drawn : x
+          // Its own box: the same words on its baseline, the nearest to where it is anchored.
+          const y = Number(attr('y'))
+          const box = laid
+            .filter(b => b[4] === words && b[1] <= y && b[3] >= y)
+            .sort((a, b) => Math.abs((a[0] + a[2]) / 2 - (left + drawn / 2)) - Math.abs((b[0] + b[2]) / 2 - (left + drawn / 2)))[0]
+          if (!box) {
+            faults.push(`${name} X ${X} at ${width}: "${words}" has no box`)
+            continue
+          }
+          // The browser test's rule: the glyphs may pass the box by half a pixel at most.
+          const over = Math.max(box[0] - left, left + drawn - box[2])
+          if (over > 0.5) faults.push(`${name} X ${X} at ${width}: "${words}" ${size} px out of its box by ${over.toFixed(2)} px`)
+        }
+      }
+  setLang('en')
+  expect([...new Set(faults.map(f => f.replace(/^\w+ X \S+ at \d+: /, '')))]).toEqual([])
+})
