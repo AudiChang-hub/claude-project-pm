@@ -15,7 +15,8 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { EPOCHS, cosmicAlt, cosmicOf } from '../../hooks/cosmic'
+import { EPOCHS, cmbTemperature, cosmicAlt, cosmicOf, epochOf } from '../../hooks/cosmic'
+import type { EpochId } from '../../hooks/cosmic'
 import type { Cosmic } from '../../hooks/cosmic'
 import { classWord, cosmosScene } from '../../hooks/galaxy'
 import type { CosmosInput } from '../../hooks/galaxy'
@@ -153,11 +154,11 @@ function onSpace(hex: string): number {
 /**
  * The wide band's epochs, each tied to its own segment of the bar: a word for it (its name, or its letter) centred over
  * or under its segment, or a line of 3:1 or more from that word to a point inside it. The names in the key (class
- * mx-key) need their letter on the bar. What fails, said.
+ * mx-key) need their letter on the bar. `only`: that epoch alone (the narrow band names the epoch now). What fails, said.
  */
-function untied(f: Seen['frames'][number], names: Record<string, string>): string[] {
+function untied(f: Seen['frames'][number], names: Record<string, string>, only?: EpochId): string[] {
   const out: string[] = []
-  for (const e of EPOCHS.slice(1)) {
+  for (const e of only ? EPOCHS.filter(e => e.id === only) : EPOCHS.slice(1)) {
     const parts = f.segments.filter(sg => sg.hue === e.hue).map(sg => sg.box)
     if (!parts.length) {
       out.push(`${e.id}: no segment`)
@@ -258,6 +259,34 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
             assert.ok(f.running > 0, `${where}: nothing moves`)
           }
         }
+      })
+    })
+
+  // T-88 QA: the narrow band names only the epoch now; whatever the epoch, its word must sit over its own segment.
+  for (const lang of ['en', 'zh-TW'] as const)
+    test(`whatever the epoch now, the band ties it to its own segment, wide and narrow, its words 11 px or more, none over another (${lang})`, async t => {
+      setLang(lang)
+      const names = Object.fromEntries(EPOCHS.map(e => [e.id, MESSAGES[lang][`cosmic.epoch.${e.id}` as MessageKey]]))
+      // The Acme history moved to a redshift in each epoch: first light, the early ones, noon and the late ones.
+      const stages = [1200, 200, 20, 10, 4, 2, 0.8, 0.45, 0.1].map(z => ({ ...acmeHistory(), z, T: cmbTemperature(z), epoch: epochOf(z) }))
+      const cases = stages.flatMap(c => COLUMNS.map(column => ({ c, column, ...bandSky(acmeScene(), c, { clock: 1234.5, lastOpen: 0 }, bandWidth(cellsOf(bandBox(column)))) })))
+      setLang('en')
+      await withBrowser(t, async (browser, dir) => {
+        const faultsSeen: string[] = []
+        for (const { c, column, leaf, layout } of cases) {
+          const file = join(dir, `band-${c.epoch}-${column}.html`)
+          writeFileSync(file, page([leaf], bandBox(column)))
+          const seen = await browser.evaluate<Seen>(pathToFileURL(file).href, 'window.framed === true', MEASURE, { width: column })
+          const f = seen.frames[0]!
+          const where = `${lang} ${c.epoch} column ${column} (${layout})`
+          const smallest = Math.min(...f.texts.map(x => x.px))
+          if (smallest < 11) faultsSeen.push(`${where}: a word at ${smallest.toFixed(1)} px`)
+          for (const fault of faults(f)) faultsSeen.push(`${where}: ${fault}`)
+          if (f.box[3] - f.box[1] > BAND_MAX_H) faultsSeen.push(`${where}: ${f.box[3] - f.box[1]} px tall`)
+          const loose = layout === 'side' ? untied(f, names) : untied(f, names, c.epoch)
+          for (const fault of loose) faultsSeen.push(`${where}: ${fault}`)
+        }
+        assert.deepEqual(faultsSeen, [])
       })
     })
 
