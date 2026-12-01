@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -12,6 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import type { Served } from '../src/http'
 import { boardAddress, runningServer, serve } from '../src/http'
+import { isBadPort } from '../src/ports'
 import { paths } from '../src/store'
 import { resolveProject } from '../src/project'
 import { boardOf, ledgerTool, pmTool } from '../src/tools'
@@ -177,3 +179,17 @@ for (const lang of LANGS) {
     })
   })
 }
+
+test('serve never listens on a port browsers refuse to open, which the system may pick for 0 (T-86)', async () => {
+  // 6665 to 6669 are bad ports (Chrome and Edge: ERR_UNSAFE_PORT): asked for the first, it moves past them as past a port in use.
+  const w = world('en')
+  const served = await serve({ port: 6665, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+  try {
+    assert.equal(isBadPort(served.info.port), false, `the board is served on ${served.info.port}, a port browsers refuse`)
+    assert.ok(served.info.port >= 6670, String(served.info.port))
+    assert.equal((served.server.address() as AddressInfo).port, served.info.port)
+  } finally {
+    await served.close()
+    w.done()
+  }
+})

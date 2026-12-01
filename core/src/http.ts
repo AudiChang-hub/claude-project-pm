@@ -10,12 +10,14 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { getLang } from '../../hooks/messages'
 import type { Ctx } from './context'
 import { newCtx } from './context'
 import { run as hostRun } from './host'
 import { McpSession, handleText } from './mcp'
+import { isBadPort } from './ports'
 import { projectRefOf } from './project'
 import { keptProjects, paths, readJsonFile, writeAtomic } from './store'
 import { boardOf } from './tools'
@@ -205,9 +207,11 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
       server.once('listening', onListening)
       server.listen(tryPort, '127.0.0.1')
     })
-    if (ok) break
-    if (failure) throw failure
-    if (start === 0 || attempt >= PORT_TRIES) throw new Error(`no free port from ${start}`)
+    // A port browsers refuse to open (ERR_UNSAFE_PORT) is let go, whoever picked it: the system may give one for 0 (T-86).
+    if (ok && !isBadPort((server.address() as AddressInfo).port)) break
+    if (ok) await new Promise(resolve => server.close(resolve))
+    else if (failure) throw failure
+    if ((start === 0 && !ok) || attempt >= PORT_TRIES) throw new Error(`no free port from ${start}`)
   }
   const address = server.address()
   port = typeof address === 'object' && address ? address.port : start

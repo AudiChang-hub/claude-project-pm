@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { systemProgram } from '../src/host'
+import { badPorts, isBadPort } from '../src/ports'
 
 /**
  * Windows PowerShell: the ids of the processes whose command line holds $env:PM_PROFILE. From PM_GRACE_MS on it ends
@@ -180,13 +181,7 @@ async function askToClose(port: number) {
   }
 }
 
-/** The Fetch standard's bad ports (https://fetch.spec.whatwg.org/#port-blocking), which Node's fetch and WebSocket refuse to reach ("bad port"). */
-const BAD_PORTS = new Set([
-  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531,
-  532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
-])
-
-export const isBadPort = (port: number) => BAD_PORTS.has(port)
+export { isBadPort }
 
 /**
  * The port to reach the browser's DevTools on, and how to let it go (T-75). The system may give the browser a bad port
@@ -252,7 +247,7 @@ const BAD_PORT_TRIES = 5
 
 /** A bad port above 1024 (no system rights needed to take it) that is free on 127.0.0.1 now and not in `skip`, or null. */
 async function freeBadPort(skip: ReadonlySet<number>): Promise<number | null> {
-  for (const port of [...BAD_PORTS].filter(p => p > 1024 && !skip.has(p)).reverse()) {
+  for (const port of badPorts().filter(p => p > 1024 && !skip.has(p)).reverse()) {
     const free = await new Promise<boolean>(resolve => {
       const server = createServer()
       server.once('error', () => resolve(false))
