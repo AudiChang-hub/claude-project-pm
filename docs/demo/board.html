@@ -1328,8 +1328,9 @@ var n23 = (v) => (Math.round(v * 100) / 100).toString();
 var DAY_MS2 = 864e5;
 var ASC = 1.08;
 var DESC = 0.3;
+var FULL_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u30fb]/;
 var wideMost = (text, size, bold = false) => [...text].reduce((sum, ch) => {
-  const base = ch.charCodeAt(0) > 11903 ? 1 : ch === " " ? 0.36 : /[A-Z]/.test(ch) ? bold ? 0.86 : 0.8 : /\d/.test(ch) ? bold ? 0.72 : 0.66 : bold ? 0.7 : 0.62;
+  const base = ch.charCodeAt(0) > 11903 ? FULL_PUNCT.test(ch) ? 1.25 : 1.03 : ch === " " ? 0.36 : /[A-Z]/.test(ch) ? bold ? 0.86 : 0.8 : /\d/.test(ch) ? bold ? 0.72 : 0.66 : bold ? 0.7 : 0.62;
   const extra = ch === "%" ? 0.62 : ch === "\u2192" ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === "+" ? 0.2 : 0;
   return sum + size * (base + extra);
 }, 0);

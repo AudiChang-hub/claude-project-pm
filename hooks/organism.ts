@@ -36,17 +36,21 @@ const DAY_MS = 86_400_000
 //
 // A word's box is as tall as the first font in FONT the host has draws it: up to 1.08 of its size above the baseline
 // and 0.3 below (Bahnschrift .79/.21, DejaVu Sans .93/.24, San Francisco .95/.24, Segoe UI 1.08/.25, Noto Sans
-// 1.07/.29). As wide as Verdana or DejaVu Sans (the widest sans faces) draw it; a CJK character a font size.
+// 1.07/.29). As wide as Verdana or DejaVu Sans (the widest sans faces) draw it; CJK a little over a font size (wideMost).
 export const ASC = 1.08
 export const DESC = 0.3
+/** Full-width punctuation: the CJK symbols block, the full-width forms' punctuation, the katakana middle dot. */
+const FULL_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u30fb]/
 /**
  * How wide a text may be drawn, at most. T-92 found three glyphs wider than the letter width allowed them: '%' (Verdana
  * Bold 1.27 em), 'm' and 'w' (about 1.06 em), '→', which falls back to a symbol face about 1 em wide, and '+' (Verdana
- * Bold 0.84 em, in "Type III+").
+ * Bold 0.84 em, in "Type III+"). And CJK: macOS draws Chinese wider than an em when another face is asked for (CI on
+ * macos-latest, Verdana forced: 「平滑身體（發布穩定）」 at 11 px 2.42 px past ten em), its fallback's ideographs or its
+ * full-width punctuation; so an ideograph may take 1.03 em and a full-width punctuation mark 1.25.
  */
 export const wideMost = (text: string, size: number, bold = false) =>
   [...text].reduce((sum, ch) => {
-    const base = ch.charCodeAt(0) > 0x2e7f ? 1 : ch === ' ' ? 0.36 : /[A-Z]/.test(ch) ? (bold ? 0.86 : 0.8) : /\d/.test(ch) ? (bold ? 0.72 : 0.66) : bold ? 0.7 : 0.62
+    const base = ch.charCodeAt(0) > 0x2e7f ? (FULL_PUNCT.test(ch) ? 1.25 : 1.03) : ch === ' ' ? 0.36 : /[A-Z]/.test(ch) ? (bold ? 0.86 : 0.8) : /\d/.test(ch) ? (bold ? 0.72 : 0.66) : bold ? 0.7 : 0.62
     const extra = ch === '%' ? 0.62 : ch === '→' ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === '+' ? 0.2 : 0
 
     return sum + size * (base + extra)
