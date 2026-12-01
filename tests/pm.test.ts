@@ -1,5 +1,5 @@
-import { expect, mock, test } from 'claude-code/testing'
-import type { TestBody } from 'claude-code/testing'
+import { expect, mock, test as kitTest } from 'claude-code/testing'
+import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
@@ -19,6 +19,16 @@ import { bodyKey } from '../hooks/galaxy'
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
 /** The tests that read the mod's words read them in Traditional Chinese, whatever the machine's language. */
 const ZH = { options: { language: 'zh-TW' } } as const
+
+/**
+ * How long a test here may run unless it says otherwise (T-89): 15 s, not the kit's 5 s. Not a hang: the engine
+ * loads the whole hooks module again for each test (about 0.25 s on a quiet machine, up to 2.3 s on a busy one),
+ * and a PM polls every 30 s, so a test that moves the clock half an hour runs some fifty full rounds. Both are CPU
+ * work that a machine running other checks beside these slows down several times over.
+ */
+const TEST_MS = 15_000
+const test = (name: string, ...rest: readonly [TestBody] | readonly [TestOptions, TestBody]) =>
+  rest.length === 1 ? kitTest(name, { timeoutMs: TEST_MS }, rest[0]) : kitTest(name, { timeoutMs: TEST_MS, ...rest[0] }, rest[1])
 const PROJECT = 'C:\\Users\\dev\\Projects\\Acme 商店後台'
 const DIR = 'C:/home/.claude/project-pm'
 const PROJECT_FILE = `${DIR}/projects/${keyFile(projectKey(PROJECT))}.json`
