@@ -15,6 +15,7 @@ import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithu
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
 import { bodyKey } from '../hooks/galaxy'
+import { bandWidth } from '../hooks/sky'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
 /** The tests that read the mod's words read them in Traditional Chinese, whatever the machine's language. */
@@ -5413,4 +5414,45 @@ test('T-51: a project set up before shows Remove setup, and gets no program', ZH
   expect(await ui.find({ key: 'setup:remove' })).toBeDefined()
   expect(ran.some(argv => /curl/.test(argv[0] ?? ''))).toBe(false)
   await ui.unmount()
+})
+
+test('the PM session draws its galaxy and cosmic timeline in the band above the prompt, as wide as the column; the pane its galaxy at its own size (T-88)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const day = 86_400_000
+  const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'done'), item(2, 'done'), item(3, 'open')], nextId: 4, releases: [{ tag: 'v0.1.0', at: NOW - 5 * day }] }))
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions: [] })
+  await $.session.start(START)
+  await clock.advance(400)
+
+  const band = await $.ui.mount({
+    plugin: 'project-pm',
+    surface: 'desktop',
+    component: 'AbovePrompt',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } },
+  } as never)
+  setLang('zh-TW')
+  const sky = await band.find({ type: 'Svg' })
+  expect(sky).toBeDefined()
+  expect(sky!.props.isInteractive).toBe(true)
+  expect(sky!.props.width).toBe(bandWidth(118))
+  expect(Number(sky!.props.height)).toBeLessThanOrEqual(220)
+  expect(String(sky!.props.source)).toContain(`>${t('cosmic.title')}</text>`)
+  expect(String(sky!.props.alt)).toContain(t('cosmic.releases', { n: 1, tag: 'v0.1.0' }))
+  await band.unmount()
+
+  const pane = await $.ui.mount({
+    plugin: 'project-pm',
+    surface: 'desktop',
+    component: 'Pane',
+    requestId: 'project-pm',
+    props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
+  } as never)
+  const galaxy = (await pane.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
+  expect(galaxy).toBeDefined()
+  expect([galaxy!.props.width, galaxy!.props.height]).toEqual([428, 236])
+  // The timeline is the band's now.
+  expect(String(galaxy!.props.source)).not.toContain(`>${t('cosmic.title')}</text>`)
+  await pane.unmount()
 })

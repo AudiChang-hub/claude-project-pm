@@ -33,8 +33,12 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   and shows the card of the first one (the session waiting on you) open, as pressing its button does.
   Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` key, `list.joiner`
   and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
-  follows `renderPane()`. The cosmic timeline under the galaxy (T-80) is `hooks/cosmic.ts`, compiled into the
-  same block; it is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
+  follows `renderPane()`. The history behind the galaxy (T-80) is `hooks/cosmic.ts`, compiled into the same
+  block, and since T-88 the picture is the Svg leaf `paneSky()` in `hooks/sky.ts` gives (also in the block):
+  the galaxy at its own 428 × 236, drawn as the desktop app draws a live Svg (`leafFrame`: a sandboxed frame
+  at the leaf's width and height, the picture scaled into it). The cosmic timeline is no longer in the pane:
+  since T-88 it is in the PM's band above the prompt (`bandSky()`), which this page does not draw.
+  `&w=360` draws the pane at that width (500 when not given). The history is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
   same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236,
   and a release every 30 days from day 20 (`v0.1.0` to `v0.8.0`), which puts it at Cosmic Noon (z 2.55,
   Population I). The galaxy's alt text, as the pane gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
