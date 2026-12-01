@@ -18,10 +18,12 @@ import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
-import { BODY_CLASS, ONE_SHOT_S, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg } from './galaxy'
-import type { BodyClass, CosmosInput, CosmosScene, Galaxy } from './galaxy'
-import { COSMIC_PANE_CSS, cosmicAlt, cosmicBackdrop, cosmicOf, releasesOf, timelineSvg } from './cosmic'
+import { ONE_SHOT_S, cosmosScene } from './galaxy'
+import type { CosmosInput, CosmosScene } from './galaxy'
+import { cosmicOf, releasesOf } from './cosmic'
 import type { Cosmic } from './cosmic'
+import { bandSky, bandWidth } from './sky'
+import type { SkyLeaf } from './sky'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -38,8 +40,6 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
-const galaxyPick = atom({ plugin: 'project-pm', key: 'galaxyPick' } as const, null as string | null)
-const galaxyPicksAll = atom({ plugin: 'project-pm', key: 'galaxyPicksAll' } as const, false)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
@@ -82,8 +82,6 @@ const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qa
 const NOTICE_MS = 120_000
 /** The phase change this copy of the module last saw, and when it first did: the one-shot plays from then. */
 let noticed: { since: number; at: number } | null = null
-/** The galaxy the pane drew last: drawn again only when what it shows changes, so its frame is not reloaded for nothing. */
-let drawn: { mark: string; svg: string } | null = null
 
 /** The big bang or crunch to play now, and how far in: once per phase change, for ONE_SHOT_S from when the pane first sees it. */
 function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' | 'crunch'; age: number; at: number } | undefined {
@@ -95,32 +93,45 @@ function oneShotOf(cosmos: ProjectFile['cosmos'], now: number): { kind: 'bang' |
   return { kind: cosmos.phase === 'galaxy' ? 'bang' : 'crunch', age, at: noticed.at }
 }
 
-/**
- * The pane's galaxy: its orbits' delays from the clock, so a frame drawn again carries on where it was; the same picture
- * as last time while nothing it shows changed (the clock alone does not redraw it).
- */
-function paneGalaxy(scene: CosmosScene, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number, history: Cosmic | null): Galaxy {
-  const base = { mode: 'pane', id: 'gp', lastOpen } as const
-  // The project's history (T-80): behind the bodies, and its timeline under them; its motions carry on from the clock too.
-  const cosmic = (clock: number) =>
-    history ? { back: cosmicBackdrop(history, 'pane', { mode: 'pane', clock }), below: timelineSvg(history, 'pane', { mode: 'pane', clock, isFull: true }), css: COSMIC_PANE_CSS } : undefined
-  const plain = galaxySvg(scene, 'pane', { ...base, clock: 0, oneShot: oneShot && { kind: oneShot.kind, age: 0 }, cosmic: cosmic(0) })
-  const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.svg}`
-  const clock = (now / 1000) % 25200
-  if (drawn?.mark !== mark) drawn = { mark, svg: galaxySvg(scene, 'pane', { ...base, clock, oneShot, cosmic: cosmic(clock) }).svg }
+/** The band's picture as drawn last, as the pane's (`drawn`): drawn again only when what it shows or its width changes. */
+let bandDrawn: { mark: string; leaf: SkyLeaf } | null = null
 
-  return { ...plain, svg: drawn.svg }
+/** The band's sky (T-88, hooks/sky.ts bandSky): its motions' delays from the clock, the same picture while nothing it shows changed. */
+function bandLeaf(scene: CosmosScene, history: Cosmic, oneShot: ReturnType<typeof oneShotOf>, lastOpen: number, now: number, width: number): SkyLeaf {
+  const plain = bandSky(scene, history, { clock: 0, lastOpen, oneShot: oneShot && { kind: oneShot.kind, age: 0 } }, width)
+  const mark = `${oneShot ? `${oneShot.kind}@${oneShot.at}` : ''}|${plain.leaf.source}`
+  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: bandSky(scene, history, { clock: (now / 1000) % 25200, lastOpen, oneShot }, width).leaf }
+
+  return bandDrawn.leaf
 }
-
-/** A class's theme color on the pane: the statuses' of the same meaning. */
-const CLASS_COLOR: Partial<Record<BodyClass, string>> = { doing: 'success', ask: 'warning', broken: 'error', pickup: 'warning', parked: 'claude' }
-/** How many of the galaxy's bodies the pane lists as buttons at first; a button lists them all (T-73 QA). */
-const PICKS_SHOWN = 7
 
 // ── The band ──
 
+/**
+ * The PM's band (T-88): its project's galaxy and cosmic timeline above the prompt, as wide as the conversation, live; the
+ * person collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read.
+ */
+async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
+  const els = $.ui.resolve(e)
+  const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
+  if (!Svg) return pass()
+  const inputs = await readPaneInputs($)
+  if (inputs.state.fetchedAt === 0) return pass()
+  const { scene, cosmos, history } = paneModel(inputs, 'project')
+  if (!history) return pass()
+  const leaf = bandLeaf(scene, history, oneShotOf(cosmos, inputs.now), cosmos?.lastOpen ?? 0, inputs.now, bandWidth(e.props.bodyColumns))
+  const { Box } = els
+
+  return (
+    <Box key="pm:sky" flexDirection="row" justifyContent="center">
+      <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+    </Box>
+  )
+}
+
 export async function renderBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
   const self = await read($, me)
+  if (!e.props.hasSurvey && self?.isPm && !self.isScratch) return renderSkyBand($, e, pass)
   if (e.props.hasSurvey || !self || self.isPm || self.isScratch || !self.id || (await read($, isBandHidden))) return pass()
   const project = (await read($, projects))[self.projectKey]
   if (!project || project.pmId || project.isDismissed) return pass()
@@ -151,10 +162,8 @@ async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
   await update($, notice, () => ({ tone: isBad ? 'bad' : 'good', text }))
 }
 
-export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', RenderSurface>) {
-  const els = $.ui.resolve(e)
-  const { Box, Text, Button } = els
-  const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
+/** What the pane and the band read to draw the board and its galaxy. */
+async function readPaneInputs($: EngineInterface) {
   const self = await read($, me)
   const state = await read($, sessions)
   const words = await read($, lastWords)
@@ -162,40 +171,21 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const ci = await read($, ciChecks)
   const push = await read($, pushChecks)
   const files = await read($, projects)
-  const view = await read($, scope)
-  const asking = await read($, confirm)
-  const working = await read($, busy)
-  const note = await read($, notice)
-  const isEndedOpen = await read($, isEndedShown)
   // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
-  const detail = await read($, detailShown)
-  const pick = await read($, galaxyPick)
-  const isAllPicks = await read($, galaxyPicksAll)
-  const isWebOpening = await read($, webOpening)
-  const isWebHelp = await read($, webHelp)
   const liveFigures = await read($, liveContext)
-  const setupNow = await read($, setup)
   const now = await $.clock.now()
 
-  if (state.fetchedAt === 0 && !state.error) {
-    return (
-      <Text size="footnote" dimColor>
-        {t('pane.syncing')}
-      </Text>
-    )
-  }
-  if (state.error && state.list.length === 0) {
-    return (
-      <Text size="footnote" color="error" wrap="wrap">
-        {t('pane.cannotRead', { error: state.error })}
-      </Text>
-    )
-  }
+  return { self, state, words, all, ci, push, files, myAgents, liveFigures, now }
+}
+type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
-  const svg = (key: string, source: string, alt: string, size?: { width?: number; height?: number }, isInteractive = false) =>
-    Svg ? <Svg key={key} source={source} alt={alt} width={size?.width} height={size?.height} isInteractive={isInteractive || undefined} /> : null
-
+/**
+ * What the pane and the band (T-88) draw from: the sessions in sight, the ledgers, the figures, the galaxy's scene and
+ * the project's history, for the view asked (`view`: one project, or all of them).
+ */
+function paneModel(d: PaneInputs, view: Scope) {
+  const { self, state, words, all, ci, push, files, myAgents, liveFigures, now } = d
   // Every project's ledger: an owner may work from another project's folder.
   const allItems = Object.values(files).flatMap(file => file.ledger)
   const settled = (id: string) => settledAt(id, allItems)
@@ -276,18 +266,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         : t('pane.pmOther')
       : t('pane.pmNone')
 
-  // Each figure in its color (T-58); a zero one stays dim. Below the galaxy (T-73), each is a line: figure and word.
-  const metric = (key: string, value: number, label: string, color: string, sub?: string) => (
-    <Box key={key} flexDirection="row" alignItems="center" columnGap="sm">
-      <Text size="heading" weight="semibold" tabular color={value ? color : undefined} dimColor={!value}>
-        {String(value)}
-      </Text>
-      <Text size="caption" wrap="truncate-end">
-        <Text dimColor={!value}>{label}</Text>
-        {sub ? <Text color={color}>{`　${sub}`}</Text> : null}
-      </Text>
-    </Box>
-  )
+
   // ── The galaxy (T-73): the PM as a black hole, its sessions, agents and open items as bodies of their own kinds ──
   const handoffAt = getThresholds().handoff
   /** An item's owner as people read it: a session or an agent by name (T-43). */
@@ -331,77 +310,59 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   // Its history (T-80): one project's, from its ledger and the releases the core found in git (the project file).
   const historyFile = !isAll && self ? files[self.projectKey] : undefined
   const history = historyFile ? cosmicOf(historyFile.ledger, releasesOf(historyFile.releases), now) : null
-  const galaxy = paneGalaxy(scene, oneShotOf(cosmos, now), cosmos?.lastOpen ?? 0, now, history)
-  const sky = svg('galaxy', galaxy.svg, history ? `${galaxyAlt(galaxy)} ${cosmicAlt(history)}` : galaxyAlt(galaxy), undefined, true)
-  // The Svg takes no clicks: a button per body below it (what needs you first) opens what it is working on.
-  const picks = galaxy.isSingular ? [] : galaxy.bodies
-  const picked = picks.find(b => b.key === pick)
-  const short = (text: string) => ([...text].length > 12 ? `${[...text].slice(0, 12).join('')}…` : text)
-  // Every body can be opened: the first few listed, and a button for all of them (the one open stays listed).
-  const listed = isAllPicks ? picks : picks.filter((b, i) => i < PICKS_SHOWN || b.key === picked?.key)
-  const pickRow = picks.length > 0 && (
-    <Box key="gx:picks" flexDirection="row" flexWrap="wrap" columnGap="xs" rowGap="xs" alignItems="center">
-      {listed.map(b => (
-        <Button key={`gx:${b.key}`} variant={picked?.key === b.key ? 'primary' : 'secondary'} label={`${bodyName(b.type)}・${short(b.name)}`} onPress={() => update($, galaxyPick, v => (v === b.key ? null : b.key))} />
-      ))}
-      {picks.length > PICKS_SHOWN && (isAllPicks || listed.length < picks.length) && (
-        <Button
-          key="gx:all"
-          plain
-          dimColor
-          label={isAllPicks ? t('galaxy.fewer', { n: PICKS_SHOWN }) : t('galaxy.more', { n: picks.length - listed.length })}
-          onPress={() => update($, galaxyPicksAll, v => !v)}
-        />
-      )}
-    </Box>
-  )
-  const pickedBox = picked && (
-    <Box key="gx:detail" flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
-      <Text size="caption" wrap="wrap">
-        <Text dimColor>{`${picked.card.what}・${bodyName(picked.type)}・`}</Text>
-        <Text color={CLASS_COLOR[BODY_CLASS[picked.type]]} weight="medium">
-          {picked.word}
-        </Text>
-        {classWord(BODY_CLASS[picked.type]) ? <Text dimColor>{`（${classWord(BODY_CLASS[picked.type])}）`}</Text> : null}
+
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, scene, cosmos, historyFile, history }
+}
+
+export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', RenderSurface>) {
+  const els = $.ui.resolve(e)
+  const { Box, Text, Button } = els
+  const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
+  const inputs = await readPaneInputs($)
+  const { self, state, words, all, files, myAgents, liveFigures, now } = inputs
+  const view = await read($, scope)
+  const asking = await read($, confirm)
+  const working = await read($, busy)
+  const note = await read($, notice)
+  const isEndedOpen = await read($, isEndedShown)
+  const detail = await read($, detailShown)
+  const isWebOpening = await read($, webOpening)
+  const isWebHelp = await read($, webHelp)
+  const setupNow = await read($, setup)
+
+  if (state.fetchedAt === 0 && !state.error) {
+    return (
+      <Text size="footnote" dimColor>
+        {t('pane.syncing')}
       </Text>
-      <Text weight="semibold" wrap="wrap">
-        {picked.card.title}
+    )
+  }
+  if (state.error && state.list.length === 0) {
+    return (
+      <Text size="footnote" color="error" wrap="wrap">
+        {t('pane.cannotRead', { error: state.error })}
       </Text>
-      {(
-        [
-          ['code', picked.card.code],
-          ['owner', picked.card.owner],
-          ['said', picked.card.said],
-          ['next', picked.card.next],
-          ['time', picked.card.time],
-        ] as const
-      )
-        .filter(([, value]) => value)
-        .map(([field, value]) => (
-          <Text key={`gx:row:${field}`} size="footnote" wrap="wrap">
-            <Text dimColor>{`${t(`galaxy.card.${field}`)}　`}</Text>
-            {clip(value, 300)}
-          </Text>
-        ))}
-      {picked.ref && !picked.isAgent && (
-        <Text key="gx:open" size="caption" dimColor wrap="wrap">
-          {t('galaxy.card.paneOpen')}
-        </Text>
-      )}
-      <Box flexDirection="row">
-        <Button key="gx:hide" plain dimColor label={t('galaxy.card.hide')} onPress={() => update($, galaxyPick, () => null)} />
-      </Box>
+    )
+  }
+
+  const svg = (key: string, source: string, alt: string, size?: { width?: number; height?: number }, isInteractive = false) =>
+    Svg ? <Svg key={key} source={source} alt={alt} width={size?.width} height={size?.height} isInteractive={isInteractive || undefined} /> : null
+
+  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role } = paneModel(inputs, view)
+  // Each figure in its color (T-58); a zero one stays dim. Below the galaxy (T-73), each is a line: figure and word.
+  const metric = (key: string, value: number, label: string, color: string, sub?: string) => (
+    <Box key={key} flexDirection="row" alignItems="center" columnGap="sm">
+      <Text size="heading" weight="semibold" tabular color={value ? color : undefined} dimColor={!value}>
+        {String(value)}
+      </Text>
+      <Text size="caption" wrap="truncate-end">
+        <Text dimColor={!value}>{label}</Text>
+        {sub ? <Text color={color}>{`　${sub}`}</Text> : null}
+      </Text>
     </Box>
   )
   const progress = (
     <Box key="kpi" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" borderDimColor paddingX="md" paddingY="sm">
-      {sky && (
-        <Box key="core" flexDirection="row" justifyContent="center">
-          {sky}
-        </Box>
-      )}
-      {sky && pickRow}
-      {sky && pickedBox}
       <Box flexDirection="row" alignItems="center" columnGap="md">
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text size="title" weight="semibold" tabular>
@@ -432,11 +393,6 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {metric('kpi:asking', kpi.asking, t('pane.kpiAsking'), 'warning')}
         {metric('kpi:open', kpi.open, t('pane.kpiOpen'), 'claude')}
       </Box>
-      {sky && (
-        <Text key="gx:legend" size="caption" dimColor wrap="wrap">
-          {t('galaxy.legend')}
-        </Text>
-      )}
     </Box>
   )
 

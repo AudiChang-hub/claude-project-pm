@@ -25,19 +25,22 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   colors are copied from `hooks/view.tsx` and `hooks/sessions.ts`. The status runes and the sweep
   rings are `hooks/scifi.ts` itself (T-58, T-63), compiled with `npx esbuild ../hooks/scifi.ts
   --format=esm` from `core/`, its closing `export { … }` list turned into the `return { … }` the page
-  reads, and pasted between the page's `scifi:begin` and `scifi:end` markers. The galaxy at the top
-  (T-73) is `hooks/galaxy.ts` itself, compiled the same way (`npx esbuild ../hooks/galaxy.ts
-  --format=esm`), its two `import` lines dropped, between `galaxy:begin` and `galaxy:end`; it takes
-  `t()` from the page and `isSameId` and `isAgentId` as copied from `hooks/qa.ts`. The page feeds it
-  as `renderPane()` feeds `cosmosScene()`, lists a button per body (the first seven, then *Show all*)
-  and shows the card of the first one (the session waiting on you) open, as pressing its button does.
+  reads, and pasted between the page's `scifi:begin` and `scifi:end` markers. The galaxy (T-73) is
+  `hooks/galaxy.ts` itself, compiled the same way (`npx esbuild ../hooks/galaxy.ts --format=esm`), its two
+  `import` lines dropped, between `galaxy:begin` and `galaxy:end`; it takes `t()` from the page and
+  `isSameId` and `isAgentId` as copied from `hooks/qa.ts`. The page feeds it as `renderPane()`'s model feeds
+  `cosmosScene()`. Since T-88 the pane draws no galaxy, no timeline, no legend and no button per body: the
+  galaxy and the cosmic timeline are in the PM's band above the prompt, `bandSky()` in `hooks/sky.ts` (the
+  history, `hooks/cosmic.ts`, and sky.ts are compiled into the same block). `view=band` shows the band in a
+  conversation column `&col=` px wide (1000 when not given), the picture drawn as the desktop app draws a live
+  Svg (`leafFrame`: a sandboxed frame at the leaf's width and height). The web board's bodies still open
+  their cards.
   Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` key, `list.joiner`
   and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
-  follows `renderPane()`. The cosmic timeline under the galaxy (T-80) is `hooks/cosmic.ts`, compiled into the
-  same block; it is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
+  follows `renderPane()`. `&w=360` draws the pane at that width (500 when not given). The history is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
   same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236,
   and a release every 30 days from day 20 (`v0.1.0` to `v0.8.0`), which puts it at Cosmic Noon (z 2.55,
-  Population I). The galaxy's alt text, as the pane gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
+  Population I). The band picture's alt text, as the band gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in
   `hooks/context.ts` writes it (T-48: "context 118k · idle 12m · wake ≈12k"), from the page's

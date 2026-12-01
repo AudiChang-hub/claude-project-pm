@@ -634,6 +634,210 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   return { svg, h: H, w: W }
 }
 
+// ── The band above the prompt (T-88) ──
+//
+// The desktop app draws the PM's band at the width of the conversation column and at most about 11 lines tall, one
+// picture at its own size in px (hooks/sky.ts bandSky): every word here is drawn at its own size, 11 px or more.
+
+const bandText = (x: number, y: number, words: string, size: number, fill: string, extra = '') =>
+  `<text x="${n2(x)}" y="${n2(y)}" ${FONT} font-size="${size}" fill="${fill}"${extra}>${escapeText(words)}</text>`
+
+/**
+ * The band's readouts, `w` wide, top-left at 0 0: the title; the epoch now and the redshift and CMB temperature (under it
+ * when they do not fit beside it); [Fe/H] and the population; (1+z), in numerals and in alien ones, and the releases.
+ */
+export function bandReadouts(c: Cosmic, w: number): { svg: string; h: number } {
+  const epoch = t(`cosmic.epoch.${c.epoch}` as MessageKey)
+  const zt = `z ${fmtZ(c.z)} · ${fmtT(c.T)} K`
+  const plusZ = `1+z ${fmtZ(1 + c.z)}`
+  const rel = `◆ ${releaseLine(c)}`
+  let y = 13
+  let svg = bandText(0, y, t('cosmic.title'), 11.5, INK2, ' font-weight="600"')
+  y += 20
+  svg += bandText(0, y, epoch, 14, LIME, ' font-weight="700"')
+  if (wide(epoch, 14) + 12 + wide(zt, 13) <= w) svg += bandText(w, y, zt, 13, INK, ' text-anchor="end" font-weight="600"')
+  else svg += bandText(0, (y += 18), zt, 13, INK, ' font-weight="600"')
+  svg += bandText(0, (y += 18), `[Fe/H] ${fmtFeh(c.feh)} · ${t(`cosmic.pop.${c.pop}` as MessageKey)}`, 11.5, INK2)
+  y += 18
+  const alien = alienGlyph(1 + c.z, wide(plusZ, 11) + 6, y - 11, 13, LIME)
+  svg += bandText(0, y, plusZ, 11, FAINT) + `<g aria-hidden="true">${alien.svg}</g>`
+  if (wide(plusZ, 11) + 6 + alien.w + 14 + wide(rel, 11) <= w) svg += bandText(w, y, rel, 11, DIM, ' text-anchor="end"')
+  else svg += bandText(0, (y += 17), rel, 11, DIM)
+
+  return { svg, h: y + 4 }
+}
+
+/** The epochs the wide band marks with a letter on the bar and names in a key under it: those after z 6, too narrow there. */
+const LETTERED: readonly EpochId[] = ['assembly', 'noon', 'late', 'accel', 'lambda']
+
+/**
+ * The band's timeline, `w` wide, top-left at 0 0: the same bar as timelineSvg (bands lived through solid, ahead outlined
+ * and hatched, the release diamonds, the marker, its lamp and the photon), then the z ticks.
+ *
+ * `names: 'all'` (the wide band): every epoch named, each tied to its own segment. The Big Bang over its cap, and the
+ * Dark Ages, Cosmic Dawn and Reionization each centred over or under its own segment (the first row that is free); the
+ * epochs after z 6, too narrow for a name, each a letter (A to E) centred over its segment and named in a key under the
+ * ticks. Then the cosmic time under some ticks, when the key takes one line. A name that fits nowhere is left out and
+ * listed in `dropped` (it is in the alt). `names: 'now'` (the narrow band): the epoch now alone, over the marker.
+ */
+export function bandTimeline(c: Cosmic, o: CosmicOptions, w: number, names: 'all' | 'now'): { svg: string; h: number; dropped: string[] } {
+  const isAll = names === 'all'
+  const cap = 20
+  const x0 = cap
+  const x1 = w
+  const X = (z: number) => x0 + progressOf(z) * (x1 - x0)
+  const by = isAll ? 40 : 22
+  const bh = 14
+  const now = X(c.z)
+
+  let bands = `<rect x="0" y="${by}" width="${cap - 3}" height="${bh}" fill="#c8641f" fill-opacity=".8" data-epoch="first"/>`
+  let hatch = ''
+  for (const e of EPOCHS.slice(1)) {
+    const a = X(e.hi)
+    const b = X(e.lo)
+    const lived = Math.min(b, now)
+    if (lived > a) bands += `<rect x="${n2(a)}" y="${by}" width="${n2(lived - a)}" height="${bh}" fill="${e.hue}" data-epoch="${e.id}"/>`
+    if (lived < b) {
+      const from = Math.max(a, lived)
+      bands += `<rect x="${n2(from)}" y="${by + 0.5}" width="${n2(b - from)}" height="${bh - 1}" fill="none" stroke="${e.hue}" data-epoch="${e.id}"/>`
+      for (let k = from + by; k < b + by + bh; k += 5) {
+        const xa = Math.max(from, k - (by + bh))
+        const xb = Math.min(b, k - by)
+        if (xb - xa > 0.5) hatch += `M${n2(xa)} ${n2(k - xa)}L${n2(xb)} ${n2(k - xb)}`
+      }
+    }
+    bands += `<path d="M${n2(a)} ${by - 3}V${by + bh}" stroke="${SPACE}" stroke-width="1.5"/>`
+  }
+  if (hatch) bands += `<path class="mx-hatch" d="${hatch}" stroke="#6b789a" stroke-width=".9"/>`
+
+  // A word's box (the text, a little room around it): no two may meet.
+  type Box = [number, number, number, number]
+  const boxOf = (cx: number, y: number, tw: number): Box => [cx - tw / 2 - 1, y - 11, cx + tw / 2 + 1, y + 3]
+  const hits = (a: Box, b: Box) => a[0] < b[2] + 3 && a[2] > b[0] - 3 && a[1] < b[3] + 3 && a[3] > b[1] - 3
+  // The lamp keeps its place under the marker.
+  const boxes: Box[] = [[now - 7, by + bh + 2, now + 7, by + bh + 13]]
+  let labels = ''
+  let key = ''
+  let keyH = 0
+  const dropped: string[] = []
+  const tint = (e: (typeof EPOCHS)[number]) => (e.id === c.epoch ? LIME : X(e.lo) <= now ? INK : DIM)
+
+  if (isAll) {
+    const rows = [by - 8, by + bh + 14, by - 26]
+    // The Big Bang over its cap.
+    const big = t('cosmic.bigBang')
+    boxes.push([0, rows[0]! - 11, wide(big, 11.5) + 1, rows[0]! + 3])
+    labels += bandText(0, rows[0]!, big, 11.5, DIM)
+    // A letter over each narrow segment, at its centre.
+    const lettered = EPOCHS.filter(e => LETTERED.includes(e.id))
+    lettered.forEach((e, i) => {
+      const cx = (X(e.hi) + X(e.lo)) / 2
+      const letter = 'ABCDE'[i]!
+      boxes.push(boxOf(cx, rows[0]!, wide(letter, 11.5)))
+      labels += bandText(cx, rows[0]!, letter, 11.5, tint(e), ` text-anchor="middle" font-weight="700" class="mx-tag" data-epoch="${e.id}"`)
+    })
+    // The others' names, each centred over or under its own segment: the nearest place in it that is free.
+    for (const e of EPOCHS.slice(1).filter(e => !LETTERED.includes(e.id))) {
+      const here = e.id === c.epoch
+      const size = here ? 12.5 : 12
+      const word = t(`cosmic.epoch.${e.id}` as MessageKey)
+      const tw = wide(word, size)
+      const a = X(e.hi)
+      const b = X(e.lo)
+      const mid = (a + b) / 2
+      let at: { cx: number; y: number } | null = null
+      for (const y of rows) {
+        for (let d = 0; d <= (b - a) / 2 && !at; d += 2)
+          for (const cx of [mid - d, mid + d]) {
+            const box = boxOf(clamp(cx, tw / 2 + 1, w - tw / 2 - 1), y, tw)
+            const centre = (box[0] + box[2]) / 2
+            if (centre >= a && centre <= b && !boxes.some(other => hits(box, other))) {
+              at = { cx: centre, y }
+              break
+            }
+          }
+        if (at) break
+      }
+      if (!at) {
+        dropped.push(word)
+        continue
+      }
+      boxes.push(boxOf(at.cx, at.y, tw))
+      labels += bandText(at.cx, at.y, word, size, tint(e), ` text-anchor="middle" font-weight="${here ? 700 : 500}" data-epoch="${e.id}"`)
+    }
+    // The key: each letter and its epoch's name, on one line or two.
+    const items = lettered.map((e, i) => ({ e, letter: 'ABCDE'[i]!, word: t(`cosmic.epoch.${e.id}` as MessageKey) }))
+    let kx = 0
+    let line = 0
+    for (const { e, letter, word } of items) {
+      const ww = wide(letter, 11) + 4 + wide(word, 11)
+      if (kx > 0 && kx + ww > w) [kx, line] = [0, line + 1]
+      const y = line * 15
+      key += bandText(kx, y, letter, 11, tint(e), ' font-weight="700"') + bandText(kx + wide(letter, 11) + 4, y, word, 11, tint(e), ` class="mx-key" data-epoch="${e.id}"`)
+      kx += ww + 12
+    }
+    keyH = (line + 1) * 15
+  } else {
+    // The epoch now alone, over the marker.
+    const word = t(`cosmic.epoch.${c.epoch}` as MessageKey)
+    const tw = wide(word, 12.5)
+    labels += bandText(clamp(now, tw / 2 + 2, w - tw / 2 - 2), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${c.epoch}"`)
+  }
+
+  // The z ticks, and the cosmic time under some of them, in the order given (the ends first); a figure that would touch
+  // one already placed is left out.
+  const figures = (zs: number[], y: number, size: number, fill: string, say: (z: number) => string) => {
+    const placed: [number, number][] = []
+    return zs
+      .map(z => {
+        const words = say(z)
+        const ww = wide(words, size)
+        const anchor = z === 0 ? 'end' : z === Z_FIRST ? 'start' : 'middle'
+        const l = anchor === 'end' ? X(z) - ww : anchor === 'start' ? X(z) : X(z) - ww / 2
+        if (placed.some(([a, b]) => l < b + 6 && l + ww > a - 6)) return ''
+        placed.push([l, l + ww])
+        return bandText(X(z), y, words, size, fill, ` text-anchor="${anchor}"`)
+      })
+      .join('')
+  }
+  const ZS = [Z_FIRST, 100, 30, 10, 3, 1, 0]
+  const zy = isAll ? by + bh + 30 : by + bh + 26
+  const withTimes = isAll && keyH <= 15
+  const ticks = ZS.map(z => `<path d="M${n2(X(z))} ${by + bh}V${by + bh + 4}" stroke="#6b789a"/>`).join('') + figures([0, Z_FIRST, 30, 3, 100, 10, 1], zy, 11, DIM, z => (z === 0 ? 'z 0' : String(z)))
+  const years = withTimes ? figures([0, Z_FIRST, 30, 6], zy + 14, 11, FAINT, z => fmtYears(cosmicTime(z), true)) : ''
+  const ky = zy + (withTimes ? 14 : 0) + 17
+  const releases = c.releases.map(r => `<path d="M${n2(X(r.z))} ${by - 2}l3 3l-3 3l-3 -3z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join('')
+  const run = now - x0
+  const photon =
+    run > 6
+      ? `<g${moving('run', o)}><rect x="${n2(x0)}" y="${by + bh / 2 - 2.2}" width="${n2(run - 4.4)}" height="4.4" fill="none"/><circle cx="${n2(x0 + 2.2)}" cy="${by + bh / 2}" r="2.2" fill="#f4f8ff"/></g>`
+      : ''
+  const marker = `<path d="M${n2(now)} ${by - 4}V${by + bh + 4}" stroke="${LIME}" stroke-width="2.2"/><path d="M${n2(now)} ${by + bh + 3}l-6 9h12z" fill="${LIME}"${moving('lamp', o)}/>`
+  const keyed = key ? `<g transform="translate(0 ${ky})">${key}</g>` : ''
+
+  return { svg: `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`, h: isAll ? ky + keyH - 11 : zy + 4, dropped }
+}
+
+/**
+ * A key of `items` (a swatch in its hue and its word, 11 px), `w` wide, top-left at 0 0: as many to a line as fit, at
+ * most `lines` lines; null when they do not fit in that many.
+ */
+export function bandKey(items: readonly { word: string; hue: string }[], w: number, lines: number): { svg: string; h: number } | null {
+  const rows: { x: number; svg: string }[] = [{ x: 0, svg: '' }]
+  for (const { word, hue } of items) {
+    const ww = 13 + wide(word, 11)
+    let row = rows[rows.length - 1]!
+    if (row.x > 0 && row.x + ww > w) rows.push((row = { x: 0, svg: '' }))
+    if (ww > w) return null
+    const y = (rows.length - 1) * 15
+    row.svg += `<circle cx="${n2(row.x + 4.5)}" cy="${y + 7}" r="4" fill="${hue}"/>` + bandText(row.x + 13, y + 11, word, 11, INK2)
+    row.x += ww + 14
+  }
+  if (rows.length > lines) return null
+
+  return { svg: rows.map(r => r.svg).join(''), h: rows.length * 15 }
+}
+
 /** The timeline as a picture of its own (the web board's, beside its readouts in text): no style in it, its rules in app.css. */
 export function timelinePicture(c: Cosmic, size: TimelineSize): string {
   const { svg, w, h } = timelineSvg(c, size, { mode: 'web', isFull: false })
