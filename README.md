@@ -9,11 +9,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; on the right, the desktop app's board pane: a galaxy with a body for each session, agent and open work item, the cosmic timeline under it at Cosmic Noon with eight releases marked, and the card of the session waiting on you." width="100%">
+  <img src="docs/images/hero-light.png" alt="Claude Code's desktop app with demo data: asked whether anything is slipping, the PM reads the board and lists what waits on you, a failed CI, unfinished work and an item awaiting QA; above the prompt, the PM's band: a galaxy with a body for each session, agent and open work item and a key of its classes, beside it the readouts (Cosmic Noon, z 2.55, 9.66 K, Population I, eight releases) and the timeline of the epoch now; on the right, the board pane: 55% of work items done, the open work items and the agents." width="100%">
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.5.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.5, the cosmic timeline, the project's history read as the universe's on the desktop pane and the web board, every figure (redshift, temperature, epoch, metallicity) from the ledger and git's release tags, and a universe behind the galaxy with a star for every done item; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.5.1 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.5, the cosmic timeline, the project's history read as the universe's in the PM's band and on the web board, every figure (redshift, temperature, epoch, metallicity) from the ledger and git's release tags, and a universe behind the galaxy with a star for every done item; in v1.5.1, a sketch of the desktop window: the galaxy and the timeline in the PM's band above the prompt, the pane on the right the board alone; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -24,7 +24,7 @@ Project PM makes one session the project's PM. It keeps a live board of every se
 
 ## New in v1.5
 
-- **A cosmic timeline under the galaxy.** Your project's history, read as the universe's: done work, releases and the project's age move it from first light through the Dark Ages and Cosmic Dawn toward today. One glance says how far the project has come. On the desktop pane and the web board.
+- **A cosmic timeline under the galaxy.** Your project's history, read as the universe's: done work, releases and the project's age move it from first light through the Dark Ages and Cosmic Dawn toward today. One glance says how far the project has come. In the desktop app it sits with the galaxy in the PM's band above the prompt (since v1.5.1; the pane is the board alone), and on the web board.
 - **Every figure comes from your project.** Redshift, the microwave background's temperature, the epoch and metallicity are worked out from the ledger and your git `vX.Y.Z` tags, and a ◆ marks each release. The formulas and their sources: [How it works](docs/how-it-works.md).
 - **A universe behind the galaxy.** The background cools and the cosmic web grows as the history does, every done item is a star of the population it was born in, and 1+z is counted in alien base-12 dials.
 
@@ -70,7 +70,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 
-As of v1.5. Updated with every release.
+As of v1.5.1. Updated with every release.
 
 ## What the PM guards
 
@@ -85,7 +85,7 @@ As of v1.5. Updated with every release.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-    <img src="docs/images/board-light.png" alt="The Project PM board for a demo project: a galaxy with the PM as a black hole and a body for each session, agent and open work item, the cosmic timeline under it (Cosmic Noon, z 2.55, eight releases), a button per body and the card of the session waiting on you; 55% of work items done, work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running." width="420">
+    <img src="docs/images/board-light.png" alt="The Project PM board pane for a demo project: 55% of work items done, 2 awaiting QA; work items owned by sessions and agents, an Agents section with one running, one to verify and one done, and sessions waiting on you, with failed CI, unfinished, not released and running. The galaxy and the cosmic timeline are not in the pane: they are in the PM's band above the prompt." width="420">
   </picture>
 </p>
 </details>

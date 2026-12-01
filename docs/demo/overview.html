@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.5.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.5.1 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -13,7 +13,8 @@
   every body stands for a real state, every body moves (how it moves tells its class) and a click shows its work, and
   the setup card's Update when the core is older than the mod (T-74). v1.5 replaces them with the cosmic timeline (T-80):
   the project's history read as the universe's, every figure from its data (the ledger and git's vX.Y.Z tags), and
-  the universe behind the galaxy. Neither way in is new, so neither carries a badge.
+  the universe behind the galaxy. Neither way in is new, so neither carries a badge. v1.5.1 (T-88) adds a schematic of the
+  desktop window under them: the galaxy and the cosmic timeline in the PM's band above the prompt, the pane the board alone.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -132,6 +133,33 @@
   .piece code { font: 500 17px/1 var(--num); color: var(--violet); }
   .piece p { margin: 0; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
 
+  /* v1.5.1: where the desktop app shows what (T-88): a schematic window, the band above the prompt, the board in the pane. */
+  .where { display: grid; grid-template-columns: 500px minmax(0, 1fr); gap: 36px; align-items: center; background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 28px; }
+  .win { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
+  .win .bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 2px solid var(--line); }
+  .win .bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 272px; }
+  .win .chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .win .msg { height: 10px; border-radius: 5px; background: #2a3350; }
+  .win .msg.me { width: 46%; align-self: flex-end; background: #34406a; }
+  .win .sky { border: 3px solid var(--violet); border-radius: 10px; background: #060a12; padding: 10px; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; }
+  .win .sky svg { display: block; }
+  .win .ro { display: flex; flex-direction: column; gap: 6px; }
+  .win .ro i { height: 6px; border-radius: 3px; background: #3a4565; display: block; }
+  .win .ro i.lime { background: #c4f550; width: 60%; }
+  .win .line { display: flex; height: 12px; gap: 2px; margin-top: 4px; }
+  .win .line span { display: block; height: 100%; }
+  .win .prompt { height: 30px; border: 2px solid var(--line); border-radius: 8px; }
+  .win .pane { border-left: 2px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #141b30; }
+  .win .pane b { font-size: 15px; color: var(--blue); }
+  .win .pane i { height: 24px; border-radius: 6px; border: 2px solid #2a3350; display: block; }
+  .win .pane i.k { height: 40px; border-color: rgba(106, 168, 255, .5); }
+  .win .tag { margin-top: auto; font-size: 15px; font-weight: 700; color: var(--violet); }
+  .where h3 { margin: 0 0 14px; font-size: 28px; font-weight: 800; display: flex; align-items: center; gap: 12px; }
+  .where ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+  .where li { font-size: 19px; line-height: 1.45; color: var(--ink-2); padding-left: 22px; position: relative; }
+  .where li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--violet)); }
+  .where li b { color: var(--ink); font-weight: 700; }
   .four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
   .stat { background: var(--panel); border-radius: 20px; padding: 26px 22px; display: flex; flex-direction: column; gap: 10px; }
   .stat b { font: 700 52px/1 var(--num); color: var(--gold); letter-spacing: -.01em; }
@@ -156,7 +184,7 @@ const COPY = {
     title: 'You only talk to the PM',
     you: 'You',
     ways: [
-      ['Claude Code desktop', 'The pane · on the core', ''],
+      ['Claude Code desktop', 'Band · board pane · on the core', ''],
       ['Claude Code CLI', 'MCP server · hooks', ''],
     ],
     pm: 'One shared core · one ledger for both',
@@ -171,10 +199,17 @@ const COPY = {
     ],
     coreTitle: 'New in v1.5',
     pieces: [
-      ['A cosmic timeline', 'desktop pane · web board', 'Your project’s history, read as the universe’s. Done work, releases and age move it from first light toward today.'],
+      ['A cosmic timeline', 'PM band · web board', 'Your project’s history, read as the universe’s. Done work, releases and age move it from first light toward today.'],
       ['Every figure is real', 'z · T · epoch · [Fe/H]', 'Redshift, the microwave background’s temperature, the epoch and metallicity come from the ledger and your git vX.Y.Z tags. A ◆ marks each release.'],
       ['A universe behind it', 'a star per done item', 'The background cools and the cosmic web grows with the history. Every done item is a star of its population, and 1+z is counted in alien base 12.'],
     ],
+    whereTitle: 'The sky above the prompt',
+    where: [
+      ['The galaxy and the cosmic timeline', 'now sit in the PM’s band, right above the prompt.', 'violet'],
+      ['The pane is the board alone:', 'progress, work items, agents and sessions.', 'blue'],
+      ['A narrow band', 'shows a bigger galaxy beside the readouts and the timeline of the epoch now.', 'green'],
+    ],
+    whereLabels: ['PM band', 'Board'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -188,7 +223,7 @@ const COPY = {
     title: '你只跟 PM 說話',
     you: '你',
     ways: [
-      ['Claude Code 桌面版', '看板面板 · 改用核心', ''],
+      ['Claude Code 桌面版', '輸入框上方 · 看板面板 · 核心', ''],
       ['Claude Code CLI', 'MCP server · hook', ''],
     ],
     pm: '共用核心 · 兩邊同一份交辦清單',
@@ -203,10 +238,17 @@ const COPY = {
     ],
     coreTitle: 'v1.5 新增',
     pieces: [
-      ['宇宙年表', '桌面面板 · 網頁看板', '用宇宙的歷史來讀專案的歷史。完成的工作、發布和專案年齡，讓它從最初之光走向今天。'],
+      ['宇宙年表', '輸入框上方 · 網頁看板', '用宇宙的歷史來讀專案的歷史。完成的工作、發布和專案年齡，讓它從最初之光走向今天。'],
       ['每個數字都有根據', 'z · T · 宇宙時期 · [Fe/H]', '紅移、宇宙背景溫度、宇宙時期和金屬豐度，都由交辦清單和 git 的 vX.Y.Z 標籤算出。每次發布標<span class="nowrap">一個 ◆。</span>'],
       ['星系背後的宇宙', '一件完成的工作一顆星', '背景輻射隨歷史冷卻，宇宙網跟著長大。每件完成的工作都是一顆所屬星族的星，1+z 用外星的十二進位記數。'],
     ],
+    whereTitle: '星空移到輸入框上方',
+    where: [
+      ['星系和宇宙年表', '改在 PM 的輸入框正上方。', 'violet'],
+      ['右邊面板只放看板：', '進度、工作項目、Agent 和 Session。', 'blue'],
+      ['寬度不夠時，', '星系放大、擺在讀數旁邊，年表只畫現在所在的宇宙時期。', 'green'],
+    ],
+    whereLabels: ['輸入框上方', '看板'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -253,7 +295,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.5.0</div>
+      <div class="eyebrow">PROJECT PM · v1.5.1</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -283,6 +325,29 @@ document.getElementById('poster').innerHTML = `
   <div class="core">
     <h2><span class="badge">v1.5</span>${c.coreTitle}</h2>
     <div class="three">${c.pieces.map(([b, code, t], i) => `<div class="piece">${svg(44, '#b49cff', 1.8, ICON.pieces[i])}<b>${b}</b><code>${dot(code)}</code><p>${t}</p></div>`).join('')}</div>
+  </div>
+
+  <div class="where">
+    <div class="win" aria-hidden="true">
+      <div class="bar"><i></i><i></i><i></i></div>
+      <div class="main">
+        <div class="chat">
+          <div class="msg me"></div><div class="msg" style="width:88%"></div><div class="msg" style="width:70%"></div>
+          <div class="tag">${c.whereLabels[0]}</div>
+          <div class="sky">
+            <svg width="96" height="54" viewBox="0 0 96 54"><ellipse cx="48" cy="27" rx="44" ry="22" fill="none" stroke="#3a4565" stroke-dasharray="2 3"/><ellipse cx="48" cy="27" rx="26" ry="12" fill="none" stroke="#3a4565" stroke-dasharray="2 3"/><circle cx="48" cy="27" r="7" fill="#000" stroke="#3fe0ff" stroke-width="2"/><path d="M36 25a13 5 0 0 1 24 0" fill="none" stroke="#c4f550" stroke-width="2.5"/><circle cx="20" cy="18" r="2.5" fill="#f5b44a"/><circle cx="74" cy="34" r="2.5" fill="#3fe0ff"/><circle cx="66" cy="12" r="2" fill="#ff8a8a"/><circle cx="28" cy="38" r="2" fill="#c4f550"/><circle cx="84" cy="22" r="1.8" fill="#9aa5bb"/></svg>
+            <div class="ro"><i class="lime"></i><i style="width:80%"></i><i style="width:50%"></i>
+              <div class="line"><span style="flex:1;background:#a04c1c"></span><span style="flex:6;background:#58628f"></span><span style="flex:2;background:#7b58c8"></span><span style="flex:2;background:#2b7ea8"></span><span style="flex:1.5;background:#2a8a70"></span><span style="flex:.4;background:#c4f550"></span><span style="flex:2;background:repeating-linear-gradient(135deg,#58628f 0 2px,transparent 2px 5px)"></span></div></div>
+          </div>
+          <div class="prompt"></div>
+        </div>
+        <div class="pane"><b>${c.whereLabels[1]}</b><i class="k"></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+    </div>
+    <div>
+      <h3><span class="badge">v1.5.1</span>${c.whereTitle}</h3>
+      <ul>${c.where.map(([b, t, hue]) => `<li style="--c:var(--${hue})"><b>${b}</b>${lang === 'zh-TW' ? '' : ' '}${t}</li>`).join('')}</ul>
+    </div>
   </div>
 
   <div class="costs">

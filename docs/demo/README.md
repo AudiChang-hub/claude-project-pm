@@ -12,12 +12,13 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
 | `webboard.mts` (the real web board) | `web-board-light.png`, `web-board-dark.png` and their `-zh-TW` versions; `how-qa*.png`, `how-guidelines*.png` | The CLI part of each README; docs/how-it-works*.md |
 | `webboard.mts` with `terminal.html` (the core's real output) | `cli-chat.png`, `cli-board.png` and their `-zh-TW` versions | *See it in the CLI* in each README |
 
-- `overview.html` is the v1.5.0 one-page overview: the two ways in (the desktop app through the mod,
+- `overview.html` is the v1.5.1 one-page overview: the two ways in (the desktop app through the mod,
   which uses the core from v1.1 on, and the CLI through the core's MCP server and hooks) on one shared
   core and one ledger, the v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with
   the pre-push hook, and v1.5's three new pieces, all of the cosmic timeline (T-80): the project's history
   read as the universe's; every figure from its data (the ledger and git's `vX.Y.Z` tags); and the universe
-  behind the galaxy, with a star for every done item.
+  behind the galaxy, with a star for every done item. Under them, v1.5.1's sketch of the desktop window (T-88): the
+  galaxy and the timeline in the PM's band above the prompt, the pane on the right the board alone.
   It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.
@@ -50,7 +51,9 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   Claude Code's own error, in English in either language) and a session waiting on CI added.
 - `hero.html` is a schematic Claude Code desktop window: the person asks the PM whether anything is
   slipping, and the PM answers from what the board pane beside it (`board.html` in an iframe) shows.
-  Keep its answer in step with `board.html`'s fixture.
+  Above its prompt is the PM's band (since T-88): `board.html?view=band&bare=1&col=596`, the band's box alone at
+  the conversation column's width (its narrow layout), which tells the page how tall it is. The window is
+  870 px tall so the pane ends below a whole card. Keep its answer in step with `board.html`'s fixture.
 - `terminal.html` is a schematic terminal (T-46), dark in both of GitHub's themes. `webboard.mts` fills it
   with the core's own output for the board scene: `cli-chat` shows the first lines of what the board tool
   answers the model, and `cli-board` what `project-pm board` prints for people (`git pm board`, the alias

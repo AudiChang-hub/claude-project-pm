@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
-  Offline demo for the top of each README: the PM's conversation in the Claude Code desktop app, with the board pane
-  beside it. Fixture data only (the made-up "Acme Storefront" of board.html, which this page shows in its pane): the
-  PM's answer reports exactly what that pane shows. It is a schematic window, not a copy of the app's own look.
+  Offline demo for the top of each README: the PM's conversation in the Claude Code desktop app, the PM's band above the
+  prompt (the galaxy and the cosmic timeline, since T-88) and the board pane beside it. Fixture data only (the made-up
+  "Acme Storefront" of board.html, which this page shows in its band and its pane): the PM's answer reports exactly what
+  that pane shows. It is a schematic window, not a copy of the app's own look.
   Views:  hero.html?lang=en&theme=light      docs/images/hero-light.png
           hero.html?lang=en&theme=dark       docs/images/hero-dark.png
           lang=zh-TW for docs/images/hero-*-zh-TW.png
@@ -32,7 +33,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: transparent; color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
   .frame { padding: 2px; width: 1204px; }
-  .window { width: 1200px; height: 760px; background: var(--window); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
+  .window { width: 1200px; height: 870px; background: var(--window); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
   .bar { height: 46px; flex: none; display: flex; align-items: center; column-gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); }
   .lights { display: flex; column-gap: 7px; }
   .lights i { width: 11px; height: 11px; border-radius: 50%; background: var(--line); display: block; }
@@ -53,7 +54,9 @@
   .pm li strong { color: var(--ink); font-weight: 600; }
   .pm code { font: 500 12.5px/1 var(--mono); }
   .pm .end { color: var(--ink-2); }
-  .composer { margin: 18px 40px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--window); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--ink-3); }
+  .band { margin: 18px 40px 0; flex: none; }
+  .band iframe { width: 100%; height: 220px; border: 0; display: block; }
+  .composer { margin: 10px 40px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--window); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--ink-3); }
   .composer span.send { width: 28px; height: 28px; border-radius: 8px; background: var(--claude); display: grid; place-items: center; }
   .side { width: 524px; flex: none; border-left: 1px solid var(--line); padding: 10px 10px 0; overflow: hidden; }
   .side iframe { width: 504px; height: 1400px; border: 0; display: block; }
@@ -66,6 +69,7 @@
     <div class="main">
       <div class="chat">
         <div class="log" id="log"></div>
+        <div class="band"><iframe id="band" title="PM band" scrolling="no"></iframe></div>
         <div class="composer"><span id="placeholder"></span><span class="send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5v-9M3 6.5l4-4 4 4"/></svg></span></div>
       </div>
       <div class="side"><iframe id="pane" title="Board" scrolling="no"></iframe></div>
@@ -79,6 +83,10 @@ const theme = q.get('theme') === 'dark' ? 'dark' : 'light'
 document.documentElement.lang = lang
 if (theme === 'dark') document.documentElement.dataset.theme = 'dark'
 document.getElementById('pane').src = `board.html?lang=${lang}&theme=${theme}`
+// The PM's band above the prompt (T-88): board.html's band alone, at this conversation column's width (676 px less the
+// 40 px margins), which is narrow enough for its narrow layout. It says how tall it is.
+document.getElementById('band').src = `board.html?lang=${lang}&theme=${theme}&view=band&bare=1&col=596`
+addEventListener('message', e => { if (e.data && e.data.bandHeight) document.getElementById('band').style.height = `${e.data.bandHeight}px` })
 
 // The PM's answer reports what board.html's fixture shows: status words from hooks/messages.ts, items by their codes.
 const dot = name => `style="--dot:var(--${name})"`
