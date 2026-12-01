@@ -409,6 +409,61 @@ test('the band plays the big bang once, when it first sees a new phase, and the 
   await ui.unmount()
 })
 
+test('the band plays the creature\'s evolution once, when its stage rose since it last showed it, and keeps on disk what it showed, so a reload does not play it again (T-92)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const day = 86_400_000
+  // Eight releases and two done items (X ≈ 52): an organism. The band last showed it a colony, and its last item done.
+  const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
+  const releases = Array.from({ length: 8 }, (_, i) => ({ tag: `v0.${i + 1}.0`, at: NOW - (20 - i) * day }))
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'done'), item(2, 'done'), item(3, 'open')], nextId: 4, releases }))
+  const SEEN = `${DIR}/organisms/${keyFile(projectKey(PROJECT))}.json`
+  files.set(SEEN, JSON.stringify({ stage: 1, pulsed: NOW - 8 * day }))
+  setLang('zh-TW')
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions: [] })
+  await $.session.start(START)
+  await clock.advance(400)
+  const mount = () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+  const source = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.find({ type: 'Svg' }))?.props.source)
+  let ui = await mount()
+  const first = await source(ui)
+  expect(first).toContain('class="og og-evolve"')
+  expect(first).toContain(`>${t('organism.stage.2')}</text>`)
+  // What it showed is on disk at once: a reload reads the organism and plays nothing.
+  expect(JSON.parse(files.get(SEEN)!)).toEqual({ stage: 2, pulsed: NOW - 8 * day })
+  await ui.unmount()
+  // A moment later the same picture: the frame is not reloaded, the moment carries on.
+  await clock.advance(500)
+  ui = await mount()
+  expect(await source(ui)).toBe(first)
+  await ui.unmount()
+  // Past it, the creature alone; never played again.
+  await clock.advance(5000)
+  ui = await mount()
+  const after = await source(ui)
+  expect(after).not.toContain('class="og og-evolve"')
+  expect(after).toContain(`>${t('organism.stage.2')}</text>`)
+  await ui.unmount()
+})
+
+test('a band that never showed the project plays nothing, and starts its record at the stage now (T-92)', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const day = 86_400_000
+  const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'done'), item(2, 'open')], nextId: 3, releases: [] }))
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions: [] })
+  await $.session.start(START)
+  await clock.advance(400)
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+  const source = String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(source).toContain('class="og"')
+  expect(source).not.toContain('class="og og-evolve"')
+  expect(source).not.toContain('class="og-pulse"')
+  expect(JSON.parse(files.get(`${DIR}/organisms/${keyFile(projectKey(PROJECT))}.json`)!)).toEqual({ stage: 0, pulsed: NOW - 9 * day })
+  await ui.unmount()
+})
+
 test('task list updates replay as the desktop app sends them', () => {
   const plan = applyPlan([], { items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'pending' }, { content: 'c', status: 'pending' }] })
   const advanced = applyPlan(plan, { advance: true })
