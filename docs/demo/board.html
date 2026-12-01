@@ -1907,6 +1907,10 @@ function fmtCount(n) {
   if (getLang() === "zh-TW") return v < 1e8 ? `${one(v / 1e4)} \u842C` : v < 1e12 ? `${one(v / 1e8)} \u5104` : `${one(v / 1e12)} \u5146`;
   return v < 1e6 ? `${one(v / 1e3)}k` : v < 1e9 ? `${one(v / 1e6)}M` : v < 1e12 ? `${one(v / 1e9)}B` : `${one(v / 1e12)}T`;
 }
+function needOf(rem, isShort = false) {
+  const said = t(isShort ? "organism.needShort" : "organism.need", { n: fmtCount(rem), r: fmtCount(rem / 6) });
+  return getLang() === "zh-TW" ? said.replace(/([萬億兆]) /g, "$1") : said;
+}
 function overlapsOf(boxes) {
   const out = [];
   for (let i = 0; i < boxes.length; i++)
@@ -2240,7 +2244,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
     }
     returning = `<g class="og-pulse"><title>${escapeText(t("organism.returned", { codes: o.pulse.codes.join(", ") }))}</title><path d="${c.d}" fill="none" stroke="${P.core}" stroke-opacity=".6" stroke-dasharray="1.5 2.5"/>${beadsBack}</g>`;
   }
-  const body = `<g transform="translate(${n23(cx)} ${n23(cy)})"><title>${escapeText(`PM \xB7 ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`;
+  const body = `<g data-part="body" transform="translate(${n23(cx)} ${n23(cy)})"><title>${escapeText(`PM \xB7 ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`;
   let evolve = "";
   if (o.evolve && o.evolve.age < EVOLVE_S && o.evolve.from < growth.stage) {
     const old = bodyOf(o.evolve.from, tr, g, mood, s, isFever);
@@ -2329,7 +2333,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
     y += lineStep(VAL, VAL);
     svg += cellPair(ax, aw, y, [
       [String(v.asking), t("organism.waiting"), miniDistress],
-      [String(v.lesions), t("organism.lesions"), miniLesion]
+      [String(v.lesions), t(v.lesions === 1 ? "organism.lesion" : "organism.lesions"), miniLesion]
     ]);
     let aBottom = y + DESC * VAL;
     if (isWide) {
@@ -2374,12 +2378,12 @@ function organismBand(input, growth, key, name, width, o = {}) {
     y = barY + 7.5 + lineStep(11, 11);
     const rem = next.X - growth.X;
     const to = t("organism.to", { name: stageName(next.stage, true) });
-    const need = t("organism.need", { n: fmtCount(rem), r: fmtCount(rem / 6) });
+    const need = needOf(rem);
     if (wideMost(to, 11, true) + 8 + wideMost(need, 11) <= bw) svg += text(bx, y, to, 11, INK3, { bold: true }) + text(bx + bw, y, need, 11, DIM2, { anchor: "end" });
     else {
       svg += text(bx, y, to, 11, INK3, { bold: true });
       y += lineStep(11, 11);
-      svg += text(bx, y, wideMost(need, 11) <= bw ? need : t("organism.needShort", { n: fmtCount(rem), r: fmtCount(rem / 6) }), 11, DIM2);
+      svg += text(bx, y, wideMost(need, 11) <= bw ? need : needOf(rem, true), 11, DIM2);
     }
     y += lineStep(11, 11);
     svg += `<path aria-hidden="true" d="M${n23(bx + 4)} ${n23(y - 8)}l3.5 3.5l-3.5 3.5l-3.5 -3.5z" fill="${P.core}"/>`;
@@ -2418,7 +2422,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const isEvolving = !!evolve;
   const age = isEvolving ? o.evolve.age : o.pulse?.age ?? 0;
   const title = t("organism.title", { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) });
-  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="og${isEvolving ? " og-evolve" : ""}"${age ? ` style="--og-age:${n23(age)}s"` : ""}><title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}${limbs}${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}${organs}${leaders}${panels}${words}</svg>`;
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="og${isEvolving ? " og-evolve" : ""}"${age ? ` style="--og-age:${n23(age)}s"` : ""}><title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${words}</svg>`;
   const alt = altOf(input, growth, v, mood, moodN, name, nodes);
   return { leaf: { key: "band:organism", source, alt, width, height }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth };
 }
@@ -2437,7 +2441,9 @@ function altOf(input, growth, v, mood, moodN, name, nodes) {
   const list = [...nodes].sort((a, b) => order.indexOf(a.form) - order.indexOf(b.form)).map((n) => zh ? `${n.name}\uFF08${n.word}\uFF09` : `${n.name} (${n.word})`).join(zh ? "\u3001" : "; ");
   const next = nextOf(growth.X);
   const rem = next.X - growth.X;
-  return t("organism.alt", {
+  const waiting = nodes.filter((n) => n.form === "distress").map((n) => zh ? `${n.name}\uFF08${n.word}\uFF09` : `${n.name} (${n.word})`);
+  const opening = waiting.length ? t("organism.altWaiting", { list: waiting.join(zh ? "\u3001" : "; ") }) : "";
+  return opening + t("organism.alt", {
     project: name,
     stage: stageName(growth.stage, true),
     k: fmtK(growth.K),
@@ -2445,7 +2451,7 @@ function altOf(input, growth, v, mood, moodN, name, nodes) {
     d: growth.A,
     r: growth.R,
     next: stageName(next.stage, true),
-    need: t("organism.need", { n: fmtCount(rem), r: fmtCount(rem / 6) }),
+    need: needOf(rem),
     mood: t(`organism.mood.${mood}`),
     why: t(`organism.why.${mood}`, { n: moodN }),
     bpm: v.bpm,
@@ -2661,14 +2667,15 @@ const MESSAGES = {
     'organism.kind.beyond': 'extended',
     'organism.k': 'K {k}',
     'organism.to': '→ {name}',
-    'organism.need': '{n} items or {r} releases',
-    'organism.needShort': '{n} items / {r} rel.',
+    'organism.need': '{n} {n|item|items} or {r} {r|release|releases}',
+    'organism.needShort': '{n} {n|item|items} / {r} rel.',
     'organism.heart': 'PM pulse',
     'organism.bpm': '{n} bpm',
     'organism.energy': 'energy',
     'organism.active': 'active',
     'organism.waiting': 'waiting',
     'organism.lesions': 'lesions',
+    'organism.lesion': 'lesion',
     'organism.mood.sick': 'Sick',
     'organism.mood.restless': 'Restless',
     'organism.mood.thriving': 'Thriving',
@@ -2679,8 +2686,8 @@ const MESSAGES = {
     'organism.why.sleepy': 'nothing running',
     'organism.age': '{d} d · {r} {r|release|releases}',
     'organism.grown': 'Grown so far',
-    'organism.traits1': '{plates} plates · {eyes} eyes · {spines} spines',
-    'organism.traits2': '{armour} armour · {symbiotes} symbiotes',
+    'organism.traits1': '{plates} {plates|plate|plates} · {eyes} {eyes|eye|eyes} · {spines} {spines|spine|spines}',
+    'organism.traits2': '{armour} armour · {symbiotes} {symbiotes|symbiote|symbiotes}',
     'organism.smooth': 'smooth (steady releases)',
     'organism.segmented': 'segmented (bursty releases)',
     'organism.genome': 'genome: {symmetry} · {pattern} · {limbs}',
@@ -2704,7 +2711,8 @@ const MESSAGES = {
     'organism.unassigned': '{n} unassigned',
     'organism.returned': '{codes} done, energy flowing back to the PM',
     'organism.title': '{project}: {stage} (K {k})',
-    'organism.alt': '{project}: {stage}, K {k} ({kind}), {d} days, {r} releases; next form: {next}, {need}. Mood {mood} ({why}). Heartbeat {bpm} bpm, energy {energy}%, {active} of {count} active, {asking} waiting on you, {lesions} lesions. Nodes: {list}.',
+    'organism.altWaiting': 'Waiting on you: {list}. ',
+    'organism.alt': '{project}: {stage}, K {k} ({kind}), {d} {d|day|days}, {r} {r|release|releases}; next form: {next}, {need}. Mood {mood} ({why}). Heartbeat {bpm} bpm, energy {energy}%, {active} of {count} active, {asking} waiting on you, {lesions} {lesions|lesion|lesions}. Nodes: {list}.',
     'organism.altNone': 'none',
     'organism.word.running': 'Running',
     'organism.word.handoff': 'Handover',
@@ -2920,6 +2928,7 @@ const MESSAGES = {
     'organism.active': '活躍',
     'organism.waiting': '等你',
     'organism.lesions': '病灶',
+    'organism.lesion': '病灶',
     'organism.mood.sick': '生病',
     'organism.mood.restless': '焦躁',
     'organism.mood.thriving': '茁壯',
@@ -2955,6 +2964,7 @@ const MESSAGES = {
     'organism.unassigned': '未指派 {n} 項',
     'organism.returned': '{codes} 完成，能量流回 PM',
     'organism.title': '{project}：{stage}（K {k}）',
+    'organism.altWaiting': '等你：{list}。',
     'organism.alt': '{project}：{stage}，K {k}（{kind}），{d} 天、{r} 次發布；下一個形態：{next}，{need}。心情{mood}（{why}）。心跳 {bpm} bpm，能量 {energy}%，活躍 {active}/{count}，等你 {asking}，病灶 {lesions}。節點：{list}。',
     'organism.altNone': '沒有節點',
     'organism.word.running': '執行中',

@@ -12,7 +12,8 @@
 //
 // Kardashev's types (1964): I planetary, II stellar, III galactic. Below Type I the creature lives its life before a
 // civilization, in the project's own grouping: spore, colony, organism, hive-mind from X = 0, 12, 48 and 144. Past
-// Type III the scale goes on with K (K 4 at X = 17,280, each whole K three times the X of the one before), each a tier
+// Type III the scale goes on with K (K 4 at X = 17,280; each whole K where 1 + X/216 has tripled, so the next one
+// starts at 3·X + 432: 432, 1,728, 5,616, 17,280), each a tier
 // of "Type III+" that adds a structure of its own; no tier is the last.
 //
 // Pure vector, no script; CSS animation of transform and opacity only, every loop stepped on a 1/8 s grid, all of it
@@ -800,6 +801,16 @@ export function fmtCount(n: number): string {
   return v < 1e6 ? `${one(v / 1e3)}k` : v < 1e9 ? `${one(v / 1e6)}M` : v < 1e12 ? `${one(v / 1e9)}B` : `${one(v / 1e12)}T`
 }
 
+/**
+ * What it takes to reach the next stage, `rem` X away: so many items or releases (a release weighs six). In Chinese a
+ * count in 萬 or 億 sits against its measure word: 再 3.2 萬項, not 再 3.2 萬 項.
+ */
+function needOf(rem: number, isShort = false): string {
+  const said = t(isShort ? 'organism.needShort' : 'organism.need', { n: fmtCount(rem), r: fmtCount(rem / 6) })
+
+  return getLang() === 'zh-TW' ? said.replace(/([萬億兆]) /g, '$1') : said
+}
+
 // ── The picture ──
 
 /** Laid-out boxes: [x0, y0, x1, y1, what, isText]. */
@@ -1218,7 +1229,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   }
 
   // ── The body (and at the evolution moment, the old one giving way to it) ──
-  const body = `<g transform="translate(${n2(cx)} ${n2(cy)})"><title>${escapeText(`PM · ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`
+  const body = `<g data-part="body" transform="translate(${n2(cx)} ${n2(cy)})"><title>${escapeText(`PM · ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`
   let evolve = ''
   if (o.evolve && o.evolve.age < EVOLVE_S && o.evolve.from < growth.stage) {
     const old = bodyOf(o.evolve.from, tr, g, mood, s, isFever)
@@ -1317,7 +1328,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     y += lineStep(VAL, VAL)
     svg += cellPair(ax, aw, y, [
       [String(v.asking), t('organism.waiting'), miniDistress],
-      [String(v.lesions), t('organism.lesions'), miniLesion],
+      [String(v.lesions), t(v.lesions === 1 ? 'organism.lesion' : 'organism.lesions'), miniLesion],
     ])
     let aBottom = y + DESC * VAL
     if (isWide) {
@@ -1367,12 +1378,12 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     y = barY + 7.5 + lineStep(11, 11)
     const rem = next.X - growth.X
     const to = t('organism.to', { name: stageName(next.stage, true) })
-    const need = t('organism.need', { n: fmtCount(rem), r: fmtCount(rem / 6) })
+    const need = needOf(rem)
     if (wideMost(to, 11, true) + 8 + wideMost(need, 11) <= bw) svg += text(bx, y, to, 11, INK, { bold: true }) + text(bx + bw, y, need, 11, DIM, { anchor: 'end' })
     else {
       svg += text(bx, y, to, 11, INK, { bold: true })
       y += lineStep(11, 11)
-      svg += text(bx, y, wideMost(need, 11) <= bw ? need : t('organism.needShort', { n: fmtCount(rem), r: fmtCount(rem / 6) }), 11, DIM)
+      svg += text(bx, y, wideMost(need, 11) <= bw ? need : needOf(rem, true), 11, DIM)
     }
     // The last mutation, and what earned it.
     y += lineStep(11, 11)
@@ -1426,7 +1437,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const title = t('organism.title', { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) })
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="og${isEvolving ? ' og-evolve' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
-    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}${limbs}${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}${organs}${leaders}${panels}${words}</svg>`
+    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${words}</svg>`
   const alt = altOf(input, growth, v, mood, moodN, name, nodes)
 
   return { leaf: { key: 'band:organism', source, alt, width, height }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth }
@@ -1457,8 +1468,11 @@ function altOf(input: CosmosInput, growth: Growth, v: Vitals, mood: Mood, moodN:
     .join(zh ? '、' : '; ')
   const next = nextOf(growth.X)
   const rem = next.X - growth.X
+  // It opens with what waits on the person, if anything does.
+  const waiting = nodes.filter(n => n.form === 'distress').map(n => (zh ? `${n.name}（${n.word}）` : `${n.name} (${n.word})`))
+  const opening = waiting.length ? t('organism.altWaiting', { list: waiting.join(zh ? '、' : '; ') }) : ''
 
-  return t('organism.alt', {
+  return opening + t('organism.alt', {
     project: name,
     stage: stageName(growth.stage, true),
     k: fmtK(growth.K),
@@ -1466,7 +1480,7 @@ function altOf(input: CosmosInput, growth: Growth, v: Vitals, mood: Mood, moodN:
     d: growth.A,
     r: growth.R,
     next: stageName(next.stage, true),
-    need: t('organism.need', { n: fmtCount(rem), r: fmtCount(rem / 6) }),
+    need: needOf(rem),
     mood: t(`organism.mood.${mood}` as MessageKey),
     why: t(`organism.why.${mood}` as MessageKey, { n: moodN }),
     bpm: v.bpm,
