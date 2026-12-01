@@ -79,7 +79,7 @@ function page(leaves: SkyLeaf[], slot: number): string {
 }
 
 type Box = [number, number, number, number]
-type Seen = { slot: number; overflow: number; frames: { key: string; box: Box; scale: number; texts: { text: string; px: number; box: Box }[]; leaders: [number, number, number, number][]; bars: Box[]; galaxy: Box | null; running: number }[] }
+type Seen = { slot: number; overflow: number; frames: { key: string; box: Box; scale: number; texts: { text: string; px: number; box: Box; cls: string; epoch: string }[]; leaders: [number, number, number, number][]; strokes: string[]; segments: { hue: string; box: Box }[]; bars: Box[]; galaxy: Box | null; running: number }[] }
 
 /** Each frame: its box in the page, the picture's scale, every word drawn (its size on screen and its box), what moves. */
 const MEASURE = `(async () => {
@@ -91,7 +91,7 @@ const MEASURE = `(async () => {
     const svg = doc.querySelector('body > svg')
     const texts = [...svg.querySelectorAll('text')].filter(n => n.getClientRects().length && n.getBoundingClientRect().width > 0).map(n => {
       const b = n.getBoundingClientRect()
-      return { text: n.textContent, px: n.getScreenCTM().a * parseFloat(n.getAttribute('font-size')), box: [b.left, b.top, b.right, b.bottom] }
+      return { text: n.textContent, px: n.getScreenCTM().a * parseFloat(n.getAttribute('font-size')), box: [b.left, b.top, b.right, b.bottom], cls: n.getAttribute('class') || '', epoch: n.getAttribute('data-epoch') || '' }
     })
     // The lines from a name to its band, as drawn: their two ends on screen.
     const leaders = [...svg.querySelectorAll('path.mx-leader')].map(n => {
@@ -101,11 +101,14 @@ const MEASURE = `(async () => {
       const b = new DOMPoint(x2, y2).matrixTransform(m)
       return [a.x, a.y, b.x, b.y]
     })
+    const strokes = [...svg.querySelectorAll('path.mx-leader')].map(n => n.getAttribute('stroke'))
+    // The bar's segments, each known by its epoch's hue (filled, lived through; outlined, ahead).
+    const segments = [...svg.querySelectorAll('.mx-bar rect')].map(n => { const b = n.getBoundingClientRect(); return { hue: n.getAttribute('fill') !== 'none' ? n.getAttribute('fill') : n.getAttribute('stroke'), box: [b.left, b.top, b.right, b.bottom] } })
     const bars = [...svg.querySelectorAll('.mx-bar')].map(n => { const b = n.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] })
     const g = svg.querySelector('svg.gx-svg')
     const gb = g && g.getBoundingClientRect()
     const running = doc.getAnimations().filter(a => a.playState === 'running').length
-    return { key: frame.dataset.key, box: [r.left, r.top, r.right, r.bottom], scale: svg.getScreenCTM().a, texts, leaders, bars, galaxy: gb ? [gb.left, gb.top, gb.right, gb.bottom] : null, running }
+    return { key: frame.dataset.key, box: [r.left, r.top, r.right, r.bottom], scale: svg.getScreenCTM().a, texts, leaders, strokes, segments, bars, galaxy: gb ? [gb.left, gb.top, gb.right, gb.bottom] : null, running }
   })
   return { slot: slot.getBoundingClientRect().width, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, frames }
 })()`
@@ -131,6 +134,53 @@ function faults(f: Seen['frames'][number]): string[] {
     for (const b of f.texts.slice(i + 1)) if (overlaps([a.box[0] - 2, a.box[1] - 2, a.box[2] + 2, a.box[3] + 2], b.box)) out.push(`"${a.text}" on "${b.text}"`)
     for (const line of f.leaders) if (crosses(line, a.box)) out.push(`a line through "${a.text}"`)
     for (const bar of f.bars) if (overlaps(a.box, bar)) out.push(`"${a.text}" on the bar`)
+  }
+
+  return out
+}
+
+/** The contrast of a colour on the band's space (WCAG). */
+function onSpace(hex: string): number {
+  const lum = (h: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+  }
+  const [x, y] = [lum(hex), lum('#060a12')].sort((p, q) => q - p)
+
+  return (x! + 0.05) / (y! + 0.05)
+}
+
+/**
+ * The wide band's epochs, each tied to its own segment of the bar: a word for it (its name, or its letter) centred over
+ * or under its segment, or a line of 3:1 or more from that word to a point inside it. The names in the key (class
+ * mx-key) need their letter on the bar. What fails, said.
+ */
+function untied(f: Seen['frames'][number], names: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const e of EPOCHS.slice(1)) {
+    const parts = f.segments.filter(sg => sg.hue === e.hue).map(sg => sg.box)
+    if (!parts.length) {
+      out.push(`${e.id}: no segment`)
+      continue
+    }
+    const [a, b] = [Math.min(...parts.map(p => p[0])), Math.max(...parts.map(p => p[2]))]
+    const words = f.texts.filter(x => !x.cls.includes('mx-key') && (x.text === names[e.id] || (x.cls.includes('mx-tag') && x.epoch === e.id)))
+    if (!words.length) {
+      out.push(`${e.id}: no word on the bar`)
+      continue
+    }
+    const tied = words.some(x => {
+      const cx = (x.box[0] + x.box[2]) / 2
+      if (cx >= a - 0.5 && cx <= b + 0.5) return true
+      return f.leaders.some((line, i) => {
+        const near = (px: number, py: number) => px >= x.box[0] - 3 && px <= x.box[2] + 3 && py >= x.box[1] - 3 && py <= x.box[3] + 3
+        const inside = (px: number) => px > a && px < b
+        const ok = (near(line[0], line[1]) && inside(line[2])) || (near(line[2], line[3]) && inside(line[0]))
+        return ok && onSpace(f.strokes[i] ?? '#000000') >= 3
+      })
+    })
+    if (!tied) out.push(`${e.id}: "${words[0]!.text}" is not over its segment (${a.toFixed(0)}–${b.toFixed(0)}) and no line ties it there`)
+    if (words.every(x => x.cls.includes('mx-tag')) && !f.texts.some(x => x.cls.includes('mx-key') && x.epoch === e.id && x.text === names[e.id])) out.push(`${e.id}: its letter has no name in the key`)
   }
 
   return out
@@ -187,6 +237,8 @@ describe('the PM\'s sky as the desktop app draws it (T-88)', () => {
             assert.ok(h <= BAND_MAX_H, `${where}: ${h} px tall`)
             assert.ok(smallest >= 11, `${where}: the smallest word is ${smallest.toFixed(1)} px (${f.texts.find(x => x.px === smallest)!.text})`)
             assert.deepEqual(faults(f), [], where)
+            // Wide, every epoch tied to its own segment (its word over it, or a line to it).
+            if (layout === 'side') assert.deepEqual(untied(f, Object.fromEntries(EPOCHS.map(e => [e.id, MESSAGES[lang][`cosmic.epoch.${e.id}` as MessageKey]]))), [], where)
             // Wide, every epoch named, the Big Bang too; compact, the epoch now (option A).
             assert.deepEqual(
               (layout === 'side' ? words : [now]).filter(word => !f.texts.some(x => x.text === word)),
