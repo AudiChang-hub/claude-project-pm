@@ -242,7 +242,7 @@ test('the pane shows the project, and archives after a confirm', ZH, async ($, o
 })
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the band's galaxy draws a node for every session the list keeps in sight, a done one that owns open work too (T-58 QA, T-88, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the band's creature grows an organ for every session the list keeps in sight, a done one that owns open work too (T-58 QA, T-88, T-92, ${language})`, { options: { language } }, async ($, on) => {
     const files: Files = new Map()
     const item = (id: number, status: string, owner: string) => ({ id, text: `項目 ${id}`, owner, status, note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
     files.set(
@@ -263,15 +263,16 @@ for (const language of ['zh-TW', 'en'] as const) {
     await $.session.start(START)
     await clock.advance(400)
 
-    // The galaxy is in the PM's band above the prompt since T-88.
+    // The creature is in the PM's band above the prompt since T-92 (the galaxy since T-88 before it).
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
-    // The core keeps in sight what the list does: one body, the owner's; the other done session is none.
-    // The core is the galaxy (T-73): a session's body is named s and a hash of its id.
-    const core = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
-    expect(core).toBeDefined()
-    const source = String(core!.props.source)
-    expect(source.match(/data-key="s[0-9a-z]+"/g)?.length ?? 0).toBe(1)
-    expect(source).toContain(`data-key="${bodyKey('s', 'local_owner')}"`)
+    // The band keeps in sight what the list does: one organ, the owner's, named in its tooltip; the other done session is none.
+    const creature = (await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="og'))
+    expect(creature).toBeDefined()
+    const source = String(creature!.props.source)
+    const organs = [...source.matchAll(/data-form="(running|mitosis|background|distress|lesion|cocoon|pod|dormant)"><title>([^<]*)<\/title>/g)].map(m => m[2]!)
+    expect(organs.length).toBe(1)
+    expect(organs[0]).toContain('商品列表頁')
+    expect(source).not.toContain('金流對帳')
     await ui.unmount()
   })
 }
@@ -337,7 +338,7 @@ for (const language of ['zh-TW', 'en'] as const) {
 }
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the band's galaxy names each body in its alt, the one waiting on you first; the pane lists no button per body (T-73, T-88, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the band's creature names each organ in its alt, the one waiting on you first; the pane lists no button per body (T-73, T-88, T-92, ${language})`, { options: { language } }, async ($, on) => {
     const files: Files = new Map()
     const item = (id: number, owner: string | null) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
     files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_ask'), item(2, 'local_run'), item(3, null)], nextId: 4 }))
@@ -352,18 +353,20 @@ for (const language of ['zh-TW', 'en'] as const) {
     await $.session.start(START)
     await clock.advance(400)
 
-    // The galaxy is in the PM's band above the prompt since T-88: one live Svg, its alt naming each body by kind, word
-    // and name, the one waiting on you first.
+    // The creature is in the PM's band above the prompt since T-92: one live Svg, its alt naming each organ by name and
+    // word, the one waiting on you first, and the unassigned items.
     const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
     setLang(language)
-    const galaxy = (await band.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))
-    expect(galaxy).toBeDefined()
-    expect(galaxy!.props.isInteractive).toBe(true)
-    const alt = String(galaxy!.props.alt)
-    expect(alt).toContain(t('galaxy.type.beacon'))
+    const creature = (await band.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="og'))
+    expect(creature).toBeDefined()
+    expect(creature!.props.isInteractive).toBe(true)
+    const alt = String(creature!.props.alt)
+    expect(alt).toContain(t('organism.word.asking'))
     expect(alt).toContain('優惠券欄位')
-    expect(alt.indexOf(t('galaxy.type.beacon'))).toBeLessThan(alt.indexOf(t('galaxy.type.star')))
-    expect(alt).toContain(t('galaxy.type.nursery'))
+    expect(alt).toContain('搜尋排序')
+    expect(alt.indexOf('優惠券欄位')).toBeLessThan(alt.indexOf('搜尋排序'))
+    expect(alt.indexOf(t('organism.word.asking'))).toBeLessThan(alt.indexOf(t('organism.word.running')))
+    expect(alt).toContain(t('organism.unassigned', { n: 1 }))
     // No id in it (T-43).
     expect(alt).not.toContain('local_ask')
     await band.unmount()
@@ -375,39 +378,6 @@ for (const language of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 }
-
-test('the band plays the big bang once, when it first sees a new phase, and the steady galaxy after it (T-73, A; T-88)', ZH, async ($, on) => {
-  const files: Files = new Map()
-  const item = (id: number) => ({ id, text: `項目 ${id}`, owner: 'local_run', status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
-  // The core wrote the phase a second ago: the first item was opened.
-  const cosmos = { phase: 'galaxy', since: NOW - 1000, lastOpen: 1 }
-  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1)], nextId: 2, cosmos }))
-  files.set(`${DIR}/sessions/local_run.json`, JSON.stringify(track('local_run', { plan: [{ content: '改排序', status: 'in_progress' }], planAt: NOW - 60000 })))
-  const sessions = [{ sessionId: 'local_run', title: '搜尋排序', cwd: PROJECT, isArchived: false, isRunning: true, lastActivityAt: new Date(NOW - 60000).toISOString() }]
-  const clock = mock.clock(on, { now: NOW })
-  world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], sessions })
-  await $.session.start(START)
-  await clock.advance(400)
-  // The galaxy is in the PM's band above the prompt since T-88.
-  const mount = () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
-  const source = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.findAll({ type: 'Svg' })).find(one => String(one.props.source).includes('class="gx-svg'))?.props.source)
-  let ui = await mount()
-  const first = await source(ui)
-  expect(first).toContain('class="gx-svg is-bang"')
-  // Drawn again a moment later, it is the very same picture: the frame is not reloaded, the bang carries on.
-  await ui.unmount()
-  await clock.advance(500)
-  ui = await mount()
-  expect(await source(ui)).toBe(first)
-  await ui.unmount()
-  // Past the bang, the steady galaxy; and the same phase is never played again.
-  await clock.advance(5000)
-  ui = await mount()
-  const after = await source(ui)
-  expect(after).not.toContain('class="gx-svg is-bang"')
-  expect(after).toContain('class="gx-svg"')
-  await ui.unmount()
-})
 
 test('the band plays the creature\'s evolution once, when its stage rose since it last showed it, and keeps on disk what it showed, so a reload does not play it again (T-92)', ZH, async ($, on) => {
   const files: Files = new Map()
@@ -5406,7 +5376,7 @@ test('T-51: a project set up before shows Remove setup, and gets no program', ZH
   await ui.unmount()
 })
 
-test('the PM session draws its galaxy and cosmic timeline in the band above the prompt, as wide as the column; the pane draws neither (T-88)', ZH, async ($, on) => {
+test('the PM session draws its creature in the band above the prompt, as wide as the column; the pane draws neither it nor the galaxy and timeline (T-88, T-92)', ZH, async ($, on) => {
   const files: Files = new Map()
   const day = 86_400_000
   const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
@@ -5428,8 +5398,11 @@ test('the PM session draws its galaxy and cosmic timeline in the band above the 
   expect(sky!.props.isInteractive).toBe(true)
   expect(sky!.props.width).toBe(bandWidth(118))
   expect(Number(sky!.props.height)).toBeLessThanOrEqual(220)
-  expect(String(sky!.props.source)).toContain(`>${t('cosmic.title')}</text>`)
-  expect(String(sky!.props.alt)).toContain(t('cosmic.releases', { n: 1, tag: 'v0.1.0' }))
+  // Two items done, one release, 30 days (X ≈ 10.1): a spore at K 0.04, a colony next.
+  expect(String(sky!.props.source)).toContain('class="og"')
+  expect(String(sky!.props.source)).toContain('>K 0.04</text>')
+  expect(String(sky!.props.source)).toContain(`>→ ${t('organism.stage.1')}</text>`)
+  expect(String(sky!.props.alt)).toContain('、1 次發布')
   await band.unmount()
 
   const pane = await $.ui.mount({
@@ -5441,7 +5414,7 @@ test('the PM session draws its galaxy and cosmic timeline in the band above the 
   } as never)
   // The pane draws neither the galaxy nor the timeline, nor the legend or a button per body.
   const svgs = (await pane.findAll({ type: 'Svg' })).map(one => String(one.props.source))
-  expect(svgs.some(source => source.includes('class="gx-svg') || source.includes(`>${t('cosmic.title')}</text>`))).toBe(false)
+  expect(svgs.some(source => source.includes('class="gx-svg') || source.includes('class="og') || source.includes(`>${t('cosmic.title')}</text>`))).toBe(false)
   expect(await pane.find({ key: 'gx:legend' })).toBeUndefined()
   expect(await pane.find({ type: 'Text', text: t('galaxy.legend') })).toBeUndefined()
   expect((await pane.findAll({ type: 'Button' })).some(one => String(one.props.key ?? '').startsWith('gx:'))).toBe(false)

@@ -359,7 +359,7 @@ function isAgentId(id) {
 }
 // ── hooks/galaxy.ts, compiled (T-73): the PM as a black hole, its sessions, agents and open items as bodies ──
 // galaxy:begin
-const { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandKey, bandReadouts, bandSky, bandTimeline, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
+const { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
 const getLang = () => lang;
 // ../hooks/galaxy.ts
 var TAU = Math.PI * 2;
@@ -1291,174 +1291,6 @@ function timelineSvg(c, size, o) {
   const svg = `${frame}${head}${bands}${names}${ticks}${years}${releases}${photon}${marker}${plain}`;
   return { svg, h: H, w: W };
 }
-var bandText = (x, y, words, size, fill, extra = "") => `<text x="${n22(x)}" y="${n22(y)}" ${FONT} font-size="${size}" fill="${fill}"${extra}>${escapeText(words)}</text>`;
-function bandReadouts(c, w) {
-  const epoch = t(`cosmic.epoch.${c.epoch}`);
-  const zt = `z ${fmtZ(c.z)} \xB7 ${fmtT(c.T)} K`;
-  const plusZ = `1+z ${fmtZ(1 + c.z)}`;
-  const rel = `\u25C6 ${releaseLine(c)}`;
-  let y = 13;
-  let svg = bandText(0, y, t("cosmic.title"), 11.5, INK2, ' font-weight="600"');
-  y += 20;
-  svg += bandText(0, y, epoch, 14, LIME, ' font-weight="700"');
-  if (wide(epoch, 14) + 12 + wide(zt, 13) <= w) svg += bandText(w, y, zt, 13, INK, ' text-anchor="end" font-weight="600"');
-  else svg += bandText(0, y += 18, zt, 13, INK, ' font-weight="600"');
-  svg += bandText(0, y += 18, `[Fe/H] ${fmtFeh(c.feh)} \xB7 ${t(`cosmic.pop.${c.pop}`)}`, 11.5, INK2);
-  y += 18;
-  const alien2 = alienGlyph(1 + c.z, wide(plusZ, 11) + 6, y - 11, 13, LIME);
-  svg += bandText(0, y, plusZ, 11, FAINT) + `<g aria-hidden="true">${alien2.svg}</g>`;
-  if (wide(plusZ, 11) + 6 + alien2.w + 14 + wide(rel, 11) <= w) svg += bandText(w, y, rel, 11, DIM, ' text-anchor="end"');
-  else svg += bandText(0, y += 17, rel, 11, DIM);
-  return { svg, h: y + 4 };
-}
-var ASC = 1.08;
-var DESC = 0.3;
-var wideMost = (text, size, bold = false) => [...text].reduce((sum, ch) => sum + size * (ch.charCodeAt(0) > 11903 ? 1 : ch === " " ? 0.36 : /[A-Z]/.test(ch) ? bold ? 0.86 : 0.8 : /\d/.test(ch) ? bold ? 0.72 : 0.66 : bold ? 0.7 : 0.62), 0);
-var lineStep = (above, below) => Math.ceil(DESC * above + 2 + ASC * below);
-var LETTERED = ["assembly", "noon", "late", "accel", "lambda"];
-function bandTimeline(c, o, w, names) {
-  const isAll = names === "all";
-  const cap = 20;
-  const x0 = cap;
-  const x1 = w;
-  const X = (z) => x0 + progressOf(z) * (x1 - x0);
-  const by = 22;
-  const bh = 14;
-  const now = X(c.z);
-  const zy = isAll ? by + bh + 14 + lineStep(12.5, 11) : by + bh + 26;
-  let bands = `<rect x="0" y="${by}" width="${cap - 3}" height="${bh}" fill="#c8641f" fill-opacity=".8" data-epoch="first"/>`;
-  let hatch = "";
-  for (const e of EPOCHS.slice(1)) {
-    const a = X(e.hi);
-    const b = X(e.lo);
-    const lived = Math.min(b, now);
-    if (lived > a) bands += `<rect x="${n22(a)}" y="${by}" width="${n22(lived - a)}" height="${bh}" fill="${e.hue}" data-epoch="${e.id}"/>`;
-    if (lived < b) {
-      const from = Math.max(a, lived);
-      bands += `<rect x="${n22(from)}" y="${by + 0.5}" width="${n22(b - from)}" height="${bh - 1}" fill="none" stroke="${e.hue}" data-epoch="${e.id}"/>`;
-      for (let k = from + by; k < b + by + bh; k += 5) {
-        const xa = Math.max(from, k - (by + bh));
-        const xb = Math.min(b, k - by);
-        if (xb - xa > 0.5) hatch += `M${n22(xa)} ${n22(k - xa)}L${n22(xb)} ${n22(k - xb)}`;
-      }
-    }
-    bands += `<path d="M${n22(a)} ${by - 3}V${by + bh}" stroke="${SPACE}" stroke-width="1.5"/>`;
-  }
-  if (hatch) bands += `<path class="mx-hatch" d="${hatch}" stroke="#6b789a" stroke-width=".9"/>`;
-  const boxOf = (cx, y, tw, size) => [cx - tw / 2 - 1, y - ASC * size, cx + tw / 2 + 1, y + DESC * size];
-  const hits = (a, b) => a[0] < b[2] + 3 && a[2] > b[0] - 3 && a[1] < b[3] + 2 && a[3] > b[1] - 2;
-  const boxes = [[now - 7, by + bh + 2, now + 7, by + bh + 13]];
-  let labels = "";
-  let key = "";
-  let keyLines = 0;
-  const dropped = [];
-  const tint = (e) => e.id === c.epoch ? LIME : X(e.lo) <= now ? INK : DIM;
-  if (isAll) {
-    const rows = [by - 8, by + bh + 14, zy];
-    const big = t("cosmic.bigBang");
-    boxes.push([0, rows[0] - ASC * 11.5, wideMost(big, 11.5) + 1, rows[0] + DESC * 11.5]);
-    labels += bandText(0, rows[0], big, 11.5, DIM);
-    const lettered = EPOCHS.filter((e) => LETTERED.includes(e.id));
-    lettered.forEach((e, i) => {
-      const cx = (X(e.hi) + X(e.lo)) / 2;
-      const letter = "ABCDE"[i];
-      boxes.push(boxOf(cx, rows[0], wideMost(letter, 11.5, true), 11.5));
-      labels += bandText(cx, rows[0], letter, 11.5, tint(e), ` text-anchor="middle" font-weight="700" class="mx-tag" data-epoch="${e.id}"`);
-    });
-    for (const e of EPOCHS.slice(1).filter((e2) => !LETTERED.includes(e2.id))) {
-      const here = e.id === c.epoch;
-      const size = here ? 12.5 : 12;
-      const word = t(`cosmic.epoch.${e.id}`);
-      const tw = wideMost(word, size, here);
-      const a = X(e.hi);
-      const b = X(e.lo);
-      const mid = (a + b) / 2;
-      let at = null;
-      for (const y of rows) {
-        for (let d = 0; d <= (b - a) / 2 && !at; d += 2)
-          for (const cx of [mid - d, mid + d]) {
-            const box = boxOf(clamp(cx, tw / 2 + 1, w - tw / 2 - 1), y, tw, size);
-            const centre = (box[0] + box[2]) / 2;
-            if (centre >= a && centre <= b && !boxes.some((other) => hits(box, other))) {
-              at = { cx: centre, y };
-              break;
-            }
-          }
-        if (at) break;
-      }
-      if (!at) {
-        dropped.push(word);
-        continue;
-      }
-      boxes.push(boxOf(at.cx, at.y, tw, size));
-      labels += bandText(at.cx, at.y, word, size, tint(e), ` text-anchor="middle" font-weight="${here ? 700 : 500}" data-epoch="${e.id}"`);
-    }
-    const items = lettered.map((e, i) => ({ e, letter: "ABCDE"[i], word: t(`cosmic.epoch.${e.id}`) }));
-    let kx = 0;
-    let line = 0;
-    for (const { e, letter, word } of items) {
-      const lw = wideMost(letter, 11, true);
-      const ww = lw + 4 + wideMost(word, 11);
-      if (kx > 0 && kx + ww > w) [kx, line] = [0, line + 1];
-      const y = line * lineStep(11, 11);
-      key += bandText(kx, y, letter, 11, tint(e), ' font-weight="700"') + bandText(kx + lw + 4, y, word, 11, tint(e), ` class="mx-key" data-epoch="${e.id}"`);
-      kx += ww + 12;
-    }
-    keyLines = line + 1;
-  } else {
-    const e = EPOCHS.find((one) => one.id === c.epoch) ?? EPOCHS[0];
-    const word = t(`cosmic.epoch.${e.id}`);
-    const tw = wideMost(word, 12.5, true);
-    const [a, b] = e.id === "first" ? [0, cap - 3] : [X(e.hi), X(e.lo)];
-    const [lo, hi] = [Math.max(a, tw / 2 + 2), Math.min(b, w - tw / 2 - 2)];
-    if (lo <= hi) labels += bandText(clamp(now, lo, hi), by - 8, word, 12.5, LIME, ` text-anchor="middle" font-weight="700" data-epoch="${e.id}"`);
-    else {
-      const at = LETTERED.indexOf(e.id);
-      const letter = at >= 0 ? "ABCDE"[at] : "*";
-      labels += bandText((a + b) / 2, by - 8, letter, 12.5, LIME, ` text-anchor="middle" font-weight="700" class="mx-tag" data-epoch="${e.id}"`);
-      key = bandText(0, 0, letter, 11.5, LIME, ' font-weight="700"') + bandText(wideMost(letter, 11.5, true) + 7, 0, word, 11.5, LIME, ` font-weight="700" class="mx-key" data-epoch="${e.id}"`);
-      keyLines = 1;
-    }
-  }
-  const figures = (zs, y, size, fill, say) => {
-    const placed = boxes.filter((box) => box[1] < y && box[3] > y).map((box) => [box[0], box[2]]);
-    return zs.map((z) => {
-      const words = say(z);
-      const ww = wideMost(words, size);
-      const anchor = z === 0 ? "end" : z === Z_FIRST ? "start" : "middle";
-      const l = anchor === "end" ? X(z) - ww : anchor === "start" ? X(z) : X(z) - ww / 2;
-      if (placed.some(([a, b]) => l < b + 6 && l + ww > a - 6)) return "";
-      placed.push([l, l + ww]);
-      return bandText(X(z), y, words, size, fill, ` text-anchor="${anchor}"`);
-    }).join("");
-  };
-  const ZS = [Z_FIRST, 100, 30, 10, 3, 1, 0];
-  const withTimes = isAll && keyLines === 1;
-  const ticks = ZS.map((z) => `<path d="M${n22(X(z))} ${by + bh}V${by + bh + 4}" stroke="#6b789a"/>`).join("") + figures([0, Z_FIRST, 30, 3, 100, 10, 1], zy, 11, DIM, (z) => z === 0 ? "z 0" : String(z));
-  const years = withTimes ? figures([0, Z_FIRST, 30, 6], zy + lineStep(11, 11), 11, FAINT, (z) => fmtYears(cosmicTime(z), true)) : "";
-  const ky = zy + (withTimes ? lineStep(11, 11) : 0) + lineStep(11, isAll ? 11 : 11.5);
-  const releases = c.releases.map((r) => `<path d="M${n22(X(r.z))} ${by - 2}l3 3l-3 3l-3 -3z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join("");
-  const run = now - x0;
-  const photon = run > 6 ? `<g${moving("run", o)}><rect x="${n22(x0)}" y="${by + bh / 2 - 2.2}" width="${n22(run - 4.4)}" height="4.4" fill="none"/><circle cx="${n22(x0 + 2.2)}" cy="${by + bh / 2}" r="2.2" fill="#f4f8ff"/></g>` : "";
-  const marker = `<path d="M${n22(now)} ${by - 4}V${by + bh + 4}" stroke="${LIME}" stroke-width="2.2"/><path d="M${n22(now)} ${by + bh + 3}l-6 9h12z" fill="${LIME}"${moving("lamp", o)}/>`;
-  const keyed = key ? `<g transform="translate(0 ${ky})">${key}</g>` : "";
-  const svg = `<g class="mx-bar">${bands}</g>${ticks}${years}${releases}${photon}${marker}${labels}${keyed}`;
-  return { svg, h: (keyLines ? ky + (keyLines - 1) * lineStep(11, 11) : zy) + 4, dropped };
-}
-function bandKey(items, w, lines) {
-  const rows = [{ x: 0, svg: "" }];
-  for (const { word, hue } of items) {
-    const ww = 13 + wide(word, 11);
-    let row = rows[rows.length - 1];
-    if (row.x > 0 && row.x + ww > w) rows.push(row = { x: 0, svg: "" });
-    if (ww > w) return null;
-    const y = (rows.length - 1) * 15;
-    row.svg += `<circle cx="${n22(row.x + 4.5)}" cy="${y + 7}" r="4" fill="${hue}"/>` + bandText(row.x + 13, y + 11, word, 11, INK2);
-    row.x += ww + 14;
-  }
-  if (rows.length > lines) return null;
-  return { svg: rows.map((r) => r.svg).join(""), h: rows.length * 15 };
-}
 function timelinePicture(c, size) {
   const { svg, w, h } = timelineSvg(c, size, { mode: "web", isFull: false });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-svg">${svg}</svg>`;
@@ -1488,53 +1320,20 @@ function cosmicJson(c) {
 }
 
 // ../hooks/sky.ts
-function galaxyOf(scene, history, o, id) {
-  const cosmic = history ? { back: cosmicBackdrop(history, "pane", { mode: "pane", clock: o.clock }), css: COSMIC_PANE_CSS } : void 0;
-  return galaxySvg(scene, "pane", { mode: "pane", id, lastOpen: o.lastOpen, clock: o.clock, oneShot: o.oneShot, cosmic });
-}
 var bandWidth = (bodyColumns) => Math.max(360, Math.min(1200, Math.floor(bodyColumns * 7.2)));
-var PAD = 10;
-var GAP = 12;
-var SIDE_GALAXY_H = 160;
-var TIMELINE_MIN = 440;
-var READOUTS_MIN = 232;
-var CLASS_HUE = { doing: "#3fe0ff", ask: "#f5b44a", broken: "#ff8a8a", pickup: "#c4f550", parked: "#9aa5bb" };
-function bandSky(scene, history, o, width) {
-  const galaxy = galaxyOf(scene, history, o, "gb");
-  const gw = (h) => Math.round(h * SPECS.pane.w / SPECS.pane.h);
-  const sideW = width - 2 * PAD - gw(SIDE_GALAXY_H) - GAP;
-  const layout = sideW >= TIMELINE_MIN ? "side" : "compact";
-  const items = ["doing", "ask", "broken", "pickup", "parked"].map((cls) => ({ word: classWord(cls), hue: CLASS_HUE[cls] }));
-  const nest = (x2, y, h) => galaxy.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+"/, `<svg xmlns="http://www.w3.org/2000/svg" x="${x2}" y="${y}" width="${Math.round(h * SPECS.pane.w / SPECS.pane.h)}" height="${h}"`);
-  const g = layout === "side" ? gw(SIDE_GALAXY_H) : Math.min(gw(SIDE_GALAXY_H), width - 2 * PAD - GAP - READOUTS_MIN);
-  const gh = Math.round(g * SPECS.pane.h / SPECS.pane.w);
-  const x = PAD + g + GAP;
-  const rw = width - x - PAD;
-  const ro = bandReadouts(history, rw);
-  const line = bandTimeline(history, { mode: "pane", clock: o.clock }, rw, layout === "side" ? "all" : "now");
-  const key = bandKey(items, g, layout === "side" ? 2 : 3);
-  const hasKey = !!key;
-  const height = Math.max(gh + (key ? 6 + key.h : 0), ro.h + 6 + line.h) + 2 * PAD;
-  const body = nest(PAD, PAD, gh) + (key ? `<g transform="translate(${PAD} ${PAD + gh + 6})">${key.svg}</g>` : "") + `<g transform="translate(${x} ${PAD})">${ro.svg}</g><g transform="translate(${x} ${PAD + ro.h + 6})">${line.svg}</g>`;
-  const dropped = line.dropped;
-  const style = ["svg:root{width:100%;height:100%}", ".gx-svg>rect,.gx-svg>text{display:none}", "@media (prefers-reduced-motion: reduce){.mx-svg *{animation:none!important}}"].join("");
-  const frame = `<path d="M14 .5H${width - 0.5}V${height - 14}L${width - 14} ${height - 0.5}H.5V14Z" fill="#060a12" stroke="#2c3a57"/>`;
-  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="mx-svg"><title>${escapeText(t("galaxy.legend"))}</title><style>${style}</style>${frame}${body}</svg>`;
-  return { leaf: { key: "band:sky", source, alt: `${galaxyAlt(galaxy)} ${cosmicAlt(history)}`, width, height }, layout, dropped, hasKey };
-}
 
 // ../hooks/organism.ts
 var TAU3 = Math.PI * 2;
 var n23 = (v) => (Math.round(v * 100) / 100).toString();
 var DAY_MS2 = 864e5;
-var ASC2 = 1.08;
-var DESC2 = 0.3;
-var wideMost2 = (text, size, bold = false) => [...text].reduce((sum, ch) => {
+var ASC = 1.08;
+var DESC = 0.3;
+var wideMost = (text, size, bold = false) => [...text].reduce((sum, ch) => {
   const base = ch.charCodeAt(0) > 11903 ? 1 : ch === " " ? 0.36 : /[A-Z]/.test(ch) ? bold ? 0.86 : 0.8 : /\d/.test(ch) ? bold ? 0.72 : 0.66 : bold ? 0.7 : 0.62;
   const extra = ch === "%" ? 0.62 : ch === "\u2192" ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === "+" ? 0.2 : 0;
   return sum + size * (base + extra);
 }, 0);
-var lineStep2 = (above, below) => Math.ceil(DESC2 * above + 2 + ASC2 * below);
+var lineStep = (above, below) => Math.ceil(DESC * above + 2 + ASC * below);
 var FONT2 = `font-family="Bahnschrift,'Segoe UI','Microsoft JhengHei',system-ui,sans-serif"`;
 var SPACE2 = "#060a12";
 var INK3 = "#e8f7ff";
@@ -2130,25 +1929,25 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const [mood, moodN] = moodOf(v);
   const isFever = v.lesions > 0;
   const P = g.palette;
-  const PAD2 = 10;
+  const PAD = 10;
   const height = ORGANISM_H;
   const isWide = width >= 700;
   const boxes = [];
   const dropped = [];
   const text = (x, y, words2, size, fill, op = {}) => {
-    const tw = wideMost2(words2, size, !!op.bold);
+    const tw = wideMost(words2, size, !!op.bold);
     const x0 = op.anchor === "middle" ? x - tw / 2 : op.anchor === "end" ? x - tw : x;
-    boxes.push([x0 - 1, y - ASC2 * size, x0 + tw + 1, y + DESC2 * size, words2, true]);
+    boxes.push([x0 - 1, y - ASC * size, x0 + tw + 1, y + DESC * size, words2, true]);
     return `<text x="${n23(x)}" y="${n23(y)}" ${FONT2} font-size="${size}" fill="${fill}"${op.bold ? ' font-weight="700"' : ""}${op.anchor ? ` text-anchor="${op.anchor}"` : ""} paint-order="stroke" stroke="${SPACE2}" stroke-width="3" stroke-linejoin="round">${escapeText(words2)}</text>`;
   };
   const mark = (x0, y0, x1, y1, what) => boxes.push([x0, y0, x1, y1, what, false]);
   const hit = (b) => boxes.some(([a0, b0, a1, b1, , isText]) => b[0] < a1 + (isText ? 3 : 1) && a0 < b[2] + (isText ? 3 : 1) && b[1] < b1 + (isText ? 2 : 1) && b0 < b[3] + (isText ? 2 : 1));
   const panelA = isWide ? 188 : 0;
   const panelB = isWide ? 172 : 188;
-  const fx0 = isWide ? PAD2 + panelB + 14 : PAD2;
-  const fx1 = isWide ? width - PAD2 - panelA - 14 : width - PAD2 - panelB - 12;
-  const fy0 = PAD2;
-  const fy1 = height - PAD2;
+  const fx0 = isWide ? PAD + panelB + 14 : PAD;
+  const fx1 = isWide ? width - PAD - panelA - 14 : width - PAD - panelB - 12;
+  const fy0 = PAD;
+  const fy1 = height - PAD;
   const fw = fx1 - fx0;
   const fh = fy1 - fy0;
   const s = (isWide ? 1 : 0.9) * tr.scale;
@@ -2236,9 +2035,9 @@ function organismBand(input, growth, key, name, width, o = {}) {
   mark(cx - bodyRx, cy - body0.r, cx + bodyRx, cy + body0.r, "body");
   let words = "";
   const labelOf = (x, y, half, word, fill, bold, out) => {
-    const tw = wideMost2(word, 11, bold);
-    const up = y - half - 3 - DESC2 * 11;
-    const dn = y + half + 3 + ASC2 * 11;
+    const tw = wideMost(word, 11, bold);
+    const up = y - half - 3 - DESC * 11;
+    const dn = y + half + 3 + ASC * 11;
     const sideY = y + 0.36 * 11;
     const cand = [
       [x, up, "middle"],
@@ -2262,7 +2061,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
     more.sort((p, q) => Math.abs(p[0] - x) + Math.abs(p[1] - y) - (Math.abs(q[0] - x) + Math.abs(q[1] - y)));
     for (const [lx, ly, anchor] of [...cand, ...more]) {
       const x0 = anchor === "middle" ? lx - tw / 2 : anchor === "end" ? lx - tw : lx;
-      const bx = [x0 - 1, ly - ASC2 * 11, x0 + tw + 1, ly + DESC2 * 11];
+      const bx = [x0 - 1, ly - ASC * 11, x0 + tw + 1, ly + DESC * 11];
       if (bx[0] < fx0 || bx[2] > fx1 || bx[1] < fy0 || bx[3] > fy1 || hit(bx)) continue;
       return text(lx, ly, word, 11, fill, { anchor: anchor === "start" ? void 0 : anchor, bold });
     }
@@ -2270,14 +2069,14 @@ function organismBand(input, growth, key, name, width, o = {}) {
   };
   let leaders = "";
   const leadered = (n, word, fill) => {
-    const tw = wideMost2(word, 11, true);
+    const tw = wideMost(word, 11, true);
     const inBox = (px, py, b) => px > b[0] - 3 && px < b[2] + 3 && py > b[1] - 3 && py < b[3] + 3;
     for (let r = n.art.half + 10; r <= n.art.half + 96; r += 5)
       for (let k = 0; k < 32; k++) {
         const a = k / 32 * TAU3;
         const lx = n.x + Math.cos(a) * r;
         const ly = n.y + Math.sin(a) * r + 0.36 * 11;
-        const bx = [lx - tw / 2 - 1, ly - ASC2 * 11, lx + tw / 2 + 1, ly + DESC2 * 11];
+        const bx = [lx - tw / 2 - 1, ly - ASC * 11, lx + tw / 2 + 1, ly + DESC * 11];
         if (bx[0] < fx0 || bx[2] > fx1 || bx[1] < fy0 || bx[3] > fy1 || hit(bx)) continue;
         const from = [n.x + Math.cos(a) * (n.art.half + 1), n.y + Math.sin(a) * (n.art.half + 1)];
         const tx = Math.max(bx[0], Math.min(bx[2], from[0]));
@@ -2502,7 +2301,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
       pairs.forEach(([value, word, icon], i) => {
         const vx = i ? x + w / 2 + 4 : x;
         out += text(vx, y2, value, VAL, INK3, { bold: true });
-        let lx = vx + wideMost2(value, VAL, true) + 6;
+        let lx = vx + wideMost(value, VAL, true) + 6;
         if (icon) {
           out += icon(lx + 5, y2 - 4.5);
           mark(lx, y2 - 10, lx + 10, y2 + 1, "icon");
@@ -2514,38 +2313,38 @@ function organismBand(input, growth, key, name, width, o = {}) {
     };
     const miniDistress = (x, y2) => `<g aria-hidden="true" transform="translate(${n23(x)} ${n23(y2)})"><circle r="2.4" fill="${HUE.ask}"/><circle r="4.6" fill="none" stroke="${HUE.ask}" stroke-width="1"/></g>`;
     const miniLesion = (x, y2) => `<g aria-hidden="true" transform="translate(${n23(x)} ${n23(y2)})"><path d="${jagged(5.2, "mini")}" fill="#3a0e16" stroke="${HUE.fail}" stroke-width="1.1"/></g>`;
-    const ax = isWide ? width - PAD2 - panelA : width - PAD2 - panelB;
+    const ax = isWide ? width - PAD - panelA : width - PAD - panelB;
     const aw = isWide ? panelA : panelB;
-    let y = PAD2 + Math.ceil(ASC2 * VAL);
+    let y = PAD + Math.ceil(ASC * VAL);
     svg += row(ax, aw, y, "heart", t("organism.heart"), t("organism.bpm", { n: v.bpm }));
-    const ecgTop = y + Math.ceil(DESC2 * VAL) + 3;
+    const ecgTop = y + Math.ceil(DESC * VAL) + 3;
     const ecgH = isWide ? 26 : 20;
     svg += ecg(ax, ecgTop, aw, ecgH);
     mark(ax, ecgTop, ax + aw, ecgTop + ecgH, "ecg");
-    y = ecgTop + ecgH + 2 + Math.ceil(ASC2 * VAL);
+    y = ecgTop + ecgH + 2 + Math.ceil(ASC * VAL);
     svg += cellPair(ax, aw, y, [
       [`${Math.round(v.energy * 100)}%`, t("organism.energy")],
       [`${v.active}/${v.nodes}`, t("organism.active")]
     ]);
-    y += lineStep2(VAL, VAL);
+    y += lineStep(VAL, VAL);
     svg += cellPair(ax, aw, y, [
       [String(v.asking), t("organism.waiting"), miniDistress],
       [String(v.lesions), t("organism.lesions"), miniLesion]
     ]);
-    let aBottom = y + DESC2 * VAL;
+    let aBottom = y + DESC * VAL;
     if (isWide) {
-      y += lineStep2(VAL, 11) + 10;
+      y += lineStep(VAL, 11) + 10;
       svg += `<path d="M${n23(ax)} ${n23(y - 16)}H${n23(ax + aw)}" stroke="#1f2c44"/>`;
       svg += row(ax, aw, y, "traits", t("organism.grown"), "");
       for (const line of [t("organism.traits1", { plates: tr.plates, eyes: tr.eyes, spines: tr.spines }), t("organism.traits2", { armour: tr.armour, symbiotes: tr.symbiotes }), t(tr.segmented ? "organism.segmented" : "organism.smooth")]) {
-        y += lineStep2(11, 11);
-        if (wideMost2(line, 11) <= aw) svg += text(ax, y, line, 11, INK22);
+        y += lineStep(11, 11);
+        if (wideMost(line, 11) <= aw) svg += text(ax, y, line, 11, INK22);
       }
-      aBottom = y + DESC2 * 11;
+      aBottom = y + DESC * 11;
     }
-    const bx = isWide ? PAD2 : ax;
+    const bx = isWide ? PAD : ax;
     const bw = panelB;
-    y = isWide ? PAD2 + Math.ceil(ASC2 * VAL) : aBottom + 6 + Math.ceil(ASC2 * VAL) + 2;
+    y = isWide ? PAD + Math.ceil(ASC * VAL) : aBottom + 6 + Math.ceil(ASC * VAL) + 2;
     if (!isWide) svg += `<path d="M${n23(bx)} ${n23(aBottom + 5)}H${n23(bx + bw)}" stroke="#2c3a57"/>`;
     const st = growth.stage;
     const icons = [st - 1, st, st + 1].filter((i) => i >= 0);
@@ -2555,12 +2354,12 @@ function organismBand(input, growth, key, name, width, o = {}) {
     const nm = stageName(st);
     svg += text(nameX, y, nm, VAL, P.core, { bold: true });
     const kind = stageKind(st);
-    if (nameX + wideMost2(nm, VAL, true) + 8 + wideMost2(kind, 11) <= bx + bw) svg += text(bx + bw, y, kind, 11, DIM2, { anchor: "end" });
+    if (nameX + wideMost(nm, VAL, true) + 8 + wideMost(kind, 11) <= bx + bw) svg += text(bx + bw, y, kind, 11, DIM2, { anchor: "end" });
     const next = nextOf(growth.X);
     const from = stageStart(st);
     const kWord = t("organism.k", { k: fmtK(growth.K) });
-    const kw = wideMost2(kWord, 11, true);
-    const barY = y + Math.ceil(DESC2 * VAL) + 7;
+    const kw = wideMost(kWord, 11, true);
+    const barY = y + Math.ceil(DESC * VAL) + 7;
     const barW = bw - kw - 8;
     const toNext = Math.max(0, Math.min(1, (growth.X - from) / (next.X - from)));
     svg += `<rect x="${n23(bx)}" y="${n23(barY)}" width="${n23(barW)}" height="7" rx="3.5" fill="none" stroke="${SLACK}"/><rect x="${n23(bx + 1.5)}" y="${n23(barY + 1.5)}" width="${n23(Math.max(4, (barW - 3) * toNext))}" height="4" rx="2" fill="${P.core}"/>`;
@@ -2572,35 +2371,35 @@ function organismBand(input, growth, key, name, width, o = {}) {
     }
     mark(bx, barY, bx + barW, barY + 7, "bar");
     svg += text(bx + bw, barY + 7.5, kWord, 11, INK3, { anchor: "end", bold: true });
-    y = barY + 7.5 + lineStep2(11, 11);
+    y = barY + 7.5 + lineStep(11, 11);
     const rem = next.X - growth.X;
     const to = t("organism.to", { name: stageName(next.stage, true) });
     const need = t("organism.need", { n: fmtCount(rem), r: fmtCount(rem / 6) });
-    if (wideMost2(to, 11, true) + 8 + wideMost2(need, 11) <= bw) svg += text(bx, y, to, 11, INK3, { bold: true }) + text(bx + bw, y, need, 11, DIM2, { anchor: "end" });
+    if (wideMost(to, 11, true) + 8 + wideMost(need, 11) <= bw) svg += text(bx, y, to, 11, INK3, { bold: true }) + text(bx + bw, y, need, 11, DIM2, { anchor: "end" });
     else {
       svg += text(bx, y, to, 11, INK3, { bold: true });
-      y += lineStep2(11, 11);
-      svg += text(bx, y, wideMost2(need, 11) <= bw ? need : t("organism.needShort", { n: fmtCount(rem), r: fmtCount(rem / 6) }), 11, DIM2);
+      y += lineStep(11, 11);
+      svg += text(bx, y, wideMost(need, 11) <= bw ? need : t("organism.needShort", { n: fmtCount(rem), r: fmtCount(rem / 6) }), 11, DIM2);
     }
-    y += lineStep2(11, 11);
+    y += lineStep(11, 11);
     svg += `<path aria-hidden="true" d="M${n23(bx + 4)} ${n23(y - 8)}l3.5 3.5l-3.5 3.5l-3.5 -3.5z" fill="${P.core}"/>`;
     mark(bx, y - 9, bx + 8, y, "mutation");
     const mutation = mutationOf(growth, tr);
-    svg += text(bx + 11, y, wideMost2(mutation, 11) <= bw - 11 ? mutation : mutation.split(" \u2192 ")[1] ?? mutation, 11, INK22);
-    y += lineStep2(11, 11);
+    svg += text(bx + 11, y, wideMost(mutation, 11) <= bw - 11 ? mutation : mutation.split(" \u2192 ")[1] ?? mutation, 11, INK22);
+    y += lineStep(11, 11);
     svg += moodIcon(mood, bx + 5, y - 4);
     mark(bx, y - 10, bx + 10, y + 1, "mood");
     const moodWord = `${t(`organism.mood.${mood}`)} \xB7 ${t(`organism.why.${mood}`, { n: moodN })}`;
     svg += text(bx + 13, y, moodWord, 11, mood === "sick" ? HUE.fail : mood === "restless" ? HUE.ask : mood === "thriving" ? P.core : DIM2);
-    const ageY = y + lineStep2(11, 11);
-    if (ageY + DESC2 * 11 <= height - PAD2) svg += text(bx, ageY, t("organism.age", { d: growth.A, r: growth.R }), 11, DIM2);
-    const geneY = ageY + lineStep2(11, 11);
-    if (isWide && geneY + DESC2 * 11 <= height - PAD2) {
+    const ageY = y + lineStep(11, 11);
+    if (ageY + DESC * 11 <= height - PAD) svg += text(bx, ageY, t("organism.age", { d: growth.A, r: growth.R }), 11, DIM2);
+    const geneY = ageY + lineStep(11, 11);
+    if (isWide && geneY + DESC * 11 <= height - PAD) {
       const gl = genomeWords(g);
-      if (wideMost2(gl, 11) <= bw) svg += text(bx, geneY, gl, 11, DIM2);
+      if (wideMost(gl, 11) <= bw) svg += text(bx, geneY, gl, 11, DIM2);
     }
-    if (isWide) svg += `<path d="M${n23(PAD2 + panelB + 7)} ${PAD2 + 4}V${n23(height - PAD2 - 4)}M${n23(width - PAD2 - panelA - 7)} ${PAD2 + 4}V${n23(height - PAD2 - 4)}" stroke="#1f2c44"/>`;
-    else svg += `<path d="M${n23(ax - 6)} ${PAD2 + 4}V${n23(height - PAD2 - 4)}" stroke="#1f2c44"/>`;
+    if (isWide) svg += `<path d="M${n23(PAD + panelB + 7)} ${PAD + 4}V${n23(height - PAD - 4)}M${n23(width - PAD - panelA - 7)} ${PAD + 4}V${n23(height - PAD - 4)}" stroke="#1f2c44"/>`;
+    else svg += `<path d="M${n23(ax - 6)} ${PAD + 4}V${n23(height - PAD - 4)}" stroke="#1f2c44"/>`;
     return svg;
   }
   function ecg(x, top, w, h) {
@@ -2669,7 +2468,7 @@ function evolutionAfter(seen, stage, lastDoneAt) {
   const pulse = lastDoneAt > seen.pulsed;
   return { seen: { stage: Math.max(stage, seen.stage), pulsed: Math.max(lastDoneAt, seen.pulsed) }, evolve, pulse };
 }
-return { ASC: ASC2, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC: DESC2, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE: SPACE2, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandKey, bandReadouts, bandSky, bandTimeline, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep: lineStep2, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost: wideMost2 };
+return { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE: SPACE2, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost };
 })()
 // galaxy:end
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──
