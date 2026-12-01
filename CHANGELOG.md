@@ -7,6 +7,17 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-01
+
+### Changed
+- On the desktop app the galaxy and the cosmic timeline now sit in the PM's band above the prompt, at the conversation's width, and the board pane on the right shows the board alone, with no galaxy, timeline, legend or body buttons (T-88). In v1.5.0 the pane drew them in the desktop app's default 300 × 150 box for a live picture, so the timeline's words were about 4 px. In the band the smallest word is 11 px, every epoch's name or letter sits over its own segment (the narrow late epochs lettered with a key), and the band stays within 220 px. Where the column is narrow the galaxy is drawn larger beside the readouts, with a timeline that names the epoch now. The web board is unchanged.
+
+### Fixed
+- The galaxy's and the timeline's motions on the web board now start at the moment the board's clock says, on a slow machine too: the browser had started new motions up to hundreds of milliseconds later, so a redrawn orbit could jump and parts of the picture stepped out of phase. The same holds when the motion switch is turned back on and when a big bang or crunch ends (T-87).
+- The web board's server no longer listens on a port the browser refuses to open (the Fetch standard's bad ports, which the system can hand out for port 0), so the board always opens; the real-browser test helper now says why it has no value instead of handing back `{}` (T-86).
+- The mod's tests no longer time out now and then on a busy machine: each test reloads the whole hooks module and a PM's test runs a full round every 30 s of mocked time, so they get 15 s instead of 5 (T-89).
+- README images, the overview and how-it-works now show the band above the prompt and the pane as the board alone; the platform table is as of v1.5.1 (T-90).
+
 ## [1.5.0] - 2026-12-01
 
 ### Added
