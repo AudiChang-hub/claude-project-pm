@@ -381,6 +381,10 @@ test('the band says it in words and pictures only: no script or link, glyphs hid
       expect(leaf.source).not.toMatch(/<text[^>]*>[^<]*[\u{e000}-\u{f8ff}]/u)
       expect(leaf.alt).toContain(lang === 'en' ? 'Mood' : '心情')
       expect(leaf.alt).toContain(`K ${kardashevOf(X).toFixed(2)}`)
+      // Every organ named in the alt, the one waiting on you first.
+      const at = (name: string) => leaf.alt.indexOf(name)
+      for (const n of [...busy().sessions, ...busy().agents.filter(a => a.state !== 'done')]) expect(at(n.name)).toBeGreaterThanOrEqual(0)
+      expect(at('Acme s4')).toBeLessThan(Math.min(...busy().sessions.filter(n => n.ref !== 's4').map(n => at(n.name))))
     }
   }
   setLang('en')

@@ -2634,7 +2634,8 @@ function mutationOf(g, tr) {
 }
 function altOf(input, growth, v, mood, moodN, name, nodes) {
   const zh = getLang() === "zh-TW";
-  const list = nodes.map((n) => zh ? `${n.name}\uFF08${n.word}\uFF09` : `${n.name} (${n.word})`).join(zh ? "\u3001" : "; ");
+  const order = ["distress", "lesion", "pod", "running", "mitosis", "background", "cocoon", "dormant"];
+  const list = [...nodes].sort((a, b) => order.indexOf(a.form) - order.indexOf(b.form)).map((n) => zh ? `${n.name}\uFF08${n.word}\uFF09` : `${n.name} (${n.word})`).join(zh ? "\u3001" : "; ");
   const next = nextOf(growth.X);
   const rem = next.X - growth.X;
   return t("organism.alt", {

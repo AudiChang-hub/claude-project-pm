@@ -1449,7 +1449,12 @@ export function mutationOf(g: Growth, tr: Traits): string {
 
 function altOf(input: CosmosInput, growth: Growth, v: Vitals, mood: Mood, moodN: number, name: string, nodes: readonly Node[]): string {
   const zh = getLang() === 'zh-TW'
-  const list = nodes.map(n => (zh ? `${n.name}（${n.word}）` : `${n.name} (${n.word})`)).join(zh ? '、' : '; ')
+  // What needs the person first (waiting on you, then lesions, then pods), then the rest as the band ranks them.
+  const order: FormId[] = ['distress', 'lesion', 'pod', 'running', 'mitosis', 'background', 'cocoon', 'dormant']
+  const list = [...nodes]
+    .sort((a, b) => order.indexOf(a.form) - order.indexOf(b.form))
+    .map(n => (zh ? `${n.name}（${n.word}）` : `${n.name} (${n.word})`))
+    .join(zh ? '、' : '; ')
   const next = nextOf(growth.X)
   const rem = next.X - growth.X
 
