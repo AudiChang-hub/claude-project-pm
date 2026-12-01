@@ -412,3 +412,111 @@ test('every message the band says is in both languages, with the same placeholde
     expect(`${k}: ${names(MESSAGES['zh-TW'][k as MessageKey])}`).toBe(`${k}: ${names(MESSAGES.en[k as MessageKey])}`)
   }
 })
+
+// ── T-92 QA (793ef5e) ──
+
+test('the band\'s picture fits the cells the band says, whatever their number (T-88 B1, kept for T-92)', () => {
+  for (let cells = 48; cells <= 200; cells++) {
+    expect(`${cells}: ${bandWidth(cells) <= cells * 7.5}`).toBe(`${cells}: true`)
+    expect(organismBand(acme(), acmeGrowth(), KEY, 'Acme Storefront', bandWidth(cells)).leaf.width).toBe(bandWidth(cells))
+  }
+})
+
+test('each whole K past Type I is where 1 + X/216 has tripled: X_next = 3·X + 432 (T-92 QA)', () => {
+  for (let i = 4; i < 30; i++) near(stageStart(i + 1) / (3 * stageStart(i) + 432), 1, 9)
+  expect([stageStart(4), stageStart(5), stageStart(6), stageStart(7)]).toEqual([432, 1728, 5616, 17280])
+})
+
+test('the alt opens with what waits on the person, before the project and its stage (T-92 QA)', () => {
+  for (const lang of ['en', 'zh-TW'] as const) {
+    setLang(lang)
+    for (const X of [5, 71, 2000]) {
+      const { alt } = organismBand(busy(), growthAt(X), KEY, 'Acme Storefront', 849).leaf
+      const first = alt.indexOf('Acme s4')
+      expect(`${lang} ${X}: ${first >= 0 && first < alt.indexOf('Acme Storefront') && first < alt.indexOf(stageName(stageOf(X), true))}`).toBe(`${lang} ${X}: true`)
+    }
+    // Nothing waiting: the alt opens with the project.
+    expect(organismBand(quiet(), acmeGrowth(), KEY, 'Acme Storefront', 849).leaf.alt.startsWith('Acme Storefront')).toBe(true)
+  }
+  setLang('en')
+})
+
+/** The `<g data-part="…">` group of `source`, its whole markup (its nested groups counted). */
+function part(source: string, name: string): string {
+  const start = source.indexOf(`<g data-part="${name}"`)
+  if (start < 0) return ''
+  let depth = 0
+  const tags = /<g[\s>]|<\/g>/g
+  tags.lastIndex = start
+  for (let m = tags.exec(source); m; m = tags.exec(source)) {
+    depth += m[0] === '</g>' ? -1 : 1
+    if (!depth) return source.slice(start, m.index + 4)
+  }
+  return ''
+}
+
+test('the shapes drawn are 3:1 on the tank: every organ\'s and bud\'s strokes and solid fills, every tendril, the body\'s outlines, in every palette (T-92 QA)', () => {
+  const SPACE_RGB = [1, 3, 5].map(i => parseInt(SPACE.slice(i, i + 2), 16))
+  const over = (hex: string, opacity: number) =>
+    `#${[1, 3, 5].map((i, k) => Math.round(parseInt(hex.slice(i, i + 2), 16) * opacity + SPACE_RGB[k]! * (1 - opacity)).toString(16).padStart(2, '0')).join('')}`
+  // The insides cut out of a shape in the tank's own dark (a lesion's core, an eye's pupil) are not marks of their own.
+  const CUTOUTS = [SPACE, '#3a0e16']
+  const shapes = (markup: string) =>
+    [...markup.matchAll(/<(circle|path|ellipse|rect)\b([^>]*?)\/?>/g)].map(m => {
+      const attr = (name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(m[2]!)?.[1]
+      return { stroke: attr('stroke'), strokeOpacity: Number(attr('stroke-opacity') ?? 1), fill: attr('fill'), fillOpacity: Number(attr('fill-opacity') ?? 1), opacity: Number(attr('opacity') ?? 1) }
+    })
+  const faults: string[] = []
+  setLang('en')
+  for (const key of [KEY, 'nimbus-notes-web', 'orbit-ledger-34'])
+    for (const X of [5, 30, 71, 200, 600, 2000, 10_000, 1e6]) {
+      const { leaf, genome } = organismBand(busy(), growthAt(X), key, 'Acme Storefront', 849)
+      const where = `${genome.palette.name} X ${X}`
+      const organs = part(leaf.source, 'organs')
+      const tendrils = part(leaf.source, 'tendrils')
+      const body = part(leaf.source, 'body')
+      const buds = [...leaf.source.matchAll(/data-bud="\w+"><title>[^<]*<\/title>([^]*?)<\/g>/g)].map(m => m[1]!).join('')
+      if (!organs || !tendrils || !body || !buds) {
+        faults.push(`${where}: organs ${!!organs}, tendrils ${!!tendrils}, body ${!!body}, buds ${!!buds}`)
+        continue
+      }
+      const check = (what: string, hex: string | undefined, opacity: number) => {
+        if (!hex?.startsWith('#') || CUTOUTS.includes(hex)) return
+        const ratio = onSpace(over(hex, opacity))
+        if (ratio < 3) faults.push(`${where}: ${what} ${hex} at ${opacity}: ${ratio.toFixed(2)}`)
+      }
+      // Organs, buds and tendrils: every stroke (its opacity composited), every solid fill. A fill under half opaque is
+      // the glow under a stroke that is measured itself.
+      for (const [what, markup] of [['organ', organs], ['bud', buds], ['tendril', tendrils]] as const)
+        for (const s of shapes(markup)) {
+          check(`${what} stroke`, s.stroke, s.strokeOpacity * s.opacity)
+          if (s.fillOpacity * s.opacity >= 0.5) check(`${what} fill`, s.fill, s.fillOpacity * s.opacity)
+        }
+      // The body's outlines: its full strokes (the textures drawn at a part of their strength are not outlines).
+      for (const s of shapes(body)) if (s.strokeOpacity >= 1) check('body outline', s.stroke, s.opacity)
+    }
+  expect(faults).toEqual([])
+})
+
+test('English counts are singular at one: 1 plate, 1 eye, 1 spine, 1 armour, 1 symbiote, 1 lesion, 1 release, 1 day (T-92 QA)', () => {
+  setLang('en')
+  const X = 1 + 6 + 1 / 14
+  const one: Growth = { ...acmeGrowth(), D: 1, R: 1, A: 1, X, K: kardashevOf(X), stage: 0, releases: [{ tag: 'v0.1.0', at: BORN + DAY }], scars: 1, agentsEver: 1, lastEvent: 'release' }
+  // Acme: one failed session (one lesion).
+  const { leaf } = organismBand(acme(), one, KEY, 'Acme Storefront', 849)
+  expect(leaf.source).toContain('>1 plate · 1 eye · 1 spine</text>')
+  expect(leaf.source).toContain('>1 armour · 1 symbiote</text>')
+  expect(leaf.source).toContain('>lesion</text>')
+  expect(leaf.source).toContain('>1 d · 1 release</text>')
+  for (const text of [leaf.source, leaf.alt]) expect(text).not.toMatch(/\b1 (plates|eyes|spines|symbiotes|lesions|releases|days|items)\b/)
+  expect(leaf.alt).toContain('1 lesion')
+})
+
+test('Chinese counts in 萬 and 億 sit tight against their measure word: 再 3.2 萬項 (T-92 QA)', () => {
+  setLang('zh-TW')
+  // X 20,000 (K 4.48): the next tier at 52,272, 32,272 to go.
+  const { leaf } = organismBand(acme(), growthAt(20_000), KEY, 'Acme Storefront', 849)
+  expect(leaf.source).toContain('再 3.2 萬項或 5379 次發布')
+  for (const text of [leaf.source, leaf.alt]) expect(text).not.toMatch(/[萬億兆] [項次]/)
+  setLang('en')
+})

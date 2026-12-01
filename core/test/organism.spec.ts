@@ -8,11 +8,11 @@
  * wideMost), off every other word and every organ, at 11 px or more, in a picture no taller than 220 px.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { CosmosInput, CosmosItem, CosmosSession } from '../../hooks/galaxy'
 import { setLang } from '../../hooks/messages'
@@ -186,4 +186,15 @@ describe('the creature in the PM\'s band as the desktop app draws it (T-92)', ()
       )
     })
   })
+})
+
+// T-92 QA: each whole K is where 1 + X/216 triples (X_next = 3·X + 432: 432, 1,728 (×4), 5,616 (×3.25)), not three times
+// the X before it. The docs and the module's own comment say so, in English and in Chinese.
+test('how-it-works and hooks/organism.ts say how far each whole K is: X_next = 3·X + 432 (T-92 QA)', () => {
+  const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
+  for (const path of ['../../docs/how-it-works.md', '../../docs/how-it-works.zh-TW.md', '../../hooks/organism.ts']) {
+    const text = read(path)
+    assert.ok(text.includes('3·X + 432'), `${path} does not give X_next = 3·X + 432`)
+    assert.doesNotMatch(text, /three times the X|前一級的三倍/, path)
+  }
 })
