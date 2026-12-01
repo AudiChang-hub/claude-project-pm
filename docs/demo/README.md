@@ -30,18 +30,20 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   `hooks/galaxy.ts` itself, compiled the same way (`npx esbuild ../hooks/galaxy.ts --format=esm`), its two
   `import` lines dropped, between `galaxy:begin` and `galaxy:end`; it takes `t()` from the page and
   `isSameId` and `isAgentId` as copied from `hooks/qa.ts`. The page feeds it as `renderPane()`'s model feeds
-  `cosmosScene()`. Since T-88 the pane draws no galaxy, no timeline, no legend and no button per body: the
-  galaxy and the cosmic timeline are in the PM's band above the prompt, `bandSky()` in `hooks/sky.ts` (the
-  history, `hooks/cosmic.ts`, and sky.ts are compiled into the same block). `view=band` shows the band in a
-  conversation column `&col=` px wide (1000 when not given), the picture drawn as the desktop app draws a live
-  Svg (`leafFrame`: a sandboxed frame at the leaf's width and height). The web board's bodies still open
-  their cards.
-  Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` key, `list.joiner`
-  and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
+  `cosmosScene()`. Since T-88 the pane draws no galaxy, no timeline, no legend and no button per body, and
+  since T-92 the PM's band above the prompt draws the project as a creature, `organismBand()` in
+  `hooks/organism.ts` (the history, `hooks/cosmic.ts`, `hooks/sky.ts` and organism.ts are compiled into the
+  same block), fed the same sessions, agents and items, and the history below with the genome of the key
+  `acme-storefront`. `view=band` shows the band in a conversation column `&col=` px wide (1000 when not
+  given), the picture drawn as the desktop app draws a live Svg (`leafFrame`: a sandboxed frame at the leaf's
+  width and height); `&evolve=1` and `&pulse=1` play its evolution moment and T-15's pulse once. The web
+  board keeps the galaxy and the timeline, and its bodies still open their cards.
+  Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` and `organism.*` key,
+  `list.joiner` and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
   follows `renderPane()`. `&w=360` draws the pane at that width (500 when not given). The history is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
-  same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236,
+  same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236 (the last, T-15),
   and a release every 30 days from day 20 (`v0.1.0` to `v0.8.0`), which puts it at Cosmic Noon (z 2.55,
-  Population I). The band picture's alt text, as the band gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
+  Population I) on the web board and makes the band's creature an organism (X ≈ 71, K 0.26). The band picture's alt text, as the band gives it, is on `#app`'s `data-alt`. The line under the progress counts the open items by kind as
   `openBreakdown` in `hooks/qa.ts` does (T-42: "5 open: 2 awaiting QA · 3 on track"), each item once,
   in `OPEN_COLOR`'s colors. Each session card has its context line as `contextLine` in
   `hooks/context.ts` writes it (T-48: "context 118k · idle 12m · wake ≈12k"), from the page's
