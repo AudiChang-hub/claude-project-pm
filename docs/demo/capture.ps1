@@ -15,16 +15,16 @@ $demo = 'file:///' + ($root -replace '\\', '/') + '/docs/demo'
 # Shots are transparent outside their rounded corners, so GitHub's light or dark page shows through;
 # docs/demo/README.md crops them to their content.
 $shots = @(
-  @{ Name = 'overview.png'; Page = 'overview.html'; Query = 'lang=en'; Size = '1200,2200'; Transparent = $true },
-  @{ Name = 'overview-zh-TW.png'; Page = 'overview.html'; Query = 'lang=zh-TW'; Size = '1200,2200'; Transparent = $true },
+  @{ Name = 'overview.png'; Page = 'overview.html'; Query = 'lang=en'; Size = '1200,2600'; Transparent = $true },
+  @{ Name = 'overview-zh-TW.png'; Page = 'overview.html'; Query = 'lang=zh-TW'; Size = '1200,2600'; Transparent = $true },
   @{ Name = 'board-light.png'; Page = 'board.html'; Query = 'lang=en&theme=light'; Size = '504,3000'; Transparent = $true },
   @{ Name = 'board-dark.png'; Page = 'board.html'; Query = 'lang=en&theme=dark'; Size = '504,3000'; Transparent = $true },
   @{ Name = 'board-light-zh-TW.png'; Page = 'board.html'; Query = 'lang=zh-TW&theme=light'; Size = '504,3000'; Transparent = $true },
   @{ Name = 'board-dark-zh-TW.png'; Page = 'board.html'; Query = 'lang=zh-TW&theme=dark'; Size = '504,3000'; Transparent = $true },
-  @{ Name = 'hero-light.png'; Page = 'hero.html'; Query = 'lang=en&theme=light'; Size = '1204,764'; Transparent = $true },
-  @{ Name = 'hero-dark.png'; Page = 'hero.html'; Query = 'lang=en&theme=dark'; Size = '1204,764'; Transparent = $true },
-  @{ Name = 'hero-light-zh-TW.png'; Page = 'hero.html'; Query = 'lang=zh-TW&theme=light'; Size = '1204,764'; Transparent = $true },
-  @{ Name = 'hero-dark-zh-TW.png'; Page = 'hero.html'; Query = 'lang=zh-TW&theme=dark'; Size = '1204,764'; Transparent = $true },
+  @{ Name = 'hero-light.png'; Page = 'hero.html'; Query = 'lang=en&theme=light'; Size = '1204,874'; Transparent = $true },
+  @{ Name = 'hero-dark.png'; Page = 'hero.html'; Query = 'lang=en&theme=dark'; Size = '1204,874'; Transparent = $true },
+  @{ Name = 'hero-light-zh-TW.png'; Page = 'hero.html'; Query = 'lang=zh-TW&theme=light'; Size = '1204,874'; Transparent = $true },
+  @{ Name = 'hero-dark-zh-TW.png'; Page = 'hero.html'; Query = 'lang=zh-TW&theme=dark'; Size = '1204,874'; Transparent = $true },
   @{ Name = 'how-states.png'; Page = 'board.html'; Query = 'lang=en&theme=light&view=states'; Size = '504,2200'; Transparent = $true },
   @{ Name = 'how-states-zh-TW.png'; Page = 'board.html'; Query = 'lang=zh-TW&theme=light&view=states'; Size = '504,2200'; Transparent = $true }
 )

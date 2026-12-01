@@ -19,6 +19,8 @@
           add lang=zh-TW for the Traditional Chinese board (docs/images/board-*-zh-TW.png)
           board.html?lang=…&view=states    docs/images/how-states(-zh-TW).png: the cards of each status
                                            under Needs attention, a usage limit and waiting on CI included
+          board.html?lang=…&view=band&col=…    the PM's band above the prompt (T-88); add bare=1 for its box alone
+                                           (hero.html's band)
   Capture: pwsh docs/demo/capture.ps1 (see docs/demo/README.md)
 -->
 <html lang="en">
@@ -2131,7 +2133,16 @@ const band = bandSky(cosmosScene(galaxyInput), history, { clock: 0, lastOpen: 0 
 document.getElementById('app').dataset.alt = band.leaf.alt
 
 const RANK = ['asking', 'failed', 'limit', 'open', 'unreleased', 'ci']
-if (q.get('view') === 'band') {
+// The band's box, its picture and [-] (renderBand()); `&bare=1` draws it alone, for hero.html's conversation column,
+// and tells the page around it how tall it is.
+const bandBox = `<div style="border:1px solid var(--line);border-radius:14px;padding:10px 8px;display:flex;gap:8px;align-items:flex-start">
+      <div style="flex:1;min-width:0;display:flex;justify-content:center">${leafFrame(band.leaf)}</div><div class="caption dim" style="width:32px;text-align:right">[-]</div></div>`
+if (q.get('view') === 'band' && q.get('bare')) {
+  document.documentElement.style.overflow = 'hidden'
+  document.getElementById('app').style.cssText = `width:${bandCol}px;padding:0`
+  document.getElementById('app').innerHTML = bandBox
+  parent.postMessage({ bandHeight: document.getElementById('app').offsetHeight }, '*')
+} else if (q.get('view') === 'band') {
   document.getElementById('app').style.width = `${bandCol + 4}px`
   document.getElementById('app').innerHTML = `<div style="padding:16px 0">
     <div class="footnote" style="background:var(--btn-2);border-radius:14px;padding:8px 12px;width:fit-content;margin:0 0 12px auto">${lang === 'zh-TW' ? '專案進度如何？' : 'How is the project doing?'}</div>
