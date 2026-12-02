@@ -182,7 +182,7 @@ test('the web board: the history behind the galaxy and its timeline as pictures 
   for (const [done, open, per] of [[0, 2, 0], [4, 3, 0], [26, 7, 8], [110, 5, 7], [110, 0, 7]] as const) {
     const h = history(done, open, per)
     const c = cosmicOf(h.ledger, h.releases, NOW)
-    const pictures = { backNarrow: backdropPicture(c, 'pane'), backWide: backdropPicture(c, 'web'), narrow: timelinePicture(c, 'narrow'), wide: timelinePicture(c, 'wide') }
+    const pictures = { backNarrow: backdropPicture(c, 'narrow'), backWide: backdropPicture(c, 'web'), narrow: timelinePicture(c, 'narrow'), wide: timelinePicture(c, 'wide') }
     expect(pictures.backNarrow).toMatch(/^<svg [^>]*viewBox="0 0 428 236" class="mx-under">/)
     expect(pictures.backWide).toMatch(/^<svg [^>]*viewBox="0 0 900 470" class="mx-under">/)
     for (const size of ['narrow', 'wide'] as const) expect(Number(/^<svg [^>]*height="(\d+)"/.exec(pictures[size])![1])).toBe(timelineHeight(size))
@@ -206,7 +206,7 @@ test('the web board: the history behind the galaxy and its timeline as pictures 
 test('the layers grow with the history: more filaments, more stars, the CMB cooler; populations told by shape (T-80)', () => {
   const at = (done: number, per: number) => {
     const h = history(done, 2, per)
-    return cosmicBackdrop(cosmicOf(h.ledger, h.releases, NOW), 'pane')
+    return cosmicBackdrop(cosmicOf(h.ledger, h.releases, NOW), 'narrow')
   }
   const lit = (svg: string) => (/stroke="#7d9cff"[^>]*/.exec(svg) ? (/<path d="([^"]*)" stroke="#7d9cff"/.exec(svg)?.[1]?.match(/M/g) ?? []).length : 0)
   const early = at(2, 0)

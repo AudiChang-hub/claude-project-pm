@@ -3,7 +3,7 @@
 // Each body, ring and motion stands for one real state: nothing in it is decoration (no starfield). Shape, size and
 // motion tell the kinds apart, so it reads without color too.
 //
-// Drawn for the web board, wide and at the pane's (a phone's) size. Pure vector, no script, CSS animation of transform
+// Drawn for the web board, wide and narrow (a phone's size). Pure vector, no script, CSS animation of transform
 // and opacity only, drawn on a dark space of its own so it reads on the light and the dark theme alike. Every word in
 // it is escaped (escapeText) and no value from the board is a color: the hues are the galaxy's own.
 //
@@ -292,7 +292,7 @@ export function cosmosOf(value: unknown): Cosmos | undefined {
 /** How long the big bang and the big crunch play, in seconds. */
 export const ONE_SHOT_S = 4
 
-// ── Geometry: the pane's (and the web board's at phone width), the web board's ──
+// ── Geometry: the web board's narrow galaxy (at phone width) and its wide one ──
 
 type Spec = {
   w: number
@@ -310,8 +310,8 @@ type Spec = {
   labels: boolean
   hit: number
 }
-export const SPECS: Record<'pane' | 'web', Spec> = {
-  pane: { w: 428, h: 236, k: 1, inner: [106, 47], outer: [174, 90], center: [62, 25], belt: [44, 16], disk: [27, 8.5], comet: [146, -14, 0.34], shell: 34, maxRest: 6, labels: false, hit: 15 },
+export const SPECS: Record<'narrow' | 'web', Spec> = {
+  narrow: { w: 428, h: 236, k: 1, inner: [106, 47], outer: [174, 90], center: [62, 25], belt: [44, 16], disk: [27, 8.5], comet: [146, -14, 0.34], shell: 34, maxRest: 6, labels: false, hit: 15 },
   web: { w: 900, h: 470, k: 1.55, inner: [205, 90], outer: [345, 178], center: [112, 45], belt: [78, 28], disk: [48, 15], comet: [285, -14, 0.34], shell: 60, maxRest: 14, labels: true, hit: 17 },
 }
 const OUTER_SLOTS = [-90, -48, -8, 32, 72, 112, 152, 192, -128, -70, -28, 12, 52, 92, 132, 172]
@@ -369,7 +369,6 @@ const KEYFRAMES_CSS = [
   '@keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}',
   '@keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}',
   '@keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}',
-  '@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}',
   '@keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}',
   '@keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}',
 ]
@@ -388,12 +387,9 @@ const APPEAR_CSS = '@keyframes gx-appear{0%{transform:scale(0);opacity:0}100%{tr
 const appearCss = (s: number) => `.is-crunch .gx-single{animation:gx-appear .8s ease-out ${n2(s)}s both}`
 const APPEAR_AT = 2.45
 /** The motions a part of the picture can have, each a keyframes above; `alt`: there and back. */
-const MOVES = { spin: false, spinr: false, swell: true, ping: false, jit: false, jit8: false, jit6: false, blink: false, breathe: true } as const
+const MOVES = { spin: false, spinr: false, swell: true, ping: false, jit8: false, jit6: false, blink: false, breathe: true } as const
 type MoveName = keyof typeof MOVES
-/**
- * The shake of a 3 s lap on a grid of `fps` a second: still, then three poses a step each from about three quarters in
- * (gx-jit, of 12 a second, was the pane's picture's: its rules stay, word for word in app.css).
- */
+/** The shake of a 3 s lap on a grid of `fps` a second: still, then three poses a step each from about three quarters in. */
 const jitKeyframes = (fps: number) => {
   const pc = (s: number) => `${n2((s / 3) * 100)}%`
   const a = Math.round(2.25 * fps) / fps
@@ -488,7 +484,7 @@ export type Galaxy = { svg: string; bodies: CosmosBody[]; isSingular: boolean }
 export const bodyTip = (b: CosmosBody) => t('galaxy.tip', { type: bodyName(b.type), word: b.word, name: b.name })
 
 /** The galaxy of `scene` at `specName`'s size: its SVG, and the bodies it shows (folded ones as their cluster), what needs you first. */
-export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: GalaxyOptions): Galaxy {
+export function galaxySvg(scene: CosmosScene, specName: 'narrow' | 'web', o: GalaxyOptions): Galaxy {
   const spec = SPECS[specName]
   const { k, w, h } = spec
   const id = o.id.replace(/[^a-z0-9-]/gi, '')
@@ -506,9 +502,10 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   /**
    * A part's motion: keyframes `name`, `d` seconds a lap in `n` steps, from `o` (a delay), said in data-gx-*, which the
    * page turns into CSS variables (its CSP: no inline style). The board's grid: a lap of whole steps said exactly (a
-   * blink's half too, where it changes), the shake of that grid, and a delay from the board's clock.
+   * blink's half too, where it changes), the shake of that grid (`jit`: gx-jit8 or gx-jit6), and a delay from the
+   * board's clock.
    */
-  const move = (name: MoveName, d: number, n: number, o?: string) => {
+  const move = (name: MoveName | 'jit', d: number, n: number, o?: string) => {
     const lap = name === 'jit' ? d : name === 'blink' ? 2 * onLap(d / 2, fps) : onLap(d, fps)
     const steps = n === 1 ? 1 : stepCount(lap, fps)
     const shown: MoveName = name === 'jit' ? (`jit${fps}` as MoveName) : name
@@ -772,7 +769,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     const debris = Array.from(
       { length: 22 },
       (_, i) =>
-        `<g transform="rotate(${n2((i / 22) * 360 + (i % 3) * 7)})"><g class="gx-deb"${at(0.22 + (i % 4) * 0.05)}><circle cx="${n2((120 + (i % 5) * 26) * k * (specName === 'pane' ? 1 : 1.25))}" r="${n2((0.9 + (i % 3) * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`,
+        `<g transform="rotate(${n2((i / 22) * 360 + (i % 3) * 7)})"><g class="gx-deb"${at(0.22 + (i % 4) * 0.05)}><circle cx="${n2((120 + (i % 5) * 26) * k * (specName === 'narrow' ? 1 : 1.25))}" r="${n2((0.9 + (i % 3) * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`,
     ).join('')
 
     return `<g class="gx-fx gx-fx-bang"><g class="gx-flare"${at(0)}>${singular}</g><circle class="gx-flash" r="${n2(8 * k)}" fill="${C.white}"${at(0.1)}/><circle class="gx-shock" r="${n2(10 * k)}" fill="none" stroke="${C.lime}" stroke-width="${n2(2 * k)}"${at(0.2)}/>${debris}</g>`

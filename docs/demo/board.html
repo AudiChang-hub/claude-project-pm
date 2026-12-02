@@ -541,7 +541,7 @@ function cosmosOf(value) {
 }
 var ONE_SHOT_S = 4;
 var SPECS = {
-  pane: { w: 428, h: 236, k: 1, inner: [106, 47], outer: [174, 90], center: [62, 25], belt: [44, 16], disk: [27, 8.5], comet: [146, -14, 0.34], shell: 34, maxRest: 6, labels: false, hit: 15 },
+  narrow: { w: 428, h: 236, k: 1, inner: [106, 47], outer: [174, 90], center: [62, 25], belt: [44, 16], disk: [27, 8.5], comet: [146, -14, 0.34], shell: 34, maxRest: 6, labels: false, hit: 15 },
   web: { w: 900, h: 470, k: 1.55, inner: [205, 90], outer: [345, 178], center: [112, 45], belt: [78, 28], disk: [48, 15], comet: [285, -14, 0.34], shell: 60, maxRest: 14, labels: true, hit: 17 }
 };
 var OUTER_SLOTS = [-90, -48, -8, 32, 72, 112, 152, 192, -128, -70, -28, 12, 52, 92, 132, 172];
@@ -570,7 +570,6 @@ var KEYFRAMES_CSS = [
   "@keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}",
   "@keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}",
   "@keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}",
-  "@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}",
   "@keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}",
   "@keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}"
 ];
@@ -586,7 +585,7 @@ var ONE_SHOT_CSS = [
 var APPEAR_CSS = "@keyframes gx-appear{0%{transform:scale(0);opacity:0}100%{transform:none;opacity:1}}";
 var appearCss = (s) => `.is-crunch .gx-single{animation:gx-appear .8s ease-out ${n2(s)}s both}`;
 var APPEAR_AT = 2.45;
-var MOVES = { spin: false, spinr: false, swell: true, ping: false, jit: false, jit8: false, jit6: false, blink: false, breathe: true };
+var MOVES = { spin: false, spinr: false, swell: true, ping: false, jit8: false, jit6: false, blink: false, breathe: true };
 var jitKeyframes = (fps) => {
   const pc = (s) => `${n2(s / 3 * 100)}%`;
   const a = Math.round(2.25 * fps) / fps;
@@ -845,7 +844,7 @@ function galaxySvg(scene, specName, o) {
   const bangFx = () => {
     const debris = Array.from(
       { length: 22 },
-      (_, i) => `<g transform="rotate(${n2(i / 22 * 360 + i % 3 * 7)})"><g class="gx-deb"${at(0.22 + i % 4 * 0.05)}><circle cx="${n2((120 + i % 5 * 26) * k * (specName === "pane" ? 1 : 1.25))}" r="${n2((0.9 + i % 3 * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`
+      (_, i) => `<g transform="rotate(${n2(i / 22 * 360 + i % 3 * 7)})"><g class="gx-deb"${at(0.22 + i % 4 * 0.05)}><circle cx="${n2((120 + i % 5 * 26) * k * (specName === "narrow" ? 1 : 1.25))}" r="${n2((0.9 + i % 3 * 0.5) * k)}" fill="${[C.ink, C.lime, C.run, C.ask][i % 4]}"/></g></g>`
     ).join("");
     return `<g class="gx-fx gx-fx-bang"><g class="gx-flare"${at(0)}>${singular}</g><circle class="gx-flash" r="${n2(8 * k)}" fill="${C.white}"${at(0.1)}/><circle class="gx-shock" r="${n2(10 * k)}" fill="none" stroke="${C.lime}" stroke-width="${n2(2 * k)}"${at(0.2)}/>${debris}</g>`;
   };
@@ -1075,7 +1074,7 @@ function mix(stops, u) {
   const b = p(stops[i + 1]);
   return `#${a.map((v, k) => Math.round(lerp(v, b[k], f)).toString(16).padStart(2, "0")).join("")}`;
 }
-var FRAMES = { pane: { w: 428, h: 236, k: 1, cut: 14, disk: [46, 196, 0.5] }, web: { w: 900, h: 470, k: 1.55, cut: 14, disk: [76, 380, 0.48] } };
+var FRAMES = { narrow: { w: 428, h: 236, k: 1, cut: 14, disk: [46, 196, 0.5] }, web: { w: 900, h: 470, k: 1.55, cut: 14, disk: [76, 380, 0.48] } };
 var MAX_STARS = 110;
 var POP_HUE = { III: "#a9d2ff", II: "#ffb979", I: "#ffe7a3" };
 function cosmicBackdrop(c, specName) {
@@ -1247,7 +1246,7 @@ function backdropPicture(c, specName) {
 function cosmicJson(c) {
   return {
     backWide: backdropPicture(c, "web"),
-    backNarrow: backdropPicture(c, "pane"),
+    backNarrow: backdropPicture(c, "narrow"),
     label: t("cosmic.label"),
     alt: cosmicAlt(c),
     wide: timelinePicture(c, "wide"),

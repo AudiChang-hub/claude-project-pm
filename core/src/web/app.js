@@ -575,7 +575,7 @@
   /** What a value must not hold: a link, a script, a load, an escape; url() only to the picture's own gradients. */
   const GX_BAD = /javascript:|expression\s*\(|@import|\\|<|url\(\s*(?!#[\w-]+\s*\))/i
   /** The motions app.css has (hooks/galaxy.ts MOVES). */
-  const GX_MOVES = new Set(['spin', 'spinr', 'swell', 'ping', 'jit', 'jit8', 'jit6', 'blink', 'breathe'])
+  const GX_MOVES = new Set(['spin', 'spinr', 'swell', 'ping', 'jit8', 'jit6', 'blink', 'breathe'])
   /** Each figure's form: a lap in seconds, its steps, a delay (from the board's clock or not). */
   const GX_DELAY = /^(?:-?\d{1,6}(?:\.\d{1,3})?s|calc\(-?\d{1,6}(?:\.\d{1,3})?s - var\(--gx-t,0s\)\))$/
   const GX_FIGURES = { d: /^\d{1,6}(?:\.\d{1,3})?s$/, n: /^[1-9]\d{0,5}$/, o: GX_DELAY }

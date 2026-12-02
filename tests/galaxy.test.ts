@@ -13,7 +13,7 @@ const agent = (ref: string, state: AgentState, name = 'T-21 Acme stock check'): 
 const item = (uid: string, kind: CosmosItem['kind'], owner: string | null = null): CosmosItem => ({ uid, code: `T-${uid}`, title: `Acme item ${uid}`, kind, owner, ownerName: owner ? 'Acme owner' : 'Nobody yet', said: '' })
 const input = (extra: Partial<CosmosInput> = {}): CosmosInput => ({ sessions: [], agents: [], items: [], done: 3, ratio: 0.5, ...extra })
 /** The web board's narrow galaxy (the pane's size), as core/src/tools.ts draws it (T-93: the pane's own picture is gone). */
-const narrow = (scene: ReturnType<typeof cosmosScene>) => galaxySvg(scene, 'pane', { id: 'gn', isInteractive: true })
+const narrow = (scene: ReturnType<typeof cosmosScene>) => galaxySvg(scene, 'narrow', { id: 'gn', isInteractive: true })
 const web = (scene: ReturnType<typeof cosmosScene>) => galaxySvg(scene, 'web', { id: 'gw', isInteractive: true })
 /** The picture without the one-shots the web board always holds: what it shows until the page plays one. */
 const steadyOf = (svg: string) => svg.slice(0, svg.indexOf('<g class="gx-fx'))
@@ -230,10 +230,10 @@ test('too many bodies fold into clusters, what needs you never does, and the pic
     expect(count(g, 'nursery')).toBe(1)
   }
   const rest = (g: typeof small) => g.bodies.filter(b => ['star', 'comet', 'browndwarf'].includes(b.type)).length
-  expect(rest(small)).toBe(SPECS.pane.maxRest)
+  expect(rest(small)).toBe(SPECS.narrow.maxRest)
   expect(rest(big)).toBe(SPECS.web.maxRest)
   expect(small.bodies.some(b => b.key === 'cluster-doing')).toBe(true)
-  expect(small.bodies.find(b => b.key === 'cluster-doing')!.count).toBe(11 - SPECS.pane.maxRest)
+  expect(small.bodies.find(b => b.key === 'cluster-doing')!.count).toBe(11 - SPECS.narrow.maxRest)
   // The nursery says how many are unassigned.
   expect(small.svg).toContain('>5</text>')
   expect(small.svg.length).toBeLessThan(131072)
@@ -251,7 +251,7 @@ test('the big bang and the big crunch: one-shot, played by a class the page puts
   // Each step's delay from when the class goes on.
   expect(w).toContain('class="gx-deb" data-gx-at="0.22s"')
   // What fell in: one planet per item that was open.
-  const crunch = galaxySvg(cosmosScene(input()), 'pane', { id: 'gn', isInteractive: true, lastOpen: 3 }).svg
+  const crunch = galaxySvg(cosmosScene(input()), 'narrow', { id: 'gn', isInteractive: true, lastOpen: 3 }).svg
   expect(crunch.match(/class="gx-fall"/g)?.length).toBe(3)
   // Hidden until then by the galaxy's rules, which the web board has in app.css, not in the picture (its CSP, T-73 QA).
   expect(w).not.toContain('<style')
@@ -268,7 +268,7 @@ test('the web board draws the same motions at both sizes, said as data for its C
     }),
   )
   const names: string[][] = []
-  for (const size of ['pane', 'web'] as const) {
+  for (const size of ['narrow', 'web'] as const) {
     const w = galaxySvg(scene, size, { id: 'g' }).svg
     // The board's CSP takes neither a <style> nor a style attribute.
     expect(w).not.toMatch(/<style|\sstyle=/)

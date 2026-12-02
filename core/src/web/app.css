@@ -898,7 +898,6 @@ ol {
 @keyframes gx-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes gx-spinr{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}
 @keyframes gx-ping{0%{transform:scale(1);opacity:.95}100%{transform:scale(2.5);opacity:0}}
 @keyframes gx-blink{0%{opacity:1}50%{opacity:.25}}
-@keyframes gx-jit{0%,75%,86.11%,100%{transform:none}77.78%{transform:translate(1.6px,-.6px)}80.56%{transform:translate(-1.5px,.5px)}83.33%{transform:translate(.9px,0)}}
 @keyframes gx-swell{from{transform:scale(1)}to{transform:scale(1.16)}}
 @keyframes gx-breathe{from{transform:scale(1);opacity:.75}to{transform:scale(1.35);opacity:1}}
 .gx-fx{display:none}.is-bang .gx-fx-bang,.is-crunch .gx-fx-crunch{display:inline}
@@ -917,7 +916,6 @@ ol {
 [data-gx=spinr]{animation:gx-spinr var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}
 [data-gx=swell]{animation:gx-swell var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite alternate}
 [data-gx=ping]{animation:gx-ping var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}
-[data-gx=jit]{animation:gx-jit var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}
 [data-gx=jit8]{animation:gx-jit8 var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}
 [data-gx=jit6]{animation:gx-jit6 var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}
 [data-gx=blink]{animation:gx-blink var(--gx-d) steps(var(--gx-n)) var(--gx-o) infinite}

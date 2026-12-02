@@ -834,7 +834,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const history = cosmicOf(project.ledger, await keptReleases(ctx, ref, project), now)
   // Its layers are a picture of their own under the galaxy's (history.backWide, backNarrow): the galaxy's frame unfilled.
   const wide = galaxySvg(scene, 'web', { id: 'gw', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
-  const narrow = galaxySvg(scene, 'pane', { id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
+  const narrow = galaxySvg(scene, 'narrow', { id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
   const cosmos: CosmosJson = {
     history: cosmicJson(history),
     phase: kept.phase,

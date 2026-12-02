@@ -364,7 +364,7 @@ function mix(stops: readonly string[], u: number): string {
 }
 
 /** The galaxy's sizes (hooks/galaxy.ts SPECS): the frame, its cut corners, the disk the stars sit in. */
-const FRAMES = { pane: { w: 428, h: 236, k: 1, cut: 14, disk: [46, 196, 0.5] }, web: { w: 900, h: 470, k: 1.55, cut: 14, disk: [76, 380, 0.48] } } as const
+const FRAMES = { narrow: { w: 428, h: 236, k: 1, cut: 14, disk: [46, 196, 0.5] }, web: { w: 900, h: 470, k: 1.55, cut: 14, disk: [76, 380, 0.48] } } as const
 /** How many done items are drawn as stars at most; past it, one in n. */
 const MAX_STARS = 110
 const POP_HUE: Record<Population, string> = { III: '#a9d2ff', II: '#ffb979', I: '#ffe7a3' }
@@ -375,7 +375,7 @@ const POP_HUE: Record<Population, string> = { III: '#a9d2ff', II: '#ffb979', I: 
  * the cosmic web, filaments revealed shortest first (structure forms bottom-up) as far as the history has come, a faint
  * scaffold of dark matter always there, halos lit at the well-joined nodes; and a star per done item.
  */
-export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web'): string {
+export function cosmicBackdrop(c: Cosmic, specName: 'narrow' | 'web'): string {
   const { w, h, k, cut } = FRAMES[specName]
   const r = rng(7)
   const f = 1 - c.m
@@ -608,7 +608,7 @@ export function timelinePicture(c: Cosmic, size: TimelineSize): string {
  * page lays the galaxy, its frame unfilled, over it. Measured (T-80): inlined in the galaxy's picture, every step of a
  * body paints the layers again; under it, only their own steps do.
  */
-export function backdropPicture(c: Cosmic, specName: 'pane' | 'web'): string {
+export function backdropPicture(c: Cosmic, specName: 'narrow' | 'web'): string {
   const { w, h, cut } = FRAMES[specName]
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName)}</g></svg>`
@@ -616,7 +616,7 @@ export function backdropPicture(c: Cosmic, specName: 'pane' | 'web'): string {
 
 /** The history as the web board shows it: the timelines, the layers behind the galaxy, the readouts and every line in words (core/src/tools.ts). */
 export type CosmicJson = {
-  /** The layers behind the galaxy, at the wide galaxy's size and the narrow (SPECS.pane, a phone's) one. */
+  /** The layers behind the galaxy, at the wide galaxy's size and the narrow (SPECS.narrow, a phone's) one. */
   backWide: string
   backNarrow: string
   label: string
@@ -636,7 +636,7 @@ export type CosmicJson = {
 export function cosmicJson(c: Cosmic): CosmicJson {
   return {
     backWide: backdropPicture(c, 'web'),
-    backNarrow: backdropPicture(c, 'pane'),
+    backNarrow: backdropPicture(c, 'narrow'),
     label: t('cosmic.label'),
     alt: cosmicAlt(c),
     wide: timelinePicture(c, 'wide'),
