@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf, timelinePicture, timelineSvg } from '../../hooks/cosmic'
+import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf, timelinePicture } from '../../hooks/cosmic'
 import type { Run } from '../src/host'
 import type { Served } from '../src/http'
 import { boardAddress, serve } from '../src/http'
@@ -160,7 +160,7 @@ describe('the board JSON carries the history the pane draws from the same projec
     assert.match(json.cosmos.history.narrow, /viewBox="0 0 360 130"/)
   })
 
-  test('the timeline\'s bands, outlines and hatch are 3:1 on its space (non-text, WCAG AA), in the pane and on the web board (T-80 QA)', () => {
+  test('the timeline\'s bands, outlines and hatch are 3:1 on its space (non-text, WCAG AA), on the web board, wide and narrow (T-80 QA)', () => {
     const lum = (hex: string) => {
       const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
@@ -178,7 +178,7 @@ describe('the board JSON carries the history the pane draws from the same projec
     // Young (most epochs ahead: outlined and hatched) and mature (most lived through: filled).
     for (const ledger of [[item(1), item(2)], Array.from({ length: 120 }, (_, k) => item(k))]) {
       const c = cosmicOf(ledger, Array.from({ length: ledger.length > 10 ? 12 : 0 }, (_, i) => ({ tag: `v0.${i + 1}.0`, at: now - (190 - i * 15) * DAY })), now)
-      for (const svg of [timelineSvg(c, 'pane', { mode: 'pane', clock: 0, isFull: true }).svg, timelinePicture(c, 'wide'), timelinePicture(c, 'narrow')]) {
+      for (const svg of [timelinePicture(c, 'wide'), timelinePicture(c, 'narrow')]) {
         const marks: [string, number][] = []
         for (const m of svg.matchAll(/<rect ([^>]*)\/>/g)) {
           const attr = (name: string) => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(m[1]!)?.[1]

@@ -3,13 +3,13 @@
 // Each body, ring and motion stands for one real state: nothing in it is decoration (no starfield). Shape, size and
 // motion tell the kinds apart, so it reads without color too.
 //
-// One generator for the pane and the web board. Pure vector, no script, CSS animation of transform and opacity only,
-// drawn on a dark space of its own so it reads on the light and the dark theme alike. Every word in it is escaped
-// (escapeText) and no value from the board is a color: the hues are the galaxy's own.
+// Drawn for the web board, wide and at the pane's (a phone's) size. Pure vector, no script, CSS animation of transform
+// and opacity only, drawn on a dark space of its own so it reads on the light and the dark theme alike. Every word in
+// it is escaped (escapeText) and no value from the board is a color: the hues are the galaxy's own.
 //
-// The pane draws it as a picture whose orbits carry on where they were when it is drawn again (the delays come from
-// the clock, `clock`); the web board inlines it and sets the clock itself (--gx-t), and adds hover, click, keyboard
-// and the info card around it (core/src/web/app.js).
+// The web board inlines it and sets the clock itself (--gx-t), so its orbits carry on where they were when it is drawn
+// again, and adds hover, click, keyboard and the info card around it (core/src/web/app.js). Since T-88 the desktop
+// pane draws no galaxy (T-93 took out its own picture).
 
 import type { AgentState, Cosmos } from '../types'
 import { t } from './messages'
@@ -330,22 +330,18 @@ const SIZE: Partial<Record<BodyType, number>> = { star: 10, redgiant: 12, reddwa
  */
 const DENSE_AFTER = 12
 /**
- * Every motion steps on one grid of FPS a second, from one clock: the picture changes at most FPS times a second, all
- * its moving parts at once, so it is painted again that often and no more (the CPU), and still reads as smooth.
- */
-const FPS = 12
-/**
- * The web board's grid (T-73 QA): inlined in the page, each moving part is a layer of its own and every step makes the
- * page paint and lay out its layers again, which costs more there than in the pane's picture. So the web board steps
- * all its motions 8 times a second, 6 once the picture is dense, every lap, delay and step exactly on that grid (one
- * paint per step for the whole picture): measured under the board's CSP, that keeps its main thread and the browser's
- * CPU under v1.3.3's.
+ * Every motion steps on one grid, from one clock: the picture changes at most that often, all its moving parts at once,
+ * so it is painted again that often and no more (the CPU), and still reads as smooth. The web board's grid (T-73 QA):
+ * inlined in the page, each moving part is a layer of its own and every step makes the page paint and lay out its
+ * layers again. So the web board steps all its motions 8 times a second, 6 once the picture is dense, every lap, delay
+ * and step exactly on that grid (one paint per step for the whole picture): measured under the board's CSP, that keeps
+ * its main thread and the browser's CPU under v1.3.3's.
  */
 const WEB_FPS = 8
 const DENSE_WEB_FPS = 6
 /** Three decimals: a delay on a grid of 6 or 8 a second stays on it (two would put some steps a few ms off). */
 const n3 = (v: number) => (Math.round(v * 1000) / 1000).toString()
-const onGrid = (seconds: number, fps = FPS) => Math.round(seconds * fps) / fps
+const onGrid = (seconds: number, fps: number) => Math.round(seconds * fps) / fps
 /**
  * The web board's laps (T-83): a whole number of steps that is also a whole number of milliseconds, so the lap the page
  * reads is the lap exactly (an eighth of a second on the grid of 8; half a second on the grid of 6, where a lap such as
@@ -359,15 +355,14 @@ const lapUnit = (fps: number) => {
 }
 const onLap = (seconds: number, fps: number) => Math.max(lapUnit(fps), Math.round(seconds / lapUnit(fps)) * lapUnit(fps))
 /** How many steps a turn of `T` seconds takes on the grid. */
-const stepCount = (T: number, fps = FPS) => Math.max(1, Math.round(T * fps))
+const stepCount = (T: number, fps: number) => Math.max(1, Math.round(T * fps))
 
-// ── The galaxy's fixed rules (T-73 QA): the same for the pane, whose picture carries them in a <style> of its own, and
-// the web board, whose policy (core/src/http.ts) takes no inline style: there they are in core/src/web/app.css, word for
-// word (core/test/galaxy.spec.ts checks it), and each moving part's own figures come as data-gx-* the page sets as CSS
-// variables through the CSSOM (core/src/web/app.js). ──
+// ── The galaxy's fixed rules (T-73 QA): the web board's policy (core/src/http.ts) takes no inline style, so they are in
+// core/src/web/app.css, word for word (core/test/galaxy.spec.ts checks it), and each moving part's own figures come as
+// data-gx-* the page sets as CSS variables through the CSSOM (core/src/web/app.js). ──
 
 const RING_CSS = '.gx-ring{opacity:0}.gx-body:focus{outline:none}.gx-body:focus-visible .gx-ring,.gx-body.is-held .gx-ring{opacity:1}'
-// Hovering, focusing or opening a body holds its own orbit (the pane's frame does :hover too).
+// Hovering, focusing or opening a body holds its own orbit.
 const HOLD_CSS = '.gx-orb:hover,.gx-orb:hover>g>.gx-orb-r,.gx-orb:focus-within,.gx-orb:focus-within>g>.gx-orb-r,.gx-orb.is-held,.gx-orb.is-held>g>.gx-orb-r{animation-play-state:paused!important}'
 const KEYFRAMES_CSS = [
   // From 0 explicitly: an orbit's own transform (its phase, for a still picture) must not be where its turn starts.
@@ -397,7 +392,7 @@ const MOVES = { spin: false, spinr: false, swell: true, ping: false, jit: false,
 type MoveName = keyof typeof MOVES
 /**
  * The shake of a 3 s lap on a grid of `fps` a second: still, then three poses a step each from about three quarters in
- * (gx-jit is the one of 12 a second, the pane's).
+ * (gx-jit, of 12 a second, was the pane's picture's: its rules stay, word for word in app.css).
  */
 const jitKeyframes = (fps: number) => {
   const pc = (s: number) => `${n2((s / 3) * 100)}%`
@@ -407,7 +402,7 @@ const jitKeyframes = (fps: number) => {
   return `@keyframes gx-jit${fps}{${[...new Set(['0%', pc(a), end >= 3 ? '100%' : pc(end), '100%'])].join(',')}{transform:none}${pc(a + 1 / fps)}{transform:translate(1.6px,-.6px)}${pc(a + 2 / fps)}{transform:translate(-1.5px,.5px)}${pc(a + 3 / fps)}{transform:translate(.9px,0)}}`
 }
 
-/** The rules both the pane's picture and the web board have. */
+/** The galaxy's rules (in core/src/web/app.css before GALAXY_WEB_CSS). */
 export const GALAXY_CSS: readonly string[] = [RING_CSS, HOLD_CSS, ...KEYFRAMES_CSS, ...ONE_SHOT_CSS, APPEAR_CSS]
 /**
  * The web board's own: its bodies are buttons, its one-shots play from when the page puts the class on, and each moving
@@ -469,31 +464,27 @@ export function shellSeconds(doing: number): number {
 
 // ── Drawing ──
 
+/**
+ * The web board inlines the picture and sets --gx-t and the motion; it always holds the big bang and the crunch, played
+ * by a class the page puts on.
+ */
 export type GalaxyOptions = {
-  /** pane: a picture of its own (reduce motion stills it); web: inlined in the board, which sets --gx-t and the motion. */
-  mode: 'pane' | 'web'
   /** Prefixes every id and keyframe, so two pictures in one page do not meet. */
   id: string
-  /** The pane's clock, seconds: each orbit's delay comes from it, so a redrawn picture carries on where it was. */
-  clock?: number
-  /** The pane only: the big bang or crunch, `age` seconds in; the web board always has both, played by a class. */
-  oneShot?: { kind: 'bang' | 'crunch'; age: number }
   /** How many items were open on the galaxy's side of the last change (Cosmos.lastOpen): what the crunch pulls in. */
   lastOpen?: number
   /** The web board: bodies are buttons (tab, Enter), each with its own focus ring. */
   isInteractive?: boolean
   /**
-   * The project's history (T-80, hooks/cosmic.ts): `back` drawn behind the bodies inside the frame (centred on it),
-   * `below` a picture of the same width under the galaxy, `css` the rules they need (the pane's picture only).
-   * `isUnder` (the web board): the history is a picture of its own under this one (hooks/cosmic.ts backdropPicture), so
-   * the frame is left unfilled and the space shows from it: each step of the galaxy then paints its own picture only.
+   * The project's history (T-80) is a picture of its own under this one (hooks/cosmic.ts backdropPicture), so the frame
+   * is left unfilled and the space shows from it: each step of the galaxy then paints its own picture only.
    */
-  cosmic?: { back: string; below?: { h: number; svg: string }; css?: readonly string[]; isUnder?: boolean }
+  isUnder?: boolean
 }
 
 export type Galaxy = { svg: string; bodies: CosmosBody[]; isSingular: boolean }
 
-/** A body as the picture says it: kind, word and name, for its <title> and the pane's alt. */
+/** A body as the picture says it: kind, word and name, for its <title> and the board's alt. */
 export const bodyTip = (b: CosmosBody) => t('galaxy.tip', { type: bodyName(b.type), word: b.word, name: b.name })
 
 /** The galaxy of `scene` at `specName`'s size: its SVG, and the bodies it shows (folded ones as their cluster), what needs you first. */
@@ -501,8 +492,6 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   const spec = SPECS[specName]
   const { k, w, h } = spec
   const id = o.id.replace(/[^a-z0-9-]/gi, '')
-  const isWeb = o.mode === 'web'
-  const clock = o.clock ?? 0
 
   /**
    * The web board's delays all count from its clock (--gx-t, the time it was drawn, T-83), an orbit's and every other
@@ -510,33 +499,30 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
    * on the same steps whatever the clock says.
    */
   const fromClock = (s: number) => `calc(${n3(s)}s - var(--gx-t,0s))`
-  /** An orbit's delay: from the pane's clock, or from the board's (--gx-t). */
-  const orbitDelay = (offset: number, period: number) => (isWeb ? fromClock(-onGrid(mod(offset, period), fps)) : `${n2(-onGrid(mod(offset + clock, period)))}s`)
-  /** A delay that is not an orbit's: on the web board's grid there. */
-  const delayOf = (s: number) => (isWeb ? fromClock(onGrid(s, fps)) : `${n2(s)}s`)
+  /** An orbit's delay, from the board's clock (--gx-t). */
+  const orbitDelay = (offset: number, period: number) => fromClock(-onGrid(mod(offset, period), fps))
+  /** A delay that is not an orbit's, on the board's grid. */
+  const delayOf = (s: number) => fromClock(onGrid(s, fps))
   /**
-   * A part's motion: keyframes `name`, `d` seconds a lap in `n` steps, from `o` (a delay). The pane's picture says it in
-   * a style attribute; the web board's in data-gx-*, which the page turns into CSS variables (its CSP: no inline style).
+   * A part's motion: keyframes `name`, `d` seconds a lap in `n` steps, from `o` (a delay), said in data-gx-*, which the
+   * page turns into CSS variables (its CSP: no inline style). The board's grid: a lap of whole steps said exactly (a
+   * blink's half too, where it changes), the shake of that grid, and a delay from the board's clock.
    */
   const move = (name: MoveName, d: number, n: number, o?: string) => {
-    if (!isWeb) return ` style="animation:gx-${name} ${n2(d)}s steps(${n}) ${o ? `${o} ` : ''}infinite${MOVES[name] ? ' alternate' : ''}"`
-    // The web board's grid: a lap of whole steps said exactly (a blink's half too, where it changes), the shake of that
-    // grid, and a delay from the board's clock.
     const lap = name === 'jit' ? d : name === 'blink' ? 2 * onLap(d / 2, fps) : onLap(d, fps)
     const steps = n === 1 ? 1 : stepCount(lap, fps)
-    const shown: MoveName = name === 'jit' && fps !== FPS ? (`jit${fps}` as MoveName) : name
+    const shown: MoveName = name === 'jit' ? (`jit${fps}` as MoveName) : name
 
     return ` data-gx="${shown}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o ?? fromClock(0)}"`
   }
   /** A turn about the body's own centre: `T` seconds a lap. */
-  const spin = (T: number) => move('spin', T, stepCount(T, fps), isWeb ? fromClock(0) : '0s')
+  const spin = (T: number) => move('spin', T, stepCount(T, fps), fromClock(0))
   /**
    * An ellipse orbit: a frame flattened to the ellipse turns, and the body turns back and unflattens, so it stays round
    * and upright. Still, it stands at its phase.
    */
   const orbit = (rx: number, ry: number, T: number, phase: number, inner: string, isStill: boolean) => {
-    const at = isWeb ? phase : phase + clock
-    const deg = (mod(at, T) / T) * 360
+    const deg = (mod(phase, T) / T) * 360
     const flat = ry / rx
     const delay = orbitDelay(phase, T)
 
@@ -579,8 +565,8 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   // The fast ones (working, and what goes round them) carry no name plates once there are more than a few (the web board).
   const fast = bodies.filter(b => ['inner', 'center', 'comet'].includes(b.ring) || (b.ring === 'local' && shownKeys.has(b.host ?? ''))).length
   const isDense = bodies.length > DENSE_AFTER
-  /** The picture's grid: the pane's 12 a second; the web board's fewer (WEB_FPS). */
-  const fps = !isWeb ? FPS : isDense ? DENSE_WEB_FPS : WEB_FPS
+  /** The picture's grid: WEB_FPS, fewer once it is dense. */
+  const fps = isDense ? DENSE_WEB_FPS : WEB_FPS
   const isFewMoving = fast <= 3
   const centrePlanets = bodies.filter(b => b.ring === 'center' || (b.ring === 'local' && !shownKeys.has(b.host ?? '')))
   const hidden = new Set(centrePlanets.filter(b => b.type === 'planet').slice(spec.labels ? 6 : 3).map(b => b.key))
@@ -654,7 +640,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     }
   }
 
-  /** A body as the picture holds it: its <title> (the name readers and the pane's hover give it), a hit area, a focus ring. */
+  /** A body as the picture holds it: its <title> (the name readers give it), a hit area, a focus ring. */
   const wrap = (b: CosmosBody, inner: string, isMoving: boolean) => {
     const size = (SIZE[b.type] ?? 8) * k
     const r = Math.max(spec.hit, size + 3)
@@ -667,8 +653,8 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     const more = b.more ? plate(11 * k, -8 * k, `+${b.more}`, { size: 10, anchor: 'start', fill: C.planet, weight: 600 }) : ''
     const button = o.isInteractive ? ` tabindex="0" role="button" data-key="${escapeText(b.key)}"` : ` data-key="${escapeText(b.key)}"`
 
-    // The web board's bodies are buttons: a hit area and a focus ring. The pane's picture takes no clicks or focus, so it
-    // draws neither (each would widen what is painted again on every frame of a moving body: the CPU).
+    // The web board's bodies are buttons: a hit area and a focus ring. A picture that takes no clicks or focus draws
+    // neither (each would widen what is painted again on every frame of a moving body: the CPU).
     const hit = o.isInteractive ? `<circle class="gx-hit" r="${n2(r)}" fill="#000" fill-opacity="0"/><circle class="gx-ring" r="${n2(r + 2)}" fill="none" stroke="${C.ink}" stroke-width="1.6" stroke-dasharray="3 2.5"/>` : ''
 
     return `<g class="gx-body"${button}><title>${escapeText(bodyTip(b))}</title>${hit}${inner}${label}${count}${more}</g>`
@@ -737,7 +723,7 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   comets.forEach((b, i) => {
     const T = LAP.comet
     const ph = (i / Math.max(1, comets.length)) * T + 3
-    const deg = (((isWeb ? ph : ph + clock) % T) / T) * 360
+    const deg = ((ph % T) / T) * 360
     const delay = orbitDelay(ph, T)
     const tail = `<path d="M${n2(cR - 2.4 * k)} 0L${n2(cR)} ${n2(-34 * k)}L${n2(cR + 2.4 * k)} 0Z" fill="url(#${id}-tail)"/>`
     const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${move('spinr', T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap(b, bodySvg(b, k, false), true)}</g></g></g>`
@@ -780,9 +766,8 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
   // ── The big bang and the big crunch: one-shot wrappers (fill both); reduce motion lands on the end ──
   const isSingular = scene.isEmpty
   const sorted = parts.sort((a, b) => a.z - b.z)
-  const age = o.oneShot?.age ?? 0
-  /** A one-shot step's delay: the pane's from how far it is in, the web board's from when the class goes on. */
-  const at = (s: number) => (isWeb ? ` data-gx-at="${n2(s)}s"` : ` style="animation-delay:${n2(s - age)}s"`)
+  /** A one-shot step's delay, from when the page puts the class on. */
+  const at = (s: number) => ` data-gx-at="${n2(s)}s"`
   const bangFx = () => {
     const debris = Array.from(
       { length: 22 },
@@ -804,46 +789,24 @@ export function galaxySvg(scene: CosmosScene, specName: 'pane' | 'web', o: Galax
     return `<g class="gx-fx gx-fx-crunch">${falling}${hole}<circle class="gx-flash" r="${n2(6 * k)}" fill="${C.white}"${at(2.3)}/></g>`
   }
   const steady = isSingular ? `<g class="gx-scene gx-single">${singular}</g>` : `<g class="gx-scene"><g class="gx-core">${core}</g>${sorted.map((p, i) => `<g class="gx-part"${at(1 + i * 0.14)}>${p.svg}</g>`).join('')}</g>`
-  const kind = o.oneShot?.kind
-  const fx = isWeb ? `${isSingular ? '' : bangFx()}${crunchFx()}` : kind === 'bang' && !isSingular ? bangFx() : kind === 'crunch' ? crunchFx() : ''
-  const rootClass = ['gx-svg', !isWeb && kind && (kind === 'crunch' || !isSingular) ? `is-${kind}` : ''].filter(Boolean).join(' ')
-
-  // The pane's picture carries its rules; the web board's has none (its CSP: no inline style), app.css has them.
-  const style = isWeb
-    ? ''
-    : [
-        'svg:root{width:100%;height:100%}',
-        RING_CSS,
-        o.isInteractive ? '.gx-body{cursor:pointer}' : '',
-        HOLD_CSS,
-        ...KEYFRAMES_CSS,
-        ...ONE_SHOT_CSS,
-        appearCss(APPEAR_AT - age),
-        APPEAR_CSS,
-        ...(o.cosmic?.css ?? []),
-        // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
-        '@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}',
-      ].join('')
+  // The web board always holds both, played by a class the page puts on; its rules are in app.css (its CSP: no inline
+  // style), and its own switch (html[data-motion]) stills it.
+  const fx = `${isSingular ? '' : bangFx()}${crunchFx()}`
   const defs =
     `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`
   const cut = 14
-  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.cosmic?.isUnder ? 'none' : C.space}" stroke="${C.edge}"/>`
-  // The pane's corner: the share done, or the singularity's name (the picture may stay drawn long after a crunch).
+  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.isUnder ? 'none' : C.space}" stroke="${C.edge}"/>`
+  // The narrow galaxy's corner: the share done, or the singularity's name (the picture may stay drawn long after a crunch).
   const hud = spec.labels ? '' : plate(10, h - 10, isSingular ? bodyName('singularity') : scene.ratio === null ? '—' : `${Math.round(ratio * 100)}%`, { size: 11, anchor: 'start', fill: C.lime, weight: 600 })
-  // The history (T-80): behind the bodies, and the timeline under the galaxy (a gap of 6 between them).
-  const back = o.cosmic?.back ? `<g transform="translate(${w / 2} ${h / 2})">${o.cosmic.back}</g>` : ''
-  const below = o.cosmic?.below
-  const fullH = below ? h + 6 + below.h : h
-  const under = below ? `<g transform="translate(0 ${h + 6})">${below.svg}</g>` : ''
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${fullH}" viewBox="0 0 ${w} ${fullH}" class="${rootClass}">` +
-    `${style ? `<style>${style}</style>` : ''}<defs>${defs}</defs>${frame}${back}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}${under}</svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="gx-svg">` +
+    `<defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`
   const order = (b: CosmosBody) => BODY_PRIORITY.indexOf(b.type)
 
   return { svg, bodies: [...shown].sort((a, b) => order(a) - order(b)), isSingular }
 }
 
-/** The picture said in words, for readers and the pane's alt: each body by kind, word and name; the singularity alone. */
+/** The picture said in words, for readers and the board's alt: each body by kind, word and name; the singularity alone. */
 export function galaxyAlt(galaxy: Galaxy): string {
   return galaxy.isSingular ? t('galaxy.altSingular') : t('galaxy.alt', { list: galaxy.bodies.map(bodyTip).join(t('list.joiner')) })
 }

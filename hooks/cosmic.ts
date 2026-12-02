@@ -24,8 +24,8 @@
 // archaeology reads real stars. The epochs are bands of redshift (EPOCHS), their bounds cited in the docs.
 //
 // Pure vector, no script; CSS animation of transform and opacity only, every step on the half-second
-// grid the galaxy's own steps share (the web board's 8 and 6 a second, the pane's 12), so it adds no step of its own:
-// the pane's picture carries the rules in its <style>, the web board has them in core/src/web/app.css word for word.
+// grid the galaxy's own steps share (the web board's 8 and 6 a second), so it adds no step of its own: the web board
+// has the rules in core/src/web/app.css word for word.
 
 import { escapeText } from './galaxy'
 import { getLang, t } from './messages'
@@ -213,7 +213,7 @@ export function fmtYears(gyr: number, isShort = false): string {
   return t(k('big'), { n: (Math.round(gyr * 10) / 10).toFixed(1) })
 }
 
-/** Each figure with its label and what it is made of, for the readouts (the web board's, and the words of the pane's). */
+/** Each figure with its label and what it is made of, for the web board's readouts. */
 export type Readout = { key: 'z' | 'T' | 'epoch' | 'feh'; label: string; sym: string; value: string; unit: string; sub: string }
 export function readoutsOf(c: Cosmic): Readout[] {
   return [
@@ -231,7 +231,7 @@ export const plainLine = (c: Cosmic) => {
 
   return c.isAllDone ? `${line}${getLang() === 'zh-TW' ? '' : ' '}${t('cosmic.collapsed')}` : line
 }
-/** The history said in words, for readers and the pane's alt. */
+/** The history said in words, for readers and the board's alt. */
 export const cosmicAlt = (c: Cosmic) =>
   t('cosmic.alt', { epoch: t(`cosmic.epoch.${c.epoch}` as MessageKey), z: fmtZ(c.z), T: fmtT(c.T), feh: fmtFeh(c.feh), pop: t(`cosmic.pop.${c.pop}` as MessageKey), releases: releaseLine(c) })
 
@@ -323,29 +323,21 @@ const moveRule = ([cls, name, d, n, alt]: (typeof COSMIC_MOVES)[number], delay: 
 const phaseRules = (delay: (s: number) => string) =>
   COSMIC_MOVES.flatMap(([cls, , , , , n]) => Array.from({ length: n - 1 }, (_, i) => `.mx-${cls}.mx-k${i + 1}{animation-delay:${delay(phaseDelay(cls, i + 1)).trim()}}`))
 const webDelay = (s: number) => ` calc(${n2(s)}s - var(--gx-t,0s))`
-/** The pane's picture: in its own <style>; each part's delay from the pane's clock, in a style attribute of its own. */
-export const COSMIC_PANE_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, () => ''))]
 /**
  * The web board's (its CSP takes no inline style): in core/src/web/app.css word for word (core/test/cosmic.spec.ts),
  * every delay from the board's clock (--gx-t, to the millisecond), so a picture drawn again carries on where it was.
  */
 export const COSMIC_WEB_CSS: readonly string[] = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map(m => moveRule(m, webDelay)), ...phaseRules(webDelay)]
 
-export type CosmicOptions = { mode: 'pane' | 'web'; clock?: number }
 /**
- * A part's motion: its class (and phase k's), and on the pane its delay from the clock (on the grid), so it carries on
- * where it was. A phase other than the first stands unlit in a still frame (opacity 0, which the motion overrides).
+ * A part's motion: its class (and phase k's); the web board's rules (COSMIC_WEB_CSS) give its delay from the board's
+ * clock. A phase other than the first stands unlit in a still frame (opacity 0, which the motion overrides).
  */
-function moving(cls: CosmicMove, o: CosmicOptions, k = 0): string {
+function moving(cls: CosmicMove, k = 0): string {
   const still = k ? ' opacity="0"' : ''
   const names = k ? `mx-${cls} mx-k${k}` : `mx-${cls}`
-  if (o.mode === 'web') return ` class="${names}"${still}`
-  const [, , d, , alt] = moveOf(cls)
-  const lap = alt ? 2 * d : d
-  const at = (o.clock ?? 0) - phaseDelay(cls, k)
-  const delay = Math.round((((at % lap) + lap) % lap) * 2) / 2
 
-  return ` class="${names}"${still} style="animation-delay:-${n2(delay)}s"`
+  return ` class="${names}"${still}`
 }
 
 // ── The layers behind the galaxy ──
@@ -383,7 +375,7 @@ const POP_HUE: Record<Population, string> = { III: '#a9d2ff', II: '#ffb979', I: 
  * the cosmic web, filaments revealed shortest first (structure forms bottom-up) as far as the history has come, a faint
  * scaffold of dark matter always there, halos lit at the well-joined nodes; and a star per done item.
  */
-export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web', o: CosmicOptions): string {
+export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web'): string {
   const { w, h, k, cut } = FRAMES[specName]
   const r = rng(7)
   const f = 1 - c.m
@@ -408,7 +400,7 @@ export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web', o: CosmicOpt
   }
   const inset = 2
   const base = `<path d="M${n2(-w / 2 + cut + inset)} ${n2(-h / 2 + inset)}H${n2(w / 2 - inset)}V${n2(h / 2 - cut - inset)}L${n2(w / 2 - cut - inset)} ${n2(h / 2 - inset)}H${n2(-w / 2 + inset)}V${n2(-h / 2 + cut + inset)}Z" fill="${mid}" fill-opacity="${n2(op)}"/>`
-  const cmb = `<g class="mx-cmb">${base}<g${moving('drift', o)}>${spots(hot, op * 0.26)}${spots(hot, op * 0.18)}${spots(cold, 0.3)}</g></g>`
+  const cmb = `<g class="mx-cmb">${base}<g${moving('drift')}>${spots(hot, op * 0.26)}${spots(hot, op * 0.18)}${spots(cold, 0.3)}</g></g>`
 
   // ── The cosmic web: 64 nodes in nine clumps; each joined to its three nearest; shortest filaments first. ──
   const rw = rng(11)
@@ -451,7 +443,7 @@ export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web', o: CosmicOpt
   const lit = shown.map(line).join('')
   const web =
     `<g class="mx-web" fill="none"><path d="${edges.map(line).join('')}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` +
-    (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n2(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map(q => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n2(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ''}${moving('flow', o, q)}/>`).join('')}` : '') +
+    (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n2(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map(q => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n2(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ''}${moving('flow', q)}/>`).join('')}` : '') +
     (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : '') +
     '</g>'
 
@@ -480,18 +472,18 @@ export function cosmicBackdrop(c: Cosmic, specName: 'pane' | 'web', o: CosmicOpt
       return `<circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(1.9 * k)}" fill="none" stroke="${hue}" stroke-width=".7"/><circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(0.6 * k)}" fill="${hue}"/>`
     })
     .join('')
-  const stars = shapes ? `<g class="mx-stars" opacity=".85"><g transform="scale(1 ${n2(flat)})"><g${moving('turn', o)}>${shapes}</g></g></g>` : ''
+  const stars = shapes ? `<g class="mx-stars" opacity=".85"><g transform="scale(1 ${n2(flat)})"><g${moving('turn')}>${shapes}</g></g></g>` : ''
 
   return `<g class="mx-back">${cmb}${web}${stars}</g>`
 }
 
 // ── The timeline ──
 
-/** The timeline's sizes: the pane's (and the web board's on a phone), the web board's wide. `isFull`: with the readouts in it (the pane). */
-const LINES = { pane: { w: 428, s: 1 }, narrow: { w: 360, s: 1 }, wide: { w: 900, s: 1.45 } } as const
+/** The timeline's sizes: the web board's on a phone, and wide. */
+const LINES = { narrow: { w: 360, s: 1 }, wide: { w: 900, s: 1.45 } } as const
 export type TimelineSize = keyof typeof LINES
-/** How tall the timeline is at `size`: the pane's at most 154 (its galaxy grows by that and a gap of 6). */
-export const timelineHeight = (size: TimelineSize, isFull: boolean) => Math.round((isFull ? 154 : 130) * LINES[size].s)
+/** How tall the timeline is at `size`. */
+export const timelineHeight = (size: TimelineSize) => Math.round(130 * LINES[size].s)
 
 const INK = '#e8f7ff'
 const INK2 = '#c6d2e6'
@@ -503,33 +495,16 @@ const FONT = `font-family="Bahnschrift,'Segoe UI','Microsoft JhengHei',system-ui
 /** How wide a text is drawn, roughly: a CJK character a font size, others about 0.56 of one. */
 const wide = (text: string, size: number) => [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 0x2e7f ? size : size * 0.56), 0)
 
-/** Text split into at most `lines` lines of `width`: by word in English, by character in Chinese. */
-function wrap(text: string, size: number, width: number, lines: number): string[] {
-  const parts = getLang() === 'zh-TW' ? [...text] : text.split(/(?<= )/)
-  const out: string[] = ['']
-  for (const part of parts) {
-    const last = out[out.length - 1]!
-    if (wide(last + part, size) > width && last.trim()) out.push(part.trimStart())
-    else out[out.length - 1] = last + part
-  }
-  if (out.length > lines) {
-    out.length = lines
-    out[lines - 1] = `${out[lines - 1]!.replace(/.$/u, '')}…`
-  }
-
-  return out.map(l => l.trimEnd())
-}
-
 /**
  * The cosmic timeline: from the Big Bang (a cap: the plasma before first light) and first light (z = 1089) to today on
  * a log(1+z) scale, each epoch a band (lived through: solid; ahead: outlined and hatched), the z ticks with cosmic time
  * under them, a diamond per release where it shipped, the project's marker (a lime needle and lamp) and a photon running
- * from first light to it; above, the redshift and the CMB temperature, and (1+z) in alien numerals. `isFull` (the pane):
- * with the epoch, [Fe/H] and its line in words, which the web board shows as text beside it.
+ * from first light to it; above, the redshift and the CMB temperature, and (1+z) in alien numerals. The epoch, [Fe/H]
+ * and its line in words the web board shows as text beside it.
  */
-export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { isFull: boolean }): { svg: string; h: number; w: number } {
+export function timelineSvg(c: Cosmic, size: TimelineSize): { svg: string; h: number; w: number } {
   const { w: W, s } = LINES[size]
-  const H = timelineHeight(size, o.isFull)
+  const H = timelineHeight(size)
   const pad = 14 * s
   const cap = 26 * s
   const x0 = pad + cap
@@ -540,7 +515,7 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   const now = X(c.z)
   const text = (x: number, y: number, words: string, size2: number, fill: string, extra = '') => `<text x="${n2(x)}" y="${n2(y)}" ${FONT} font-size="${n2(size2 * s)}" fill="${fill}"${extra}>${escapeText(words)}</text>`
 
-  // Row 1: the title, and the figures; row 2: the epoch and the metals (the pane), and (1+z) in alien numerals.
+  // Row 1: the title, and the figures; row 2: the releases, and (1+z) in alien numerals.
   const zt = `z ${fmtZ(c.z)} · ${fmtT(c.T)} K`
   let head = text(pad, 14 * s, t('cosmic.title'), 11, INK2, ' font-weight="600"') + text(W - pad, 14 * s, zt, 12, INK, ' text-anchor="end" font-weight="600"')
   const alien = alienGlyph(1 + c.z, 0, 0, 12 * s, LIME)
@@ -548,13 +523,7 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   const plusZ = `1+z ${fmtZ(1 + c.z)}`
   head += `<g aria-hidden="true">${alienGlyph(1 + c.z, alienX, 20 * s, 12 * s, LIME).svg}</g>` + text(alienX - 6 * s, 30 * s, plusZ, 10, FAINT, ' text-anchor="end"')
   const room = alienX - 6 * s - wide(plusZ, 10 * s) - 10 * s - pad
-  if (o.isFull) {
-    const epoch = t(`cosmic.epoch.${c.epoch}` as MessageKey)
-    const metals = `[Fe/H] ${fmtFeh(c.feh)} · ${t(`cosmic.pop.${c.pop}` as MessageKey)}`
-    const ew = wide(epoch, 12 * s)
-    head += text(pad, 30 * s, epoch, 12, LIME, ' font-weight="700"')
-    if (ew + 8 * s + wide(metals, 10.5 * s) <= room) head += text(pad + ew + 8 * s, 30 * s, metals, 10.5, INK2)
-  } else if (wide(releaseLine(c), 10.5 * s) <= room) head += text(pad, 30 * s, `◆ ${releaseLine(c)}`, 10.5, DIM)
+  if (wide(releaseLine(c), 10.5 * s) <= room) head += text(pad, 30 * s, `◆ ${releaseLine(c)}`, 10.5, DIM)
 
   // The bands: lived through solid, ahead outlined and hatched (a hatch drawn as lines: it reads without color).
   let bands = ''
@@ -617,26 +586,19 @@ export function timelineSvg(c: Cosmic, size: TimelineSize, o: CosmicOptions & { 
   const run = now - x0
   const photon =
     run > 6 * s
-      ? `<g${moving('run', o)}><rect x="${n2(x0)}" y="${n2(by + bh / 2 - 2.2 * s)}" width="${n2(run - 4.4 * s)}" height="${n2(4.4 * s)}" fill="none"/><circle cx="${n2(x0 + 2.2 * s)}" cy="${n2(by + bh / 2)}" r="${n2(2.2 * s)}" fill="#f4f8ff"/></g>`
+      ? `<g${moving('run')}><rect x="${n2(x0)}" y="${n2(by + bh / 2 - 2.2 * s)}" width="${n2(run - 4.4 * s)}" height="${n2(4.4 * s)}" fill="none"/><circle cx="${n2(x0 + 2.2 * s)}" cy="${n2(by + bh / 2)}" r="${n2(2.2 * s)}" fill="#f4f8ff"/></g>`
       : ''
-  const marker = `<path d="M${n2(now)} ${n2(by - 4 * s)}V${n2(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n2(2.2 * s)}"/><path d="M${n2(now)} ${n2(by + bh + 3 * s)}l${n2(-6 * s)} ${n2(9 * s)}h${n2(12 * s)}z" fill="${LIME}"${moving('lamp', o)}/>`
+  const marker = `<path d="M${n2(now)} ${n2(by - 4 * s)}V${n2(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n2(2.2 * s)}"/><path d="M${n2(now)} ${n2(by + bh + 3 * s)}l${n2(-6 * s)} ${n2(9 * s)}h${n2(12 * s)}z" fill="${LIME}"${moving('lamp')}/>`
 
-  // The pane: the epoch's line (two lines at most), and the singularity's when everything is done.
-  let plain = ''
-  if (o.isFull) {
-    plain = wrap(plainLine(c), 10.5 * s, W - 2 * pad, 2)
-      .map((l, i) => text(pad, by + bh + 52 * s + i * 13 * s, l, 10.5, INK2))
-      .join('')
-  }
   const frame = `<path d="M${n2(10 * s)} .5H${n2(W - 0.5)}V${n2(H - 10 * s)}L${n2(W - 10 * s)} ${n2(H - 0.5)}H.5V${n2(10 * s)}Z" fill="${SPACE}" stroke="#2c3a57"/>`
-  const svg = `${frame}${head}${bands}${names}${ticks}${years}${releases}${photon}${marker}${plain}`
+  const svg = `${frame}${head}${bands}${names}${ticks}${years}${releases}${photon}${marker}`
 
   return { svg, h: H, w: W }
 }
 
 /** The timeline as a picture of its own (the web board's, beside its readouts in text): no style in it, its rules in app.css. */
 export function timelinePicture(c: Cosmic, size: TimelineSize): string {
-  const { svg, w, h } = timelineSvg(c, size, { mode: 'web', isFull: false })
+  const { svg, w, h } = timelineSvg(c, size)
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-svg">${svg}</svg>`
 }
@@ -649,12 +611,12 @@ export function timelinePicture(c: Cosmic, size: TimelineSize): string {
 export function backdropPicture(c: Cosmic, specName: 'pane' | 'web'): string {
   const { w, h, cut } = FRAMES[specName]
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName, { mode: 'web' })}</g></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName)}</g></svg>`
 }
 
 /** The history as the web board shows it: the timelines, the layers behind the galaxy, the readouts and every line in words (core/src/tools.ts). */
 export type CosmicJson = {
-  /** The layers behind the galaxy, at the wide galaxy's size and the narrow (the pane's) one. */
+  /** The layers behind the galaxy, at the wide galaxy's size and the narrow (SPECS.pane, a phone's) one. */
   backWide: string
   backNarrow: string
   label: string

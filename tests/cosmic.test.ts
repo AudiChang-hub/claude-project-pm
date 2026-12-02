@@ -1,7 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  COSMIC_PANE_CSS,
   COSMIC_WEB_CSS,
   EPOCHS,
   T0,
@@ -9,6 +8,7 @@ import {
   Z_FIRST,
   Z_LAMBDA,
   alienDigits,
+  backdropPicture,
   cmbTemperature,
   cosmicAlt,
   cosmicBackdrop,
@@ -25,10 +25,9 @@ import {
   readoutsOf,
   redshiftOf,
   timelineHeight,
-  timelineSvg,
+  timelinePicture,
 } from '../hooks/cosmic'
 import type { HistoryItem, Release } from '../hooks/cosmic'
-import { cosmosScene, galaxySvg } from '../hooks/galaxy'
 import { MESSAGES, setLang } from '../hooks/messages'
 import type { MessageKey } from '../hooks/messages'
 
@@ -47,8 +46,6 @@ function history(done: number, open: number, per = 0): { ledger: HistoryItem[]; 
 
   return { ledger, releases }
 }
-const scene = (open: number) =>
-  cosmosScene({ sessions: [{ ref: 's1', name: 'Acme s1', status: 'running' as const, isHandoff: false, background: 0, said: '', next: '', time: '', codes: [] }].slice(0, open ? 1 : 0), agents: [], items: [], done: 3, ratio: open ? 0.5 : 1 })
 
 test('the mapping: first light at no history, redshift falling monotonically toward 0 and never reaching it (T-80)', () => {
   expect(redshiftOf(0)).toBe(Z_FIRST)
@@ -176,37 +173,40 @@ test('every word of the timeline in both languages, the same names in each (T-80
   setLang('en')
 })
 
-test('the pane: the history behind the bodies and its timeline under them, at most 160 px taller, moving on the half-second grid (T-80)', () => {
+test('the web board: the history behind the galaxy and its timeline as pictures of their own, pure vector, every motion in its rules (T-80, T-93)', () => {
   setLang('en')
+  // The motions the board's rules give (app.css has them word for word: core/test/cosmic.spec.ts), and their phases.
+  const moving = new Set([...COSMIC_WEB_CSS.join('').matchAll(/\.mx-([a-z]+)\{animation:/g)].map(m => m[1]!))
+  const phases = new Set([...COSMIC_WEB_CSS.join('').matchAll(/\.mx-([a-z]+)\.mx-(k\d)\{animation-delay:/g)].map(m => `${m[1]} ${m[2]}`))
+  expect([...moving].sort()).toEqual(['drift', 'flow', 'lamp', 'run', 'turn'])
   for (const [done, open, per] of [[0, 2, 0], [4, 3, 0], [26, 7, 8], [110, 5, 7], [110, 0, 7]] as const) {
     const h = history(done, open, per)
     const c = cosmicOf(h.ledger, h.releases, NOW)
-    const clock = 1234.5
-    const plain = galaxySvg(scene(open), 'pane', { mode: 'pane', id: 'gp', clock })
-    const g = galaxySvg(scene(open), 'pane', { mode: 'pane', id: 'gp', clock, cosmic: { back: cosmicBackdrop(c, 'pane', { mode: 'pane', clock }), below: timelineSvg(c, 'pane', { mode: 'pane', clock, isFull: true }), css: COSMIC_PANE_CSS } }).svg
-    const height = (svg: string) => Number(/<svg [^>]*height="(\d+)"/.exec(svg)![1])
-    expect(height(g) - height(plain.svg)).toBe(6 + timelineHeight('pane', true))
-    expect(height(g) - height(plain.svg)).toBeLessThanOrEqual(170)
-    // Pure vector, within the Svg's size, its words escaped; the rules in its own <style>, reduce motion stills it.
-    expect(g.length).toBeLessThan(131_072)
-    expect(g).not.toMatch(/data:|<image|href=|<script|foreignObject/)
-    for (const rule of COSMIC_PANE_CSS) expect(g).toContain(rule)
-    expect(g).toContain('@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}')
-    // Behind the bodies: the layers come before the galaxy's scene.
-    expect(g.indexOf('mx-back')).toBeLessThan(g.indexOf('gx-scene'))
-    // Every part's delay from the clock, on the half-second grid.
-    const delays = [...g.matchAll(/class="mx-[a-z]+(?: mx-k\d)?"(?: opacity="0")? style="animation-delay:-([\d.]+)s"/g)].map(m => Number(m[1]))
-    expect(delays.length).toBeGreaterThanOrEqual(c.D ? 3 : 2)
-    for (const d of delays) expect(d * 2).toBe(Math.round(d * 2))
-    // The same galaxy without the history: v1.4's picture, untouched.
-    expect(galaxySvg(scene(open), 'pane', { mode: 'pane', id: 'gp', clock }).svg).toBe(plain.svg)
+    const pictures = { backNarrow: backdropPicture(c, 'pane'), backWide: backdropPicture(c, 'web'), narrow: timelinePicture(c, 'narrow'), wide: timelinePicture(c, 'wide') }
+    expect(pictures.backNarrow).toMatch(/^<svg [^>]*viewBox="0 0 428 236" class="mx-under">/)
+    expect(pictures.backWide).toMatch(/^<svg [^>]*viewBox="0 0 900 470" class="mx-under">/)
+    for (const size of ['narrow', 'wide'] as const) expect(Number(/^<svg [^>]*height="(\d+)"/.exec(pictures[size])![1])).toBe(timelineHeight(size))
+    const seen = new Set<string>()
+    for (const svg of Object.values(pictures)) {
+      // Pure vector, within the Svg's size; no style (the board's CSP): its rules are the board's.
+      expect(svg.length).toBeLessThan(131_072)
+      expect(svg).not.toMatch(/data:|<image|href=|<script|foreignObject|style=/)
+      for (const m of svg.matchAll(/class="mx-([a-z]+)(?: mx-(k\d))?"/g)) {
+        if (!moving.has(m[1]!)) continue
+        seen.add(m[1]!)
+        if (m[2]) expect(phases.has(`${m[1]} ${m[2]}`) ? 'ruled' : `mx-${m[1]} mx-${m[2]}: no rule`).toBe('ruled')
+      }
+    }
+    // Every part moves: the CMB drifting, the marker's lamp; the photon, the filaments and the stars once there is a history.
+    for (const cls of ['drift', 'lamp']) expect(seen.has(cls) ? cls : `mx-${cls}: not drawn`).toBe(cls)
+    if (c.D) for (const cls of ['turn']) expect(seen.has(cls) ? cls : `mx-${cls}: not drawn`).toBe(cls)
   }
 })
 
 test('the layers grow with the history: more filaments, more stars, the CMB cooler; populations told by shape (T-80)', () => {
   const at = (done: number, per: number) => {
     const h = history(done, 2, per)
-    return cosmicBackdrop(cosmicOf(h.ledger, h.releases, NOW), 'pane', { mode: 'web' })
+    return cosmicBackdrop(cosmicOf(h.ledger, h.releases, NOW), 'pane')
   }
   const lit = (svg: string) => (/stroke="#7d9cff"[^>]*/.exec(svg) ? (/<path d="([^"]*)" stroke="#7d9cff"/.exec(svg)?.[1]?.match(/M/g) ?? []).length : 0)
   const early = at(2, 0)
@@ -219,24 +219,35 @@ test('the layers grow with the history: more filaments, more stars, the CMB cool
   // The web board's: classes only, no style (its CSP), the same motions as app.css's rules.
   expect(late).not.toMatch(/style=/)
   for (const cls of ['mx-drift', 'mx-flow', 'mx-turn']) expect(late).toContain(`class="${cls}"`)
-  expect(COSMIC_WEB_CSS.filter(r => r.startsWith('@keyframes'))).toEqual(COSMIC_PANE_CSS.filter(r => r.startsWith('@keyframes')))
+  // Every keyframes the board loads moves transform and opacity only, and every motion drawn has its rule.
+  const frames = COSMIC_WEB_CSS.filter(r => r.startsWith('@keyframes'))
+  expect(frames.length).toBe(5)
+  for (const rule of frames) {
+    const body = /^@keyframes mx-[a-z]+\{((?:[^{}]*\{[^{}]*\})*)\}$/.exec(rule)?.[1]
+    expect(body === undefined ? `${rule}: not one keyframes` : body.replace(/(transform|opacity):[^;}]*;?/g, '').replace(/[\d.%,\s]+\{\}/g, '').replace(/(from|to)\{\}/g, '')).toBe('')
+  }
+  for (const cls of ['drift', 'flow', 'turn', 'run', 'lamp']) {
+    const rule = COSMIC_WEB_CSS.find(r => r.startsWith(`.mx-${cls}{animation:`))
+    expect(rule && frames.some(f => f.startsWith(`@keyframes ${/animation:(mx-[a-z]+) /.exec(rule)![1]}{`)) ? cls : `mx-${cls}: no rule or keyframes`).toBe(cls)
+  }
 })
 
 test('the timeline says it without color: lived bands solid, ahead hatched, a diamond per release, the marker, the photon (T-80)', () => {
   setLang('zh-TW')
   const h = history(26, 7, 8)
   const c = cosmicOf(h.ledger, h.releases, NOW)
-  const { svg } = timelineSvg(c, 'pane', { mode: 'pane', clock: 0, isFull: true })
+  // The board's phone timeline (the wide one is drawn by the same code).
+  const svg = timelinePicture(c, 'narrow')
   expect((svg.match(/l3 3l-3 3l-3 -3z/g) ?? []).length).toBe(c.R)
   expect(svg).toMatch(/<path class="mx-hatch" d="[^"]+" stroke="#6b789a" stroke-width="[\d.]+"\/>/)
   // The photon: one dot in a group spanning the way, moved by an eighth of the group's own width a step.
   expect((svg.match(/class="mx-run"/g) ?? []).length).toBe(1)
-  expect(COSMIC_PANE_CSS).toContain('.mx-run{transform-box:fill-box}')
+  expect(COSMIC_WEB_CSS).toContain('.mx-run{transform-box:fill-box}')
   expect(svg).toContain('class="mx-lamp"')
   expect(svg).toContain(MESSAGES['zh-TW'][`cosmic.epoch.${c.epoch}` as MessageKey])
   expect(svg).toContain('大霹靂')
   // An escape for every word: a project's words never become markup.
-  expect(svg).not.toMatch(/<(?!\/?(path|text|rect|circle|g)\b)/)
+  expect(svg).not.toMatch(/<(?!\/?(svg|path|text|rect|circle|g)\b)/)
   setLang('en')
 })
 

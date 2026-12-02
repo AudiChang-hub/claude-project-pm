@@ -359,7 +359,7 @@ function isAgentId(id) {
 }
 // ── hooks/galaxy.ts, compiled (T-73): the PM as a black hole, its sessions, agents and open items as bodies ──
 // galaxy:begin
-const { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
+const { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
 const getLang = () => lang;
 // ../hooks/galaxy.ts
 var TAU = Math.PI * 2;
@@ -552,18 +552,17 @@ var OUTER_ORDER = ["beacon", "supernova", "cluster", "pulsar", "whitedwarf", "br
 var BODY_PRIORITY = ["beacon", "supernova", "cracked", "ringed", "nursery", "redgiant", "comet", "star", "reddwarf", "pulsar", "whitedwarf", "browndwarf", "cluster", "planet"];
 var SIZE = { star: 10, redgiant: 12, reddwarf: 9, beacon: 13, supernova: 12.5, pulsar: 17, whitedwarf: 8, browndwarf: 6, planet: 3, ringed: 8, cracked: 7, nursery: 16, cluster: 11, comet: 6 };
 var DENSE_AFTER = 12;
-var FPS = 12;
 var WEB_FPS = 8;
 var DENSE_WEB_FPS = 6;
 var n3 = (v) => (Math.round(v * 1e3) / 1e3).toString();
-var onGrid = (seconds, fps = FPS) => Math.round(seconds * fps) / fps;
+var onGrid = (seconds, fps) => Math.round(seconds * fps) / fps;
 var lapUnit = (fps) => {
   let k = 1;
   while (1e3 * k % fps) k++;
   return k / fps;
 };
 var onLap = (seconds, fps) => Math.max(lapUnit(fps), Math.round(seconds / lapUnit(fps)) * lapUnit(fps));
-var stepCount = (T, fps = FPS) => Math.max(1, Math.round(T * fps));
+var stepCount = (T, fps) => Math.max(1, Math.round(T * fps));
 var RING_CSS = ".gx-ring{opacity:0}.gx-body:focus{outline:none}.gx-body:focus-visible .gx-ring,.gx-body.is-held .gx-ring{opacity:1}";
 var HOLD_CSS = ".gx-orb:hover,.gx-orb:hover>g>.gx-orb-r,.gx-orb:focus-within,.gx-orb:focus-within>g>.gx-orb-r,.gx-orb.is-held,.gx-orb.is-held>g>.gx-orb-r{animation-play-state:paused!important}";
 var KEYFRAMES_CSS = [
@@ -637,22 +636,18 @@ function galaxySvg(scene, specName, o) {
   const spec = SPECS[specName];
   const { k, w, h } = spec;
   const id = o.id.replace(/[^a-z0-9-]/gi, "");
-  const isWeb = o.mode === "web";
-  const clock = o.clock ?? 0;
   const fromClock = (s) => `calc(${n3(s)}s - var(--gx-t,0s))`;
-  const orbitDelay = (offset, period) => isWeb ? fromClock(-onGrid(mod(offset, period), fps)) : `${n2(-onGrid(mod(offset + clock, period)))}s`;
-  const delayOf = (s) => isWeb ? fromClock(onGrid(s, fps)) : `${n2(s)}s`;
+  const orbitDelay = (offset, period) => fromClock(-onGrid(mod(offset, period), fps));
+  const delayOf = (s) => fromClock(onGrid(s, fps));
   const move = (name, d, n, o2) => {
-    if (!isWeb) return ` style="animation:gx-${name} ${n2(d)}s steps(${n}) ${o2 ? `${o2} ` : ""}infinite${MOVES[name] ? " alternate" : ""}"`;
     const lap = name === "jit" ? d : name === "blink" ? 2 * onLap(d / 2, fps) : onLap(d, fps);
     const steps = n === 1 ? 1 : stepCount(lap, fps);
-    const shown2 = name === "jit" && fps !== FPS ? `jit${fps}` : name;
+    const shown2 = name === "jit" ? `jit${fps}` : name;
     return ` data-gx="${shown2}" data-gx-d="${n3(lap)}s" data-gx-n="${steps}" data-gx-o="${o2 ?? fromClock(0)}"`;
   };
-  const spin = (T) => move("spin", T, stepCount(T, fps), isWeb ? fromClock(0) : "0s");
+  const spin = (T) => move("spin", T, stepCount(T, fps), fromClock(0));
   const orbit = (rx, ry, T, phase2, inner2, isStill) => {
-    const at2 = isWeb ? phase2 : phase2 + clock;
-    const deg = mod(at2, T) / T * 360;
+    const deg = mod(phase2, T) / T * 360;
     const flat2 = ry / rx;
     const delay = orbitDelay(phase2, T);
     return `<g transform="scale(1 ${n2(flat2)})"><g class="gx-orb" transform="rotate(${n2(deg)})"${isStill ? "" : move("spin", T, stepCount(T, fps), delay)}><g transform="translate(${n2(rx)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${isStill ? "" : move("spinr", T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat2)})">${inner2}</g></g></g></g></g>`;
@@ -689,7 +684,7 @@ function galaxySvg(scene, specName, o) {
   const shownKeys = new Set(bodies.map((b) => b.key));
   const fast = bodies.filter((b) => ["inner", "center", "comet"].includes(b.ring) || b.ring === "local" && shownKeys.has(b.host ?? "")).length;
   const isDense = bodies.length > DENSE_AFTER;
-  const fps = !isWeb ? FPS : isDense ? DENSE_WEB_FPS : WEB_FPS;
+  const fps = isDense ? DENSE_WEB_FPS : WEB_FPS;
   const isFewMoving = fast <= 3;
   const centrePlanets = bodies.filter((b) => b.ring === "center" || b.ring === "local" && !shownKeys.has(b.host ?? ""));
   const hidden = new Set(centrePlanets.filter((b) => b.type === "planet").slice(spec.labels ? 6 : 3).map((b) => b.key));
@@ -758,7 +753,7 @@ function galaxySvg(scene, specName, o) {
         return "";
     }
   };
-  const wrap2 = (b, inner2, isMoving) => {
+  const wrap = (b, inner2, isMoving) => {
     const size = (SIZE[b.type] ?? 8) * k;
     const r = Math.max(spec.hit, size + 3);
     const label = spec.labels && b.type !== "planet" && (!isMoving || isFewMoving) ? plate(0, size + 15, b.type === "cluster" || b.type === "nursery" || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join("")}\u2026`, { size: 12 }) : "";
@@ -775,13 +770,13 @@ function galaxySvg(scene, specName, o) {
     const room = isDense ? 1 : 2;
     if (list.length > room) b.more = list.length - room;
     const local = list.slice(0, room).map((p, i) => {
-      const inner2 = wrap2(p, bodySvg(p, k, false), isMoving);
+      const inner2 = wrap(p, bodySvg(p, k, false), isMoving);
       const sx = 15 * k;
       const sy = 6 * k;
       const T = !isMoving ? LAP.planetSlow : isDense ? LAP.planetDense : LAP.planet;
       return orbit(sx, sy, T, i * T / 2, inner2, false);
     }).join("");
-    return wrap2(b, bodySvg(b, k, false), isMoving) + local;
+    return wrap(b, bodySvg(b, k, false), isMoving) + local;
   };
   const inner = bodies.filter((b) => b.ring === "inner");
   inner.forEach((b, i) => parts.push({ z: 2, svg: orbit(spec.inner[0], spec.inner[1], LAP.inner, i / Math.max(1, inner.length) * LAP.inner + 7, withPlanets(b, true), false) }));
@@ -794,7 +789,7 @@ function galaxySvg(scene, specName, o) {
   }
   const centre = centrePlanets.filter((b) => !hidden.has(b.key));
   const centreCount = centre.length + (hidden.size ? 1 : 0);
-  centre.forEach((b, i) => parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, i / Math.max(1, centreCount) * LAP.centre, wrap2(b, bodySvg(b, k, false), true), false) }));
+  centre.forEach((b, i) => parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, i / Math.max(1, centreCount) * LAP.centre, wrap(b, bodySvg(b, k, false), true), false) }));
   const shown = bodies.filter((b) => !hidden.has(b.key));
   if (hidden.size) {
     const list = centrePlanets.filter((b) => hidden.has(b.key));
@@ -809,7 +804,7 @@ function galaxySvg(scene, specName, o) {
       word: bodyName("cluster"),
       card: { what: t("galaxy.what.items", { n: list.length }), title: list.map((p) => p.name).join(t("list.joiner")), code: "", owner: "", said: t("galaxy.said.planetsMore"), next: "", time: "" }
     };
-    parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, centre.length / centreCount * LAP.centre, wrap2(more, bodySvg(more, k * 0.8, false), false), false) });
+    parts.push({ z: 1, svg: orbit(spec.center[0], spec.center[1], LAP.centre, centre.length / centreCount * LAP.centre, wrap(more, bodySvg(more, k * 0.8, false), false), false) });
     shown.push(more);
   }
   const comets = bodies.filter((b) => b.ring === "comet");
@@ -817,10 +812,10 @@ function galaxySvg(scene, specName, o) {
   comets.forEach((b, i) => {
     const T = LAP.comet;
     const ph = i / Math.max(1, comets.length) * T + 3;
-    const deg = (isWeb ? ph : ph + clock) % T / T * 360;
+    const deg = ph % T / T * 360;
     const delay = orbitDelay(ph, T);
     const tail = `<path d="M${n2(cR - 2.4 * k)} 0L${n2(cR)} ${n2(-34 * k)}L${n2(cR + 2.4 * k)} 0Z" fill="url(#${id}-tail)"/>`;
-    const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${move("spinr", T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap2(b, bodySvg(b, k, false), true)}</g></g></g>`;
+    const nucleus = `<g transform="translate(${n2(cR)} 0)"><g class="gx-orb-r" transform="rotate(${n2(-deg)})"${move("spinr", T, stepCount(T, fps), delay)}><g transform="scale(1 ${n2(1 / flat)}) rotate(${-tilt})">${wrap(b, bodySvg(b, k, false), true)}</g></g></g>`;
     parts.push({ z: 4, svg: `<g transform="rotate(${tilt}) scale(1 ${flat})"><g class="gx-orb" transform="rotate(${n2(deg)})"${move("spin", T, stepCount(T, fps), delay)}>${tail}${nucleus}</g></g>` });
   });
   const ratio = scene.ratio ?? 0;
@@ -846,8 +841,7 @@ function galaxySvg(scene, specName, o) {
   const singular = `${halo(16 * k)}<g class="gx-breathe"${move("breathe", 5, 60)}><circle r="${n2(9 * k)}" fill="none" stroke="${C.lime}" stroke-opacity=".7" stroke-dasharray="1.5 3"/><circle r="${n2(3 * k)}" fill="${C.white}"/></g>`;
   const isSingular = scene.isEmpty;
   const sorted = parts.sort((a, b) => a.z - b.z);
-  const age = o.oneShot?.age ?? 0;
-  const at = (s) => isWeb ? ` data-gx-at="${n2(s)}s"` : ` style="animation-delay:${n2(s - age)}s"`;
+  const at = (s) => ` data-gx-at="${n2(s)}s"`;
   const bangFx = () => {
     const debris = Array.from(
       { length: 22 },
@@ -865,31 +859,12 @@ function galaxySvg(scene, specName, o) {
     return `<g class="gx-fx gx-fx-crunch">${falling}${hole}<circle class="gx-flash" r="${n2(6 * k)}" fill="${C.white}"${at(2.3)}/></g>`;
   };
   const steady = isSingular ? `<g class="gx-scene gx-single">${singular}</g>` : `<g class="gx-scene"><g class="gx-core">${core}</g>${sorted.map((p, i) => `<g class="gx-part"${at(1 + i * 0.14)}>${p.svg}</g>`).join("")}</g>`;
-  const kind = o.oneShot?.kind;
-  const fx = isWeb ? `${isSingular ? "" : bangFx()}${crunchFx()}` : kind === "bang" && !isSingular ? bangFx() : kind === "crunch" ? crunchFx() : "";
-  const rootClass = ["gx-svg", !isWeb && kind && (kind === "crunch" || !isSingular) ? `is-${kind}` : ""].filter(Boolean).join(" ");
-  const style = isWeb ? "" : [
-    "svg:root{width:100%;height:100%}",
-    RING_CSS,
-    o.isInteractive ? ".gx-body{cursor:pointer}" : "",
-    HOLD_CSS,
-    ...KEYFRAMES_CSS,
-    ...ONE_SHOT_CSS,
-    appearCss(APPEAR_AT - age),
-    APPEAR_CSS,
-    ...o.cosmic?.css ?? [],
-    // The pane stills it for the system's reduce motion; the web board's own switch (html[data-motion]) does it there.
-    "@media (prefers-reduced-motion: reduce){.gx-svg *{animation:none!important}}"
-  ].join("");
+  const fx = `${isSingular ? "" : bangFx()}${crunchFx()}`;
   const defs = `<linearGradient id="${id}-tail" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${C.run}" stop-opacity=".85"/><stop offset="1" stop-color="${C.run}" stop-opacity="0"/></linearGradient>`;
   const cut = 14;
-  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.cosmic?.isUnder ? "none" : C.space}" stroke="${C.edge}"/>`;
+  const frame = `<path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="${o.isUnder ? "none" : C.space}" stroke="${C.edge}"/>`;
   const hud = spec.labels ? "" : plate(10, h - 10, isSingular ? bodyName("singularity") : scene.ratio === null ? "\u2014" : `${Math.round(ratio * 100)}%`, { size: 11, anchor: "start", fill: C.lime, weight: 600 });
-  const back = o.cosmic?.back ? `<g transform="translate(${w / 2} ${h / 2})">${o.cosmic.back}</g>` : "";
-  const below = o.cosmic?.below;
-  const fullH = below ? h + 6 + below.h : h;
-  const under = below ? `<g transform="translate(0 ${h + 6})">${below.svg}</g>` : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${fullH}" viewBox="0 0 ${w} ${fullH}" class="${rootClass}">${style ? `<style>${style}</style>` : ""}<defs>${defs}</defs>${frame}${back}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}${under}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="gx-svg"><defs>${defs}</defs>${frame}<g transform="translate(${w / 2} ${h / 2})">${steady}${fx}</g>${hud}</svg>`;
   const order = (b) => BODY_PRIORITY.indexOf(b.type);
   return { svg, bodies: [...shown].sort((a, b) => order(a) - order(b)), isSingular };
 }
@@ -1076,17 +1051,11 @@ var phaseDelay = (cls, k) => {
 var moveRule = ([cls, name, d, n, alt], delay) => `.mx-${cls}{animation:${name} ${d}s steps(${n})${delay(0)} infinite${alt ? " alternate" : ""}}`;
 var phaseRules = (delay) => COSMIC_MOVES.flatMap(([cls, , , , , n]) => Array.from({ length: n - 1 }, (_, i) => `.mx-${cls}.mx-k${i + 1}{animation-delay:${delay(phaseDelay(cls, i + 1)).trim()}}`));
 var webDelay = (s) => ` calc(${n22(s)}s - var(--gx-t,0s))`;
-var COSMIC_PANE_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, () => ""))];
 var COSMIC_WEB_CSS = [...COSMIC_KEYFRAMES, ...COSMIC_MOVES.map((m) => moveRule(m, webDelay)), ...phaseRules(webDelay)];
-function moving(cls, o, k = 0) {
+function moving(cls, k = 0) {
   const still = k ? ' opacity="0"' : "";
   const names = k ? `mx-${cls} mx-k${k}` : `mx-${cls}`;
-  if (o.mode === "web") return ` class="${names}"${still}`;
-  const [, , d, , alt] = moveOf(cls);
-  const lap = alt ? 2 * d : d;
-  const at = (o.clock ?? 0) - phaseDelay(cls, k);
-  const delay = Math.round((at % lap + lap) % lap * 2) / 2;
-  return ` class="${names}"${still} style="animation-delay:-${n22(delay)}s"`;
+  return ` class="${names}"${still}`;
 }
 function rng(seed) {
   let s = seed >>> 0 || 1;
@@ -1109,7 +1078,7 @@ function mix(stops, u) {
 var FRAMES = { pane: { w: 428, h: 236, k: 1, cut: 14, disk: [46, 196, 0.5] }, web: { w: 900, h: 470, k: 1.55, cut: 14, disk: [76, 380, 0.48] } };
 var MAX_STARS = 110;
 var POP_HUE = { III: "#a9d2ff", II: "#ffb979", I: "#ffe7a3" };
-function cosmicBackdrop(c, specName, o) {
+function cosmicBackdrop(c, specName) {
   const { w, h, k, cut } = FRAMES[specName];
   const r = rng(7);
   const f = 1 - c.m;
@@ -1130,7 +1099,7 @@ function cosmicBackdrop(c, specName, o) {
   };
   const inset = 2;
   const base = `<path d="M${n22(-w / 2 + cut + inset)} ${n22(-h / 2 + inset)}H${n22(w / 2 - inset)}V${n22(h / 2 - cut - inset)}L${n22(w / 2 - cut - inset)} ${n22(h / 2 - inset)}H${n22(-w / 2 + inset)}V${n22(-h / 2 + cut + inset)}Z" fill="${mid}" fill-opacity="${n22(op)}"/>`;
-  const cmb = `<g class="mx-cmb">${base}<g${moving("drift", o)}>${spots(hot, op * 0.26)}${spots(hot, op * 0.18)}${spots(cold, 0.3)}</g></g>`;
+  const cmb = `<g class="mx-cmb">${base}<g${moving("drift")}>${spots(hot, op * 0.26)}${spots(hot, op * 0.18)}${spots(cold, 0.3)}</g></g>`;
   const rw = rng(11);
   const iw = w / 2 - 18;
   const ih = h / 2 - 12;
@@ -1164,7 +1133,7 @@ function cosmicBackdrop(c, specName, o) {
   }
   const halos = c.m > 0.3 ? [...degree].filter(([, d]) => d >= 3).map(([i, d]) => `<circle cx="${n22(nodes[i][0])}" cy="${n22(nodes[i][1])}" r="${n22((0.6 + d * 0.25) * k)}"/>`).join("") : "";
   const lit = shown.map(line).join("");
-  const web = `<g class="mx-web" fill="none"><path d="${edges.map(line).join("")}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` + (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n22(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map((q) => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n22(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ""}${moving("flow", o, q)}/>`).join("")}` : "") + (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : "") + "</g>";
+  const web = `<g class="mx-web" fill="none"><path d="${edges.map(line).join("")}" stroke="#3a4a72" stroke-opacity=".3" stroke-width=".6" stroke-dasharray="1 4"/>` + (lit ? `<path d="${lit}" stroke="#7d9cff" stroke-opacity=".34" stroke-width="${n22(0.8 * Math.sqrt(k))}"/>${[0, 1, 2, 3].map((q) => `<path d="${lit}" stroke="#c9d8ff" stroke-opacity=".55" stroke-width="${n22(Math.sqrt(k))}" stroke-dasharray="2 14"${q ? ` stroke-dashoffset="${-4 * q}"` : ""}${moving("flow", q)}/>`).join("")}` : "") + (halos ? `<g fill="#c9d8ff" fill-opacity=".8">${halos}</g>` : "") + "</g>";
   const [R0, R1, flat] = FRAMES[specName].disk;
   const per = Math.max(1, Math.ceil(c.stars.length / MAX_STARS));
   const order = clamp(c.m * 1.1);
@@ -1184,11 +1153,11 @@ function cosmicBackdrop(c, specName, o) {
     if (pop === "II") return `<circle cx="${n22(x)}" cy="${n22(y)}" r="${n22(1.2 * k)}" fill="${hue}"/>`;
     return `<circle cx="${n22(x)}" cy="${n22(y)}" r="${n22(1.9 * k)}" fill="none" stroke="${hue}" stroke-width=".7"/><circle cx="${n22(x)}" cy="${n22(y)}" r="${n22(0.6 * k)}" fill="${hue}"/>`;
   }).join("");
-  const stars = shapes ? `<g class="mx-stars" opacity=".85"><g transform="scale(1 ${n22(flat)})"><g${moving("turn", o)}>${shapes}</g></g></g>` : "";
+  const stars = shapes ? `<g class="mx-stars" opacity=".85"><g transform="scale(1 ${n22(flat)})"><g${moving("turn")}>${shapes}</g></g></g>` : "";
   return `<g class="mx-back">${cmb}${web}${stars}</g>`;
 }
-var LINES = { pane: { w: 428, s: 1 }, narrow: { w: 360, s: 1 }, wide: { w: 900, s: 1.45 } };
-var timelineHeight = (size, isFull) => Math.round((isFull ? 154 : 130) * LINES[size].s);
+var LINES = { narrow: { w: 360, s: 1 }, wide: { w: 900, s: 1.45 } };
+var timelineHeight = (size) => Math.round(130 * LINES[size].s);
 var INK = "#e8f7ff";
 var INK2 = "#c6d2e6";
 var DIM = "#aab4c8";
@@ -1197,23 +1166,9 @@ var LIME = "#c4f550";
 var SPACE = "#060a12";
 var FONT = `font-family="Bahnschrift,'Segoe UI','Microsoft JhengHei',system-ui,sans-serif"`;
 var wide = (text, size) => [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 11903 ? size : size * 0.56), 0);
-function wrap(text, size, width, lines) {
-  const parts = getLang() === "zh-TW" ? [...text] : text.split(/(?<= )/);
-  const out = [""];
-  for (const part of parts) {
-    const last = out[out.length - 1];
-    if (wide(last + part, size) > width && last.trim()) out.push(part.trimStart());
-    else out[out.length - 1] = last + part;
-  }
-  if (out.length > lines) {
-    out.length = lines;
-    out[lines - 1] = `${out[lines - 1].replace(/.$/u, "")}\u2026`;
-  }
-  return out.map((l) => l.trimEnd());
-}
-function timelineSvg(c, size, o) {
+function timelineSvg(c, size) {
   const { w: W, s } = LINES[size];
-  const H = timelineHeight(size, o.isFull);
+  const H = timelineHeight(size);
   const pad = 14 * s;
   const cap = 26 * s;
   const x0 = pad + cap;
@@ -1230,13 +1185,7 @@ function timelineSvg(c, size, o) {
   const plusZ = `1+z ${fmtZ(1 + c.z)}`;
   head += `<g aria-hidden="true">${alienGlyph(1 + c.z, alienX, 20 * s, 12 * s, LIME).svg}</g>` + text(alienX - 6 * s, 30 * s, plusZ, 10, FAINT, ' text-anchor="end"');
   const room = alienX - 6 * s - wide(plusZ, 10 * s) - 10 * s - pad;
-  if (o.isFull) {
-    const epoch = t(`cosmic.epoch.${c.epoch}`);
-    const metals = `[Fe/H] ${fmtFeh(c.feh)} \xB7 ${t(`cosmic.pop.${c.pop}`)}`;
-    const ew = wide(epoch, 12 * s);
-    head += text(pad, 30 * s, epoch, 12, LIME, ' font-weight="700"');
-    if (ew + 8 * s + wide(metals, 10.5 * s) <= room) head += text(pad + ew + 8 * s, 30 * s, metals, 10.5, INK2);
-  } else if (wide(releaseLine(c), 10.5 * s) <= room) head += text(pad, 30 * s, `\u25C6 ${releaseLine(c)}`, 10.5, DIM);
+  if (wide(releaseLine(c), 10.5 * s) <= room) head += text(pad, 30 * s, `\u25C6 ${releaseLine(c)}`, 10.5, DIM);
   let bands = "";
   let hatch = "";
   const gap = 5 * s;
@@ -1281,23 +1230,19 @@ function timelineSvg(c, size, o) {
   const years = [Z_FIRST, 30, 6, 0].map((z) => text(X(z), by + bh + 36 * s, fmtYears(cosmicTime(z), true), 9.5, FAINT, ` text-anchor="${z === 0 ? "end" : z === Z_FIRST ? "start" : "middle"}"`)).join("");
   const releases = c.releases.map((r) => `<path d="M${n22(X(r.z))} ${n22(by - 2 * s)}l${n22(3 * s)} ${n22(3 * s)}l${n22(-3 * s)} ${n22(3 * s)}l${n22(-3 * s)} ${n22(-3 * s)}z" fill="#f4f8ff" stroke="${SPACE}" stroke-width=".8"/>`).join("");
   const run = now - x0;
-  const photon = run > 6 * s ? `<g${moving("run", o)}><rect x="${n22(x0)}" y="${n22(by + bh / 2 - 2.2 * s)}" width="${n22(run - 4.4 * s)}" height="${n22(4.4 * s)}" fill="none"/><circle cx="${n22(x0 + 2.2 * s)}" cy="${n22(by + bh / 2)}" r="${n22(2.2 * s)}" fill="#f4f8ff"/></g>` : "";
-  const marker = `<path d="M${n22(now)} ${n22(by - 4 * s)}V${n22(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n22(2.2 * s)}"/><path d="M${n22(now)} ${n22(by + bh + 3 * s)}l${n22(-6 * s)} ${n22(9 * s)}h${n22(12 * s)}z" fill="${LIME}"${moving("lamp", o)}/>`;
-  let plain = "";
-  if (o.isFull) {
-    plain = wrap(plainLine(c), 10.5 * s, W - 2 * pad, 2).map((l, i) => text(pad, by + bh + 52 * s + i * 13 * s, l, 10.5, INK2)).join("");
-  }
+  const photon = run > 6 * s ? `<g${moving("run")}><rect x="${n22(x0)}" y="${n22(by + bh / 2 - 2.2 * s)}" width="${n22(run - 4.4 * s)}" height="${n22(4.4 * s)}" fill="none"/><circle cx="${n22(x0 + 2.2 * s)}" cy="${n22(by + bh / 2)}" r="${n22(2.2 * s)}" fill="#f4f8ff"/></g>` : "";
+  const marker = `<path d="M${n22(now)} ${n22(by - 4 * s)}V${n22(by + bh + 4 * s)}" stroke="${LIME}" stroke-width="${n22(2.2 * s)}"/><path d="M${n22(now)} ${n22(by + bh + 3 * s)}l${n22(-6 * s)} ${n22(9 * s)}h${n22(12 * s)}z" fill="${LIME}"${moving("lamp")}/>`;
   const frame = `<path d="M${n22(10 * s)} .5H${n22(W - 0.5)}V${n22(H - 10 * s)}L${n22(W - 10 * s)} ${n22(H - 0.5)}H.5V${n22(10 * s)}Z" fill="${SPACE}" stroke="#2c3a57"/>`;
-  const svg = `${frame}${head}${bands}${names}${ticks}${years}${releases}${photon}${marker}${plain}`;
+  const svg = `${frame}${head}${bands}${names}${ticks}${years}${releases}${photon}${marker}`;
   return { svg, h: H, w: W };
 }
 function timelinePicture(c, size) {
-  const { svg, w, h } = timelineSvg(c, size, { mode: "web", isFull: false });
+  const { svg, w, h } = timelineSvg(c, size);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-svg">${svg}</svg>`;
 }
 function backdropPicture(c, specName) {
   const { w, h, cut } = FRAMES[specName];
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName, { mode: "web" })}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mx-under"><path d="M${cut} .5H${w - 0.5}V${h - cut}L${w - cut} ${h - 0.5}H.5V${cut}Z" fill="#060a12"/><g transform="translate(${w / 2} ${h / 2})">${cosmicBackdrop(c, specName)}</g></svg>`;
 }
 function cosmicJson(c) {
   return {
@@ -2475,7 +2420,7 @@ function evolutionAfter(seen, stage, lastDoneAt) {
   const pulse = lastDoneAt > seen.pulsed;
   return { seen: { stage: Math.max(stage, seen.stage), pulsed: Math.max(lastDoneAt, seen.pulsed) }, evolve, pulse };
 }
-return { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_PANE_CSS, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE: SPACE2, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost };
+return { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE: SPACE2, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost };
 })()
 // galaxy:end
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──

@@ -833,8 +833,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   // The project's history (T-80): its ledger and the releases git holds (kept in the project file, which the pane reads).
   const history = cosmicOf(project.ledger, await keptReleases(ctx, ref, project), now)
   // Its layers are a picture of their own under the galaxy's (history.backWide, backNarrow): the galaxy's frame unfilled.
-  const wide = galaxySvg(scene, 'web', { mode: 'web', id: 'gw', isInteractive: true, lastOpen: kept.lastOpen, cosmic: { back: '', isUnder: true } })
-  const narrow = galaxySvg(scene, 'pane', { mode: 'web', id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, cosmic: { back: '', isUnder: true } })
+  const wide = galaxySvg(scene, 'web', { id: 'gw', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
+  const narrow = galaxySvg(scene, 'pane', { id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
   const cosmos: CosmosJson = {
     history: cosmicJson(history),
     phase: kept.phase,
