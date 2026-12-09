@@ -117,6 +117,25 @@ export function stateOf(status: string, line: string, isIsolated: boolean): Agen
 }
 
 /**
+ * An ended agent the PM's SendMessage set going again (T-96): running from `now`, with no end, and no words yet of this
+ * round (the last round's reply was the PM's to read, and a running agent's line is its progress). One still running
+ * only gets the message: it is left as it is.
+ */
+export function resumedAgent(one: AgentRecord, now: number): AgentRecord {
+  if (one.state === 'running') return one
+  const { endedAt: _ended, result: _result, ...rest } = one
+
+  return { ...rest, state: 'running', resumedAt: now }
+}
+
+/** The PM's own agent a SendMessage `to` names (`a1b2c3`, `agent:a1b2c3`, however spaced or cased), or undefined. */
+export function agentOfRecipient(agents: readonly AgentRecord[], to: string): AgentRecord | undefined {
+  const id = to.trim().replace(/^agent:/i, '')
+
+  return id ? agents.find(a => isSameId(`agent:${a.id}`, `agent:${id}`)) : undefined
+}
+
+/**
  * What the PM's mod adds to an agent's prompt: the rules it works by, how to report, and the guidelines. One that may
  * write puts its full account in `detail`; one that only reads cannot write a file, so it puts it in its reply, which
  * the mod keeps. A QA agent gets the checklist and answers pass or fail instead of the usual first line (qa.ts).

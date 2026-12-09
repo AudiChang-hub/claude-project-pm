@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
@@ -14,7 +14,7 @@ import { boardAddressOf, coreProgramOf, isPlainProgram } from '../hooks/webboard
 import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithubUrl, isOlderVersion, isProjectSetUp, jsonOf, sumFor } from '../hooks/setup'
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
-import { bodyKey } from '../hooks/galaxy'
+import { agentBody, bodyKey } from '../hooks/galaxy'
 import { bandWidth } from '../hooks/sky'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -2678,6 +2678,74 @@ test("the PM's agents: in the background, in a worktree unless they only read, f
   merged = true
   expect(await ledger({ action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).toMatch(/^已更新工作項目 T-01/)
   expect(agents()[0]).toMatchObject({ state: 'done' })
+})
+
+test('T-96: an agent the PM sends its answer to runs again, and its next reply replaces the last round\'s file', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  const w = agentWorld(on, files, argv => (argv[1] === 'rev-parse' ? { exitCode: 0, stdout: 'true' } : null))
+  const sent: string[] = []
+  on('tool.call', { tool: 'SendMessage' }, ($, e) => {
+    sent.push(String((e as unknown as Record<string, unknown>).to))
+
+    return { result: 'sent' }
+  })
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; [k: string]: unknown }[]
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const send = (to: string) => $.tool.call({ tool: 'SendMessage', to, message: '選 A' } as never)
+
+  // One that only reads (the mod keeps its reply) and one in a worktree (asked to write a file of its own).
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-20 比較兩種匯出做法', prompt: '比較', subagent_type: 'Explore' } as never)
+  await $.agent.spawn({ tool_use_id: 'call-2', prompt: '改匯出', description: 'T-21 改匯出格式', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-5', background: true, fork: false } as never)
+  const asked = /寫進這個檔案：(\S+\.md)。/.exec(w.spawned[0]!.prompt)![1]!
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-2', description: 'T-21 改匯出格式', prompt: '改匯出', subagent_type: 'general-purpose' } as never)
+
+  // Both stop for a decision: waiting on the person, and their full replies on file.
+  const ask = '[waiting_user] 兩種做法待選：A 改欄位、B 加新表\n細節：A 較快，B 較乾淨'
+  await $.prompt.submit({ text: notice('a1', ask), isMeta: true } as never)
+  files.set(asked, `${ask}\n`)
+  await $.prompt.submit({ text: notice('a2', ask, worktreeOf('a2')), isMeta: true } as never)
+  const kept = `${DIR}/reports/agents/a1.md`
+  expect(files.get(kept)).toBe(`${ask}\n`)
+  expect(agents().map(a => a.state)).toEqual(['decide', 'decide'])
+  const asking = await board()
+  expect(asking).toMatch(/- \[Agent 待決定\] T-20 比較兩種匯出做法/)
+  // The pane's "waiting on you" counts them; the galaxy and the band draw each as a beacon.
+  expect(kpiOf([], agents() as never)).toMatchObject({ asking: 2, runningAgents: 0 })
+  expect(agents().map(a => agentBody(a.state as never))).toEqual(['beacon', 'beacon'])
+
+  // The PM passes the person's choice on: both run again, and nothing waits on the person.
+  await clock.advance(60_000)
+  await send('a1')
+  await send('agent:a2')
+  expect(sent).toEqual(['a1', 'agent:a2'])
+  expect(agents().map(a => a.state)).toEqual(['running', 'running'])
+  expect(agents()[0]).not.toHaveProperty('endedAt')
+  expect(agents()[0]!.resumedAt).toBe(NOW + 60_000)
+  const resumed = await board()
+  expect(resumed).not.toMatch(/待決定/)
+  expect(kpiOf([], agents() as never)).toMatchObject({ asking: 0, runningAgents: 2 })
+  expect(agents().map(a => agentBody(a.state as never))).toEqual(['comet', 'comet'])
+  expect(resumed).toMatch(/- ◆ \[執行中\] T-20 比較兩種匯出做法（a1）・已執行 0 分鐘\n/)
+  // Still alive by the engine's list: not taken for lost.
+  await clock.advance(31_000)
+  expect(agents().map(a => a.state)).toEqual(['running', 'running'])
+
+  // They finish this round: where they stand now, and the file the PM is pointed to holds this round's reply.
+  const done = '[done] 依 A 改好欄位\n做法：改欄位順序，補 2 項測試'
+  await $.prompt.submit({ text: notice('a1', done), isMeta: true } as never)
+  await $.prompt.submit({ text: notice('a2', done, worktreeOf('a2')), isMeta: true } as never)
+  expect(agents().map(a => a.state)).toEqual(['done', 'done'])
+  expect(files.get(kept)).toBe(`${done}\n`)
+  // The worktree agent did not write its file again this round: the mod keeps the reply, and points there.
+  expect(agents()[1]!.detail).toBe(`${DIR}/reports/agents/a2.md`)
+  expect(files.get(`${DIR}/reports/agents/a2.md`)).toBe(`${done}\n`)
+  expect(w.seen.at(-1)).toContain(`詳細：${DIR}/reports/agents/a2.md`)
+  // A message to a session, or to an agent that is not the PM's, changes no agent.
+  await send('local_open')
+  await send('zzz')
+  expect(agents().map(a => a.state)).toEqual(['done', 'done'])
 })
 
 test('an agent that may write is refused outside git; one that only reads goes ahead', ZH, async ($, on) => {

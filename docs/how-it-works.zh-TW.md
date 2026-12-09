@@ -99,7 +99,8 @@ PM 自己呼叫 Agent 時，mod 會：
 - 把會寫檔的 Agent 放進自己的 git worktree（`isolation: "worktree"`），在那裡 commit，交給 PM 驗收和合併；`Explore`、`Plan`、`claude-code-guide` 只讀，留在原資料夾；不是 git repo 的專案，會寫檔的 Agent 會被拒絕；
 - 在它的指示後面附上說明：回覆只寫一行（`[狀態, commit] 摘要`）、完整內容寫進詳細檔、不要 push 或發布，以及你的開發準則；
 - 把 PM 收到的結束通知裡的回覆，縮成第一行加詳細檔路徑，其餘內容存在檔案裡；
-- 讓 Agent 可以讀 ledger，但不能修改。
+- 讓 Agent 可以讀 ledger，但不能修改；
+- PM 用 `SendMessage` 傳訊息給已結束的 Agent（例如轉達你對它問題的回答）時，不論它原本是什麼狀態，從那一刻起都算執行中，直到下一次結束通知說明它的狀態；那次的回覆會取代存在檔案裡的上一次回覆，除非 Agent 自己重寫了詳細檔。
 
 每個 Agent 都記在 PM 的紀錄裡：執行中、已完成、待驗收（它在 worktree 分支上 commit 了，PM 還沒合併）、待決定、失敗，已中斷（PM 的程序結束時它還在執行），或已捨棄（它結束後工作項目被捨棄，或它的 commit 已不在任何分支上）。工作項目的負責人可以是 Agent（`agent:<agentId>`）；Agent 完成後 ledger 才能結案，有 commit 的要等合併進專案分支才算完成。看板有 Agents 區塊；星系裡每個 Agent 和 Session 一樣各是一個天體（執行中是彗星，之後是信標星、超新星殘骸或白矮星，見上方；已完成或已捨棄的就離開星系），卡片寫「Agent（PM 派的）」。Agent 失敗、需要決定、待驗收或已中斷時，會列在「需要處理」。設計和實測：[docs/design/agents.md](design/agents.md)。
 

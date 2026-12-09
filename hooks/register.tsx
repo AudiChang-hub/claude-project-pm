@@ -39,6 +39,7 @@ import {
   release,
   rememberBoard,
   report,
+  resumeAgent,
   startAgent,
   startTurn,
   str,
@@ -464,14 +465,23 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // The PM's message to an idle session that is costly to wake waits once, for the PM to weigh it (quota.ts).
+  // The PM's message to an idle session that is costly to wake waits once, for the PM to weigh it (quota.ts). One that
+  // reaches an agent of its own that had ended sets it going again: running until its next notice (T-96).
   on('tool.call', { tool: 'SendMessage' }, async ($, e, next) => {
     if (e.agentId === undefined) {
       const held = await heldSendReason($, e as unknown as Record<string, unknown>)
       if (held) return { deny: held }
     }
+    const result = await next(e)
+    // Never thrown past here: the catch below would send the message again.
+    try {
+      const to = str((e as unknown as Record<string, unknown>).to)
+      if (to && result.deny === undefined && result.isError !== true && (await isPmCall($, e.agentId))) await resumeAgent($, to)
+    } catch (err) {
+      $.ui.log(`project-pm: ${reason(err)}`)
+    }
 
-    return next(e)
+    return result
   }).catch(($, e, next) => next(e))
 
   // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts).

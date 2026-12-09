@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- An agent the PM sends a message to with `SendMessage` after it ended, such as the person's answer to its question, now shows as running again from that moment: it no longer stays *needs decision* on the board, in the galaxy and the band, or counted as waiting on you, until its next notification. That notification's reply now replaces the last round's on disk, where the detail file had kept the earlier reply (T-96).
+
 ## [1.6.0] - 2026-12-01
 
 ### Added

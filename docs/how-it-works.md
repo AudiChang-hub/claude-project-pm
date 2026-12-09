@@ -99,7 +99,8 @@ For the PM's own Agent calls the mod:
 - puts an agent that may write in a git worktree of its own (`isolation: "worktree"`), where it commits for the PM to verify and merge; `Explore`, `Plan` and `claude-code-guide` only read and stay in the folder; outside a git repository an agent that may write is refused;
 - adds a brief to its prompt: report in one line (`[status, commit] summary`), write the full account to a detail file, do not push or release, and your development guidelines;
 - cuts the agent's reply in the notification the PM reads to that first line and the detail file's path, and keeps the rest on disk;
-- lets an agent read the ledger but not change it.
+- lets an agent read the ledger but not change it;
+- takes an agent the PM sends a message with `SendMessage` (the person's answer to its question, say) as running again from that moment, whatever it ended as, until its next notification says where it stands; that reply replaces the last one on disk, unless the agent wrote its detail file again itself.
 
 Each agent is tracked in the PM's record: running, done, *to verify* (it committed on its worktree branch and the PM has not merged it yet), *needs decision*, failed, *interrupted* (the PM's process ended while it ran), or *dropped* (its work items were dropped after it ended, or no branch holds its commit any more). A work item's owner can be an agent (`agent:<agentId>`); the ledger closes it only once the agent is done, a commit counting once it is merged into the project's branch. The board has an *Agents* section; in the galaxy each agent is a body of its own, as sessions are (a comet while it runs, then a beacon star, a supernova remnant or a white dwarf, as above; a done or dropped one leaves it), and its card says *Agent (sent by the PM)*. An agent that failed, needs a decision, waits to be verified or was interrupted shows under *Needs attention*. The design and its tests: [docs/design/agents.md](design/agents.md).
 

@@ -148,6 +148,11 @@ export type AgentRecord = {
   isolated: boolean
   state: AgentState
   startedAt: number
+  /**
+   * When the PM's SendMessage last set it going again after it had ended (T-96): its current round runs from here, and
+   * a detail file not written since is an older round's.
+   */
+  resumedAt?: number
   endedAt?: number
   /** Its final reply's first line, clipped. */
   result?: string

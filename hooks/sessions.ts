@@ -1414,7 +1414,7 @@ export function tookText(ms: number): string {
 /** An agent's time: how long it has run, or how long it took. */
 export function agentTime(one: AgentRecord, now: number): string {
   return one.state === 'running'
-    ? t('board.agentRunning', { min: Math.max(0, Math.round((now - one.startedAt) / 60000)) })
+    ? t('board.agentRunning', { min: Math.max(0, Math.round((now - (one.resumedAt ?? one.startedAt)) / 60000)) })
     : t('board.agentTook', { took: tookText(one.durationMs ?? (one.endedAt ?? now) - one.startedAt) })
 }
 

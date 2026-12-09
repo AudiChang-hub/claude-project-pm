@@ -10,6 +10,7 @@ import {
   READ_ONLY_TYPES,
   agentMarkRefusal,
   agentName,
+  agentOfRecipient,
   agentToMark,
   commitOfLine,
   firstLine,
@@ -17,6 +18,7 @@ import {
   itemOf,
   markedAgents,
   noticesOf,
+  resumedAgent,
   settledAgentState,
   shortNotices,
   stateOf,
@@ -1130,6 +1132,17 @@ export async function startAgent($: EngineInterface, input: Record<string, unkno
 }
 
 /**
+ * The PM's SendMessage reached one of its own agents (T-96): one that had ended (waiting on a decision, done, failed…)
+ * runs again with the message, so it is running from now until its next notice says where it stands.
+ */
+export async function resumeAgent($: EngineInterface, to: string) {
+  const one = agentOfRecipient(agentRecords(), to)
+  if (!one || one.state === 'running') return
+  const now = await $.clock.now()
+  await changeAgents($, list => list.map(a => (a.id === one.id ? resumedAgent(a, now) : a)))
+}
+
+/**
  * Takes in the notifications of the PM's agents: each one's state, first line, usage and worktree. Its reply beyond the
  * first line goes to a file (unless it wrote the detail file it was asked to), and the text the PM reads keeps the first
  * line and that file's path. A notification of anything else passes as it came; one agent may notify more than once
@@ -1156,7 +1169,10 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
       updated[notice.id] = { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
       continue
     }
-    let detail = one.detail && (await $.fs.exists(one.detail)) ? one.detail : undefined
+    // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
+    // message seldom writes it again, and the mod's own copy is the last round's reply.
+    const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
+    let detail = isFresh ? one.detail : undefined
     if (!detail && notice.result.trim() !== line) {
       detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
       try {
