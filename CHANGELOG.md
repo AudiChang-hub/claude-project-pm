@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- A session whose transcript the PM's round failed to read (list_events failed, or the transcript could not be read) is now read again in the next rounds, up to three times, instead of only once it did something more: its status on the board and the PM's notice follow its last words once they are read, told once. Its status is not announced while it waits to be read again, and no round reads more transcripts than before (T-98).
+
 ## [1.6.1] - 2026-12-09
 
 ### Fixed

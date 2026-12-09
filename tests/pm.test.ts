@@ -4000,6 +4000,132 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-98: a session with no track of its own, so the board goes by its transcript, stops on a question whose turn ended
+ * well. The PM's round fails to read it at that activity (list_events errs, or answers that the transcript cannot be
+ * read). `first`: the read after it stops fails once. `again`: it was read and told before, does something more without
+ * running long enough to be seen running, and that read fails once. Either way it is read again the next round, with no
+ * new activity of its own, and told once: the question it waits on. `running`: it was told, then runs again and its
+ * read fails while it runs: that holds back nothing once it stops on a new question, told again.
+ */
+async function failedReadToast($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'first' | 'again' | 'running') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_q', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let failing: 'no' | 'call' | 'transcript' = 'no'
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_q') return next(e)
+    if (failing === 'call') throw new Error('socket hang up')
+    if (failing === 'transcript') return text('Transcript not available', true)
+
+    return text('[user] 列表要分頁嗎？\n[assistant] 要用分頁還是無限捲動？\n[result] done (success), 1 turns')
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const asking = lang === 'zh' ? '「商品列表頁」待你回覆' : '"商品列表頁" is waiting on you'
+  const onBoard = lang === 'zh' ? /- \[待回覆\] 「商品列表頁」\(local_q\)/ : /- \[Waiting on you\] "商品列表頁" \(local_q\)/
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+
+  // It stops on its question.
+  const stopAt = NOW + 60_000
+  list = [row(false, stopAt)]
+  if (kind === 'running') {
+    await clock.advance(31_000)
+    expect(toasts).toEqual([asking])
+    // It runs again, and the read made while it runs fails.
+    list = [row(true, stopAt + 60_000)]
+    failing = 'call'
+    await clock.advance(31_000)
+    // It stops on a new question, read well: told again, as any question after a run is.
+    list = [row(false, stopAt + 120_000)]
+    failing = 'no'
+    await clock.advance(31_000)
+    expect(toasts).toEqual([asking, asking])
+    expect(await board()).toMatch(onBoard)
+    return
+  }
+  if (kind === 'again') {
+    await clock.advance(31_000)
+    expect(toasts).toEqual([asking])
+    // It does something more, not seen running, and that read fails (list_events itself).
+    list = [row(false, stopAt + 120_000)]
+    failing = 'call'
+  } else {
+    // The read fails: the app answers that the transcript cannot be read.
+    failing = 'transcript'
+  }
+  await clock.advance(31_000)
+  // Nothing is told on a read that failed.
+  expect(toasts).toEqual(kind === 'again' ? [asking] : [])
+
+  // The next round reads it again, though it did nothing since: it waits on the person, told once.
+  failing = 'no'
+  await clock.advance(31_000)
+  expect(toasts).toEqual([asking])
+  expect(await board()).toMatch(onBoard)
+  // And no more after that.
+  await clock.advance(5 * 31_000)
+  expect(toasts).toEqual([asking])
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-98: a read that failed is tried again without new activity, then its question is told once (${lang})`, opts, async ($, on) => {
+    await failedReadToast($, on, lang, 'first')
+  })
+  test(`T-98: a read that failed after a notice is tried again, the board follows it, and the notice is not repeated (${lang})`, opts, async ($, on) => {
+    await failedReadToast($, on, lang, 'again')
+  })
+  test(`T-98: a read that failed while the session runs holds back no notice once it stops (${lang})`, opts, async ($, on) => {
+    await failedReadToast($, on, lang, 'running')
+  })
+}
+
+test('T-98: a read that keeps failing is tried a bounded number of times per activity, and a bounded number per round', ZH, async ($, on) => {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  // Ten sessions with no track, stopped, that no round can read: more than one round reads.
+  const ids = Array.from({ length: 10 }, (_, i) => `local_r${i}`)
+  const stopAt = NOW + 60_000
+  const list = ids.map(id => ({ sessionId: id, title: id, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(stopAt).toISOString() }))
+  const clock = mock.clock(on, { now: NOW })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  let round: string[] = []
+  const rounds: string[][] = []
+  on('mcp.call', { tool: 'list_sessions' }, () => {
+    if (round.length) rounds.push(round)
+    round = []
+
+    return text(JSON.stringify(list))
+  })
+  on('mcp.call', { tool: 'list_events' }, ($, e) => {
+    round.push(String(e.args?.session_id))
+
+    return text('Transcript not available', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  await clock.advance(20 * 31_000)
+  if (round.length) rounds.push(round)
+
+  // No round reads more than its share.
+  expect(rounds.every(one => one.length <= 8)).toBe(true)
+  // Each is read again after its read failed, up to three reads for the same activity, then left until it does more.
+  const reads = rounds.flat()
+  expect(ids.map(id => reads.filter(r => r === id).length)).toEqual(ids.map(() => 3))
+})
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })

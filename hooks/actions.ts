@@ -558,18 +558,43 @@ function isEndPending(one: Session, track: Track | undefined, word: LastWord | u
 }
 
 /**
+ * How many reads of a session's last word failed (list_events erred, or the transcript could not be read), by session
+ * and its last activity (T-98): one whose status needs those words is read again in the next rounds, without waiting
+ * for it to do more, until READ_TRIES reads of it have failed. A turn that ended in error is T-96's (endReads) instead.
+ */
+const failedReads = new Map<string, number>()
+const READ_TRIES = 3
+const failedReadsOf = (one: Session) => failedReads.get(endKey(one)) ?? 0
+
+/** Whether a session's status goes by its transcript's last word: untracked, tracked but behind, or a track that leaves it. */
+const needsWord = (one: Session, track: Track | undefined) => !track || isBehind(one, track) || needsTranscript(track)
+
+/**
+ * Whether a session's last word, which its status goes by, failed to be read at its last activity and will be read
+ * again (T-98). Its status waits to be announced meanwhile: what a failed read leaves is no word at all. Not while it
+ * runs: running does not go by its words, and its next stop is a new activity, read anew.
+ */
+function isReadRetried(one: Session, track: Track | undefined, word: LastWord | undefined): boolean {
+  if (one.isRunning || track?.endedInError === true || !needsWord(one, track)) return false
+
+  return !!word?.error && word.activity === one.lastActivityAt && failedReadsOf(one) < READ_TRIES
+}
+
+/**
  * Reads the last word of sessions untracked, tracked but behind, or whose track leaves how its last turn ended to the
  * transcript (a usage limit's words are there alone), that did something since they were last read.
  */
 export async function catchUp($: EngineInterface, list: Session[], asked = list) {
   const known = await read($, lastWords)
   const tracked = await read($, tracks)
-  const isUnread = (one: Session) => !tracked[one.id] || isBehind(one, tracked[one.id]!) || needsTranscript(tracked[one.id]!)
+  const isUnread = (one: Session) => needsWord(one, tracked[one.id])
   // A turn that ended in error is read first, and read again (a few times) while its transcript does not yet tell which
   // error ended it (T-96): until then its status is not announced.
   const isEndOpen = (one: Session) => isEndUnread(one, tracked[one.id], known[one.id]) && endReadsOf(one) < END_READS
+  // A read that failed is tried again, a few times, without waiting for the session to do more (T-98).
+  const isRetried = (one: Session) => isReadRetried(one, tracked[one.id], known[one.id])
   const stale = asked
-    .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one)))
+    .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one) || isRetried(one)))
     .sort((a, b) => Number(isEndOpen(b)) - Number(isEndOpen(a)))
     .slice(0, WORDS_PER_ROUND)
   if (stale.length === 0) return
@@ -577,6 +602,7 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
   for (const one of stale) {
     if (tracked[one.id]?.endedInError === true) endReads.set(endKey(one), endReadsOf(one) + 1)
     fresh[one.id] = await readLastWord($, one)
+    if (fresh[one.id]!.error && tracked[one.id]?.endedInError !== true) failedReads.set(endKey(one), failedReadsOf(one) + 1)
   }
   await update($, lastWords, all => {
     const kept = Object.fromEntries(Object.entries(all).filter(([id]) => list.some(s => s.id === id)))
@@ -839,7 +865,8 @@ export async function announce($: EngineInterface) {
     if (projectKey(one.cwd) !== self.projectKey) continue
     // A turn an error ended, the transcript not yet read for which (T-96): its task list or report would say it stopped
     // with work left, where a usage limit may have stopped it. It keeps the status it had until the transcript says.
-    if (isEndPending(one, all[one.id], words[one.id])) {
+    // Likewise a session whose words failed to be read and will be read again (T-98): what it held stands until then.
+    if (isEndPending(one, all[one.id], words[one.id]) || isReadRetried(one, all[one.id], words[one.id])) {
       const held = before?.get(one.id)
       if (held !== undefined) now_.set(one.id, held)
       continue
