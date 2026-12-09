@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - An agent the PM sends a message to with `SendMessage` after it ended, such as the person's answer to its question, now shows as running again from that moment: it no longer stays *needs decision* on the board, in the galaxy and the band, or counted as waiting on you, until its next notification. That notification's reply now replaces the last round's on disk, where the detail file had kept the earlier reply (T-96).
+- A session a usage limit stopped is now announced to the PM as stopped at the usage limit, with when it resets. A turn that ended in an error waits to be announced until its transcript says which error it was, so a session that had reported its work in progress and ticked every step is no longer told as "stopped with 0 steps left". A stop that only its report calls unfinished is now told without a count of steps (T-96).
 
 ## [1.6.0] - 2026-12-01
 

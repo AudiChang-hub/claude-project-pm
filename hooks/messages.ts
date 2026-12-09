@@ -56,8 +56,10 @@ const zhTW = {
   'toast.asking': '「{title}」待你回覆',
   'toast.failed': '「{title}」的 CI 失敗了',
   'toast.limit': '「{title}」用完額度，停在半途',
+  'toast.limitResumes': '「{title}」用完額度，停在半途，{time} 後可續',
   'toast.unreleased': '「{title}」已停下，但回報尚未交付',
   'toast.open': '「{title}」已停止，仍有 {n} 項步驟未完成',
+  'toast.reportedOpen': '「{title}」已停止，回報工作還沒做完',
 
   // The PM's instructions.
   'role.text': `# 你是「{project}」專案的 PM
@@ -710,8 +712,10 @@ const en: Record<MessageKey, string> = {
   'toast.asking': '"{title}" is waiting on you',
   'toast.failed': 'CI failed for "{title}"',
   'toast.limit': '"{title}" stopped midway at a usage limit',
+  'toast.limitResumes': '"{title}" stopped midway at a usage limit; resumes after {time}',
   'toast.unreleased': '"{title}" stopped, but its work is not delivered yet',
   'toast.open': '"{title}" stopped with {n} {n|step|steps} left',
+  'toast.reportedOpen': '"{title}" stopped; it reported its work is not finished',
 
   'role.text': `# You are the PM of the "{project}" project
 

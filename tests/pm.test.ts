@@ -3936,6 +3936,70 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-96: a session that reported "in progress" and ticked every step stops: met by a usage limit (`limit`), whose
+ * transcript the PM's first look at the stop cannot read yet, or ending its turn as it meant to (`reported`). The
+ * PM's notice waits for the transcript, then says the usage limit and when it resets; a stop its report calls
+ * unfinished says so. Never "0 steps left".
+ */
+async function stopToast($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'limit' | 'reported') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  const report = { status: 'in_progress', summary: '先改完第一個檔案，接著改第二個' }
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: NOW - 120_000 })))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let isReadable = false
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+    if (kind === 'reported') return text(`[assistant] 先改完第一個檔案。\n[result] done (success), 3 turns`)
+
+    return isReadable ? text(limitTranscript(HIT_LIMIT)) : text('not connected', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+
+  // Its turn ends: every step ticked, its report "in progress", the turn ended in error when a usage limit ended it.
+  await clock.advance(stopAt - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: NOW - 120_000, turnAt: stopAt, planAt: stopAt, endedInError: kind === 'limit' })))
+  list = [row(false, stopAt)]
+  await clock.advance(31_000)
+  if (kind === 'reported') {
+    expect(toasts).toEqual([lang === 'zh' ? '「商品列表頁」已停止，回報工作還沒做完' : '"商品列表頁" stopped; it reported its work is not finished'])
+    return
+  }
+  // Its transcript could not be read yet: nothing is said of it, least of all a count of steps.
+  expect(toasts).toEqual([])
+
+  // Read the next round: the usage limit, with when it resets.
+  isReadable = true
+  await clock.advance(31_000)
+  expect(toasts).toEqual([
+    lang === 'zh' ? '「商品列表頁」用完額度，停在半途，3pm (Asia/Taipei) 後可續' : '"商品列表頁" stopped midway at a usage limit; resumes after 3pm (Asia/Taipei)',
+  ])
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-96: a usage limit is told with when it resets, once its transcript says so, never as steps left (${lang})`, opts, async ($, on) => {
+    await stopToast($, on, lang, 'limit')
+  })
+  test(`T-96: a stop its report calls unfinished, every step ticked, is told without a count of steps (${lang})`, opts, async ($, on) => {
+    await stopToast($, on, lang, 'reported')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })

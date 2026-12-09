@@ -102,6 +102,17 @@ export function limitOf(one: Session, track: Track | undefined, word: LastWord |
 }
 
 /**
+ * Whether the session's last turn ended in error and the transcript has not yet told which (T-96): not read at its last
+ * activity, read with an error, or read before the error's end was in it. Until it has, a usage limit cannot be told
+ * from any other error, and its task list and report say nothing of how it stopped.
+ */
+export function isEndUnread(one: Session, track: Track | undefined, word: LastWord | undefined): boolean {
+  if (one.isRunning || track?.endedInError !== true) return false
+
+  return !(word && !word.error && word.activity === one.lastActivityAt && word.isError === true)
+}
+
+/**
  * Whether a track leaves how its last turn ended to the transcript: one that ended in error (its answer is the model's
  * own words, not the error's), or one an older mod wrote with nothing said (as a turn a usage limit ended leaves it).
  */

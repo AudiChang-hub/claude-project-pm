@@ -37,6 +37,7 @@ import {
   hasReport,
   isBehind,
   isCiPending,
+  isEndUnread,
   isHandedOff,
   isPushedContent,
   isScratch,
@@ -46,6 +47,7 @@ import {
   latestWords,
   leftOf,
   ledgerRow,
+  limitOf,
   updatedFields,
   ledgerText,
   liveTracks,
@@ -542,6 +544,20 @@ export async function readTracks($: EngineInterface, list: Session[]) {
 }
 
 /**
+ * How many times the transcript of a turn that ended in error was read, by session and its last activity (T-96): read
+ * up to END_READS times while it does not tell which error ended the turn, its status held back from the PM meanwhile.
+ */
+const endReads = new Map<string, number>()
+const END_READS = 3
+const endKey = (one: Session) => `${one.id}@${one.lastActivityAt}`
+const endReadsOf = (one: Session) => endReads.get(endKey(one)) ?? 0
+
+/** Whether a session's status waits to be announced: its last turn ended in error, not yet told which (isEndUnread). */
+function isEndPending(one: Session, track: Track | undefined, word: LastWord | undefined): boolean {
+  return isEndUnread(one, track, word) && endReadsOf(one) < END_READS
+}
+
+/**
  * Reads the last word of sessions untracked, tracked but behind, or whose track leaves how its last turn ended to the
  * transcript (a usage limit's words are there alone), that did something since they were last read.
  */
@@ -549,10 +565,19 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
   const known = await read($, lastWords)
   const tracked = await read($, tracks)
   const isUnread = (one: Session) => !tracked[one.id] || isBehind(one, tracked[one.id]!) || needsTranscript(tracked[one.id]!)
-  const stale = asked.filter(one => isUnread(one) && known[one.id]?.activity !== one.lastActivityAt).slice(0, WORDS_PER_ROUND)
+  // A turn that ended in error is read first, and read again (a few times) while its transcript does not yet tell which
+  // error ended it (T-96): until then its status is not announced.
+  const isEndOpen = (one: Session) => isEndUnread(one, tracked[one.id], known[one.id]) && endReadsOf(one) < END_READS
+  const stale = asked
+    .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one)))
+    .sort((a, b) => Number(isEndOpen(b)) - Number(isEndOpen(a)))
+    .slice(0, WORDS_PER_ROUND)
   if (stale.length === 0) return
   const fresh: Record<string, LastWord> = {}
-  for (const one of stale) fresh[one.id] = await readLastWord($, one)
+  for (const one of stale) {
+    if (tracked[one.id]?.endedInError === true) endReads.set(endKey(one), endReadsOf(one) + 1)
+    fresh[one.id] = await readLastWord($, one)
+  }
   await update($, lastWords, all => {
     const kept = Object.fromEntries(Object.entries(all).filter(([id]) => list.some(s => s.id === id)))
 
@@ -809,11 +834,18 @@ export async function announce($: EngineInterface) {
   const own = files[self.projectKey]?.ledger ?? []
   const now = await $.clock.now()
   const now_ = new Map<string, Status>()
+  const before = statusesBefore
   for (const one of state.list) {
     if (projectKey(one.cwd) !== self.projectKey) continue
+    // A turn an error ended, the transcript not yet read for which (T-96): its task list or report would say it stopped
+    // with work left, where a usage limit may have stopped it. It keeps the status it had until the transcript says.
+    if (isEndPending(one, all[one.id], words[one.id])) {
+      const held = before?.get(one.id)
+      if (held !== undefined) now_.set(one.id, held)
+      continue
+    }
     now_.set(one.id, statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settledAt(one.id, items), isHandedOff(one.id, items), closedAt(one.id, all[one.id], items, own)))
   }
-  const before = statusesBefore
   statusesBefore = now_
   if (!before) return
   for (const [id, status] of now_) {
@@ -822,9 +854,17 @@ export async function announce($: EngineInterface) {
     const title = one ? sessionName(one, all[id]) : shortId(id)
     if (status === 'asking') $.ui.toast(t('toast.asking', { title }))
     if (status === 'failed') $.ui.toast(t('toast.failed', { title }))
-    if (status === 'limit') $.ui.toast(t('toast.limit', { title }))
+    if (status === 'limit') {
+      // When it can go on, as the limit's own words give it (T-96).
+      const resets = one ? limitOf(one, all[id], words[id])?.resets : null
+      $.ui.toast(resets ? t('toast.limitResumes', { title, time: resets }) : t('toast.limit', { title }))
+    }
     if (status === 'unreleased') $.ui.toast(t('toast.unreleased', { title }))
-    if (status === 'open') $.ui.toast(t('toast.open', { title, n: openSteps(all[id]).length }))
+    if (status === 'open') {
+      // Unfinished by its own report (in progress, blocked) with every step ticked: no count of steps to give (T-96).
+      const left = openSteps(all[id]).length
+      $.ui.toast(left > 0 ? t('toast.open', { title, n: left }) : t('toast.reportedOpen', { title }))
+    }
   }
 }
 
