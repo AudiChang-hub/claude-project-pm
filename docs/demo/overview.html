@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.6.1 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.6.2 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -21,6 +21,8 @@
   band with its vital signs and growth panel; the web board keeps the galaxy and the timeline.
   v1.6.1 (T-96) fixes two things, told in one line under the window: an agent the PM resumes with SendMessage shows as
   running, not waiting on you, and a session the usage limit stops is announced with when the limit resets.
+  v1.6.2 (T-98) replaces that line with its own two fixes: a session an API error stops shows as interrupted and
+  unfinished (中斷・未完成), never ended, and a status that could not be read is read again by itself.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -167,7 +169,7 @@
   .where li { font-size: 19px; line-height: 1.45; color: var(--ink-2); padding-left: 22px; position: relative; }
   .where li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--violet)); }
   .where li b { color: var(--ink); font-weight: 700; }
-  /* v1.6.1's fixes (T-96): one line, a badge and the words of a .where note. */
+  /* The patch release's fixes (T-96, T-98): one line, a badge and the words of a .where note. */
   .fixes { gap: 14px; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
   .fixes b { color: var(--ink); font-weight: 700; }
   .four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
@@ -220,7 +222,7 @@ const COPY = {
       ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
-    fixes: ['Fixed:', 'a resumed agent shows as running, not waiting on you; a usage-limit stop tells when it resets.'],
+    fixes: ['Fixed:', 'an API-error stop shows as interrupted, unfinished; an unread status is re-read automatically.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -260,7 +262,7 @@ const COPY = {
       ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
-    fixes: ['修正：', 'PM 讓 Agent 繼續做後，它顯示為執行中、不算等你；用量上限停下的 Session，通知會寫出何時重置。'],
+    fixes: ['修正：', '因 API 錯誤停下的 Session 顯示為「中斷・未完成」；沒讀到的狀態會自動重讀。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -307,7 +309,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.6.1</div>
+      <div class="eyebrow">PROJECT PM · v1.6.2</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -364,7 +366,7 @@ document.getElementById('poster').innerHTML = `
     </div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.6.1</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.6.2</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
