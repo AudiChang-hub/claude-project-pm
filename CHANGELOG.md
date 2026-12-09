@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - A session whose transcript the PM's round failed to read (list_events failed, or the transcript could not be read) is now read again in the next rounds, up to three times, instead of only once it did something more: its status on the board and the PM's notice follow its last words once they are read, told once. Its status is not announced while it waits to be read again, and no round reads more transcripts than before (T-98).
+- A session whose last turn an error other than a usage limit ended ("API Error: 500", "529 overloaded" and the like) now shows as interrupted and unfinished on the board, with the error's words, and the PM is told it was interrupted, where it showed as ended and could look done. A turn that ended in an error whose transcript cannot be read is told the same way, without the words. Usage limits are told as before (T-98).
 
 ## [1.6.1] - 2026-12-09
 

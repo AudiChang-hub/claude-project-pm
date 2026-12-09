@@ -60,6 +60,8 @@ const zhTW = {
   'toast.unreleased': '「{title}」已停下，但回報尚未交付',
   'toast.open': '「{title}」已停止，仍有 {n} 項步驟未完成',
   'toast.reportedOpen': '「{title}」已停止，回報工作還沒做完',
+  'toast.interrupted': '「{title}」因錯誤中斷，工作未完成：{said}',
+  'toast.interruptedUnread': '「{title}」因錯誤中斷，工作未完成',
 
   // The PM's instructions.
   'role.text': `# 你是「{project}」專案的 PM
@@ -181,6 +183,8 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'board.namePeople': '「{title}」',
   'board.attention.asking': '- [待回覆] {name} 等待使用者決策：{said}',
   'board.attention.open': '- [中斷・未完成] {name} 已停止，任務清單仍有 {n} 項未完成：{steps}',
+  'board.attention.interrupted': '- [中斷・未完成] {name} 因錯誤中斷，工作停在半途，不算完成：{said}',
+  'board.attention.interruptedUnread': '- [中斷・未完成] {name} 因錯誤中斷，工作停在半途，不算完成（讀不到是哪個錯誤）',
   'board.attention.ci': '- [等待 CI・未完成] {name} 最後回報 CI 尚未跑完，不能視為完成：{said}',
   'board.attention.unreleased': '- [待發布・未完成] {name} 最後回報尚未交付（{kinds}），不能視為完成：{said}',
   'board.attention.failed': '- [CI 失敗・需處理] {name} GitHub 上的 CI（{target}）失敗，要修正後重跑：{said}',
@@ -716,6 +720,8 @@ const en: Record<MessageKey, string> = {
   'toast.unreleased': '"{title}" stopped, but its work is not delivered yet',
   'toast.open': '"{title}" stopped with {n} {n|step|steps} left',
   'toast.reportedOpen': '"{title}" stopped; it reported its work is not finished',
+  'toast.interrupted': '"{title}" was interrupted by an error; its work is not finished: {said}',
+  'toast.interruptedUnread': '"{title}" was interrupted by an error; its work is not finished',
 
   'role.text': `# You are the PM of the "{project}" project
 
@@ -832,6 +838,8 @@ Delivery: pending (what it waits on)`,
   'board.namePeople': '"{title}"',
   'board.attention.asking': '- [Waiting on you] {name} needs the user to decide: {said}',
   'board.attention.open': '- [Stopped · unfinished] {name} stopped with {n} {n|step|steps} left on its task list: {steps}',
+  'board.attention.interrupted': '- [Stopped · unfinished] {name} was interrupted by an error midway; its work is not done: {said}',
+  'board.attention.interruptedUnread': '- [Stopped · unfinished] {name} was interrupted by an error midway; its work is not done (which error could not be read)',
   'board.attention.ci': "- [Waiting on CI · unfinished] {name} last said CI has not finished, so it is not done: {said}",
   'board.attention.unreleased': '- [Not released · unfinished] {name} last said its work is not delivered yet ({kinds}), so it is not done: {said}',
   'board.attention.failed': '- [CI failed · needs fixing] {name} CI on GitHub ({target}) failed and needs a fix and a new run: {said}',

@@ -112,6 +112,23 @@ export function isEndUnread(one: Session, track: Track | undefined, word: LastWo
   return !(word && !word.error && word.activity === one.lastActivityAt && word.isError === true)
 }
 
+/** An error other than a usage limit that ended a turn (T-98): its words, or null while the transcript does not hold them. */
+export type ErrorEnd = { said: string | null }
+
+/**
+ * The error the session's last turn ended on when it was no usage limit, or null (T-98): an API error, an overload. The
+ * turn stopped midway, whatever its task list or report says. The track says it ended in error (an older mod's track
+ * does not say: the transcript's `[result] error` alone then); the transcript, read at its last activity, holds the
+ * error's words. A usage limit is limitOf's. A later turn that ended otherwise, or the session running again, ends it.
+ */
+export function errorEndOf(one: Session, track: Track | undefined, word: LastWord | undefined): ErrorEnd | null {
+  if (one.isRunning || track?.endedInError === false) return null
+  const isRead = !!word && !word.error && word.activity === one.lastActivityAt
+  if (isRead && word.isError === true) return usageLimitOf(word.said) ? null : { said: word.said || null }
+
+  return track?.endedInError === true ? { said: null } : null
+}
+
 /**
  * Whether a track leaves how its last turn ended to the transcript: one that ended in error (its answer is the model's
  * own words, not the error's), or one an older mod wrote with nothing said (as a turn a usage limit ended leaves it).
@@ -1088,6 +1105,9 @@ export function statusOf(
   // Stopped by a usage limit mid-turn: whatever its task list or words say, the turn did not end where it meant to.
   // Not once its work items have all left it (handed over, closed: isHandedOff).
   if (!isHandedOver && limitOf(one, track, word)) return 'limit'
+  // Stopped by another error mid-turn (T-98): interrupted and unfinished, never ended, whatever its task list or report
+  // says. Likewise not once its work items have all left it.
+  if (!isHandedOver && errorEndOf(one, track, word)) return 'open'
   const minutes = (now - (Date.parse(one.lastActivityAt) || 0)) / 60000
   // The person closed its work (settledAt) after its last report or turn: what its words leave is theirs to judge, and
   // they judged it. Running, asking, CI and background work still show: they are what is happening, not a reading.
@@ -1581,7 +1601,10 @@ export function boardText(input: BoardInput): string {
       const reported = r.track?.report?.status === 'waiting_user' ? r.track.report.summary || undefined : undefined
       attention.push(t('board.attention.asking', { name, said: clip(r.track?.ask ?? reported ?? r.track?.lastAnswer ?? r.word?.said ?? '', QUOTE) }))
     }
-    if (r.status === 'open') {
+    // An error ended its turn (T-98): that is why it stopped, not the steps it left.
+    const error = r.status === 'open' ? errorEndOf(r.one, r.track, r.word) : null
+    if (error) attention.push(error.said ? t('board.attention.interrupted', { name, said: clip(error.said, QUOTE) }) : t('board.attention.interruptedUnread', { name }))
+    else if (r.status === 'open') {
       const left = openSteps(r.track)
       attention.push(t('board.attention.open', { name, n: left.length, steps: clip(left.map(s => s.content).join(t('list.steps')), QUOTE) }))
     }

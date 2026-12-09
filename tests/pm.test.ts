@@ -3822,6 +3822,7 @@ const LIMIT_WORDS = {
     bare: /- \[額度用完\] 「商品列表頁」\(local_open\)/,
     any: /\[額度用完/,
     ended: /### \[已結束\] 商品列表頁 \(local_open\)/,
+    interrupted: /### \[中斷・未完成\] 商品列表頁 \(local_open\)/,
   },
   en: {
     attention: /- \[Usage limit · resumes after 3pm \(Asia\/Taipei\)\] "商品列表頁" \(local_open\) .*You've hit your 5-hour limit/,
@@ -3831,6 +3832,7 @@ const LIMIT_WORDS = {
     bare: /- \[Usage limit\] "商品列表頁" \(local_open\)/,
     any: /\[Usage limit/,
     ended: /### \[Ended\] 商品列表頁 \(local_open\)/,
+    interrupted: /### \[Stopped · unfinished\] 商品列表頁 \(local_open\)/,
   },
 } as const
 
@@ -3901,7 +3903,7 @@ async function usageLimitOthers($: Parameters<TestBody>[0], on: On, lang: 'zh' |
   if (which === 'noTime') expect(shown).toMatch(words.bare)
   else {
     expect(shown).not.toMatch(words.any)
-    expect(shown).toMatch(words.ended)
+    expect(shown).toMatch(which === 'otherError' ? words.interrupted : words.ended)
   }
 }
 
@@ -4091,6 +4093,88 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-98: a session whose last turn an error other than a usage limit ended (an API error, an overload) stopped midway,
+ * whatever its task list says: every step ticked here, no report. The board shows it interrupted and unfinished, with
+ * the error's words, never ended; the PM is told so once its transcript is read (`read`), or once the reads T-96 allows
+ * have all failed (`unread`): an error ended it either way.
+ */
+const API_529 = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+const INTERRUPTED_WORDS = {
+  zh: {
+    heading: /### \[中斷・未完成\] 商品列表頁 \(local_open\)/,
+    attention: /- \[中斷・未完成\] 「商品列表頁」\(local_open\) 因錯誤中斷，工作停在半途，不算完成：API Error: 529/,
+    ended: /\[已結束\] 商品列表頁/,
+    toast: '「商品列表頁」因錯誤中斷，工作未完成：API Error: 529',
+    toastUnread: '「商品列表頁」因錯誤中斷，工作未完成',
+  },
+  en: {
+    heading: /### \[Stopped · unfinished\] 商品列表頁 \(local_open\)/,
+    attention: /- \[Stopped · unfinished\] "商品列表頁" \(local_open\) was interrupted by an error midway; its work is not done: API Error: 529/,
+    ended: /\[Ended\] 商品列表頁/,
+    toast: '"商品列表頁" was interrupted by an error; its work is not finished: API Error: 529',
+    toastUnread: '"商品列表頁" was interrupted by an error; its work is not finished',
+  },
+} as const
+
+async function errorStop($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'board' | 'read' | 'unread') {
+  const words = INTERRUPTED_WORDS[lang]
+  if (kind === 'board') {
+    const shown = await (await limitBoard($, on, limitTranscript(API_529), [limitItem(1, 'local_open')])).board()
+    expect(shown).toMatch(words.heading)
+    expect(shown).toMatch(words.attention)
+    expect(shown).not.toMatch(words.ended)
+    expect(shown).not.toMatch(LIMIT_WORDS[lang].any)
+
+    return
+  }
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+
+    return kind === 'read' ? text(`[user] 繼續\n[assistant] 先改完第一個檔案。\n[assistant] ${API_529}\n[result] error (success), 3 turns`) : text('not connected', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+
+  // Its turn ends in the error, every step ticked.
+  await clock.advance(stopAt - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })))
+  list = [row(false, stopAt)]
+  await clock.advance(5 * 31_000)
+  // Told once: with the error's first words when they were read (the rest is clipped), else that an error ended it.
+  expect(toasts.map(one => (kind === 'read' ? one.slice(0, words.toast.length) : one))).toEqual([kind === 'read' ? words.toast : words.toastUnread])
+  expect(String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)).toMatch(words.heading)
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-98: a turn another error ended shows as interrupted and unfinished, never ended (${lang})`, opts, async ($, on) => {
+    await errorStop($, on, lang, 'board')
+  })
+  test(`T-98: the PM is told a turn another error ended was interrupted, with the error (${lang})`, opts, async ($, on) => {
+    await errorStop($, on, lang, 'read')
+  })
+  test(`T-98: the PM is told a turn an error ended was interrupted, also when its transcript cannot be read (${lang})`, opts, async ($, on) => {
+    await errorStop($, on, lang, 'unread')
+  })
+}
+
 test('T-98: a read that keeps failing is tried a bounded number of times per activity, and a bounded number per round', ZH, async ($, on) => {
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
@@ -4141,7 +4225,7 @@ async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   expect(statusOf(idle(NOW), kept(), word, NOW + 60_000)).toBe('limit')
   // The same turn, ended by an ordinary error: not a usage limit.
   const other = parseLastWord(limitTranscript('API Error: 529 Overloaded'), new Date(NOW).toISOString())
-  expect(statusOf(idle(NOW), kept(), other, NOW + 60_000)).toBe('done')
+  expect(statusOf(idle(NOW), kept(), other, NOW + 60_000)).toBe('open')
   // Running again: running, whatever its last turn was.
   expect(statusOf({ ...idle(NOW), isRunning: true }, kept(), word, NOW + 60_000)).toBe('running')
 
@@ -4246,7 +4330,7 @@ async function limitOnlySaid($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'e
   const { board } = await limitBoard($, on, transcript, [limitItem(1, 'local_open')])
   const shown = await board()
   expect(shown).not.toMatch(words.any)
-  expect(shown).toMatch(words.ended)
+  expect(shown).toMatch(words.interrupted)
 }
 
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
@@ -4293,7 +4377,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       const transcript = `[user] 繼續\n[assistant] ${said}\n[result] error (success), 3 turns`
       const shown = await (await limitBoard($, on, transcript, [limitItem(1, 'local_open')])).board()
       expect(shown).not.toMatch(words.any)
-      expect(shown).toMatch(words.ended)
+      expect(shown).toMatch(words.interrupted)
     })
   }
 }

@@ -25,6 +25,7 @@ import {
   withMark,
 } from './agents'
 import {
+  QUOTE,
   boardText,
   betterCi,
   ciTargets,
@@ -33,6 +34,7 @@ import {
   clip,
   deliveryText,
   emptyProject,
+  errorEndOf,
   groupProjects,
   hasReport,
   isBehind,
@@ -887,7 +889,10 @@ export async function announce($: EngineInterface) {
       $.ui.toast(resets ? t('toast.limitResumes', { title, time: resets }) : t('toast.limit', { title }))
     }
     if (status === 'unreleased') $.ui.toast(t('toast.unreleased', { title }))
-    if (status === 'open') {
+    // An error other than a usage limit ended its turn (T-98): interrupted, with the error's words when they were read.
+    const error = status === 'open' && one ? errorEndOf(one, all[id], words[id]) : null
+    if (error) $.ui.toast(error.said ? t('toast.interrupted', { title, said: clip(error.said, QUOTE) }) : t('toast.interruptedUnread', { title }))
+    else if (status === 'open') {
       // Unfinished by its own report (in progress, blocked) with every step ticked: no count of steps to give (T-96).
       const left = openSteps(all[id]).length
       $.ui.toast(left > 0 ? t('toast.open', { title, n: left }) : t('toast.reportedOpen', { title }))
