@@ -4625,6 +4625,100 @@ test('T-100: a status held while a transcript is read again stands only for that
   expect(statusOf({ ...one, isRunning: true } as never, stopped, word({ status: 'asking', activity: at, at: NOW }) as never, NOW)).toBe('running')
 })
 
+/**
+ * T-100 (QA round): closing a work item never goes by a status that is only held while its owner's transcript is read
+ * again. `ended`: an owner last shown as ended gets a follow-up that dies on an API error between two rounds (never
+ * seen running), and its transcript cannot be read (`unreadable`) or is read before the error is in it (`early`): the
+ * held "ended" must not let the item close, nor make it read as awaiting QA. `running`: an owner last shown running.
+ * The close is refused with what is true: its transcript is being read again. Once the reads are used up the close
+ * is refused as before (an error ended its turn).
+ */
+const HELD_GATE_WORDS = {
+  zh: {
+    refused: /^QA 已記錄，但結案被擋：.*負責的 Session「商品列表頁」的對話紀錄正在重新讀取，目前的狀態還沒確認，請稍後再試。/,
+    still: /^QA 已記錄，但結案被擋：/,
+    updated: /已更新工作項目/,
+    awaiting: /\[待 QA\] T-01/,
+    ended: /### \[已結束\] 商品列表頁 \(local_open\)/,
+  },
+  en: {
+    refused: /^QA recorded, but closing was refused: .*The owning session "商品列表頁" is having its transcript read again, so its status is not confirmed yet; try again in a moment\./,
+    still: /^QA recorded, but closing was refused: /,
+    updated: /Updated work item/,
+    awaiting: /\[Awaiting QA\] T-01/,
+    ended: /### \[Ended\] 商品列表頁 \(local_open\)/,
+  },
+} as const
+
+async function heldGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', was: 'ended' | 'running', read: 'unreadable' | 'early', check: 'close' | 'awaiting' = 'close') {
+  const words = HELD_GATE_WORDS[lang]
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  const report = { status: 'done', summary: '兩個檔案都改好了' }
+  const endedAt = NOW - 600_000
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: endedAt })))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [was === 'running' ? row(true, NOW) : row(false, endedAt)]
+  const clock = mock.clock(on, { now: NOW })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+
+    return read === 'unreadable' ? text('not connected', true) : text('[user] 再補一個欄位\n[assistant] 好，我來補。')
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const close = async () => {
+    const out = (await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' } as never)) as { result?: unknown; deny?: string }
+
+    return String(out.result ?? out.deny)
+  }
+  const itemStatus = () => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status as string
+  if (was === 'ended') expect(await board()).toMatch(words.ended)
+
+  // Its follow-up turn dies on an error between two rounds: never seen running, its transcript not yet saying so.
+  await clock.advance(stopAt - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: endedAt, turnAt: stopAt, planAt: stopAt, endedInError: true })))
+  list = [row(false, stopAt)]
+  await clock.advance(31_000)
+
+  if (check === 'awaiting') {
+    // Held as ended on the board, but not delivered: its work item does not read as awaiting QA.
+    const held = await board()
+    expect(held).toMatch(words.ended)
+    expect(held).not.toMatch(words.awaiting)
+    return
+  }
+  // The close is refused while the transcript is read again, and says so.
+  const first = await close()
+  expect(first).toMatch(words.refused)
+  expect(first).not.toMatch(words.updated)
+  expect(itemStatus()).toBe('open')
+  // The reads used up, it is refused as an error-ended turn was before: never closed.
+  expect(await close()).toMatch(words.still)
+  expect(await close()).toMatch(words.still)
+  expect(itemStatus()).toBe('open')
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  for (const read of ['unreadable', 'early'] as const) {
+    test(`T-100: a held "ended" does not let its owner's work item close while its transcript is read again, ${read} (${lang})`, opts, async ($, on) => {
+      await heldGate($, on, lang, 'ended', read)
+    })
+    test(`T-100: a close is refused, and says why, while a running owner's error end is read again, ${read} (${lang})`, opts, async ($, on) => {
+      await heldGate($, on, lang, 'running', read)
+    })
+  }
+  test(`T-100: a held "ended" does not make its owner's work item read as awaiting QA (${lang})`, opts, async ($, on) => {
+    await heldGate($, on, lang, 'ended', 'unreadable', 'awaiting')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })

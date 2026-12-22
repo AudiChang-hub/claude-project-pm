@@ -6,7 +6,7 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, heldStatusOf, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import type { Project, Status } from './sessions'
@@ -250,7 +250,8 @@ function paneModel(d: PaneInputs, view: Scope) {
     }
     const owner = sessionOwner(item.owner)
 
-    return qaShown(item, !owner || isDeliveredStatus(statusOfOne(owner)))
+    // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
+    return qaShown(item, !owner || (!heldStatusOf(owner, words[owner.id], now) && isDeliveredStatus(statusOfOne(owner))))
   }
   /** Who checked an item, as people read it (T-43): an agent by its task, a session by its name, else a short id. */
   const whoIs = (id: string) => {

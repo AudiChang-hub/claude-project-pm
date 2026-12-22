@@ -1584,7 +1584,8 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
     }
     const one = everyone.find(s => isSameId(s.id, id))
 
-    return !one || isDeliveredStatus(status(one))
+    // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
+    return !one || (!heldStatusOf(one, input.words[one.id], input.now) && isDeliveredStatus(status(one)))
   }
 }
 

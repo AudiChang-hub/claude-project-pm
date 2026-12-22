@@ -249,6 +249,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'blocker.why.waiting': '仍有背景作業在跑',
   'blocker.why.asking': '正在等使用者回覆',
   'blocker.why.open': '任務清單仍有未完成步驟',
+  'blocker.why.unread': '的對話紀錄正在重新讀取，目前的狀態還沒確認，請稍後再試',
 
   // The ledger's answers.
   'ledger.empty': '目前沒有工作項目。',
@@ -904,6 +905,7 @@ Delivery: pending (what it waits on)`,
   'blocker.why.waiting': 'still has work running in the background',
   'blocker.why.asking': 'is waiting on the user',
   'blocker.why.open': 'has steps left on its task list',
+  'blocker.why.unread': 'is having its transcript read again, so its status is not confirmed yet; try again in a moment',
 
   'ledger.empty': 'No work items yet.',
   'ledger.noneOpen': 'No open work items.',

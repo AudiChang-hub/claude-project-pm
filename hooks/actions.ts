@@ -38,6 +38,7 @@ import {
   errorEndOf,
   groupProjects,
   hasReport,
+  heldStatusOf,
   isBehind,
   isCiPending,
   isEndUnread,
@@ -1719,6 +1720,9 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
 
     return t('blocker.quoted', { title, why: t('blocker.undelivered', { kinds: deliveryText(left) }), said: clip(quoteOf(track, undefined), 120) })
   }
+  // Its transcript is being read again (T-100): the status the boards keep meanwhile is what they last showed, not
+  // where it stands, so it is none to close on, whichever it is. Refused until the transcript says or the reads end.
+  if (heldStatusOf(one, words[ownerId], await $.clock.now())) return t('blocker.plain', { title, why: t('blocker.why.unread') })
   await checkPush($, ownerId, one.cwd, ciWords(track, words[ownerId]))
   const status = statusOf(one, track, words[ownerId], await $.clock.now(), (await read($, ciChecks))[ownerId], (await read($, pushChecks))[ownerId])
   const said = quoteOf(track, words[ownerId])

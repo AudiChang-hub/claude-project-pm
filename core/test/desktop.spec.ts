@@ -161,6 +161,32 @@ for (const lang of LANGS) {
       assert.equal((await loadProject(ref, w.env)).ledger[0]!.status, 'open')
     })
 
+    test('a close never goes by a status only held while its owner\'s transcript is read again (T-100)', async () => {
+      // local_word, last shown as ended, got a follow-up that died on an error; the PM's round holds "ended" (or
+      // "running") on its last word while it reads the transcript again: unreadable, or read before the error is in it.
+      const words = {
+        unreadable: { said: '', isAsking: false, isWaiting: false, activity: at(20), error: 'not connected' },
+        early: { said: 'OK, adding the field.', isAsking: false, isWaiting: false, activity: at(20), error: null },
+      }
+      write(join(legacy, 'sessions', 'local_word.json'), track('local_word', join(w.repo, '.claude', 'worktrees', 'typo'), { title: 'Fix the typo in order emails', report: { status: 'done', summary: 'Fixed the typo in 3 templates.' }, reportAt: NOW - 3_600_000, turnAt: NOW - 20 * 60_000, endedInError: true }))
+      for (const read of ['unreadable', 'early'] as const) {
+        for (const status of ['done', 'running']) {
+          write(join(legacy, 'rounds', 'local_pm.json'), {
+            sessions: { list, fetchedAt: NOW, error: null },
+            lastWords: { local_word: { ...words[read], held: { status, activity: at(20), at: NOW - 30_000 } } },
+            ciChecks: {},
+            pushChecks: {},
+          })
+          // Held as shown on the board, but not delivered: its item does not read as awaiting QA.
+          const { text } = await boardOf(w.ctx('local_pm'), ref, false)
+          assert.ok(!/^- \[[^\]]*QA\] T-01/m.test(text), `${read}, held ${status}: ${text}`)
+          const out = await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'skip', qa_note: 'docs only', qa_by: 'local_pm' })
+          assert.ok(out.text.includes(t('blocker.why.unread')), `${read}, held ${status}: ${out.text}`)
+          assert.equal((await loadProject(ref, w.env)).ledger[0]!.status, 'open', `${read}, held ${status}`)
+        }
+      }
+    })
+
     test('a report a desktop session made through the core shows on its card, over the mod\'s older track', async () => {
       await changeActor('local_ask', () => ({ id: 'local_ask', tool: 'claude-code', title: '', cwd: w.repo, projectKey: ref.key, lastSeenAt: NOW, report: { status: 'done', summary: 'Dropped the coupon_v1 columns; migrations pass.' }, reportAt: NOW - 60_000 }), w.env)
       const { json } = await boardOf(w.ctx('local_pm'), ref, false)

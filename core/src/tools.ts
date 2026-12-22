@@ -35,6 +35,7 @@ import {
   ciWords,
   clip,
   hasReport,
+  heldStatusOf,
   deliveredOf,
   isCiPending,
   ownerTextOf,
@@ -142,6 +143,9 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   const one = everyone.find(s => isSameId(s.id, owner))
   if (!one) return null
   const track = hasReport(tracks[one.id]) ? tracks[one.id] : undefined
+  // Its transcript is being read again by the PM's mod (T-100): the status held on its last word meanwhile is what the
+  // boards last showed, not where it stands, so it is none to close on, whichever it is.
+  if (heldStatusOf(one, words[one.id], ctx.now())) return t('blocker.plain', { title: one.title, why: t('blocker.why.unread') })
   // A desktop session: what the PM's mod last found (its round), else asked now.
   const kept = found.ci[one.id] || found.push[one.id] ? { ci: found.ci[one.id], push: found.push[one.id] } : null
   const { ci, push } = kept ?? (await factsFor(ctx, one.id, one.cwd, track, words[one.id]))
