@@ -88,12 +88,23 @@ export function usageLimitOf(text: string): UsageLimit | null {
   return { said: text.trim(), resets: resets ? clip(resets, 40) : null }
 }
 
+/** The app's own form of an API error as a reply: "API Error: 529 …", "API Error: Connection error.", with its colon. */
+const API_ERROR_REPLY = /^API Error: \S/
+
 /**
- * Whether a reply is an error's own words, not its writer's (T-100): the app's "API Error: 529 …" or a usage limit's
- * message, standing first. One of the PM's agents so cut off has not finished, whatever its notification's status says.
+ * Whether a reply is an error's own words, not its writer's (T-100): the app's "API Error: 529 …", or a usage limit's
+ * message, standing first and in the app's own form. One of the PM's agents so cut off has not finished, whatever its
+ * notification's status says. Stricter than usageLimitOf, which reads a message the transcript already marks as an
+ * error: here the reply may be a report, so the limit's words must be its whole first clause ("You've hit your limit ·
+ * resets 3pm"), never the start of a sentence about one ("Usage limit reached banner now shows the reset time").
  */
 export function isErrorReply(text: string): boolean {
-  return /^API Error\b/.test(text.trim()) || !!usageLimitOf(text)
+  const reply = text.trim()
+  if (API_ERROR_REPLY.test(reply)) return true
+  const clause = reply.split(FIRST_CLAUSE)[0] ?? ''
+  const limit = USAGE_LIMIT.exec(clause)
+
+  return !!limit && !/[\p{L}\p{N}]/u.test(clause.slice(limit.index + limit[0].length))
 }
 
 /**

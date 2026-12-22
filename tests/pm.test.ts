@@ -4872,6 +4872,41 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-100 (QA round): an agent's reply counts as an error's own words only in the app's own form: "API Error: …" with
+ * its colon, or a usage limit's message whose first clause is the limit's words and nothing more. A report that only
+ * begins with the same words (about error handling, a usage-limit banner) is its writer's, and stands as it did.
+ */
+test('T-100: a reply that only begins with words an error also uses is a report, not an agent cut off', () => {
+  const stands = (line: string) => stateOf('completed', line, false, isErrorReply(line))
+  for (const line of [
+    'API Error handling added to the client',
+    'Usage limit reached banner now shows the reset time',
+    'Session limit exceeded errors are now retried',
+    '額度用完的狀態已補上測試',
+    '已達到用量上限的通知改好了，重置時間也附上',
+    'API Errors are now retried twice',
+  ]) {
+    expect([line, isErrorReply(line)]).toEqual([line, false])
+    expect([line, stands(line)]).toEqual([line, 'done'])
+  }
+  // The app's own words still count.
+  for (const line of [
+    API_529,
+    'API Error: Connection error.',
+    HIT_LIMIT,
+    "You've hit your limit · resets 3pm (Asia/Taipei)",
+    'Claude usage limit reached. Your limit will reset at 3pm (Asia/Taipei).',
+    "You're out of extra usage · resets 3pm (Asia/Taipei)",
+    'Session limit reached ∙ resets 9pm',
+    '已達用量上限，將於 15:00 重置',
+    '額度已用完。',
+  ]) {
+    expect([line, isErrorReply(line)]).toEqual([line, true])
+    expect([line, stands(line)]).toEqual([line, 'failed'])
+  }
+})
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
