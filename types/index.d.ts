@@ -25,6 +25,12 @@ export type LastWord = {
   error: string | null
   /** The transcript ends on a turn that ended in error (its `[result] error` line): `said` is then the error's words. */
   isError?: boolean
+  /**
+   * The status the boards keep for the session while its transcript is read again (T-100): the one they last showed,
+   * held by the PM's round for the session's `activity`, as of `at` (the last round that held it). Set by the round
+   * alone, and gone once the transcript says or the reads are used up.
+   */
+  held?: { status: string; activity: string; at: number }
 }
 
 export type StepStatus = 'pending' | 'in_progress' | 'completed'

@@ -25,6 +25,7 @@ import {
   withMark,
 } from './agents'
 import {
+  HELD_MS,
   QUOTE,
   boardText,
   betterCi,
@@ -583,6 +584,67 @@ function isReadRetried(one: Session, track: Track | undefined, word: LastWord | 
   return !!word?.error && word.activity === one.lastActivityAt && failedReadsOf(one) < READ_TRIES
 }
 
+/** Whether a session's status waits for its transcript to be read again: T-96's or T-98's reads of it still open. */
+function isRereadPending(one: Session, track: Track | undefined, word: LastWord | undefined): boolean {
+  return isEndPending(one, track, word) || isReadRetried(one, track, word)
+}
+
+/**
+ * Each listed session's status as the boards last showed it for certain (T-100): as of the last round in which its
+ * transcript was not being read again. While it is, the boards keep this status (LastWord.held, heldStatusOf): what
+ * the unread transcript leaves is no status to show, as it is none to announce (T-96, T-98).
+ */
+const shownStatuses = new Map<string, Status>()
+
+/** A last word without the status held on it. */
+function unheld(word: LastWord): LastWord {
+  const { held, ...rest } = word
+
+  return held ? rest : word
+}
+
+/** A word that only holds a status: for a session whose transcript no round has read yet. */
+const NO_WORD: LastWord = { said: '', isAsking: false, isWaiting: false, activity: '', error: null }
+
+/**
+ * The last words whose held status changes this round (T-100), by session: held anew for each session asked about whose
+ * transcript is read again (the status it was held at, else the one the boards last showed for certain), and let go for
+ * every other. A session never shown for certain has nothing to keep: it shows as its unread transcript leaves it.
+ */
+function heldWords(list: Session[], asked: Session[], tracked: Record<string, Track>, known: Record<string, LastWord>, fresh: Record<string, LastWord>, now: number): Record<string, LastWord> {
+  const words = { ...known, ...fresh }
+  // As the PM's notice reads them (announce): a track behind its session takes the transcript's word.
+  const live = liveTracks(list, tracked, words)
+  const changed: Record<string, LastWord> = {}
+  for (const one of list) {
+    const word = words[one.id]
+    const before = known[one.id]?.held
+    const kept = before && before.activity === one.lastActivityAt && now - before.at < HELD_MS ? before.status : shownStatuses.get(one.id)
+    if (kept && asked.includes(one) && isRereadPending(one, live[one.id], word)) changed[one.id] = { ...(word ?? NO_WORD), held: { status: kept, activity: one.lastActivityAt, at: now } }
+    else if (word?.held) changed[one.id] = unheld(word)
+  }
+
+  return changed
+}
+
+/** Keeps each listed session's status as this round shows it for certain (shownStatuses), for a later round to hold. */
+async function rememberShown($: EngineInterface, list: Session[], asked: Session[]) {
+  const words = await read($, lastWords)
+  const all = liveTracks(list, await read($, tracks), words)
+  const ci = await read($, ciChecks)
+  const push = await read($, pushChecks)
+  const files = await read($, projects)
+  const items = Object.values(files).flatMap(file => file.ledger)
+  const now = await $.clock.now()
+  for (const id of [...shownStatuses.keys()]) if (!list.some(one => one.id === id)) shownStatuses.delete(id)
+  for (const one of list) {
+    const word = words[one.id]
+    if (asked.includes(one) && isRereadPending(one, all[one.id], word)) continue
+    const own = files[projectKey(one.cwd)]?.ledger ?? []
+    shownStatuses.set(one.id, statusOf(one, all[one.id], word && unheld(word), now, ci[one.id], push[one.id], settledAt(one.id, items), isHandedOff(one.id, items), closedAt(one.id, all[one.id], items, own)))
+  }
+}
+
 /**
  * When a session's last word was last read, and how many slow reads of it there were, by session and its last activity
  * (T-100). Once the reads T-96 and T-98 allow are used up, a transcript that still does not say is read again without
@@ -635,7 +697,6 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
     .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one) || isRetried(one) || isSlow(one)))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, WORDS_PER_ROUND)
-  if (stale.length === 0) return
   const fresh: Record<string, LastWord> = {}
   for (const one of stale) {
     if (isSlow(one)) slowReads.set(endKey(one), (slowReads.get(endKey(one)) ?? 0) + 1)
@@ -644,10 +705,14 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
     fresh[one.id] = await readLastWord($, one)
     if (fresh[one.id]!.error && tracked[one.id]?.endedInError !== true) failedReads.set(endKey(one), failedReadsOf(one) + 1)
   }
+  // While a transcript is read again, the boards keep the status they last showed (T-100): held on its last word, in
+  // the same write as the words just read, so no board shows what an unread transcript leaves in between.
+  const held = heldWords(list, asked, tracked, known, fresh, now)
+  if (stale.length === 0 && Object.keys(held).length === 0) return
   await update($, lastWords, all => {
     const kept = Object.fromEntries(Object.entries(all).filter(([id]) => list.some(s => s.id === id)))
 
-    return { ...kept, ...fresh }
+    return { ...kept, ...fresh, ...held }
   })
 }
 
@@ -980,6 +1045,7 @@ export async function refresh($: EngineInterface, isForced = false, isWide = fal
     await verifyCi($, list, asked)
     await verifyPushes($, list, asked)
     if (self?.isPm) await checkAgents($)
+    await rememberShown($, list, asked)
     await announce($)
     await saveRound($)
   } catch (err) {

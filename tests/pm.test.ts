@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
@@ -4501,6 +4501,128 @@ test('T-100: reads that keep failing go on at a slower and slower pace, never mo
   if (round.length) rounds.push(round)
   expect(rounds.every(one => one.length <= WORDS_PER_ROUND)).toBe(true)
   expect(WORDS_PER_ROUND).toBe(8)
+})
+
+/**
+ * T-100 (B): while a session's transcript is read again (T-96's reads of a turn that ended in error, T-98's of a read
+ * that failed), the board keeps the status it last showed, as the PM's notice waits: it claims nothing the transcript
+ * has not said yet. `limit`: a running session a usage limit stops, its transcript unreadable at first (`unreadable`)
+ * or read before the error's end was in it (`early`): never "interrupted … (which error could not be read)" while the
+ * reads last. `question`: a session with no track, waiting on the person, does a little more and that read fails: still
+ * waiting on the person, not ended.
+ */
+async function heldBoard($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'unreadable' | 'early' | 'question') {
+  const id = kind === 'question' ? 'local_q' : 'local_open'
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: kind === 'question' ? [] : [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  const report = { status: 'in_progress', summary: '先改完第一個檔案，接著改第二個' }
+  if (kind !== 'question') files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: NOW - 120_000 })))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: id, title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let isReadable = kind === 'question'
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== id) return next(e)
+    if (kind === 'question') return isReadable ? text('[user] 列表要分頁嗎？\n[assistant] 要用分頁還是無限捲動？\n[result] done (success), 1 turns') : text('Transcript not available', true)
+    if (isReadable) return text(limitTranscript(HIT_LIMIT))
+
+    // The app cannot read it, or answers before the turn's error is in the transcript.
+    return kind === 'unreadable' ? text('not connected', true) : text('[user] 繼續\n[assistant] 先改完第一個檔案。')
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const unread = lang === 'zh' ? /讀不到是哪個錯誤/ : /which error could not be read/
+  const interrupted = lang === 'zh' ? /因錯誤中斷/ : /interrupted by an error/
+
+  if (kind === 'question') {
+    const asking = lang === 'zh' ? '「商品列表頁」待你回覆' : '"商品列表頁" is waiting on you'
+    const onBoard = lang === 'zh' ? /- \[待回覆\] 「商品列表頁」\(local_q\)/ : /- \[Waiting on you\] "商品列表頁" \(local_q\)/
+    const ended = lang === 'zh' ? /### \[已結束\] 商品列表頁 \(local_q\)/ : /### \[Ended\] 商品列表頁 \(local_q\)/
+    // It stops on its question: told, and on the board.
+    list = [row(false, stopAt)]
+    await clock.advance(31_000)
+    expect(toasts).toEqual([asking])
+    expect(await board()).toMatch(onBoard)
+    // It does something more, not seen running, and that read fails: the board keeps it waiting on the person.
+    list = [row(false, stopAt + 120_000)]
+    isReadable = false
+    await clock.advance(31_000)
+    const held = await board()
+    expect(held).toMatch(onBoard)
+    expect(held).not.toMatch(ended)
+    // Read again: still its question, told once in all.
+    isReadable = true
+    await clock.advance(31_000)
+    expect(await board()).toMatch(onBoard)
+    expect(toasts).toEqual([asking])
+    return
+  }
+
+  // Seen running; then its turn ends at the usage limit, every step ticked, its report "in progress".
+  const running = lang === 'zh' ? /### \[執行中\] 商品列表頁 \(local_open\)/ : /### \[Running\] 商品列表頁 \(local_open\)/
+  expect(await board()).toMatch(running)
+  await clock.advance(stopAt - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: NOW - 120_000, turnAt: stopAt, planAt: stopAt, endedInError: true })))
+  list = [row(false, stopAt)]
+  await clock.advance(31_000)
+  // Its transcript does not say which error yet, and is read again: the board keeps what it last showed, and claims
+  // neither an interruption by an unreadable error nor a count of steps. Nothing is told.
+  const held = await board()
+  expect(held).toMatch(running)
+  expect(held).not.toMatch(unread)
+  expect(held).not.toMatch(interrupted)
+  expect(held).not.toMatch(LIMIT_WORDS[lang].interrupted)
+  expect(toasts).toEqual([])
+
+  // The next read says it: the usage limit, on the board and told, with when it resets.
+  isReadable = true
+  await clock.advance(31_000)
+  const shown = await board()
+  expect(shown).toMatch(LIMIT_WORDS[lang].heading)
+  expect(shown).not.toMatch(unread)
+  expect(toasts).toEqual([lang === 'zh' ? '「商品列表頁」用完額度，停在半途，3pm (Asia/Taipei) 後可續' : '"商品列表頁" stopped midway at a usage limit; resumes after 3pm (Asia/Taipei)'])
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-100: the board keeps what it showed while a turn an error ended is read again, its transcript unreadable (${lang})`, opts, async ($, on) => {
+    await heldBoard($, on, lang, 'unreadable')
+  })
+  test(`T-100: the board keeps what it showed while a turn an error ended is read again, its transcript read too early (${lang})`, opts, async ($, on) => {
+    await heldBoard($, on, lang, 'early')
+  })
+  test(`T-100: the board keeps a session waiting on the person while its failed read is tried again (${lang})`, opts, async ($, on) => {
+    await heldBoard($, on, lang, 'question')
+  })
+}
+
+test('T-100: a status held while a transcript is read again stands only for that activity, while it is idle and the hold is recent', () => {
+  const at = '2026-10-17T11:50:00.000Z'
+  const one = { id: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: at, hasOpenPr: false, isPinned: false }
+  const stopped = track('local_open', { plan: [{ content: '改第一個檔案', status: 'completed' }], endedInError: true }) as never
+  const word = (held?: object) => ({ said: '', isAsking: false, isWaiting: false, activity: at, error: 'not connected', ...(held ? { held } : {}) })
+  // Not held: an error ended its turn, which one unread.
+  expect(statusOf(one as never, stopped, word() as never, NOW)).toBe('open')
+  // Held as it was last shown, by the round that holds it.
+  expect(statusOf(one as never, stopped, word({ status: 'running', activity: at, at: NOW }) as never, NOW)).toBe('running')
+  expect(heldStatusOf(one as never, word({ status: 'asking', activity: at, at: NOW }) as never, NOW)).toBe('asking')
+  // Not once no round has held it for HELD_MS (the PM's mod is gone), for another activity, or for a status unknown.
+  expect(statusOf(one as never, stopped, word({ status: 'running', activity: at, at: NOW - HELD_MS }) as never, NOW)).toBe('open')
+  expect(statusOf(one as never, stopped, word({ status: 'running', activity: '2026-10-17T11:40:00.000Z', at: NOW }) as never, NOW)).toBe('open')
+  expect(statusOf(one as never, stopped, word({ status: 'paused', activity: at, at: NOW }) as never, NOW)).toBe('open')
+  // Running again is running, whatever was held.
+  expect(statusOf({ ...one, isRunning: true } as never, stopped, word({ status: 'asking', activity: at, at: NOW }) as never, NOW)).toBe('running')
 })
 
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {

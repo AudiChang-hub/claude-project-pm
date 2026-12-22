@@ -120,6 +120,27 @@ export function isEndUnread(one: Session, track: Track | undefined, word: LastWo
   return !(word && !word.error && word.activity === one.lastActivityAt && word.isError === true)
 }
 
+/**
+ * How long a held status (LastWord.held) stands with no new round holding it (T-100). The PM's round holds it anew
+ * every 30 s while it reads the transcript again; a round that old is a mod no longer running (as the core takes a
+ * round older than 10 minutes), and what it held then is no longer what any board shows.
+ */
+export const HELD_MS = 10 * 60_000
+
+/**
+ * The status a session keeps on the boards while its transcript is read again, or null (T-100): the one the boards last
+ * showed, which the PM's round holds on its last word (hooks/actions.ts catchUp) until the transcript says how its turn
+ * ended or the reads are used up. Until then nothing is known that a board could claim: not which error ended the turn
+ * (a usage limit or another), nor what its last words were. Only for the activity it was held for, while the session
+ * is idle, and while the hold is recent.
+ */
+export function heldStatusOf(one: Session, word: LastWord | undefined, now: number): Status | null {
+  const held = word?.held
+  if (one.isRunning || !held || held.activity !== one.lastActivityAt || now - held.at >= HELD_MS) return null
+
+  return Object.hasOwn(STATUS, held.status) ? (held.status as Status) : null
+}
+
 /** An error other than a usage limit that ended a turn (T-98): its words, or null while the transcript does not hold them. */
 export type ErrorEnd = { said: string | null }
 
@@ -1110,6 +1131,9 @@ export function statusOf(
   closed?: number,
 ): Status {
   if (one.isRunning) return 'running'
+  // Its transcript is being read again (T-100): the status the boards last showed stands until it says.
+  const held = heldStatusOf(one, word, now)
+  if (held) return held
   // Stopped by a usage limit mid-turn: whatever its task list or words say, the turn did not end where it meant to.
   // Not once its work items have all left it (handed over, closed: isHandedOff).
   if (!isHandedOver && limitOf(one, track, word)) return 'limit'
@@ -1613,7 +1637,8 @@ export function boardText(input: BoardInput): string {
     }
     // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
     // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).
-    const error = r.status === 'open' && !isHandedOff(r.one.id, everyItem) ? errorEndOf(r.one, r.track, r.word) : null
+    // Nor while its status is held for its transcript to be read again: which error is not known yet (T-100).
+    const error = r.status === 'open' && !isHandedOff(r.one.id, everyItem) && !heldStatusOf(r.one, r.word, now) ? errorEndOf(r.one, r.track, r.word) : null
     if (error) attention.push(error.said ? t('board.attention.interrupted', { name, said: clip(error.said, QUOTE) }) : t('board.attention.interruptedUnread', { name }))
     else if (r.status === 'open') {
       const left = openSteps(r.track)
