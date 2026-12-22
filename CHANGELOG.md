@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- The board's *Needs attention* line for a stopped session that its own report calls unfinished (in progress, blocked) with every step ticked now says it reported its work is not finished, with the report's words, where it said "stopped with 0 steps left on its task list" (T-100).
+
 ## [1.6.2] - 2026-12-09
 
 ### Fixed

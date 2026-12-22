@@ -4210,6 +4210,53 @@ test('T-98: a read that keeps failing is tried a bounded number of times per act
   expect(ids.map(id => reads.filter(r => r === id).length)).toEqual(ids.map(() => 3))
 })
 
+/**
+ * T-100 (A): a stopped session its own report holds unfinished (in progress, blocked), every step ticked, as met on a
+ * real board: 3 of 3 steps and a report `[in_progress, pending, <commit>]`. The board's attention line says its report
+ * calls the work unfinished, as the PM's notice does (T-96), with its summary and no count of steps: never "0 left".
+ */
+const REPORTED_OPEN_WORDS = {
+  zh: {
+    line: /- \[中斷・未完成\] 「商品列表頁」\(local_open\) 已停止，回報工作還沒做完：先改完第一個檔案，接著改第二個\n/,
+    counted: /- \[中斷・未完成\] 「商品列表頁」\(local_open\) 已停止，任務清單仍有 1 項未完成：改第三個檔案\n/,
+    zero: /仍有 0 項/,
+  },
+  en: {
+    line: /- \[Stopped · unfinished\] "商品列表頁" \(local_open\) stopped; it reported its work is not finished: 先改完第一個檔案，接著改第二個\n/,
+    counted: /- \[Stopped · unfinished\] "商品列表頁" \(local_open\) stopped with 1 step left on its task list: 改第三個檔案\n/,
+    zero: /\b0 steps? left/,
+  },
+} as const
+
+async function reportedOpenBoard($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', status: 'in_progress' | 'blocked', last: 'completed' | 'pending' = 'completed') {
+  const words = REPORTED_OPEN_WORDS[lang]
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }, { content: '改第三個檔案', status: last }]
+  const report = { status, delivery: 'pending', commit: '3fa1c2e', summary: '先改完第一個檔案，接著改第二個' }
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, report, reportAt: NOW - 600_000 })))
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const shown = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  expect(shown).toMatch(lang === 'zh' ? /### \[中斷・未完成\] 商品列表頁 \(local_open\)/ : /### \[Stopped · unfinished\] 商品列表頁 \(local_open\)/)
+  // A step still open is counted and named, as before.
+  expect(shown).toMatch(last === 'completed' ? words.line : words.counted)
+  expect(shown).not.toMatch(words.zero)
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  for (const status of ['in_progress', 'blocked'] as const) {
+    test(`T-100: the board says a stop its report calls unfinished (${status}), every step ticked, without a count of steps (${lang})`, opts, async ($, on) => {
+      await reportedOpenBoard($, on, lang, status)
+    })
+  }
+  test(`T-100: a stop its report calls unfinished with a step left still names the steps on the board (${lang})`, opts, async ($, on) => {
+    await reportedOpenBoard($, on, lang, 'in_progress', 'pending')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
