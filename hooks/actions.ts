@@ -628,6 +628,28 @@ function heldWords(list: Session[], asked: Session[], tracked: Record<string, Tr
   return changed
 }
 
+/**
+ * Holds the status the boards last showed for each session asked about that the list just fetched shows stopped after
+ * it did more (T-100), before that list is written. From the list on, a board would see it stopped with a transcript
+ * this round has yet to read, and say what that leaves ("which error could not be read" of a turn that ended at a usage
+ * limit) until catchUp held it. Held here first, with the list not yet written, no board is asked in between; catchUp
+ * then keeps the hold for a transcript it reads again and lets every other go, in the same write as the words it read.
+ * A session never shown for certain (new to the list, or the mod just loaded) has nothing to keep.
+ */
+async function holdActed($: EngineInterface, before: Session[], asked: Session[]) {
+  const acted = asked.filter(one => {
+    const was = before.find(s => s.id === one.id)
+
+    return !one.isRunning && !!was && (was.isRunning || was.lastActivityAt !== one.lastActivityAt) && shownStatuses.has(one.id)
+  })
+  if (acted.length === 0) return
+  const now = await $.clock.now()
+  await update($, lastWords, all => ({
+    ...all,
+    ...Object.fromEntries(acted.map(one => [one.id, { ...(all[one.id] ?? NO_WORD), held: { status: shownStatuses.get(one.id)!, activity: one.lastActivityAt, at: now } }])),
+  }))
+}
+
 /** Keeps each listed session's status as this round shows it for certain (shownStatuses), for a later round to hold. */
 async function rememberShown($: EngineInterface, list: Session[], asked: Session[]) {
   const words = await read($, lastWords)
@@ -1037,9 +1059,11 @@ export async function refresh($: EngineInterface, isForced = false, isWide = fal
     // The same list as before is no news: the board is drawn again for it only while it is on screen, where
     // its times (synced, last active) move on.
     const isNews = !sameJson(held.list, list) || held.error !== null || held.fetchedAt === 0
-    if (isNews || (pane?.isShown && pane.isPlaced)) await update($, sessions, () => ({ list, fetchedAt: started, error: null }))
     const isEvery = isWide || !self || (isPaneOpen && (await read($, scope)) === 'all')
     const asked = isEvery ? list : list.filter(one => projectKey(one.cwd) === self.projectKey)
+    // What the boards last showed is held before the list says a session stopped (T-100): see holdActed.
+    if (isNews) await holdActed($, held.list, asked)
+    if (isNews || (pane?.isShown && pane.isPlaced)) await update($, sessions, () => ({ list, fetchedAt: started, error: null }))
     await readTracks($, list)
     await readProjects($, list)
     await catchUp($, list, asked)

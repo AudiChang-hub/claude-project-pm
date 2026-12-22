@@ -4809,6 +4809,69 @@ test('T-100: a stop its report calls unfinished without a summary quotes the rep
   }
 })
 
+/**
+ * T-100 (QA round): the board asked for while the round's first read of a stopped session is still under way. The round
+ * has written the new session list by then, so the board already sees the session stopped, its turn ended in error and
+ * its transcript unread. It keeps the status it last showed all the same (held before the list is written): never
+ * "which error could not be read" for what the read, a moment later, finds to be a usage limit. `seen`: last shown
+ * running. `unseen`: last shown unfinished, then told to continue and stopped again between two rounds.
+ */
+async function boardMidRead($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'seen' | 'unseen') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'pending' }]
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  const before = NOW - 600_000
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
+  let list = [kind === 'seen' ? row(true, NOW) : row(false, before)]
+  let during: string | null = null
+  let isWatching = false
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, async ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+    // The board is asked for while this read is under way: its own refresh stands aside for the round at work.
+    if (isWatching && during === null) {
+      during = ''
+      during = await board()
+    }
+
+    return isWatching ? text(limitTranscript(HIT_LIMIT)) : text('[user] 改兩個檔案\n[assistant] 先改完第一個檔案。\n[result] done (success), 2 turns')
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const was = kind === 'seen' ? (lang === 'zh' ? /### \[執行中\] 商品列表頁 \(local_open\)/ : /### \[Running\] 商品列表頁 \(local_open\)/) : LIMIT_WORDS[lang].interrupted
+  expect(await board()).toMatch(was)
+
+  // Its turn ends at the usage limit; the next round lists it stopped and starts to read its transcript.
+  const stopAt = NOW + 60_000
+  await clock.advance(stopAt - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })))
+  list = [row(false, stopAt)]
+  isWatching = true
+  await clock.advance(31_000)
+
+  // Asked for during that read: what it last showed, and nothing of an error that could not be read.
+  expect(during).toMatch(was)
+  expect(during).not.toMatch(lang === 'zh' ? /讀不到是哪個錯誤/ : /which error could not be read/)
+  expect(during).not.toMatch(lang === 'zh' ? /因錯誤中斷/ : /interrupted by an error/)
+  // The read done: the usage limit.
+  expect(await board()).toMatch(LIMIT_WORDS[lang].heading)
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-100: a board asked for during the first read of a session seen running keeps it running (${lang})`, opts, async ($, on) => {
+    await boardMidRead($, on, lang, 'seen')
+  })
+  test(`T-100: a board asked for during the first read of a session that acted unseen keeps what it showed (${lang})`, opts, async ($, on) => {
+    await boardMidRead($, on, lang, 'unseen')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
