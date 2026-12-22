@@ -681,6 +681,16 @@ const SLOW_READ_MS = 15 * 60_000
 const SLOW_READ_MAX_MS = 2 * 3_600_000
 
 /**
+ * Lets go of what is kept by session and last activity (`id@lastActivityAt`) for a session no longer listed, or for an
+ * activity it has moved on from (T-100): neither is asked about again, and each activity of each session would
+ * otherwise leave an entry for as long as the mod runs.
+ */
+export function forgetReads(kept: Map<string, unknown>[], list: Session[]) {
+  const current = new Set(list.map(endKey))
+  for (const one of kept) for (const key of [...one.keys()]) if (!current.has(key)) one.delete(key)
+}
+
+/**
  * Whether a session's quick reads are used up and its transcript still does not say (T-100): a turn that ended in error
  * not yet told which (T-96's reads), or words its status goes by that failed to be read (T-98's reads).
  */
@@ -707,6 +717,8 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
   const known = await read($, lastWords)
   const tracked = await read($, tracks)
   const now = await $.clock.now()
+  // Kept by activity: gone with a session that left the list or did more (T-100).
+  forgetReads([lastReadAt, slowReads], list)
   const isUnread = (one: Session) => needsWord(one, tracked[one.id])
   // A turn that ended in error is read first, and read again (a few times) while its transcript does not yet tell which
   // error ended it (T-96): until then its status is not announced.

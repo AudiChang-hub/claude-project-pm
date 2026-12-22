@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 
 import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
-import { WORDS_PER_ROUND, closesBoard } from '../hooks/actions'
+import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
 import { agentToMark, commitOfLine, isSettledAgent, itemOf, markedAgents, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
@@ -4905,6 +4905,60 @@ test('T-100: a reply that only begins with words an error also uses is a report,
     expect([line, isErrorReply(line)]).toEqual([line, true])
     expect([line, stands(line)]).toEqual([line, 'failed'])
   }
+})
+
+/**
+ * T-100 (QA round): what the slow re-reads keep of a session (when it was last read, how many slow reads it had) is
+ * kept by its last activity, and let go once the session leaves the list or acts again, not kept for good. Seen from
+ * outside: a session whose reads are used up waits a quarter of an hour for its next read; when it leaves the list
+ * and comes back at the same activity, nothing is kept of that wait, and it is read once then.
+ */
+test('T-100: what the slow re-reads keep of a session goes when it leaves the list: back on it, it is read once then', { ...ZH, timeoutMs: 30_000 }, async ($, on) => {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_q', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let reads = 0
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_q') return next(e)
+    if (list.length > 0 && !list[0]!.isRunning) reads += 1
+
+    return text('Transcript not available', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+
+  // It stops; its three reads fail, and it waits for its slow read.
+  await clock.advance(stopAt - NOW - 400)
+  list = [row(false, stopAt)]
+  await clock.advance(10 * 31_000)
+  expect(reads).toBe(3)
+
+  // It leaves the list for a round and comes back as it was: nothing was kept of when it was last read.
+  list = []
+  await clock.advance(31_000)
+  list = [row(false, stopAt)]
+  await clock.advance(2 * 31_000)
+  expect(reads).toBe(4)
+  // Read then, it waits again: not every round.
+  await clock.advance(10 * 31_000)
+  expect(reads).toBe(4)
+})
+
+test('T-100: what is kept by a session\'s activity goes once it acted again or left the list (forgetReads)', () => {
+  const one = (id: string, lastActivityAt: string) => ({ id, title: id, cwd: PROJECT, isRunning: false, lastActivityAt, isPinned: false, hasOpenPr: false })
+  const readAt = new Map<string, number>([['local_a@2026-10-17T11:50:00.000Z', 1], ['local_a@2026-10-17T11:55:00.000Z', 2], ['local_b@2026-10-17T11:50:00.000Z', 3], ['local_c@2026-10-17T11:50:00.000Z', 4]])
+  const slow = new Map<string, number>([['local_a@2026-10-17T11:50:00.000Z', 2], ['local_c@2026-10-17T11:50:00.000Z', 1]])
+  // local_a acted again (11:55), local_b left the list, local_c stands as it was.
+  forgetReads([readAt, slow], [one('local_a', '2026-10-17T11:55:00.000Z'), one('local_c', '2026-10-17T11:50:00.000Z')])
+  expect([...readAt]).toEqual([['local_a@2026-10-17T11:55:00.000Z', 2], ['local_c@2026-10-17T11:50:00.000Z', 4]])
+  expect([...slow]).toEqual([['local_c@2026-10-17T11:50:00.000Z', 1]])
 })
 
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
