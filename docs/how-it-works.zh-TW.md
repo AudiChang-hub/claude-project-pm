@@ -102,7 +102,7 @@ PM 自己呼叫 Agent 時，mod 會：
 - 讓 Agent 可以讀 ledger，但不能修改；
 - PM 用 `SendMessage` 傳訊息給已結束的 Agent（例如轉達你對它問題的回答）時，不論它原本是什麼狀態，從那一刻起都算執行中，直到下一次結束通知說明它的狀態；那次的回覆會取代存在檔案裡的上一次回覆，除非 Agent 自己重寫了詳細檔。
 
-每個 Agent 都記在 PM 的紀錄裡：執行中、已完成、待驗收（它在 worktree 分支上 commit 了，PM 還沒合併）、待決定、失敗，已中斷（PM 的程序結束時它還在執行），或已捨棄（它結束後工作項目被捨棄，或它的 commit 已不在任何分支上）。工作項目的負責人可以是 Agent（`agent:<agentId>`）；Agent 完成後 ledger 才能結案，有 commit 的要等合併進專案分支才算完成。看板有 Agents 區塊；星系裡每個 Agent 和 Session 一樣各是一個天體（執行中是彗星，之後是信標星、超新星殘骸或白矮星，見上方；已完成或已捨棄的就離開星系），卡片寫「Agent（PM 派的）」。Agent 失敗、需要決定、待驗收或已中斷時，會列在「需要處理」。設計和實測：[docs/design/agents.md](design/agents.md)。
+每個 Agent 都記在 PM 的紀錄裡：執行中、已完成、待驗收（它在 worktree 分支上 commit 了，PM 還沒合併）、待決定、失敗，已中斷（PM 的程序結束時它還在執行），或已捨棄（它結束後工作項目被捨棄，或它的 commit 已不在任何分支上）。Agent 的回覆如果只有錯誤訊息本身（App 寫的「API Error: …」、用量上限的訊息），代表它被打斷：即使通知寫 completed 也算失敗。工作項目的負責人可以是 Agent（`agent:<agentId>`）；Agent 完成後 ledger 才能結案，有 commit 的要等合併進專案分支才算完成。看板有 Agents 區塊；星系裡每個 Agent 和 Session 一樣各是一個天體（執行中是彗星，之後是信標星、超新星殘骸或白矮星，見上方；已完成或已捨棄的就離開星系），卡片寫「Agent（PM 派的）」。Agent 失敗、需要決定、待驗收或已中斷時，會列在「需要處理」。設計和實測：[docs/design/agents.md](design/agents.md)。
 
 除了上面兩種「已捨棄」，結束的 Agent 在下面兩種情況也算處理掉，不再列進「需要處理」：
 

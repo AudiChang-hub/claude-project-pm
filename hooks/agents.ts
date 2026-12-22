@@ -106,10 +106,12 @@ export function commitOfLine(line: string): string | undefined {
 
 /**
  * Where a finished agent stands: failed or stopped; waiting on the person (its first line says waiting_user or
- * blocked); to verify (it committed in a worktree, for the PM to merge); else done.
+ * blocked); to verify (it committed in a worktree, for the PM to merge); else done. `isCutOff`: its reply is an error's
+ * own words (sessions.ts isErrorReply), so an API error or a usage limit ended it: failed, also when its notification
+ * says completed (T-100).
  */
-export function stateOf(status: string, line: string, isIsolated: boolean): AgentState {
-  if (FAILED.test(status)) return 'failed'
+export function stateOf(status: string, line: string, isIsolated: boolean, isCutOff = false): AgentState {
+  if (FAILED.test(status) || isCutOff) return 'failed'
   if (/^\[\s*(waiting_user|blocked)\b/i.test(line)) return 'decide'
   if (isIsolated && commitOfLine(line)) return 'verify'
 

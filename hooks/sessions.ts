@@ -89,6 +89,14 @@ export function usageLimitOf(text: string): UsageLimit | null {
 }
 
 /**
+ * Whether a reply is an error's own words, not its writer's (T-100): the app's "API Error: 529 …" or a usage limit's
+ * message, standing first. One of the PM's agents so cut off has not finished, whatever its notification's status says.
+ */
+export function isErrorReply(text: string): boolean {
+  return /^API Error\b/.test(text.trim()) || !!usageLimitOf(text)
+}
+
+/**
  * The usage limit the session's last turn ended on, or null. Only the error itself counts, never the model's words: the
  * track says whether the turn ended in error (an older mod's track does not say), and the transcript, read at the
  * session's last activity, holds the error's message, the last words before its `[result] error`. A later turn that

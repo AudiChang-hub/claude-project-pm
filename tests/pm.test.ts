@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
@@ -4338,6 +4338,47 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await handedOverErrorStop($, on, lang, 'toast')
   })
 }
+
+/**
+ * T-100 (D): one of the PM's agents is cut off by an API error, or by a usage limit, and its notification still says
+ * `completed`: its reply is the error's own words (the app's "API Error: 529 …", the limit's message), not a report.
+ * It needs attention as failed, on the board and in the pane's figures, never done; an agent owner so cut off does not
+ * let its work item close. A reply that only speaks of such an error, after its `[status]`, is the report it is.
+ */
+test('T-100: an agent an API error or a usage limit cut off, its notification saying completed, shows as failed, never done', ZH, async ($, on) => {
+  const files: Files = new Map()
+  mock.clock(on, { now: NOW })
+  agentWorld(on, files, argv => (argv[1] === 'rev-parse' ? { exitCode: 0, stdout: 'true' } : null))
+  await $.session.start(START)
+  const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; [k: string]: unknown }[]
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+
+  // One that only reads and one in a worktree, both running.
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-20 比較兩種匯出做法', prompt: '比較', subagent_type: 'Explore' } as never)
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-2', description: 'T-21 改匯出格式', prompt: '改匯出', subagent_type: 'general-purpose' } as never)
+  expect(agents().map(a => a.state)).toEqual(['running', 'running'])
+
+  // Each is cut off: the notification says completed, and the reply is the error's words alone.
+  await $.prompt.submit({ text: notice('a1', API_529), isMeta: true } as never)
+  await $.prompt.submit({ text: notice('a2', HIT_LIMIT, worktreeOf('a2')), isMeta: true } as never)
+  expect(agents().map(a => a.state)).toEqual(['failed', 'failed'])
+  const shown = await board()
+  expect(shown).toMatch(/- \[Agent 失敗\] T-20 比較兩種匯出做法：API Error: 529/)
+  expect(shown).toMatch(/- \[Agent 失敗\] T-21 改匯出格式：You've hit your 5-hour limit/)
+  expect(shown).not.toMatch(/\[已完成\] T-2[01]/)
+  // Counted as not finished, with nothing waiting on the person.
+  expect(kpiOf([], agents() as never)).toMatchObject({ open: 2, asking: 0, runningAgents: 0 })
+
+  // By the reply's first line, whatever the status says; a report that speaks of the error is a report.
+  const stands = (line: string, isIsolated: boolean) => stateOf('completed', line, isIsolated, isErrorReply(line))
+  expect(stands(API_529, false)).toBe('failed')
+  expect(stands('API Error: Connection error.', true)).toBe('failed')
+  expect(stands(HIT_LIMIT, true)).toBe('failed')
+  expect(stands('[done] 補上 API Error: 529 的重試', false)).toBe('done')
+  expect(stands('[done, 3fa1c2e] 用量上限的通知附上重置時間', true)).toBe('verify')
+  expect(stands('[waiting_user] API Error: 529 要不要重試？', false)).toBe('decide')
+  expect(stands('通知改好了：已達到用量上限時附上重置時間', false)).toBe('done')
+})
 
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()

@@ -40,6 +40,7 @@ import {
   isBehind,
   isCiPending,
   isEndUnread,
+  isErrorReply,
   isHandedOff,
   isPushedContent,
   isScratch,
@@ -1258,7 +1259,7 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
     const commit = commitOfLine(line)
     updated[notice.id] = {
       ...one,
-      state: stateOf(notice.status, line, one.isolated),
+      state: stateOf(notice.status, line, one.isolated, isErrorReply(line)),
       endedAt: now,
       result: line,
       ...(detail ? { detail } : { detail: undefined }),
