@@ -1643,10 +1643,15 @@ export function boardText(input: BoardInput): string {
     if (error) attention.push(error.said ? t('board.attention.interrupted', { name, said: clip(error.said, QUOTE) }) : t('board.attention.interruptedUnread', { name }))
     else if (r.status === 'open') {
       const left = openSteps(r.track)
+      const report = r.track?.report
+      if (left.length > 0) attention.push(t('board.attention.open', { name, n: left.length, steps: clip(left.map(s => s.content).join(t('list.steps')), QUOTE) }))
       // Unfinished by its own report (in progress, blocked) with every step ticked: its report's words, and no count of
-      // steps to give, as the PM's notice says it (T-96, T-100).
-      if (left.length === 0) attention.push(t('board.attention.reportedOpen', { name, said: clip(r.track?.report?.summary ?? '', QUOTE) }))
-      else attention.push(t('board.attention.open', { name, n: left.length, steps: clip(left.map(s => s.content).join(t('list.steps')), QUOTE) }))
+      // steps to give, as the PM's notice says it (T-96, T-100). Only a report that says so: its status stands for a
+      // summary it left empty.
+      else if (report?.status === 'in_progress' || report?.status === 'blocked') attention.push(t('board.attention.reportedOpen', { name, said: clip(report.summary || `[${report.status}]`, QUOTE) }))
+      // Neither a step left nor a report that says so: a status only held while its transcript is read again (T-100).
+      // Nothing of why it is unfinished is certain, least of all an older report: only that it stopped and is read.
+      else attention.push(t('board.attention.heldOpen', { name }))
     }
     if (r.status === 'ci') attention.push(t('board.attention.ci', { name, said: clip(quoteOf(r.track, r.word), QUOTE) }))
     if (r.status === 'unreleased') {

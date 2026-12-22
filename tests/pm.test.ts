@@ -4719,6 +4719,96 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-100 (QA round): what the board says of a status "unfinished" that is only held. A session an API error interrupted
+ * (shown unfinished) is told to continue and errors again at once, between two rounds; that transcript cannot be read
+ * yet, so "unfinished" is held. Every step is ticked, and its report is an older one that says done (`done`), or there
+ * is none (`none`): the line must not say it reported its work unfinished, nor quote that report or nothing. It says
+ * what is certain: it stopped, and its transcript is being read again. `reported`: its report does say in progress,
+ * so the reported line is true and stands.
+ */
+async function heldOpenLine($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'done' | 'none' | 'reported') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  const report = kind === 'none' ? {} : { report: { status: kind === 'done' ? 'done' : 'in_progress', summary: kind === 'done' ? '兩個檔案都改好了，也推送了' : '先改完第一個檔案，接著改第二個' }, reportAt: NOW - 120_000 }
+  const base = { plan, lastAnswer: '先改完第一個檔案。', ...report }
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', base)))
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let isReadable = true
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+
+    return isReadable ? text(`[user] 繼續\n[assistant] 先改完第一個檔案。\n[assistant] ${API_529}\n[result] error (success), 3 turns`) : text('not connected', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const attention = async () => {
+    const shown = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+
+    return shown.split('\n').filter(line => line.includes('(local_open)') && line.startsWith('- ['))
+  }
+
+  // Interrupted by the error, its transcript read: unfinished, with the error's words.
+  const first = NOW + 60_000
+  await clock.advance(first - NOW - 400)
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { ...base, turnAt: first, planAt: first, endedInError: true })))
+  list = [row(false, first)]
+  await clock.advance(31_000)
+  expect((await attention()).join('\n')).toMatch(INTERRUPTED_WORDS[lang].attention)
+
+  // Told to continue, it errors again at once, never seen running; this transcript cannot be read yet.
+  const second = first + 120_000
+  files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { ...base, turnAt: second, planAt: second, endedInError: true })))
+  list = [row(false, second)]
+  isReadable = false
+  await clock.advance(31_000)
+  const held = await attention()
+  const name = lang === 'zh' ? '「商品列表頁」(local_open)' : '"商品列表頁" (local_open)'
+  if (kind === 'reported') {
+    expect(held).toEqual([lang === 'zh' ? `- [中斷・未完成] ${name} 已停止，回報工作還沒做完：先改完第一個檔案，接著改第二個` : `- [Stopped · unfinished] ${name} stopped; it reported its work is not finished: 先改完第一個檔案，接著改第二個`])
+    return
+  }
+  expect(held).toEqual([
+    lang === 'zh'
+      ? `- [中斷・未完成] ${name} 已停止；對話紀錄正在重新讀取，讀到之前維持上一次顯示的狀態`
+      : `- [Stopped · unfinished] ${name} stopped; its transcript is being read again, and until it is read the board keeps the status it last showed`,
+  ])
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-100: a held "unfinished" does not say an old report that says done called the work unfinished (${lang})`, opts, async ($, on) => {
+    await heldOpenLine($, on, lang, 'done')
+  })
+  test(`T-100: a held "unfinished" with no report quotes nothing, and says its transcript is being read again (${lang})`, opts, async ($, on) => {
+    await heldOpenLine($, on, lang, 'none')
+  })
+  test(`T-100: a held "unfinished" whose report says in progress keeps the reported line (${lang})`, opts, async ($, on) => {
+    await heldOpenLine($, on, lang, 'reported')
+  })
+}
+
+test('T-100: a stop its report calls unfinished without a summary quotes the report\'s status, not nothing', () => {
+  const was = getLang()
+  try {
+    const one = { id: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: '2026-10-17T11:50:00.000Z', hasOpenPr: false, isPinned: false }
+    const kept = track('local_open', { plan: [{ content: '改第一個檔案', status: 'completed' }], report: { status: 'blocked', summary: '' }, reportAt: NOW - 600_000 })
+    const input = { project: { name: 'Acme 商店後台', path: PROJECT }, sessions: [one], tracks: { local_open: kept }, words: {}, ledger: [], now: NOW, isIncludingDone: false }
+    setLang('zh-TW')
+    expect(boardText(input as never)).toContain('- [中斷・未完成] 「商品列表頁」(local_open) 已停止，回報工作還沒做完：[blocked]\n')
+    setLang('en')
+    expect(boardText(input as never)).toContain('- [Stopped · unfinished] "商品列表頁" (local_open) stopped; it reported its work is not finished: [blocked]\n')
+  } finally {
+    setLang(was)
+  }
+})
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
