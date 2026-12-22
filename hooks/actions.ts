@@ -584,25 +584,62 @@ function isReadRetried(one: Session, track: Track | undefined, word: LastWord | 
 }
 
 /**
+ * When a session's last word was last read, and how many slow reads of it there were, by session and its last activity
+ * (T-100). Once the reads T-96 and T-98 allow are used up, a transcript that still does not say is read again without
+ * waiting for the session to do more, but seldom: SLOW_READ_MS after its last read, the wait doubling with each slow
+ * read up to SLOW_READ_MAX_MS. A read that asks the person for access to a folder, or an app that cannot answer, is
+ * then not asked every round, yet a session is not left unread for good.
+ */
+const lastReadAt = new Map<string, number>()
+const slowReads = new Map<string, number>()
+const SLOW_READ_MS = 15 * 60_000
+const SLOW_READ_MAX_MS = 2 * 3_600_000
+
+/**
+ * Whether a session's quick reads are used up and its transcript still does not say (T-100): a turn that ended in error
+ * not yet told which (T-96's reads), or words its status goes by that failed to be read (T-98's reads).
+ */
+function isReadUsedUp(one: Session, track: Track | undefined, word: LastWord | undefined): boolean {
+  if (one.isRunning || !needsWord(one, track)) return false
+  if (track?.endedInError === true) return isEndUnread(one, track, word) && endReadsOf(one) >= END_READS
+
+  return !!word?.error && word.activity === one.lastActivityAt && failedReadsOf(one) >= READ_TRIES
+}
+
+/** Whether such a session's next slow read is due (T-100). */
+function isSlowReadDue(one: Session, track: Track | undefined, word: LastWord | undefined, now: number): boolean {
+  if (!isReadUsedUp(one, track, word)) return false
+  const wait = Math.min(SLOW_READ_MS * 2 ** (slowReads.get(endKey(one)) ?? 0), SLOW_READ_MAX_MS)
+
+  return now - (lastReadAt.get(endKey(one)) ?? 0) >= wait
+}
+
+/**
  * Reads the last word of sessions untracked, tracked but behind, or whose track leaves how its last turn ended to the
  * transcript (a usage limit's words are there alone), that did something since they were last read.
  */
 export async function catchUp($: EngineInterface, list: Session[], asked = list) {
   const known = await read($, lastWords)
   const tracked = await read($, tracks)
+  const now = await $.clock.now()
   const isUnread = (one: Session) => needsWord(one, tracked[one.id])
   // A turn that ended in error is read first, and read again (a few times) while its transcript does not yet tell which
   // error ended it (T-96): until then its status is not announced.
   const isEndOpen = (one: Session) => isEndUnread(one, tracked[one.id], known[one.id]) && endReadsOf(one) < END_READS
   // A read that failed is tried again, a few times, without waiting for the session to do more (T-98).
   const isRetried = (one: Session) => isReadRetried(one, tracked[one.id], known[one.id])
+  // Those reads used up, it is read again seldom (T-100): after every other read, inside the same share of a round.
+  const isSlow = (one: Session) => isSlowReadDue(one, tracked[one.id], known[one.id], now)
+  const rank = (one: Session) => (isEndOpen(one) ? 0 : isSlow(one) ? 2 : 1)
   const stale = asked
-    .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one) || isRetried(one)))
-    .sort((a, b) => Number(isEndOpen(b)) - Number(isEndOpen(a)))
+    .filter(one => isUnread(one) && (known[one.id]?.activity !== one.lastActivityAt || isEndOpen(one) || isRetried(one) || isSlow(one)))
+    .sort((a, b) => rank(a) - rank(b))
     .slice(0, WORDS_PER_ROUND)
   if (stale.length === 0) return
   const fresh: Record<string, LastWord> = {}
   for (const one of stale) {
+    if (isSlow(one)) slowReads.set(endKey(one), (slowReads.get(endKey(one)) ?? 0) + 1)
+    lastReadAt.set(endKey(one), now)
     if (tracked[one.id]?.endedInError === true) endReads.set(endKey(one), endReadsOf(one) + 1)
     fresh[one.id] = await readLastWord($, one)
     if (fresh[one.id]!.error && tracked[one.id]?.endedInError !== true) failedReads.set(endKey(one), failedReadsOf(one) + 1)

@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 
 import { QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
-import { closesBoard } from '../hooks/actions'
+import { WORDS_PER_ROUND, closesBoard } from '../hooks/actions'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
 import { agentToMark, commitOfLine, isSettledAgent, itemOf, markedAgents, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
@@ -4378,6 +4378,129 @@ test('T-100: an agent an API error or a usage limit cut off, its notification sa
   expect(stands('[done, 3fa1c2e] 用量上限的通知附上重置時間', true)).toBe('verify')
   expect(stands('[waiting_user] API Error: 529 要不要重試？', false)).toBe('decide')
   expect(stands('通知改好了：已達到用量上限時附上重置時間', false)).toBe('done')
+})
+
+/**
+ * T-100 (C): a session whose transcript could not be read in any of the reads T-96 and T-98 allow (three for the same
+ * activity) is read again later, with no new activity of its own: first a quarter of an hour after its last read, the
+ * wait doubling each time that read fails too. `failed`: a session with no track stopped on a question (T-98's reads).
+ * `error`: a turn that ended in an error, a usage limit in fact (T-96's reads). Once the transcript can be read, the
+ * next slow read finds what it says and the PM is told then.
+ */
+async function slowReread($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'failed' | 'error') {
+  const id = kind === 'failed' ? 'local_q' : 'local_open'
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: kind === 'error' ? [limitItem(1, 'local_open')] : [], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'completed' }]
+  if (kind === 'error') files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: id, title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(true, NOW)]
+  let isReadable = false
+  let reads = 0
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== id) return next(e)
+    if (!list[0]!.isRunning) reads += 1
+    if (!isReadable) return text('Transcript not available', true)
+
+    return text(kind === 'failed' ? '[user] 列表要分頁嗎？\n[assistant] 要用分頁還是無限捲動？\n[result] done (success), 1 turns' : limitTranscript(HIT_LIMIT))
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const unread = kind === 'failed' ? [] : [INTERRUPTED_WORDS[lang].toastUnread]
+  const told =
+    kind === 'failed'
+      ? lang === 'zh' ? '「商品列表頁」待你回覆' : '"商品列表頁" is waiting on you'
+      : lang === 'zh' ? '「商品列表頁」用完額度，停在半途，3pm (Asia/Taipei) 後可續' : '"商品列表頁" stopped midway at a usage limit; resumes after 3pm (Asia/Taipei)'
+  const onBoard = kind === 'failed' ? (lang === 'zh' ? /- \[待回覆\] 「商品列表頁」\(local_q\)/ : /- \[Waiting on you\] "商品列表頁" \(local_q\)/) : LIMIT_WORDS[lang].heading
+
+  // It stops, and none of the three reads of that activity can read its transcript.
+  await clock.advance(stopAt - NOW - 400)
+  if (kind === 'error') files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })))
+  list = [row(false, stopAt)]
+  await clock.advance(5 * 31_000)
+  expect(reads).toBe(3)
+  expect(toasts).toEqual(unread)
+
+  // The transcript can be read again, but the three reads are used up: it is not read every round any more.
+  isReadable = true
+  await clock.advance(5 * 31_000)
+  expect(reads).toBe(3)
+  expect(toasts).toEqual(unread)
+
+  // A quarter of an hour after its last read it is read once more, though it did nothing since, and the PM is told.
+  await clock.advance(15 * 60_000)
+  expect(reads).toBe(4)
+  expect(toasts).toEqual([...unread, told])
+  expect(await board()).toMatch(onBoard)
+  // Read and settled: no more reads, nothing more told.
+  await clock.advance(20 * 60_000)
+  expect(reads).toBe(4)
+  expect(toasts).toEqual([...unread, told])
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-100: a session whose reads all failed is read again later without new activity, and its question is told (${lang})`, { ...opts, timeoutMs: 30_000 }, async ($, on) => {
+    await slowReread($, on, lang, 'failed')
+  })
+  test(`T-100: a turn an error ended whose reads all failed is read again later, and its usage limit is told (${lang})`, { ...opts, timeoutMs: 30_000 }, async ($, on) => {
+    await slowReread($, on, lang, 'error')
+  })
+}
+
+test('T-100: reads that keep failing go on at a slower and slower pace, never more than a round\'s share at once', { ...ZH, timeoutMs: 30_000 }, async ($, on) => {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  // Ten sessions with no track, stopped, that no round can read: more than one round reads.
+  const ids = Array.from({ length: 10 }, (_, i) => `local_r${i}`)
+  const stopAt = NOW + 60_000
+  const list = ids.map(id => ({ sessionId: id, title: id, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(stopAt).toISOString() }))
+  const clock = mock.clock(on, { now: NOW })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  let round: string[] = []
+  const rounds: string[][] = []
+  on('mcp.call', { tool: 'list_sessions' }, () => {
+    if (round.length) rounds.push(round)
+    round = []
+
+    return text(JSON.stringify(list))
+  })
+  on('mcp.call', { tool: 'list_events' }, ($, e) => {
+    round.push(String(e.args?.session_id))
+
+    return text('Transcript not available', true)
+  })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  const readsOf = () => ids.map(id => [...rounds, round].flat().filter(r => r === id).length)
+
+  // The three reads of the activity (T-98), all failed, then nothing for a while.
+  await clock.advance(10 * 60_000)
+  expect(readsOf()).toEqual(ids.map(() => 3))
+  // A quarter of an hour after each one's last read: one more read each.
+  await clock.advance(10 * 60_000)
+  expect(readsOf()).toEqual(ids.map(() => 4))
+  // That failed too: the next comes half an hour later, not a quarter.
+  await clock.advance(20 * 60_000)
+  expect(readsOf()).toEqual(ids.map(() => 4))
+  await clock.advance(15 * 60_000)
+  expect(readsOf()).toEqual(ids.map(() => 5))
+  // Ten came due together: no round read more than its share.
+  if (round.length) rounds.push(round)
+  expect(rounds.every(one => one.length <= WORDS_PER_ROUND)).toBe(true)
+  expect(WORDS_PER_ROUND).toBe(8)
 })
 
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
