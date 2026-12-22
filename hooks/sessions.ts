@@ -140,10 +140,11 @@ export const HELD_MS = 10 * 60_000
 
 /**
  * The status a session keeps on the boards while its transcript is read again, or null (T-100): the one the boards last
- * showed, which the PM's round holds on its last word (hooks/actions.ts catchUp) until the transcript says how its turn
+ * showed, which the PM's round holds on its last word (hooks/actions.ts holdActed, catchUp) until the transcript says how its turn
  * ended or the reads are used up. Until then nothing is known that a board could claim: not which error ended the turn
  * (a usage limit or another), nor what its last words were. Only for the activity it was held for, while the session
- * is idle, and while the hold is recent.
+ * is idle, and while the hold is recent. It is what a board shows, never what is decided by: a close is refused while
+ * it stands (ownerBlocker, here and in the core), and its owner does not count as delivered (deliveredOf).
  */
 export function heldStatusOf(one: Session, word: LastWord | undefined, now: number): Status | null {
   const held = word?.held

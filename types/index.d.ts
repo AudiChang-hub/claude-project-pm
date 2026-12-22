@@ -28,7 +28,7 @@ export type LastWord = {
   /**
    * The status the boards keep for the session while its transcript is read again (T-100): the one they last showed,
    * held by the PM's round for the session's `activity`, as of `at` (the last round that held it). Set by the round
-   * alone, and gone once the transcript says or the reads are used up.
+   * alone, and gone once the transcript says or the reads are used up. Only shown: nothing is decided by it.
    */
   held?: { status: string; activity: string; at: number }
 }

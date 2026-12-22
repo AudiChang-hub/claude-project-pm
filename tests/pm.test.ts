@@ -4205,7 +4205,8 @@ test('T-98: a read that keeps failing is tried a bounded number of times per act
 
   // No round reads more than its share.
   expect(rounds.every(one => one.length <= 8)).toBe(true)
-  // Each is read again after its read failed, up to three reads for the same activity, then left until it does more.
+  // Each is read again after its read failed, up to three reads for the same activity; after those it is read only
+  // seldom (T-100: a quarter of an hour after its last read at the earliest, past the ten minutes this test runs).
   const reads = rounds.flat()
   expect(ids.map(id => reads.filter(r => r === id).length)).toEqual(ids.map(() => 3))
 })
