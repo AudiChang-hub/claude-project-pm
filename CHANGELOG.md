@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - The board's *Needs attention* line for a stopped session that its own report calls unfinished (in progress, blocked) with every step ticked now says it reported its work is not finished, with the report's words, where it said "stopped with 0 steps left on its task list" (T-100).
+- A session whose work items have all been handed over and whose last turn ended in an error is now described by its status on the board and in the PM's notice: one unfinished by the steps it left says "stopped with N steps left", where both said it was interrupted by the error, which its status no longer goes by (T-100).
 
 ## [1.6.2] - 2026-12-09
 

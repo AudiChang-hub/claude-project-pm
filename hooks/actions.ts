@@ -890,7 +890,8 @@ export async function announce($: EngineInterface) {
     }
     if (status === 'unreleased') $.ui.toast(t('toast.unreleased', { title }))
     // An error other than a usage limit ended its turn (T-98): interrupted, with the error's words when they were read.
-    const error = status === 'open' && one ? errorEndOf(one, all[id], words[id]) : null
+    // Not once its work items have all left it: its status does not go by the error then, nor do the words (T-100).
+    const error = status === 'open' && one && !isHandedOff(id, items) ? errorEndOf(one, all[id], words[id]) : null
     if (error) $.ui.toast(error.said ? t('toast.interrupted', { title, said: clip(error.said, QUOTE) }) : t('toast.interruptedUnread', { title }))
     else if (status === 'open') {
       // Unfinished by its own report (in progress, blocked) with every step ticked: no count of steps to give (T-96).

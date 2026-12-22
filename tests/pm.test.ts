@@ -4257,6 +4257,88 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/**
+ * T-100 (E): a session whose work items have all left it (handed over to another session) and whose last turn an error
+ * other than a usage limit ended, a step of its task list still open. statusOf does not go by the error once its work
+ * is handed over: it is unfinished by the step it left, and the board's line (`board`) and the PM's notice (`toast`)
+ * say that, with the step, not "interrupted by an error". `unread`: the same when its transcript cannot be read.
+ */
+const HANDED_ERROR_WORDS = {
+  zh: {
+    heading: /### \[中斷・未完成\] 商品列表頁 \(local_open\)/,
+    line: /- \[中斷・未完成\] 「商品列表頁」\(local_open\) 已停止，任務清單仍有 1 項未完成：改第二個檔案\n/,
+    interrupted: /因錯誤中斷/,
+    toast: '「商品列表頁」已停止，仍有 1 項步驟未完成',
+  },
+  en: {
+    heading: /### \[Stopped · unfinished\] 商品列表頁 \(local_open\)/,
+    line: /- \[Stopped · unfinished\] "商品列表頁" \(local_open\) stopped with 1 step left on its task list: 改第二個檔案\n/,
+    interrupted: /interrupted by an error/,
+    toast: '"商品列表頁" stopped with 1 step left',
+  },
+} as const
+
+async function handedOverErrorStop($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'board' | 'unread' | 'toast') {
+  const words = HANDED_ERROR_WORDS[lang]
+  const files: Files = new Map()
+  // Its one work item is local_ask's now: handed over from it.
+  const handed = { ...limitItem(1, 'local_ask'), formerOwners: ['local_open'] }
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [handed], nextId: 2 }))
+  const plan = [{ content: '改第一個檔案', status: 'completed' }, { content: '改第二個檔案', status: 'pending' }]
+  const stopAt = NOW + 60_000
+  const row = (isRunning: boolean, at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning, lastActivityAt: new Date(at).toISOString() })
+  const stopped = track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })
+  let list = [row(true, NOW)]
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, ($, e, next) => {
+    if (e.args?.session_id !== 'local_open') return next(e)
+
+    return kind === 'unread' ? text('not connected', true) : text(`[user] 繼續\n[assistant] 先改完第一個檔案。\n[assistant] ${API_529}\n[result] error (success), 3 turns`)
+  })
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  if (kind !== 'toast') {
+    // Stopped in the error before the PM's first round.
+    list = [row(false, stopAt)]
+    files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(stopped))
+  } else files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  await clock.advance(400)
+  if (kind === 'toast') {
+    // Its turn ends in the error, a step still open.
+    await clock.advance(stopAt - NOW - 400)
+    files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(stopped))
+    list = [row(false, stopAt)]
+  }
+  // Long enough for every read T-96 allows a transcript that cannot be read.
+  await clock.advance(5 * 31_000)
+  if (kind === 'toast') expect(toasts).toEqual([words.toast])
+  const shown = await board()
+  expect(shown).toMatch(words.heading)
+  expect(shown).toMatch(words.line)
+  expect(shown).not.toMatch(words.interrupted)
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-100: a handed-over session an error ended is unfinished by the steps it left, on the board (${lang})`, opts, async ($, on) => {
+    await handedOverErrorStop($, on, lang, 'board')
+  })
+  test(`T-100: a handed-over session an error ended, its transcript unread, is unfinished by the steps it left (${lang})`, opts, async ($, on) => {
+    await handedOverErrorStop($, on, lang, 'unread')
+  })
+  test(`T-100: the PM is told a handed-over session an error ended stopped with steps left (${lang})`, opts, async ($, on) => {
+    await handedOverErrorStop($, on, lang, 'toast')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })

@@ -1593,6 +1593,8 @@ export function boardText(input: BoardInput): string {
   const breakdownAt = lines.length
 
   const attention: string[] = []
+  // Every project's work items, as each session's status reads them (boardStatusOf).
+  const everyItem = ledgerViewsOf(input).all
   for (const r of rows) {
     const title = sessionName(r.one, r.track)
     const name = input.isForPeople ? t('board.namePeople', { title }) : t('board.name', { title, id: r.one.id })
@@ -1601,8 +1603,9 @@ export function boardText(input: BoardInput): string {
       const reported = r.track?.report?.status === 'waiting_user' ? r.track.report.summary || undefined : undefined
       attention.push(t('board.attention.asking', { name, said: clip(r.track?.ask ?? reported ?? r.track?.lastAnswer ?? r.word?.said ?? '', QUOTE) }))
     }
-    // An error ended its turn (T-98): that is why it stopped, not the steps it left.
-    const error = r.status === 'open' ? errorEndOf(r.one, r.track, r.word) : null
+    // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
+    // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).
+    const error = r.status === 'open' && !isHandedOff(r.one.id, everyItem) ? errorEndOf(r.one, r.track, r.word) : null
     if (error) attention.push(error.said ? t('board.attention.interrupted', { name, said: clip(error.said, QUOTE) }) : t('board.attention.interruptedUnread', { name }))
     else if (r.status === 'open') {
       const left = openSteps(r.track)
