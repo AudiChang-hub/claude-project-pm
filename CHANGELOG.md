@@ -7,7 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
-## [1.6.3] - 2026-12-23
+## [1.6.4] - 2026-12-23
+
+1.6.3 was tagged but never released: its macOS x64 program did not start, so its build stopped before anything was published. Its changes are all here.
 
 ### Fixed
 - The board's *Needs attention* line for a stopped session that its own report calls unfinished (in progress, blocked) with every step ticked now says it reported its work is not finished, with the report's words, where it said "stopped with 0 steps left on its task list" (T-100).
@@ -15,7 +17,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - One of the PM's agents that an API error or a usage limit cut off now shows as failed under *Needs attention*, also when its notification says `completed`: the first line of its reply is then the error's own words in the app's own form ("API Error: 529 …" with its colon, or a usage limit's message such as "You've hit your limit · resets 3pm" whose first clause is the limit's words and nothing more), and it showed as done. A report that only begins with such words ("Usage limit reached banner now shows the reset time") stays a report (T-100).
 - A session whose transcript could not be read in any of its three reads is now read again from time to time without waiting for it to do more: a quarter of an hour after its last read, then at twice the wait each time, up to two hours. Its status on the board and the PM's notice follow once a read works, where it stayed as the failed reads left it (ended, or "interrupted by an error" for what was a usage limit) until it acted. A round reads no more transcripts than before (T-100).
 - While a session's transcript is being read again (a turn that ended in an error not yet told which, or a read that failed), the boards now keep the status they last showed for it, as the PM's notice already waited: a session a usage limit stopped is no longer shown for a moment as "interrupted by an error (which error could not be read)", nor a session waiting on you as ended. The text board, the pane and the web board hold alike. The status is held before the round writes the session list that shows the session stopped, so a board asked for while the round's first read of the transcript is under way keeps it too. A held status is only shown: closing the owner's work item is refused while it stands ("its transcript is being read again"), in the mod and in the core, and the item does not read as awaiting QA. A held *unfinished* with no step left and no report that says so is described only as stopped and being read again, never by an older report. The last shown status is kept in the PM's mod while it runs: a session it has not yet shown for certain (new to the list, or stopped in the first round after the mod was loaded or reloaded) has nothing to keep and shows as before, as its unread transcript leaves it (T-100).
-- README overview and platform table are as of v1.6.3 (T-102).
+- The programs are now built with one exact Node (24.22.3, in `core/.node-version`) instead of whichever 24 the build machine has: with 24.24.0, the macOS x64 program did not start ("unsupported thread-local, larger than 4GB"). Programs already released are not affected (T-103).
+- README overview and platform table are as of v1.6.4 (T-102, T-103).
 
 ## [1.6.2] - 2026-12-09
 
