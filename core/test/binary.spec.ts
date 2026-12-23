@@ -54,6 +54,9 @@ for (const lang of LANGS) {
       mkdirSync(repo)
       writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ model: 'opus' }, null, 2)}\n`)
       env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), PROJECT_PM_HOME: join(home, '.project-pm'), PROJECT_PM_LANG: lang, PROJECT_PM_NO_GH: '1' }
+      // The person's own terminal, also when the tests run in a Claude Code session (git pm skip is refused there, T-108).
+      delete env.CLAUDECODE
+      delete env.CLAUDE_CODE_SESSION_ID
       git(repo, 'init', '-q', '-b', 'main')
       git(repo, 'config', 'user.name', 'Acme Dev')
       git(repo, 'config', 'user.email', 'dev@acme.example')

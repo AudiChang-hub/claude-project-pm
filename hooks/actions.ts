@@ -1825,6 +1825,8 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     const id = typeof input.id === 'number' ? input.id : Number(input.id)
     const item = project.ledger.find(i => i.id === id)
     if (!item) return t('ledger.notFound', { id: String(input.id) })
+    // With a PM, only the PM records a verdict (T-108): any other session's call changes nothing, its other fields included.
+    if (input.qa !== undefined && project.pmId && !isSelf(project.pmId, self)) return `${t('ledger.qaNotPm')}\n${ledgerRow(item)}`
     const status = str(input.status)
     // Owners are written trimmed; older ones may not be, and every check compares them with isSameId.
     const owner = input.owner === undefined ? item.owner : str(input.owner)?.trim() || null
@@ -1843,6 +1845,11 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     }
     // A refused close changes nothing, unless it came with a verdict: that is kept, and only the status stays.
     if (refusal && !checked.isRecorded) return `${refusal}\n${ledgerRow(item)}`
+    if (checked.isRecorded) {
+      // The PM may have handed over while git and the owner were asked: the verdict is then the new PM's to record.
+      const { pmId } = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+      if (pmId && !isSelf(pmId, self)) return `${t('ledger.qaNotPm')}\n${ledgerRow(item)}`
+    }
     // Criteria that are not text (a number, null) leave them as they were; an empty string clears them.
     const criteria = typeof input.criteria === 'string' ? input.criteria.trim() || undefined : item.criteria
     const changed: LedgerItem = {

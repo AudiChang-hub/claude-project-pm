@@ -71,7 +71,7 @@
 | `project-pm uninstall` | 依安裝紀錄還原 `init` 改過的每個檔 |
 | `project-pm hook <工具> <事件>` | 給各平台 hook 呼叫：從 stdin 讀事件 JSON，寫入 Session 回報（第 3 層） |
 | `project-pm check pre-push` | git pre-push hook 呼叫（第 6 節） |
-| `project-pm skip "<理由>"` | 明確略過這次 push 的 QA，理由記進交辦清單。使用者平常打的是 `init` 設定好的 `git pm skip "<理由>"`（6.2 節） |
+| `project-pm skip "<理由>"` | 明確略過這次 push 的 QA，理由記進交辦清單。使用者平常打的是 `init` 設定好的 `git pm skip "<理由>"`（6.2 節）。在 Claude Code 的 Session 裡會被拒絕（T-108） |
 | `project-pm sync on｜off｜resolve` | 已取消，不會實作（多人協作，第 10 節） |
 | `project-pm terms upload` | 已取消，不會實作（屬於多人協作，10.4 節） |
 
@@ -195,7 +195,7 @@ mod 現在就用相對路徑 import（`./qa`），所以 import `../core/...` �
   - hook：Claude Code 的 hook 事件 JSON 帶 `session_id`、`cwd` [C3]，其他平台的 hook 也多半帶類似欄位（③ ④ 開工時逐一查證）。hook 寫的回報用 `<工具>:<session_id>`。
   - 問題：stdio 行程的 actor id 和 hook 的 `session_id` 對不起來。有兩個辦法，① 要先查證：(a) 工具啟動 MCP 行程時是否有環境變數帶 Session id（這次在 Claude Code 的 Bash 環境裡看到 `CLAUDE_CODE_SESSION_ID`，MCP 子行程有沒有還沒驗證）；(b) 沒有的話，`report` 工具接受選填的 `actor` 參數，AGENTS.md 段落請 AI 帶上 hook 給的 id。兩個都做不到時，看板把同一個資料夾、時間相近的兩個 actor 當成同一個 Session 顯示，並標「可能重複」。
 - **桌面版**：mod 繼續用 `get_session` 的 `local_…` id，並在呼叫核心時帶上，所以舊資料的負責人欄位不用改。
-- **PM**：專案檔記 `pmId`。PM 是「這個專案現在誰當 PM」，不是權限。核心不靠 PM 身分擋任何操作；「Agent 只能讀 ledger」這類限制由知道誰是 Agent 的轉接層執行（現在就是 `register.tsx:414` 在做）。
+- **PM**：專案檔記 `pmId`。PM 是「這個專案現在誰當 PM」，不是一般的權限。核心只有兩件事看 PM 身分：`agent_done`（T-74），以及專案有 PM 時記錄 QA 結果（T-108），其他 Session 會被拒絕；「Agent 只能讀 ledger」這類限制由知道誰是 Agent 的轉接層執行（現在就是 `register.tsx:414` 在做）。
 
 ## 2. 資料
 
@@ -508,7 +508,7 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 1. 這個專案沒有交辦清單（沒用 PM）：直接通過。
 2. 要 push 的 commit 範圍裡，若每個 commit 都被某個 QA 通過或略過的紀錄蓋到（`qa.sha` 是要 push 的最新 commit，或是它的後代），通過。
 3. 否則擋下，列出沒驗收的 commit 和對應的工作項目（從 `commits` 欄位找；找不到就寫「沒有對應的工作項目」）。
-4. 明確略過：`git pm skip "<理由>"`（就是 `project-pm skip`，見下面）。它把「這個 HEAD 略過 QA，理由是…」記進交辦清單（找得到對應項目就記在那一項，找不到就新增一項「未登記的 push」），然後 `git push` 就會通過。看板上會出現「略過 QA：理由」，事後看得到。
+4. 明確略過：`git pm skip "<理由>"`（就是 `project-pm skip`，見下面）。它把「這個 HEAD 略過 QA，理由是…」記進交辦清單（找得到對應項目就記在那一項，找不到就新增一項「未登記的 push」），然後 `git push` 就會通過。看板上會出現「略過 QA：理由」，事後看得到。這筆記成使用者的決定，所以只能由使用者在自己的終端機執行：環境變數有 `CLAUDECODE` 或 `CLAUDE_CODE_SESSION_ID`（Claude Code 開的 shell）時拒絕，不寫入，離開碼 1；Session 改請使用者執行，或請 PM 用 ledger 記錄略過（T-108）。
 5. `git push --no-verify` 會跳過所有 hook，沒辦法禁止。核心在下次看板更新時用 git 事實（第 1 層）發現「遠端有沒驗收的 commit」，列在需要處理，註明「push 時跳過了檢查」。
 
 用指令而不是環境變數，因為 Windows PowerShell 和 bash 設環境變數的寫法不同，Vibe Coder 照抄容易錯；一個指令在哪個終端機都一樣。
@@ -527,9 +527,10 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 
 接下來可以：
   1. 請 AI 驗收：對 PM 說「驗收 T-03」，通過後再 push 一次。
-  2. 這次確定不用驗收（例如只改說明文字）：
+  2. 這次確定不用驗收（例如只改說明文字），在你自己的終端機執行：
        git pm skip "只改說明文字"
      然後再 push。理由會記在看板上。
+     Claude Code 的 Session 不能執行這個指令：請使用者執行，或請 PM 記錄略過。
 ```
 
 ### 6.3 CI 範本

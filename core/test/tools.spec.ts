@@ -15,8 +15,8 @@ import { LANGS, PROBE_HOST, hostWith, watchFs, world } from './helpers'
 
 /** Words each language must say, written out, so a test fails when a message loses its meaning, not only its key. */
 const SAYS = {
-  'zh-TW': { added: '已新增工作項目 T-01', noQa: '還沒有驗收紀錄', updated: '已更新工作項目 T-01', claimed: '已擔任', role: '你是「acme-shop」專案的 PM', board: '# 專案狀態報告：acme-shop', notGit: '不在 git repo 裡', noPm: '還沒有 PM', reported: '已回報給 PM：done' },
-  en: { added: 'Added work item T-01', noQa: 'no QA record', updated: 'Updated work item T-01', claimed: 'is now the PM', role: 'You are the PM of the "acme-shop" project', board: '# Project status: acme-shop', notGit: 'not in a git repository', noPm: 'no PM yet', reported: 'Reported to the PM: done' },
+  'zh-TW': { onlyPm: '只有這個專案的 PM 能記錄驗收結果', added: '已新增工作項目 T-01', noQa: '還沒有驗收紀錄', updated: '已更新工作項目 T-01', claimed: '已擔任', role: '你是「acme-shop」專案的 PM', board: '# 專案狀態報告：acme-shop', notGit: '不在 git repo 裡', noPm: '還沒有 PM', reported: '已回報給 PM：done' },
+  en: { onlyPm: 'Only this project\'s PM records QA', added: 'Added work item T-01', noQa: 'no QA record', updated: 'Updated work item T-01', claimed: 'is now the PM', role: 'You are the PM of the "acme-shop" project', board: '# Project status: acme-shop', notGit: 'not in a git repository', noPm: 'no PM yet', reported: 'Reported to the PM: done' },
 } as const
 
 for (const lang of LANGS) {
@@ -232,6 +232,83 @@ for (const lang of LANGS) {
       const [item] = await items()
       assert.equal(item!.status, 'open')
       assert.equal(item!.owner, `claude-code:dev${owner}`)
+    })
+
+    const verdicts = [
+      { qa: 'pass', qa_by: 'agent:qa1' },
+      { qa: 'pass', qa_by: 'user' },
+      { qa: 'fail', qa_by: 'agent:qa1', qa_note: 'ACME10 is refused' },
+      { qa: 'skip', qa_note: 'docs only' },
+    ]
+
+    test('with a PM, a verdict from any other session is refused, and nothing of that call is written (T-108)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1', criteria: 'ACME10 takes 10% off' })
+      const sha = w.commit('coupon.js', 'export const code = "ACME10"\n', 'Add the coupon field')
+      const ref = (await resolveProject(w.repo))!
+      const before = await loadProject(ref, w.env)
+      // The item's owner, another session, and another tool's.
+      for (const actor of ['claude-code:dev1', 'claude-code:qa1', 'codex:other']) {
+        for (const verdict of verdicts) {
+          const out = await ledgerTool(w.ctx(actor), { action: 'update', id: 1, note: 'Checked', owner: 'claude-code:dev2', criteria: 'x', text: 'y', status: 'done', commit: sha, ...verdict })
+          assert.ok(out.text.startsWith(says.onlyPm), `${actor} ${verdict.qa}: ${out.text}`)
+          assert.equal(out.structured.error, 'not_pm')
+          assert.deepEqual(await loadProject(ref, w.env), before)
+        }
+        // Not even with force, which closes without a verdict.
+        await ledgerTool(w.ctx(actor), { action: 'update', id: 1, status: 'done', force: true, note: 'Sure', qa: 'pass', qa_by: 'user' })
+        assert.deepEqual(await loadProject(ref, w.env), before)
+      }
+    })
+
+    test('with a PM, the PM records every verdict as before, never the owner\'s own (T-108)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      for (const verdict of verdicts) {
+        const out = await ledgerTool(w.ctx(), { action: 'update', id: 1, ...verdict })
+        assert.ok(out.text.includes(says.updated), out.text)
+        assert.equal((await items())[0]!.qa!.result, verdict.qa === 'skip' ? 'skipped' : verdict.qa)
+      }
+      const kept = await items()
+      const own = await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'pass', qa_by: 'claude-code:dev1' })
+      assert.ok(own.text.startsWith(t('ledger.qaByOwner', { code: 'T-01', owner: 'claude-code:dev1' })), own.text)
+      assert.deepEqual(await items(), kept)
+    })
+
+    test('without a PM, and once the PM has stepped down, any session records a verdict as before (T-108)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      const first = await ledgerTool(w.ctx('claude-code:qa1'), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      assert.ok(first.text.includes(says.updated), first.text)
+      await pmTool(w.ctx(), { action: 'claim' })
+      await pmTool(w.ctx(), { action: 'release' })
+      const later = await ledgerTool(w.ctx('claude-code:qa1'), { action: 'update', id: 1, qa: 'skip', qa_note: 'docs only' })
+      assert.ok(later.text.includes(says.updated), later.text)
+      assert.equal((await items())[0]!.qa?.result, 'skipped')
+    })
+
+    test('with a PM, any session still changes the rest of an item, and closes one the PM recorded a pass on (T-108)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      await ledgerTool(w.ctx('claude-code:dev1'), { action: 'update', id: 1, note: 'Started', criteria: 'ACME10 takes 10% off', owner: 'agent:dev2' })
+      const [item] = await items()
+      assert.deepEqual([item!.note, item!.criteria, item!.owner], ['Started', 'ACME10 takes 10% off', 'agent:dev2'])
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      const closed = await ledgerTool(w.ctx('claude-code:dev1'), { action: 'update', id: 1, status: 'done' })
+      assert.ok(closed.text.includes(says.updated), closed.text)
+      assert.equal((await items())[0]!.status, 'done')
+    })
+
+    test('a PM that handed over while its verdict was under way no longer records it (T-108)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      const kept = await items()
+      const out = await updateWhile({ qa: 'pass', qa_by: 'agent:qa1', note: 'Checked' }, () => pmTool(w.ctx('claude-code:pm2'), { action: 'claim' }))
+      assert.ok(out.text.startsWith(says.onlyPm), out.text)
+      assert.deepEqual(await items(), kept)
+    })
+
+    test('the ledger tool says that only the PM records QA (T-108)', () => {
+      for (const key of ['tool.ledger.description', 'tool.ledger.qa', 'ledger.qaNone'] as const) assert.match(t(key), lang === 'en' ? /only the PM/ : /只有 PM 能/, key)
     })
 
     test('the ledger outside a git repository is an error, not an empty list', async () => {

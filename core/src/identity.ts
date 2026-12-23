@@ -37,6 +37,14 @@ export function sessionIdFromEnv(env: NodeJS.ProcessEnv = process.env): string |
 }
 
 /**
+ * Whether this process runs in a shell a Claude Code session started: Claude Code sets both variables there, and a
+ * person's own terminal has neither. It tells the two apart in ordinary use; a program can clear them.
+ */
+export function isSessionShell(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !!env.CLAUDECODE?.trim() || !!env.CLAUDE_CODE_SESSION_ID?.trim()
+}
+
+/**
  * The actor id of an MCP connection: in the desktop app its session's own id (local_…, the one the mod knows it by, so
  * the PM, owners and checkers the core records are the mod's: E2); else the tool's session id when known, else a short
  * random one for this process.
