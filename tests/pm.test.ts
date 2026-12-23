@@ -1239,8 +1239,9 @@ test('a declared delivery decides the release; git decides commit and push', () 
   expect(status('程式已推上 main。還沒部署到正式站。\n交付：不需要部署（只改測試檔）')).toBe('done')
   expect(status('已推上 main，CI 通過。\n交付：待部署（等 PM 放行）')).toBe('unreleased')
   expect(status('交付：待部署（等 PM 放行）\n…\n交付：已部署 2.4.1')).toBe('done')
+  // Done speaks of the work alone (T-106): the release its words leave still shows.
+  expect(status('2.4.2 還沒部署到正式站。\nDelivery: done')).toBe('unreleased')
   // Where the words alone would say otherwise.
-  expect(status('2.4.2 還沒部署到正式站。\nDelivery: done')).toBe('done')
   expect(status('All merged and tested.\nDelivery: pending (waiting on the PM)')).toBe('unreleased')
   // A release only: commit and push are still git's.
   const kept = 'commit 是 3fa1c2e，在本機。\n交付：不需要部署'
@@ -1295,6 +1296,38 @@ test('a session whose words leave its work undelivered is not ended, however tic
   expect(await close()).toMatch(/無法將 T-01 標記為完成：負責的 Session「商品列表頁」最後回報尚未交付/)
   expect(await close({ force: true, note: '使用者確認 2.4.2 已上線' })).toMatch(/已更新工作項目 T-01/)
 })
+
+/**
+ * T-106 (B): a session without the report tool ends with the line the CLAUDE.md section and the skill teach. In
+ * progress or stuck, every step ticked: unfinished on the board, with its words, and its work item does not close.
+ * Done: the commit it names is still not pushed, so neither is it over.
+ */
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const lines = lang === 'zh' ? ['交付狀態：進行中', '交付狀態：卡住', '交付狀態：完成'] : ['Delivery: in progress', 'Delivery: stuck', 'Delivery: done']
+  for (const [i, line] of lines.entries()) {
+    test(`T-106: the board reads the delivery line the CLAUDE.md section teaches: ${line}`, opts, async ($, on) => {
+      const files: Files = new Map()
+      const item = { id: 1, text: '商品列表頁加匯出 CSV', owner: 'local_open', status: 'open', note: '', createdAt: NOW, updatedAt: NOW }
+      files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item], nextId: 2 }))
+      const said = `${lang === 'zh' ? '匯出改好了，commit 是 3fa1c2e。' : 'The export is written, committed as 3fa1c2e.'}\n${line}`
+      const at = Date.parse('2026-10-17T11:50:00.000Z')
+      files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan: [{ content: '匯出 CSV', status: 'completed' }], lastAnswer: said, turnAt: at, planAt: at })))
+      mock.clock(on, { now: NOW })
+      // The commit is in the repository and on no remote branch.
+      world(on, 'local_pm', files, [], argv => (argv.includes('rev-parse') ? { exitCode: 0, stdout: '3fa1c2e' } : null))
+      await $.session.start(START)
+      const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+      const tag = i === 2 ? (lang === 'zh' ? '待發布・未完成' : 'Not released · unfinished') : lang === 'zh' ? '中斷・未完成' : 'Stopped · unfinished'
+      expect(board).toContain(`### [${tag}] 商品列表頁`)
+      const attention = board.split('\n').find(one => one.startsWith(`- [${tag}]`) && one.includes('local_open')) ?? ''
+      expect(attention).toContain(line)
+      if (i < 2) expect(attention).toMatch(lang === 'zh' ? /已停止，回報工作還沒做完：/ : /stopped; it reported its work is not finished: /)
+      const closed = String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' } as never)) as { result?: unknown }).result)
+      expect(closed).toMatch(lang === 'zh' ? /^QA 已記錄，但結案被擋：/ : /^QA recorded, but closing was refused: /)
+      expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+    })
+  }
+}
 
 test('a commit kept here until the PM confirms is undelivered until git shows it pushed', ZH, async ($, on) => {
   const files: Files = new Map()
