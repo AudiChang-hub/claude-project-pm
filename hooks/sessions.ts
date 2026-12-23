@@ -313,8 +313,8 @@ function lastIndex(re: RegExp, text: string): number {
 export function reportedText(text: string): string {
   const parts = text.replace(QUOTED, quoted => ' '.repeat(quoted.length)).split(/([。！？!?；;，,\n]+|\.\s+)/)
   // Blanking keeps lengths, so a sentence's offsets in `parts` are its offsets in `text`, quotes and all.
-  const lengths = parts.map(part => part.length)
-  const offsetOf = (i: number) => lengths.slice(0, i).reduce((sum, n) => sum + n, 0)
+  const offsets = [0]
+  for (const part of parts) offsets.push(offsets.at(-1)! + part.length)
   // Blanked to as many spaces, so an offset in it is one in `text`.
   const blank = (i: number) => {
     parts[i] = ' '.repeat(parts[i]!.length)
@@ -339,7 +339,7 @@ export function reportedText(text: string): string {
   for (let start = 0; start < parts.length; ) {
     let end = start
     while (end + 2 < parts.length && /^[，,]+$/.test(parts[end + 1]!)) end += 2
-    if (isJudging(text.slice(offsetOf(start), offsetOf(end) + parts[end]!.length))) {
+    if (isJudging(text.slice(offsets[start]!, offsets[end]! + parts[end]!.length))) {
       for (let i = start; i <= end; i += 2) if (!FIRST_PERSON.test(parts[i]!)) blank(i)
     }
     start = end + 2
@@ -980,8 +980,8 @@ const IN_PROGRESS = new RegExp(
   ].join('|'),
   'iu',
 )
-/** A share of the work: 完成 80%, done (2/3), 80% done. Not a date, month and day: 完成（12/23）. */
-const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(?!(?:0?[1-9]|1[0-2])\s*[/／]\s*(?:1[3-9]|2\d|3[01])(?!\d))(\d+)\s*(?:[%％]|(?:[/／]|of\b)\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
+/** A share of the work: 完成 80%, done (2 of 3), 80% done. Not n/m, which may be a date: 完成（1/5）. */
+const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(\d+)\s*(?:[%％]|of\b\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
 const DONE_WORK = new RegExp(String.raw`^已?經?(?:全部|都)?完成(?![的後時度率])|^(?:all\s+)?done${ENDS_EN}`, 'iu')
 
 /** A release made: the line opens with the taught form, and goes on with an end, a mark, a version or a place, not with what the product calls so. */
@@ -1113,9 +1113,15 @@ export function declaredOf(text: string): Declared | null {
 }
 
 /**
- * A session's last answer as it is kept: on one line and cut at `max`. With a delivery line (T-106), that stands on a line
- * of its own, where it is read again, and a longer answer is cut in the middle: its start, what stands right before the
- * line (the commit, what is left), the line, and the end of what follows (a question) are kept.
+ * An answer with a delivery line is kept up to this many characters: the line must not hide what the rest says is left (a
+ * commit, a push, CI), wherever it says it. Kept for the checks to read: what shows an answer clips it.
+ */
+const DECLARED_KEPT = 8000
+
+/**
+ * A session's last answer as it is kept: on one line and cut at `max`. One with a delivery line (T-106) keeps that on a
+ * line of its own, where it is read again, and is cut at DECLARED_KEPT instead, in the middle: its start, what stands
+ * right before the line, the line, and the end of what follows (a question) are kept.
  */
 export function keepAnswer(text: string, max: number): string {
   // What the whole answer does not declare, a part of it on one line must not seem to.
@@ -1124,7 +1130,7 @@ export function keepAnswer(text: string, max: number): string {
   if (!line) return quiet(clip(text, max))
   let before = flat(text.slice(0, line.start))
   let after = flat(text.slice(line.end))
-  const room = max - line.text.length
+  const room = DECLARED_KEPT - line.text.length
   if (before.length + after.length > room) {
     const half = Math.floor(room / 2)
     const forAfter = Math.max(half, room - before.length)
@@ -1506,9 +1512,8 @@ export function parseSessions(text: string): Session[] {
   })
 }
 
-/** This much of a transcript's last word is shown; with a delivery line more is kept, for what stands around it to be read. */
+/** This much of a transcript's last word is shown, and kept but for one with a delivery line (keepAnswer). */
 export const WORD_SHOWN = 140
-const WORD_KEPT = 800
 
 /** Reads list_events' plaintext into the session's last word. */
 export function parseLastWord(text: string, activity: string): LastWord {
@@ -1527,7 +1532,7 @@ export function parseLastWord(text: string, activity: string): LastWord {
   const isError = isLast && end?.role === 'result' && /^error\b/i.test(end.body)
 
   return {
-    said: !said ? '' : declaredOf(said.body) ? keepAnswer(said.body, WORD_KEPT) : clip(said.body, WORD_SHOWN),
+    said: said ? keepAnswer(said.body, WORD_SHOWN) : '',
     isAsking,
     isWaiting: isLast && !isAsking && WAITING.test(reportedText(said.body)),
     activity,
@@ -2033,6 +2038,9 @@ export function kpiOf(statuses: Status[], agents: AgentRecord[]): Kpi {
   }
 }
 
+/** This much of a session's last answer is shown under its card, and in the galaxy. */
+const ANSWER_SHOWN = 800
+
 /** The line under a session's card: its question, its report and what is next, its recap, last answer or instruction. */
 export function cardSummary(track: Track | undefined, word: LastWord | undefined): string {
   if (track) {
@@ -2040,7 +2048,7 @@ export function cardSummary(track: Track | undefined, word: LastWord | undefined
     // The session's own report, when it made one this turn: what it says it did and what is next.
     if (track.report?.summary) return track.report.next ? `${track.report.summary} → ${track.report.next}` : track.report.summary
 
-    return track.recap || flat(track.lastAnswer) || (track.lastPrompt ? t('pane.instruction', { text: track.lastPrompt }) : t('pane.noReport'))
+    return track.recap || clip(track.lastAnswer, ANSWER_SHOWN) || (track.lastPrompt ? t('pane.instruction', { text: track.lastPrompt }) : t('pane.noReport'))
   }
   if (word?.error) return t('pane.cannotReadTranscript', { error: word.error })
 

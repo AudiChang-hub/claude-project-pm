@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { MESSAGES } from '../../hooks/messages'
-import { cardSummary, declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
+import { boardText, cardSummary, declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -291,7 +291,7 @@ test('what is kept of an answer reads as the whole answer does, however long (T-
     for (const answer of [line, `Fixed.\n${line}`, `${long}\n${line}`, `${line}\n${long}`, `${long}\n\n${line}\n\n${long}`, `Delivery: stuck\n…\n${long}\n${line}`, `\`\`\`\n${long}\n\`\`\`\n${line}`]) {
       const kept = keepAnswer(answer, 800)
       if (declaredOf(line)) assert.equal(declaredOf(kept), declaredOf(answer), `${kept.slice(0, 60)} … ${line}`)
-      assert.ok(kept.length <= 1000, String(kept.length))
+      assert.ok(kept.length <= (declaredOf(answer) ? 8005 : 800), String(kept.length))
     }
   }
   // No delivery line: kept as ever, on one line and cut at the end.
@@ -317,9 +317,12 @@ test('done with a release still to come is pending, and a date is no share of th
     ['交付狀態：完成（12/23）', 'finished', 'done'],
     ['交付狀態：完成 1/31', 'finished', 'done'],
     ['Delivery: done (12/23)', 'finished', 'done'],
-    ['交付狀態：完成 2/3', 'in_progress', 'open'],
-    ['Delivery: done (13/23)', 'in_progress', 'open'],
-    ['Delivery: done (12/32)', 'in_progress', 'open'],
+    // Any n/m may be one: no share, on whatever day.
+    ['交付狀態：完成（1/5）', 'finished', 'done'],
+    ['交付狀態：完成 2/3', 'finished', 'done'],
+    ['Delivery: done (13/23)', 'finished', 'done'],
+    ['Delivery: done (12/32)', 'finished', 'done'],
+    ['交付狀態：完成 80%', 'in_progress', 'open'],
     ['Delivery: done 12 of 23', 'in_progress', 'open'],
   ]
   for (const [line, declared, status] of rows) {
@@ -378,10 +381,10 @@ test('what is kept of an answer gives the status the whole answer gives, however
     for (const max of [800, 2000]) {
       const kept = keepAnswer(answer, max)
       assert.equal(status(kept), want, `${max} of ${label}`)
-      assert.ok(kept.length <= max + 5, `${kept.length} of ${label}`)
+      assert.ok(kept.length <= 8005, `${kept.length} of ${label}`)
       // One that fits is kept whole.
       const flat = (text: string) => text.replace(/\s+/g, ' ')
-      if (flat(answer).length <= max) assert.equal(flat(kept), flat(answer))
+      if (flat(answer).length <= 8000) assert.equal(flat(kept), flat(answer))
     }
     // The transcript's last word, where no track is there to read; the board still shows the start alone.
     const word = parseLastWord(`[user] go on\n[assistant] ${answer}\n[result] done (success), 1 turns`, one.lastActivityAt)
@@ -402,8 +405,8 @@ test('a code block on a list’s line, nested or never closed does not hide the 
 
 test('a state behind an emoji, a bracket or an item code is read; a share of the work is unfinished (T-106)', () => {
   for (const line of ['Delivery: 🔴 stuck', '交付狀態：（卡住）', '交付狀態：T-12 卡住', 'Delivery: T-12: stuck']) assert.equal(declaredOf(line), 'stuck', line)
-  for (const line of ['交付狀態：🚧 進行中', '交付狀態：完成 2/3', 'Delivery: done (2/3)', 'Delivery: done 2 of 3']) assert.equal(declaredOf(line), 'in_progress', line)
-  for (const line of ['交付狀態：✅ 完成', '交付狀態：完成 3/3', 'Delivery: done (3/3)', '交付狀態：完成 100%']) assert.equal(declaredOf(line), 'finished', line)
+  for (const line of ['交付狀態：🚧 進行中', 'Delivery: done 2 of 3', 'Delivery: done (2 of 3)']) assert.equal(declaredOf(line), 'in_progress', line)
+  for (const line of ['交付狀態：✅ 完成', '交付狀態：完成 3/3', 'Delivery: done (3/3)', '交付狀態：完成 2/3', 'Delivery: done (2/3)', '交付狀態：完成 100%']) assert.equal(declaredOf(line), 'finished', line)
 })
 
 test('of a recap’s delivery line and the answer’s own, the later stands (T-106)', () => {
@@ -437,5 +440,61 @@ test('a very long answer, whatever it repeats, is read at once (T-106)', t => {
     t.diagnostic(`${name}: read ${Math.round(read - from)} ms, kept ${Math.round(kept - read)} ms`)
     // Generous, for a slow machine: these took seconds before.
     assert.ok(read - from < 2000 && kept - read < 2000, `${name}: ${read - from} ms, ${kept - read} ms`)
+  }
+})
+
+/** The three places an answer is kept in: the mod's track, the core's, and the transcript's last word; with the status each gives. */
+const KEPT_IN: [string, (answer: string) => [string, ReturnType<typeof board>]][] = [
+  ['turn.complete', answer => statusOfKept(keepAnswer(answer, 800))],
+  ['Stop', answer => statusOfKept(keepAnswer(answer, 2000))],
+  [
+    'the transcript',
+    answer => {
+      const word = parseLastWord(`[user] go on\n[assistant] ${answer}\n[result] done (success), 1 turns`, one.lastActivityAt)
+
+      return [word.said, statusOf(one, undefined, word, NOW, undefined, word.said.includes('3fa1c2e') ? unpushed(word.said) : undefined)]
+    },
+  ],
+]
+const statusOfKept = (kept: string): [string, ReturnType<typeof board>] => [kept, board(kept, kept.includes('3fa1c2e') ? unpushed(kept) : undefined)]
+
+test('what is left shows wherever a long answer says it (T-106)', () => {
+  const bullets = (what: string) => Array.from({ length: 4 }, (_, i) => `- ${what} ${i + 1}: the coupon field checks its code against the price list before the order goes out.`).join('\n')
+  // An ordinary summary: what changed, the commit in its middle, the checks, and the line it was taught to end with.
+  const summary = `## What changed\n${bullets('Change')}\n\n## Commit\nCommitted as 3fa1c2e on the feature branch.\n\n## Checks\n${bullets('Check')}`
+  assert.ok(summary.length > 800 && summary.length < 1000, String(summary.length))
+  const rows: [string, string][] = [
+    [`${summary}\nDelivery: done`, 'unreleased'],
+    [`${summary}\nDelivery: deployed (v2.4.1)`, 'unreleased'],
+  ]
+  for (const n of [900, 1500, 3000, 7000]) {
+    for (const [left, status] of [['Committed as 3fa1c2e.', 'unreleased'], ['Not pushed yet.', 'unreleased'], ['CI is still running.', 'ci'], ['commit 是 3fa1c2e。', 'unreleased'], ['還沒 push。', 'unreleased'], ['CI 還在跑。', 'ci']] as const) {
+      for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+        const at = Math.round(n * part)
+        rows.push([`${at ? `${filler(at)}\n` : ''}${left}\n${at < n ? `${filler(n - at)}\n` : ''}Delivery: done`, status])
+      }
+    }
+  }
+  for (const [answer, want] of rows) {
+    assert.equal(statusOfKept(answer)[1], want)
+    for (const [where, keep] of KEPT_IN) assert.equal(keep(answer)[1], want, `${where}, ${answer.length}: ${answer.slice(0, 40)} … ${answer.slice(-60)}`)
+  }
+  // With no delivery line: kept as ever.
+  for (const [i, max] of [800, 2000, 140].entries()) assert.equal(KEPT_IN[i]![1](summary.repeat(3))[0].length, max)
+  assert.equal(KEPT_IN[0]![1](summary)[1], 'unreleased')
+})
+
+test('an answer kept long is shown as short as before: the board, the cards, the galaxy (T-106)', () => {
+  const answer = `${filler(3500)}\nNot pushed yet.\n${filler(3400)}\nDelivery: done`
+  for (const [i, [where, keep]] of KEPT_IN.entries()) {
+    const kept = keep(answer)[0]
+    assert.ok(kept.length > 6900, where)
+    const track: Track | undefined = i < 2 ? { id: one.id, title: one.title, cwd: '', plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: kept, turnAt: NOW - 5 * 60_000, planAt: 0 } : undefined
+    const word = i < 2 ? undefined : { said: kept, isAsking: false, isWaiting: false, activity: one.lastActivityAt, error: null }
+    const summary = cardSummary(track, word)
+    assert.ok(summary.length <= (track ? 800 : 140) && !summary.includes('\n'), `${where}: ${summary.length}`)
+    const text = boardText({ project: { name: 'Acme Shop', path: '' }, sessions: [one], tracks: track ? { [one.id]: track } : {}, words: word ? { [one.id]: word } : {}, ledger: [], now: NOW } as unknown as Parameters<typeof boardText>[0])
+    assert.ok(text.includes('The coupon field'), text)
+    for (const line of text.split('\n')) assert.ok(line.split('The coupon field').length < 5, `${where}: ${line.length}: ${line}`)
   }
 })

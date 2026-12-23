@@ -913,7 +913,7 @@ for (const lang of LANGS) {
         // The commit it names is on no remote branch: done hides nothing of that.
         assert.equal(await status(`${answer}\n${done}`), 'unreleased')
         const kept = (await actor()).lastAnswer!
-        assert.ok(kept.length < 2500 && kept.startsWith(lang === 'en' ? 'The coupon field is in' : '折扣碼欄位加好了') && kept.endsWith(`\n${done}`), kept)
+        assert.ok(kept.length <= 8005 && kept.startsWith(lang === 'en' ? 'The coupon field is in' : '折扣碼欄位加好了') && kept.endsWith(`\n${done}`), kept)
       }
       // What stands right before the line, after a long text: the commit, a push still to make, CI still running.
       const [left, ci, ask] = lang === 'en' ? ['Not pushed yet.', 'CI is still running.', 'Which price list?'] : ['還沒 push。', 'CI 還在跑。', '要用哪一份價目表？']
@@ -921,6 +921,12 @@ for (const lang of LANGS) {
       assert.equal(await status(`${before}\n\n${lang === 'en' ? `Committed as ${sha}.` : `commit 是 ${sha}。`}\n${done}`), 'unreleased')
       assert.equal(await status(`${before}\n\n${left}\n${done}`), 'unreleased')
       assert.equal(await status(`${before}\n\n${ci}\n${done}`), 'ci')
+      // In the middle of it, and the board shows the answer no longer than before.
+      const half = long.repeat(Math.ceil(1500 / long.length))
+      assert.equal(await status(`${half}\n${lang === 'en' ? `Committed as ${sha}.` : `commit 是 ${sha}。`}\n${half}\n${done}`), 'unreleased')
+      assert.equal(await status(`${half}\n${ci}\n${half}\n${done}`), 'ci')
+      const shown = await boardTool(w.ctx(), {})
+      assert.ok(!JSON.stringify(shown).includes(long.repeat(Math.ceil(400 / long.length)).trim()), 'shown whole')
       // A question at the end of a long text after it.
       for (const n of [Math.ceil(1200 / long.length), 120]) assert.equal(await status(`${done}\n\n${long.repeat(n)}\n${ask}`), 'asking')
       // A question after the line still asks.

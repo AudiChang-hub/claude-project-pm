@@ -1356,15 +1356,18 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       const { kept, status } = await end(`${answer}\n${done}`)
       expect(status).toBe('unreleased')
       expect(kept.lastAnswer.endsWith(`\n${done}`)).toBe(true)
-      expect(kept.lastAnswer.length).toBeLessThan(1000)
+      expect(kept.lastAnswer.length).toBeLessThan(8006)
       // The card shows it on one line, as before.
       expect(cardSummary(kept, undefined)).not.toContain('\n')
+      expect(cardSummary(kept, undefined).length).toBeLessThan(801)
     }
     // What stands right before the line, after a long text; a question at the end of one after it.
     const text = (isZh ? '匯出的欄位和列表頁一致。' : 'The columns match the list page. ').repeat(120)
     for (const [left, status] of isZh ? [['commit 是 3fa1c2e。', 'unreleased'], ['還沒 push。', 'unreleased'], ['CI 還在跑。', 'ci']] : [['Committed as 3fa1c2e.', 'unreleased'], ['Not pushed yet.', 'unreleased'], ['CI is still running.', 'ci']]) {
       expect((await end(`${text}\n\n${left}\n${done}`)).status).toBe(status)
       expect((await end(`${text}\n\n${left}\n${done}`)).kept.lastAnswer).toContain(left)
+      // In the middle of an ordinary answer.
+      expect((await end(`${text.slice(0, 600)}\n${left}\n${text.slice(0, 600)}\n${done}`)).status).toBe(status)
     }
     for (const after of [text.slice(0, 570), text]) expect((await end(`${done}\n\n${after}\n${isZh ? '要用哪一個？' : 'Which one do you want?'}`)).status).toBe('asking')
     // An answer without the line is kept as before: on one line, cut at 800.
