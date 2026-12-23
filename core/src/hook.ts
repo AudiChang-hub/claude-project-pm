@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile } from '../../hooks/guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, ownWords } from '../../hooks/guidelines'
 import { t } from '../../hooks/messages'
 import { clip, finishedTasks, planFromTodos } from '../../hooks/sessions'
 import type { BackgroundTask, Step } from '../../types'
@@ -36,6 +36,8 @@ export type HookInput = {
   cwd?: string
   hook_event_name?: string
   prompt?: string
+  /** Which prompt is being answered: the same through a turn (a Stop hook that makes it go on too), another in the next. */
+  prompt_id?: string
   tool_name?: string
   tool_input?: Record<string, unknown>
   tool_response?: unknown
@@ -50,9 +52,21 @@ export type HookOutput = Record<string, unknown> | null
 
 /**
  * An actor record's extras the hooks keep for themselves: when the turn began, when the person last spoke (a
- * notification starts a turn too), and the task tools' ids.
+ * notification starts a turn too), that they asked about the guidelines in the turn now running and which prompt that
+ * was (when Claude Code says), and the task tools' ids.
  */
-type HookActor = Actor & { promptAt?: number; spokeAt?: number; askedGuidelinesAt?: number; taskIds?: string[] }
+type HookActor = Actor & { promptAt?: number; spokeAt?: number; askedGuidelinesAt?: number; askedGuidelinesIn?: string; taskIds?: string[] }
+
+/**
+ * Whether the person asked about the guidelines in the turn this event belongs to (T-107). Another prompt's id is
+ * another turn's, also where no UserPromptSubmit came before it. Stop does not end it: another Stop hook may make the
+ * same turn go on, so the next prompt ends it.
+ */
+function isAskedNow(actor: HookActor | null, input: HookInput): boolean {
+  if (!actor?.askedGuidelinesAt) return false
+
+  return !actor.askedGuidelinesIn || !input.prompt_id || actor.askedGuidelinesIn === input.prompt_id
+}
 
 const TITLE_CHARS = 60
 
@@ -94,6 +108,9 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   const prompt = input.prompt ?? ''
   // A notification or another session's message wakes the turn; it is not the person's instruction.
   const isOwn = !prompt.trimStart().startsWith('<')
+  // For the guidelines, told closely: a message of the person's may begin with a pasted tag, and another session's
+  // message begins with words.
+  const words = ownWords(prompt)
   const finished = new Set(finishedTasks(prompt))
   const me = (await changeActor(
     id,
@@ -102,11 +119,19 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
       next.state = 'running'
       next.promptAt = now
       if (isOwn) {
-        next.spokeAt = now
         next.lastPrompt = clip(prompt, 500)
         if (!next.title) next.title = clip(prompt.replace(/\s+/g, ' ').trim(), TITLE_CHARS)
-        if (asksForGuidelines(prompt)) next.askedGuidelinesAt = now
-        else delete next.askedGuidelinesAt
+      }
+      if (words !== null) next.spokeAt = now
+      // Their agreement lasts for the turn they gave it in (T-107): any other prompt ends it, except a notice Claude
+      // Code delivers into that very turn.
+      if (words !== null && asksForGuidelines(words)) {
+        next.askedGuidelinesAt = now
+        if (input.prompt_id) next.askedGuidelinesIn = input.prompt_id
+        else delete next.askedGuidelinesIn
+      } else if (words !== null || !input.prompt_id || next.askedGuidelinesIn !== input.prompt_id) {
+        delete next.askedGuidelinesAt
+        delete next.askedGuidelinesIn
       }
       if (finished.size && next.background) next.background = next.background.filter(task => !finished.has(task.id))
 
@@ -121,7 +146,7 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   // notification waking the turn is not the person: what changed since the session's last look is judged first, as of
   // the person's last word.
   const alert = await guidelinesSetting(ref, env, run)
-    .then(setting => watchGuidelines(ref, id, setting, isOwn, !!me.askedGuidelinesAt, env, now))
+    .then(setting => watchGuidelines(ref, id, setting, words !== null, isAskedNow(me, input), env, now))
     .catch(() => null)
   if (alert) parts.push(alertText(alert))
   const isPm = project.pmId === id
@@ -216,7 +241,7 @@ async function guardAfter(id: string, ref: ProjectRef, input: HookInput, env: No
   const setting = await guidelinesSetting(ref, env, run).catch(() => null)
   if (!setting) return null
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
-  const alert = await watchGuidelines(ref, id, setting, false, !!actor?.askedGuidelinesAt, env, now).catch(() => null)
+  const alert = await watchGuidelines(ref, id, setting, false, isAskedNow(actor, input), env, now).catch(() => null)
   if (!alert || isStop) return null
 
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: alertText(alert) } }
@@ -261,7 +286,7 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   if (!project.pmId) return null
   // Asked about this turn: the lock stands aside, and nothing about the target need be looked up.
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
-  if (actor?.askedGuidelinesAt) return null
+  if (isAskedNow(actor, input)) return null
   const found = await readGuidelines(ref, env, run)
   if (!found) return null
   const which = await isGuidelinesFile(found.file, target, input.cwd || ref.cwd)

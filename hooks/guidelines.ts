@@ -41,6 +41,37 @@ export function asksForGuidelines(prompt: string): boolean {
   return /準則|守則|guidelines?/i.test(prompt)
 }
 
+/** How a prompt the person did not write begins: a notification, another session's message, a schedule, a channel, a plugin. */
+const WAKE_UP = /^(?:<(?:task-notification|cross-session-message|teammate-message|agent-message|scheduled-task|channel)\b|\[SYSTEM NOTIFICATION\b|Another Claude session sent a message\b|The \S+ plugin sent a message\b)/
+
+/**
+ * What the person themselves wrote in a prompt, without the reminders the program puts beside it; null when something
+ * else woke the turn. A message of theirs may well begin with a tag (pasted text), so a leading `<` alone says nothing.
+ */
+export function ownWords(prompt: string): string | null {
+  const words = prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+  if (WAKE_UP.test(words) || (!words && prompt.trim())) return null
+
+  return words
+}
+
+/** Where a submission came from (`prompt.submit`'s origin) when it was not the person speaking in this session. */
+const NOT_THE_PERSON: ReadonlySet<string> = new Set(['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity'])
+
+/**
+ * The person's own prompt the guidelines file's lock goes by, after a submission (T-107): what they wrote. Anything else
+ * that starts a turn (a notification, another session's message, a command, this mod's own wake-up) ends the exception
+ * they gave in the last one (''); delivered into the running turn (`turnId`), it leaves that turn as it was. A turn's
+ * end does not: a Stop hook may make the same turn go on.
+ */
+export function promptAfter(last: string, e: { text: string; command?: unknown; isMeta?: boolean; turnId?: string; origin?: { kind?: string; name?: string } }): string {
+  const isOther = !!e.command || !!e.isMeta || NOT_THE_PERSON.has(e.origin?.kind ?? '') || (e.origin?.kind === 'plugin' && e.origin.name === 'project-pm')
+  const words = isOther ? null : ownWords(e.text)
+  if (words !== null) return words
+
+  return e.turnId === undefined ? '' : last
+}
+
 /** The guidelines the option names, read now; null when none is set. */
 export async function readGuidelines($: EngineInterface, path: string, projectPath: string): Promise<Guidelines | null> {
   if (!path.trim()) return null

@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- Mentioning the guidelines in a message now lets the guidelines file be changed in that turn only, as documented. A turn started afterwards by something else (an agent or a background command finishing, another session's message) is locked and warned about again, where one mention left the file unlocked, and its warnings off, until you spoke again; another session's message that mentions the guidelines no longer unlocks it. The change you asked for still goes through when a Stop hook makes the turn go on, and now also when your message begins with a pasted tag. In the CLI and the desktop mod (T-107).
+
 ## [1.6.4] - 2026-12-23
 
 1.6.3 was tagged but never released: its macOS x64 program did not start, so its build stopped before anything was published. Its changes are all here.

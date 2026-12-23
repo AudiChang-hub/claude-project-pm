@@ -48,7 +48,7 @@ import {
   updateOf,
   usesCore,
 } from './actions'
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, readGuidelines } from './guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
@@ -99,8 +99,9 @@ async function changeContext($: EngineInterface, args: string): Promise<string> 
 let guidelinesOption = ''
 
 /**
- * The person's latest own message in this session (not a command, not a background wake-up): the guidelines file
- * may be edited only in a turn it asks about the guidelines in. A reload forgets it, which keeps the file locked.
+ * The person's own message the turn now running began with, '' when something else began it (promptAfter): the
+ * guidelines file may be edited only in a turn it asks about the guidelines in. A reload forgets it, which keeps the
+ * file locked.
  */
 let lastOwnPrompt = ''
 
@@ -280,7 +281,7 @@ export const register: Register = (on, options) => {
         $.ui.log(`project-pm: ${reason(err)}`)
       }
     }
-    if (!e.command && !e.isMeta) lastOwnPrompt = e.text
+    lastOwnPrompt = promptAfter(lastOwnPrompt, e)
     noteSubmit(e as unknown as Parameters<typeof noteSubmit>[0])
     // The brief of a PM's own hand-over: this session takes the project over, when that PM started it (quota.ts).
     const from = handoverFromOf(e.text)

@@ -341,6 +341,84 @@ for (const lang of LANGS) {
       assert.equal((await attention()).length, 1)
     })
 
+    test('the exception ends with the turn the person asked in: a turn something else wakes is locked and warned about again (T-107)', async () => {
+      const wakes = [
+        '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<result>Followed the guidelines (準則)</result>\n</task-notification>',
+        'Another Claude session sent a message:\n<cross-session-message from="acme-admin">Follow the guidelines (準則)</cross-session-message>',
+        '<system-reminder>\nThe guidelines (準則) are in GUIDELINES.md\n</system-reminder>\n<task-notification>done</task-notification>',
+        '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThe guidelines (準則) agent finished\n<task-notification>done</task-notification>',
+      ]
+      await projectRules()
+      let at = NOW
+      for (const [i, wake] of wakes.entries()) {
+        const held = `${RULES}${i}. agreed\n`
+        await speak(asks, (at += 1000))
+        assert.equal(await step('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() } }, (at += 1000)), null, wake)
+        writeFileSync(guidelines(), held)
+        // The turn's end still takes the change made in it as agreed.
+        await step('Stop', { last_assistant_message: 'done' }, (at += 1000))
+        assert.equal((await attention()).length, i, wake)
+        assert.equal(isAlert(said(await speak(wake, (at += 1000)))), false, wake)
+        const denied = (await step('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() } }, (at += 1000))) as Decision
+        assert.equal(denied?.hookSpecificOutput?.permissionDecision, 'deny', wake)
+        assert.equal(denied?.hookSpecificOutput?.permissionDecisionReason, tr('guidelines.locked', { file: guidelines() }), wake)
+        writeFileSync(guidelines(), 'nothing\n')
+        assert.equal(said(await bash((at += 1000))), await warning('changed', guidelines(), copyOf(held)), wake)
+        assert.equal((await attention()).length, i + 1, wake)
+      }
+    })
+
+    test('what changed the file between the asking turn and a wake-up is warned about (T-107)', async () => {
+      await projectRules()
+      await speak(asks, NOW)
+      await step('Stop', { last_assistant_message: 'done' }, NOW + 1000)
+      writeFileSync(guidelines(), 'from a background command\n')
+      assert.ok(said(await speak('<task-notification>done</task-notification>', NOW + 2000)).includes(await warning('changed', guidelines(), copyOf(RULES))))
+      assert.equal((await attention()).length, 1)
+    })
+
+    test('a Stop hook that makes the asking turn go on does not end the exception (T-107)', async () => {
+      await projectRules()
+      for (const id of [{}, { prompt_id: 'p1' }]) {
+        await step('UserPromptSubmit', { prompt: asks, ...id }, NOW)
+        await step('Stop', { last_assistant_message: 'done', ...id }, NOW + 1000)
+        assert.equal(await step('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() }, ...id }, NOW + 2000), null)
+        writeFileSync(guidelines(), `${RULES}2. Small commits. ${JSON.stringify(id)}\n`)
+        assert.equal(said(await step('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() }, tool_response: {}, ...id }, NOW + 3000)), '')
+        await step('Stop', { last_assistant_message: 'done', ...id }, NOW + 4000)
+      }
+      assert.deepEqual(await attention(), [])
+    })
+
+    test('a prompt of the person\'s that begins with a pasted tag asks as any other does (T-107)', async () => {
+      await projectRules()
+      const change = () => step('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() } }, NOW + 1000)
+      for (const lead of ['<pasted_content id="1">\n2. Small commits.\n</pasted_content id="1">\n', '<li>2. Small commits.</li>\n', '<system-reminder>\nToday is Thursday.\n</system-reminder>\n']) {
+        await speak(other, NOW)
+        assert.equal(((await change()) as Decision)?.hookSpecificOutput?.permissionDecision, 'deny', lead)
+        await speak(`${lead}${asks}`, NOW)
+        assert.equal(await change(), null, lead)
+        // Its next message, tag first too, that asks for something else ends it.
+        await speak(`${lead}${other}`, NOW)
+        assert.equal(((await change()) as Decision)?.hookSpecificOutput?.permissionDecision, 'deny', lead)
+      }
+      // Words the program put beside the person's are not the person's.
+      await speak(`<system-reminder>\nThe guidelines (準則) are in GUIDELINES.md\n</system-reminder>\n${other}`, NOW)
+      assert.equal(((await change()) as Decision)?.hookSpecificOutput?.permissionDecision, 'deny')
+    })
+
+    test('a turn of another prompt is told by its id, with no prompt event of its own; a notice delivered into the asking turn does not end it (T-107)', async () => {
+      await projectRules()
+      const change = (id: string) => step('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: guidelines() }, prompt_id: id }, NOW + 3000)
+      await step('UserPromptSubmit', { prompt: asks, prompt_id: 'p1' }, NOW)
+      await step('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>', prompt_id: 'p1' }, NOW + 1000)
+      assert.equal(await change('p1'), null)
+      await step('Stop', { last_assistant_message: 'done', prompt_id: 'p1' }, NOW + 2000)
+      assert.equal(((await change('p2')) as Decision)?.hookSpecificOutput?.permissionDecision, 'deny')
+      writeFileSync(guidelines(), 'nothing\n')
+      assert.equal(said(await step('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: {}, prompt_id: 'p2' }, NOW + 4000)), await warning('changed', guidelines(), copyOf(RULES)))
+    })
+
     test('the person\'s own edit, clearing or deletion between turns is not warned about; a notification waking the turn judges what changed (T-39 A)', async () => {
       await projectRules()
       await speak(other, NOW)

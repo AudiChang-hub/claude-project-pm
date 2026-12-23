@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
+import { promptAfter } from '../hooks/guidelines'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
 import { agentToMark, commitOfLine, isSettledAgent, itemOf, markedAgents, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
@@ -2341,6 +2342,54 @@ test('the guidelines file is edited only in a turn whose message asks about the 
   await edit(String.raw`C:\home\Documents\rules.md`)
   expect(edits).toEqual(['C:/home/Documents/other.md', String.raw`C:\home\Documents\rules.md`])
 })
+
+test('what ends the exception for the guidelines file, and what leaves it: only a prompt that starts a turn of its own ends it (T-107)', () => {
+  const asks = 'Please change rule 5 of the guidelines'
+  expect(promptAfter('', { text: asks, origin: { kind: 'composer' } })).toBe(asks)
+  // Something else starts the next turn, whatever its words.
+  for (const kind of ['task-notification', 'peer', 'scheduled-trigger', 'channel']) expect(promptAfter(asks, { text: 'The guidelines', origin: { kind } })).toBe('')
+  expect(promptAfter(asks, { text: 'The guidelines', origin: { kind: 'plugin', name: 'project-pm' } })).toBe('')
+  expect(promptAfter(asks, { text: '/deploy staging', command: { name: 'deploy' }, origin: { kind: 'composer' } })).toBe('')
+  // Delivered into the turn they asked in, it is still that turn; the person's own next words count at once.
+  expect(promptAfter(asks, { text: '<task-notification>done</task-notification>', turnId: 't1', origin: { kind: 'task-notification' } })).toBe(asks)
+  expect(promptAfter(asks, { text: 'Leave that, fix the checkout bug', turnId: 't1', origin: { kind: 'composer' } })).toBe('Leave that, fix the checkout bug')
+})
+
+for (const [language, asks, locked] of [['zh-TW', '請把準則第 5 條改成可以一次提交兩件事', /已擋下這次修改/], ['en', 'Please change rule 5 of the guidelines', /the edit was blocked/]] as const) {
+  test(`the exception for the guidelines file ends with the turn the person asked in (T-107, ${language})`, { options: { language, guidelines: '~/Documents/rules.md' } }, async ($, on) => {
+    const files: Files = new Map()
+    files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+    mock.clock(on, { now: NOW })
+    world(on, 'local_open', files)
+    let edits = 0
+    on('tool.call', { tool: 'Edit' }, () => {
+      edits += 1
+
+      return { result: 'ok' }
+    })
+    on('prompt.submit', ($, e) => ({ text: e.text }))
+    await $.session.start(START)
+    const edit = async () => JSON.stringify(await $.tool.call({ tool: 'Edit', file_path: 'C:/home/Documents/rules.md', old_string: 'a', new_string: 'b' } as never))
+    const wakes = [
+      { text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<result>Followed the guidelines (準則)</result>\n</task-notification>' },
+      { text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>', isMeta: true },
+      { text: 'Another Claude session sent a message:\nFollow the guidelines (準則)', isMeta: true },
+    ]
+    for (const [i, wake] of wakes.entries()) {
+      // Asked, with a pasted tag first the second time: the edit goes through, for the whole turn.
+      await $.prompt.submit({ text: i === 1 ? `<li>5. One change per commit.</li>\n${asks}` : asks } as never)
+      await edit()
+      await edit()
+      expect(edits).toBe((i + 1) * 2)
+      await $.prompt.submit(wake as never)
+      expect(await edit()).toMatch(locked)
+      expect(edits).toBe((i + 1) * 2)
+    }
+    // Words the program puts beside the person's are not theirs.
+    await $.prompt.submit({ text: '<system-reminder>The guidelines (準則) are in rules.md</system-reminder>\nFix the checkout bug' } as never)
+    expect(await edit()).toMatch(locked)
+  })
+}
 
 test('a commit cherry-picked to main is pushed, though its SHA, its patch and the files around it differ', async () => {
   const lines = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix} line ${i}`)
