@@ -896,6 +896,29 @@ for (const lang of LANGS) {
       assert.deepEqual(actors.map(a => [a.id, a.status]), [[ID, 'asking']])
     })
 
+    test('the delivery line an answer ends with is read off what Stop keeps, in a long answer too (T-106)', async () => {
+      const sha = git(w.repo, 'rev-parse', '--short', 'HEAD')
+      const long = lang === 'en' ? 'The coupon field checks its code against the price list before the order is sent. ' : '折扣碼欄位會在送出訂單前先比對價目表。'
+      const body = `${lang === 'en' ? `The coupon field is in, committed as ${sha}.` : `折扣碼欄位加好了，commit 是 ${sha}。`}\n\n- ${long}`
+      const [progress, stuck, done] = lang === 'en' ? ['Delivery: in progress', 'Delivery: stuck', 'Delivery: done'] : ['交付狀態：進行中', '交付狀態：卡住', '交付狀態：完成']
+      const status = async (said: string) => {
+        await hook('Stop', { last_assistant_message: said })
+        const board = await boardTool(w.ctx(), {})
+
+        return (board.structured.actors as { status: string }[]).map(a => a.status).join()
+      }
+      for (const answer of [body, `${body}\n${long.repeat(120)}`]) {
+        assert.equal(await status(`${answer}\n${progress}`), 'open')
+        assert.equal(await status(`${answer}\n\n**${stuck}**\n`), 'open')
+        // The commit it names is on no remote branch: done hides nothing of that.
+        assert.equal(await status(`${answer}\n${done}`), 'unreleased')
+        const kept = (await actor()).lastAnswer!
+        assert.ok(kept.length < 2500 && kept.startsWith(lang === 'en' ? 'The coupon field is in' : '折扣碼欄位加好了') && kept.endsWith(`\n${done}`), kept)
+      }
+      // A question after the line still asks.
+      assert.equal(await status(`${body}\n${stuck}\n${lang === 'en' ? 'Which price list?' : '要用哪一份價目表？'}`), 'asking')
+    })
+
     test('the PM is not listed among the sessions it follows', async () => {
       await pmTool(w.ctx(ID), { action: 'claim' })
       await hook('UserPromptSubmit', { prompt: 'How is the shop doing?' })

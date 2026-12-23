@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { MESSAGES } from '../../hooks/messages'
-import { declaredOf, leftOf, statusOf } from '../../hooks/sessions'
+import { declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -148,4 +148,149 @@ test('a line that quotes or explains the format is no state (T-106)', () => {
   // Two things said in one line are still read as before.
   assert.equal(declaredOf('交付：已部署 2.4.1；2.4.2 待部署'), 'pending')
   assert.equal(declaredOf('Delivery: deployed, 2.4.2 pending'), 'pending')
+})
+
+/** The commit these words name, in this repository and on no remote branch. */
+const unpushed = (words: string): PushCheck => ({ words, sha: '3fa1c2e', isPushed: false, isOwn: true, isClean: true, checkedAt: NOW })
+const COMMITTED = 'Committed as 3fa1c2e.'
+
+test('done is released only where the line plainly says the release happened (T-106)', () => {
+  for (const line of [
+    // Asked for, later, conditional, or someone else's.
+    '交付狀態：完成，請 PM 部署',
+    '交付狀態：完成，請 PM 驗收後發布',
+    '交付狀態：完成，PM 確認後部署',
+    '交付狀態：完成（部署交給 PM）',
+    '交付狀態：完成，部署到正式站請 PM 處理',
+    'Delivery: done, should be released in 1.6.5',
+    'Delivery: done, deployed once the PM approves',
+    'Delivery: done, ready to be deployed',
+    // Not done at all.
+    'Delivery: done, nothing deployed',
+    'Delivery: done, never released',
+    'Delivery: done, but not live',
+    // About a deployment, not one.
+    '交付狀態：完成，部署指令已更新',
+    '交付狀態：完成，已更新部署指令',
+    'Delivery: done, released orders now show a badge',
+  ]) {
+    const said = `${COMMITTED}\n${line}`
+    assert.equal(declaredOf(said), 'finished', line)
+    assert.ok(leftOf(said, unpushed(said)).includes('push'), line)
+    assert.equal(board(said, unpushed(said)), 'unreleased', line)
+  }
+  for (const line of ['交付狀態：完成，已發布 1.6.5', '交付：完成，已經部署到正式站', '交付：完成，已隨 2.4.1 上線', '交付：完成，部署完成', 'Delivery: done and deployed', 'Delivery: done, now live', 'Delivery: done, 2.4.1 is released']) assert.equal(declaredOf(line), 'done', line)
+  // What only starts like a release: git and the words say what is left.
+  assert.equal(declaredOf('交付：已 commit，尚未 push'), null)
+  assert.deepEqual(leftOf('交付：已 commit，尚未 push', undefined), ['push'])
+})
+
+test('a delivery line never hides a commit git knows is not pushed; a report of a release still settles it (T-106)', () => {
+  for (const line of ['交付：已部署 2.4.1', 'Delivery: deployed as 2.4.1', 'Delivery: done, deployed as 2.4.1', '交付：不需要部署']) {
+    const said = `${COMMITTED}\n${line}`
+    assert.deepEqual(leftOf(said, unpushed(said)), ['push'], line)
+    assert.deepEqual(leftOf(said, { ...unpushed(said), isPushed: true }), [], line)
+  }
+  // The report tool's own field, as before: however its commit reached the release.
+  const words = reportWords({ status: 'done', summary: 'Coupon field', commit: '3fa1c2e', delivery: 'released' })
+  assert.equal(declaredOf(words), 'done')
+  assert.deepEqual(leftOf(words, unpushed(words)), [])
+})
+
+test('a line quoted, in a code block or about the product is not the session’s own (T-106)', () => {
+  for (const own of ['交付狀態：完成', 'Delivery: done']) {
+    for (const after of [
+      '> 交付狀態：卡住',
+      '> Delivery: stuck',
+      '```\n交付狀態：卡住\n```',
+      '~~~text\nDelivery: in progress\n~~~',
+      '- Delivery: in progress orders now show a badge',
+      '- Delivery: stuck orders are listed first',
+      '- Delivery: paused orders are grey',
+      '- 交付：進行中的訂單加上標籤',
+      '- 交付：未完成的訂單排在前面',
+      '- 交付：完成後寄信給客戶',
+    ]) {
+      assert.equal(declaredOf(`${own}\n\n${after}`), 'finished', after)
+      assert.equal(declaredOf(after), null, after)
+      assert.equal(board(keepAnswer(`${own}\n\n${after}`, 800)), 'done', after)
+    }
+  }
+  // Nor does a product line about finished ones settle a session that is stuck.
+  for (const after of ['- Delivery: done orders move to the archive', '- 交付：完成的訂單移到封存']) assert.equal(declaredOf(`Delivery: stuck\n\n${after}`), 'stuck', after)
+})
+
+test('unfinished in other words, and a state set off by marks, is unfinished (T-106)', () => {
+  for (const line of [
+    '交付狀態：尚未完成',
+    '交付狀態：還沒完成',
+    '交付狀態：部分完成',
+    '交付狀態：完成 80%',
+    '交付狀態：完成一半',
+    '交付狀態：暫停',
+    '交付狀態：已暫停，等 PM 給權限',
+    '交付狀態：仍在進行中',
+    'Delivery: paused',
+    'Delivery: not finished',
+    'Delivery: partly done',
+    'Delivery: in progress (T-12)',
+    '交付狀態：`進行中`',
+    '交付狀態：「進行中」，還剩匯出',
+    'Delivery: `in progress`',
+    '交付狀態：**進行中**',
+    '## 交付狀態：進行中',
+    '3. 交付狀態：進行中',
+    '### Delivery: in progress',
+    '2) Delivery: in progress',
+  ]) {
+    assert.equal(declaredOf(line), 'in_progress', line)
+    assert.equal(board(keepAnswer(`${COMMITTED}\n${line}`, 800)), 'open', line)
+  }
+  for (const line of ['交付狀態：「卡住」', '交付狀態：卡住了', 'Delivery: `stuck` on the export', '# Delivery: blocked by the export']) assert.equal(declaredOf(line), 'stuck', line)
+  assert.equal(declaredOf('交付狀態：「完成」'), 'finished')
+  assert.equal(declaredOf('Delivery: `deployed`'), 'done')
+})
+
+test('several states of several items are read, and the least finished counts (T-106)', () => {
+  const rows: [string, ReturnType<typeof declaredOf>][] = [
+    ['交付狀態：完成（T-12）／進行中（T-13）', 'in_progress'],
+    ['交付狀態：卡住（T-12）／完成（T-13）／進行中（T-14）', 'stuck'],
+    ['Delivery: done (T-12) / in progress (T-13)', 'in_progress'],
+    ['Delivery: deployed (T-12) / pending (T-13)', 'pending'],
+    // One line for each item.
+    ['交付：已部署\n交付：不需要部署\n交付：待部署', 'pending'],
+    ['交付：待部署（等 PM 放行）\n交付：已部署 2.4.1\n交付：不需要部署', 'pending'],
+    ['交付狀態：卡住（T-12）\n交付狀態：進行中（T-13）\n交付狀態：完成（T-14）', 'stuck'],
+    ['Delivery: deployed 2.4.1\nDelivery: not needed\nDelivery: pending (waiting on the PM)', 'pending'],
+    ['交付狀態：完成\n交付：不需要部署', 'none'],
+    // The format, its places not filled in.
+    ['交付狀態：完成（做完了）／進行中（還有步驟）／卡住（等使用者）', null],
+  ]
+  for (const [text, want] of rows) {
+    assert.equal(declaredOf(text), want, text)
+    if (want) assert.equal(declaredOf(keepAnswer(`${COMMITTED}\n${text}`, 800)), want, text)
+  }
+})
+
+test('what is kept of an answer reads as the whole answer does, however long (T-106)', () => {
+  const long = 'The coupon field checks its code against the price list. '.repeat(60)
+  const lines = ['交付狀態：完成', '交付狀態：進行中', '交付狀態：卡住（等 PM 給權限）', '交付：待部署（等 PM 放行）', '**Delivery: deployed as 2.4.1**', 'Delivery: not needed', '> Delivery: stuck', '交付狀態：完成／進行中／卡住']
+  for (const line of lines) {
+    for (const answer of [line, `Fixed.\n${line}`, `${long}\n${line}`, `${line}\n${long}`, `${long}\n\n${line}\n\n${long}`, `Delivery: stuck\n…\n${long}\n${line}`, `\`\`\`\n${long}\n\`\`\`\n${line}`]) {
+      const kept = keepAnswer(answer, 800)
+      if (declaredOf(line)) assert.equal(declaredOf(kept), declaredOf(answer), `${kept.slice(0, 60)} … ${line}`)
+      assert.ok(kept.length <= 1000, String(kept.length))
+    }
+  }
+  // No delivery line: kept as ever, on one line and cut at the end.
+  assert.equal(keepAnswer('Fixed.\n\nAll tests pass.', 800), 'Fixed. All tests pass.')
+  assert.equal(keepAnswer(long, 800).length, 800)
+})
+
+test('the transcript’s last word keeps the delivery line, where no track is there to read (T-106)', () => {
+  const long = 'The coupon field checks its code against the price list. '.repeat(10)
+  for (const [line, status] of [['交付狀態：卡住', 'open'], ['Delivery: in progress', 'open'], ['Delivery: pending (waiting on the PM)', 'unreleased'], ['交付狀態：完成', 'done']] as const) {
+    const word = parseLastWord(`[user] go on\n[assistant] ${long}\n${line}\n[result] done (success), 1 turns`, one.lastActivityAt)
+    assert.equal(statusOf(one, undefined, word, NOW), status, line)
+  }
 })

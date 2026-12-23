@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, cardSummary, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
@@ -1328,6 +1328,41 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
     })
   }
+}
+
+/** T-106 (B): the same line through the turn's own end, which is where the app's answer becomes the track's. */
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-106: the delivery line an answer ends with is read off what the turn's end keeps, in a long answer too (${lang})`, opts, async ($, on) => {
+    const files: Files = new Map()
+    mock.clock(on, { now: NOW })
+    world(on, 'local_me', files)
+    on('turn.complete', () => ({ text: '' }))
+    await $.session.start(START)
+    const isZh = lang === 'zh'
+    const body = `${isZh ? '匯出改好了，commit 是 3fa1c2e。' : 'The export is written, committed as 3fa1c2e.'}\n\n- ${isZh ? '匯出' : 'export'}`
+    const long = `${body}\n${(isZh ? '匯出的欄位和列表頁一致。' : 'The columns match the list page. ').repeat(120)}`
+    const [progress, stuck, done] = isZh ? ['交付狀態：進行中', '交付狀態：卡住', '交付狀態：完成'] : ['Delivery: in progress', 'Delivery: stuck', 'Delivery: done']
+    const idle = { id: 'local_me', title: 'x', cwd: PROJECT, isRunning: false, lastActivityAt: new Date(NOW).toISOString(), isPinned: false, hasOpenPr: false }
+    const end = async (answer: string) => {
+      await $.turn.complete({ answer, durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' })
+      const kept = JSON.parse(files.get(`${DIR}/sessions/local_me.json`)!)
+      const push = { words: kept.lastAnswer, sha: '3fa1c2e', isPushed: false, isOwn: true, isClean: true, checkedAt: NOW }
+
+      return { kept, status: statusOf(idle, kept, undefined, NOW + 60_000, undefined, push) }
+    }
+    for (const answer of [body, long]) {
+      expect((await end(`${answer}\n${progress}`)).status).toBe('open')
+      expect((await end(`${answer}\n\n**${stuck}**`)).status).toBe('open')
+      const { kept, status } = await end(`${answer}\n${done}`)
+      expect(status).toBe('unreleased')
+      expect(kept.lastAnswer.endsWith(`\n${done}`)).toBe(true)
+      expect(kept.lastAnswer.length).toBeLessThan(1000)
+      // The card shows it on one line, as before.
+      expect(cardSummary(kept, undefined)).not.toContain('\n')
+    }
+    // An answer without the line is kept as before: on one line, cut at 800.
+    expect((await end(long)).kept.lastAnswer).toBe(`${long.replace(/\s+/g, ' ').trim().slice(0, 799)}…`)
+  })
 }
 
 test('a commit kept here until the PM confirms is undelivered until git shows it pushed', ZH, async ($, on) => {
