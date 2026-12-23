@@ -91,6 +91,34 @@ for (const lang of LANGS) {
       assert.ok(text.includes('project-pm-qa.yml'))
     })
 
+    test('a hooks folder that is not .git/hooks is said in the list, with where it is; what init writes stays the same (T-107)', async () => {
+      const listed = async () => {
+        said = []
+        const { changes } = await init(ref, ie(), { yes: false, ci: false }, say)
+        // The one-click setup shows the same words.
+        assert.ok(changes.some(text => said.includes(text) && text.includes('pre-push')))
+
+        return said.find(text => text.includes('pre-push.local'))!
+      }
+      const own = ct('init.prepush', { file: join(w.repo, '.git', 'hooks', 'pre-push') })
+      assert.equal(await listed(), own)
+      git(w.repo, 'config', 'core.hooksPath', '.git/hooks')
+      assert.equal(await listed(), own)
+      git(w.repo, 'config', 'core.hooksPath', '.husky')
+      const folder = join(w.repo, '.husky')
+      const before = snapshot(w.home, w.repo)
+      assert.equal(await listed(), ct('init.prepush', { file: join(folder, 'pre-push') }) + ct('init.prepushInTree', { folder }))
+      assert.ok(ct('init.prepushInTree', { folder }).includes(lang === 'en' ? 'working tree' : '工作目錄'))
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+      git(w.repo, 'config', 'core.hooksPath', '../acme-hooks')
+      assert.equal(await listed(), ct('init.prepush', { file: join(w.root, 'acme-hooks', 'pre-push') }) + ct('init.prepushOutside', { folder: join(w.root, 'acme-hooks') }))
+      git(w.repo, 'config', 'core.hooksPath', '.husky')
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.ok(existsSync(join(folder, 'pre-push')))
+      const entry = (await readLog(w.env)).entries.find(e => e.kind === 'prepush')!
+      assert.deepEqual(Object.keys(entry).sort(), ['at', 'baseline', 'command', 'existed', 'file', 'kind', 'project'])
+    })
+
     test('no CLAUDE.md, no AGENTS.md: init writes every piece, uninstall leaves the very same files', async () => {
       const before = snapshot(w.home, w.repo)
       await init(ref, ie(), { yes: true, ci: false }, say)

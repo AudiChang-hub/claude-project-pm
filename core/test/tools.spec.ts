@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
 import { ct } from '../src/messages'
+import type { Run } from '../src/host'
 import { resolveProject } from '../src/project'
 import { changeActor, loadProject, paths } from '../src/store'
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
@@ -127,6 +128,110 @@ for (const lang of LANGS) {
       assert.equal(changed!.uid, undefined)
       assert.equal(changed!.rev, 1)
       assert.deepEqual(changed!.updatedBy, { actor: 'claude-code:pm1' })
+    })
+
+    /**
+     * The PM's update of T-01, with `lands` done by others while it is on its slow part (git looking its commit up):
+     * after it read the item, before it takes the lock.
+     */
+    const updateWhile = async (input: Record<string, unknown>, lands: () => Promise<unknown>) => {
+      const sha = w.commit('coupon.js', 'export const code = "ACME10"\n', 'Add the coupon field')
+      const host = hostWith()
+      let isLanded = false
+      const run: Run = async (argv, cwd, timeoutMs) => {
+        if (!isLanded && argv.includes(`${sha}^{commit}`)) {
+          isLanded = true
+          await lands()
+        }
+
+        return host(argv, cwd, timeoutMs)
+      }
+      const out = await ledgerTool(w.ctx('claude-code:pm1', { run }), { action: 'update', id: 1, commit: sha, ...input })
+      assert.ok(isLanded, 'nothing landed during the update')
+
+      return out
+    }
+
+    test('a QA fail recorded while a note update is under way survives it (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      const out = await updateWhile({ note: 'Reworked' }, () => ledgerTool(w.ctx('claude-code:qa2'), { action: 'update', id: 1, qa: 'fail', qa_by: 'agent:qa2', qa_note: 'ACME10 is refused' }))
+      assert.ok(out.text.includes(says.updated), out.text)
+      const [item] = await items()
+      assert.equal(item!.note, 'Reworked')
+      assert.equal(item!.qa?.result, 'fail')
+      assert.equal(item!.qa?.by, 'agent:qa2')
+    })
+
+    test('an owner changed while another update is under way survives it, and so does what goes with the change (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      await updateWhile({ note: 'Reworked' }, () => ledgerTool(w.ctx('claude-code:pm1'), { action: 'update', id: 1, owner: 'claude-code:dev2' }))
+      const [item] = await items()
+      assert.equal(item!.note, 'Reworked')
+      assert.equal(item!.owner, 'claude-code:dev2')
+      assert.deepEqual(item!.formerOwners, ['claude-code:dev1'])
+      // The pass was for the first owner's work: it went with the handover and does not come back.
+      assert.equal(item!.qa, undefined)
+    })
+
+    test('a close decided on an old pass does not go through once a fail landed (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      const out = await updateWhile({ status: 'done', note: 'Closing' }, () => ledgerTool(w.ctx('claude-code:qa2'), { action: 'update', id: 1, qa: 'fail', qa_by: 'agent:qa2', qa_note: 'ACME10 is refused' }))
+      assert.ok(out.text.startsWith(t('ledger.qaFailed', { code: 'T-01', note: 'ACME10 is refused' })), out.text)
+      const [item] = await items()
+      assert.equal(item!.status, 'open')
+      assert.equal(item!.qa?.result, 'fail')
+      // A refused close changes nothing, as when it is refused at once.
+      assert.equal(item!.note, '')
+    })
+
+    const working = (id: string) =>
+      changeActor(id, () => ({ id, tool: 'claude-code', title: 'Coupon work', cwd: w.repo, lastSeenAt: Date.now(), turnAt: Date.now(), plan: [{ content: 'Write the tests', status: 'in_progress' }] }), w.env)
+
+    test('a close waits on the owner the item has when it is written, not the one it had when read (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      await working('claude-code:dev2')
+      const out = await updateWhile({ status: 'done', qa: 'pass', qa_by: 'agent:qa1' }, () => ledgerTool(w.ctx('claude-code:qa2'), { action: 'update', id: 1, owner: 'claude-code:dev2' }))
+      assert.ok(out.text.includes(t('blocker.why.open')), out.text)
+      const [item] = await items()
+      assert.equal(item!.status, 'open')
+      assert.equal(item!.owner, 'claude-code:dev2')
+      assert.equal(item!.qa?.result, 'pass')
+    })
+
+    test('a verdict by who became the owner meanwhile is not recorded (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      const out = await updateWhile({ qa: 'pass', qa_by: 'claude-code:dev2' }, () => ledgerTool(w.ctx(), { action: 'update', id: 1, owner: 'claude-code:dev2' }))
+      assert.ok(out.text.startsWith(t('ledger.qaByOwner', { code: 'T-01', owner: 'claude-code:dev2' })), out.text)
+      assert.equal((await items())[0]!.qa, undefined)
+    })
+
+    test('an item handed on each time its owner is looked up is not decided for ever: the close is refused, and says to try again (T-107)', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev0' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, qa: 'skip', qa_note: 'words only' })
+      const sha = w.commit('README.md', '# Acme\n', 'Shorten the title')
+      let owner = 0
+      const host = hostWith()
+      // git is asked about each owner's report, and each time the item has been given to yet another.
+      const report = (id: string) =>
+        changeActor(id, () => ({ id, tool: 'claude-code', title: id, cwd: w.repo, lastSeenAt: Date.now(), turnAt: Date.now(), report: { status: 'done', summary: 'Pushed', commit: sha }, reportAt: Date.now() }), w.env)
+      for (let i = 0; i < 40; i++) await report(`claude-code:dev${i}`)
+      const run: Run = async (argv, cwd, timeoutMs) => {
+        if (argv[0] === 'git' && argv.some(a => a.includes(sha))) {
+          owner += 1
+          await ledgerTool(w.ctx(), { action: 'update', id: 1, owner: `claude-code:dev${owner}`, qa: 'skip', qa_note: 'words only' })
+        }
+
+        return host(argv, cwd, timeoutMs)
+      }
+      const out = await ledgerTool(w.ctx('claude-code:pm1', { run }), { action: 'update', id: 1, status: 'done' })
+      assert.ok(owner >= 2 && owner < 40, String(owner))
+      assert.ok(out.text.startsWith(lang === 'en' ? 'T-01 kept changing' : 'T-01 一直有人在改'), out.text)
+      const [item] = await items()
+      assert.equal(item!.status, 'open')
+      assert.equal(item!.owner, `claude-code:dev${owner}`)
     })
 
     test('the ledger outside a git repository is an error, not an empty list', async () => {

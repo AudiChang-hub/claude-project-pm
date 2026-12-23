@@ -5,11 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
+import type { Run } from '../src/host'
 import type { InstallEnv } from '../src/install'
 import { init } from '../src/install'
 import { ct } from '../src/messages'
@@ -173,6 +174,126 @@ for (const lang of LANGS) {
       const out = push()
       assert.equal(out.status, 0, out.stderr)
       assert.ok(existsSync(join(w.repo, '.git', 'acme-node.txt')), out.stderr)
+    })
+
+    /** The board's lines on the push check itself (T-107): not in place, or not to be told. */
+    const checkLines = async (extra: Parameters<World['ctx']>[1] = {}) => {
+      const board = await boardTool(w.ctx('claude-code:pm1', { now: () => Date.now() - 60_000, ...extra }), {})
+      const lines = (board.structured.attention as { text: string }[]).map(a => a.text).filter(line => /^\[(push check|push 的檢查)/.test(line))
+      // The model's board says the same.
+      for (const line of lines) assert.ok(board.text.split('\n').includes(line), board.text)
+
+      return lines
+    }
+    const hook = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `#!/bin/sh\n${text}\n`)
+      chmodSync(file, 0o755)
+
+      return file
+    }
+    const missing = (folder: string) => ct('board.pushCheckMissing', { folder })
+    const unsure = (file: string) => ct('board.pushCheckUnsure', { file })
+
+    test('the push check in place says nothing, in a linked worktree too, and costs one git call; a project never set up is not asked (T-107)', { timeout: 300_000 }, async () => {
+      const asked: string[][] = []
+      const host = hostWith()
+      const run: Run = async (argv, cwd, timeoutMs) => {
+        if (argv.includes('--git-path')) asked.push(argv)
+
+        return host(argv, cwd, timeoutMs)
+      }
+      assert.deepEqual(await checkLines({ run }), [])
+      git(w.repo, 'config', 'core.hooksPath', '.husky')
+      assert.deepEqual(await checkLines({ run }), [])
+      assert.equal(asked.length, 0)
+      git(w.repo, 'config', '--unset', 'core.hooksPath')
+      await install()
+      assert.deepEqual(await checkLines({ run }), [])
+      assert.equal(asked.length, 1)
+      const tree = join(w.root, 'acme-worktree')
+      git(w.repo, 'worktree', 'add', '-q', tree)
+      assert.deepEqual(await checkLines({ cwd: tree }), [])
+    })
+
+    test('a push check whose hook is gone, or lies where git no longer looks, is listed with what to do (T-107)', { timeout: 300_000 }, async () => {
+      await install()
+      const own = join(hooks(), 'pre-push')
+      renameSync(own, `${own}.kept`)
+      assert.deepEqual(await checkLines(), [missing(join(w.repo, '.git', 'hooks'))])
+      assert.ok(missing('x').includes('git pm init'))
+      renameSync(`${own}.kept`, own)
+      assert.deepEqual(await checkLines(), [])
+      // A hook manager set core.hooksPath after init: ours still lies in .git/hooks, which git no longer looks into.
+      git(w.repo, 'config', 'core.hooksPath', '.husky')
+      assert.deepEqual(await checkLines(), [missing(join(w.repo, '.husky'))])
+      await addItem()
+      assert.equal(push().status, 0)
+      // Set up again, it is in place where git looks now.
+      await install()
+      assert.deepEqual(await checkLines(), [])
+      git(w.repo, 'commit', '-q', '--allow-empty', '-m', 'Not checked')
+      assert.notEqual(push().status, 0)
+    })
+
+    test('a hook git skips because it may not be executed is no check in place (T-107)', { skip: process.platform === 'win32' ? 'Windows has no executable bit' : false }, async () => {
+      await install()
+      chmodSync(join(hooks(), 'pre-push'), 0o644)
+      assert.deepEqual(await checkLines(), [missing(join(w.repo, '.git', 'hooks'))])
+    })
+
+    test('another program\'s hook in place of ours: said as not to be told, not as broken (T-107)', { timeout: 300_000 }, async () => {
+      await install()
+      const own = hook(join(hooks(), 'pre-push'), '# pre-push.local is not run\nacme-hooks run pre-push "$@"')
+      assert.deepEqual(await checkLines(), [unsure(own)])
+      // Ours beside it, but nothing says it is run.
+      rmSync(own)
+      await install()
+      renameSync(own, `${own}.local`)
+      hook(own, 'acme-hooks run pre-push "$@"')
+      assert.deepEqual(await checkLines(), [unsure(own)])
+    })
+
+    test('a hook manager that still runs the check is not called missing (T-107)', { timeout: 300_000 }, async () => {
+      await install()
+      const own = join(hooks(), 'pre-push')
+      const none = async (why: string) => assert.deepEqual(await checkLines(), [], why)
+      // Ours kept as pre-push.local, which the manager's hook runs.
+      renameSync(own, `${own}.local`)
+      hook(own, '"$(dirname "$0")/pre-push.local" "$@"')
+      await none('pre-push.local')
+      // pre-commit keeps the hook it found as pre-push.legacy, and runs it without naming it.
+      renameSync(`${own}.local`, `${own}.legacy`)
+      hook(own, '# File generated by pre-commit: https://pre-commit.com\nexec pre-commit hook-impl --hook-type=pre-push "$@"')
+      await none('pre-push.legacy')
+      // The check called from the manager's own hook.
+      rmSync(`${own}.legacy`)
+      hook(own, 'npm test && git pm check pre-push "$@"')
+      await none('git pm check')
+      hook(own, '"C:/Users/acme/.project-pm/bin/project-pm-1.6.4.exe" check pre-push "$@"')
+      await none('the program')
+      // husky: git runs .husky/_/pre-push, which runs .husky/pre-push.
+      git(w.repo, 'config', 'core.hooksPath', '.husky/_')
+      const husky = hook(join(w.repo, '.husky', '_', 'pre-push'), '. "$(dirname "$0")/h"')
+      assert.deepEqual(await checkLines(), [unsure(husky)])
+      hook(join(w.repo, '.husky', 'pre-push'), 'git pm check pre-push "$@"')
+      await none('husky')
+      // A hook elsewhere that goes on to the repository's own.
+      git(w.repo, 'config', 'core.hooksPath', '../acme-hooks')
+      rmSync(own)
+      git(w.repo, 'config', '--unset', 'core.hooksPath')
+      await install()
+      git(w.repo, 'config', 'core.hooksPath', '../acme-hooks')
+      hook(join(w.root, 'acme-hooks', 'pre-push'), 'exec "$(git rev-parse --git-common-dir)/hooks/pre-push" "$@"')
+      await none('chained')
+    })
+
+    test('git not answering where its hooks are says nothing (T-107)', async () => {
+      await install()
+      const host = hostWith()
+      const run: Run = async (argv, cwd, timeoutMs) => (argv.includes('--git-path') ? null : host(argv, cwd, timeoutMs))
+      rmSync(join(hooks(), 'pre-push'))
+      assert.deepEqual(await checkLines({ run }), [])
     })
 
     test('skip with no work item for the commits adds an unregistered push', async () => {

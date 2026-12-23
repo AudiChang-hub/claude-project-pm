@@ -6,11 +6,13 @@
  * A QA record covers its commit and every commit before it: `git rev-list <pushed> --not <remote> <QA commits>`
  * lists exactly the commits nobody checked.
  */
-import { join } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { itemCode } from '../../hooks/sessions'
 import type { Run } from './host'
 import { GIT_TIMEOUT_MS } from './host'
+import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { changeProject, loadProject, paths, readJsonFile, withLock, writeAtomic } from './store'
@@ -18,6 +20,9 @@ import type { CoreItem, CoreProject } from './types'
 import { uuidv7 } from './identity'
 
 const ZERO = /^0+$/
+
+/** The line that marks a git hook as init's (install.ts writes it, SH_START). */
+export const HOOK_MARKER = '# project-pm:start v1'
 
 /** The commits of verdicts that let work out: a pass, or a skip with its reason; only those this repository holds. */
 export async function qaCommits(project: CoreProject, cwd: string, run: Run): Promise<string[]> {
@@ -211,12 +216,63 @@ export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
   return ((await run(['git', 'for-each-ref', '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
 }
 
-/** When init put this project's pre-push hook in, and the remote branches then (install-log.json); null without one. */
-export async function prePushInstalled(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<{ at: number; baseline: string[] } | null> {
-  const log = await readJsonFile<{ entries?: { kind?: string; project?: string; at?: number; baseline?: string[] }[] }>(paths(env).installLog).catch(() => null)
+/** When init put this project's pre-push hook in, where, and the remote branches then (install-log.json); null without one. */
+export async function prePushInstalled(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<{ at: number; baseline: string[]; file: string | null } | null> {
+  const log = await readJsonFile<{ entries?: { kind?: string; project?: string; at?: number; baseline?: string[]; file?: string }[] }>(paths(env).installLog).catch(() => null)
   const entry = log?.entries?.find(e => e.kind === 'prepush' && e.project === ref.key)
 
-  return typeof entry?.at === 'number' ? { at: entry.at, baseline: Array.isArray(entry.baseline) ? entry.baseline : [] } : null
+  return typeof entry?.at === 'number' ? { at: entry.at, baseline: Array.isArray(entry.baseline) ? entry.baseline : [], file: typeof entry.file === 'string' ? entry.file : null } : null
+}
+
+/** A hook's text when git would run it; null when there is none, or it may not be executed (git then skips it). Throws when it cannot be read. */
+async function hookText(file: string): Promise<string | null> {
+  // core.hooksPath may lead anywhere: a path off this machine's disks is not looked up (localpath.ts).
+  const real = await localRealpath(file)
+  if (!real) return null
+  const found = await stat(real).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null
+    throw err
+  })
+  if (!found?.isFile() || (process.platform !== 'win32' && !(found.mode & 0o111))) return null
+
+  return readFile(real, 'utf8')
+}
+
+/** Whether a hook's text is init's, or calls the check itself (the program by its path, or the alias). */
+const runsCheck = (text: string | null) => !!text && (text.includes(HOOK_MARKER) || /(?:project-pm|\bgit\s+pm\b)[^\n]*\bcheck\s+pre-push\b/.test(commandsOf(text)))
+
+/** A script's lines without its comments. */
+const commandsOf = (text: string) => text.split('\n').filter(line => !/^\s*#/.test(line)).join('\n')
+
+/**
+ * Whether git still runs the push check init put in (T-107): null when it does, or when git does not say where its
+ * hooks are; `missing` when the folder git takes its hooks from (core.hooksPath may have been set since) has no
+ * pre-push hook it would run; `unsure` when the hook there is another program's and nothing shows it runs ours. One git
+ * call, in the repository's main folder, so a linked worktree reads as the repository does. `installed`: where init
+ * wrote the hook.
+ */
+export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<{ state: 'missing'; folder: string } | { state: 'unsure'; file: string } | null> {
+  const said = await run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path, GIT_TIMEOUT_MS)
+  if (!said) return null
+  const folder = resolve(said)
+  const file = join(folder, 'pre-push')
+  const isOurs = (other: string) => hookText(other).then(runsCheck, () => false)
+  try {
+    const text = await hookText(file)
+    if (text === null) return { state: 'missing', folder }
+    if (runsCheck(text)) return null
+    const commands = commandsOf(text)
+    // The hooks this one goes on to: one beside it by its name; pre-commit's, which it runs without naming; husky's, one
+    // folder up from its own; the repository's own from a folder elsewhere.
+    if (commands.includes('pre-push.local') && (await isOurs(`${file}.local`))) return null
+    if ((commands.includes('pre-push.legacy') || /\bpre-commit\b/.test(commands)) && (await isOurs(`${file}.legacy`))) return null
+    if (basename(folder) === '_' && (await isOurs(join(dirname(folder), 'pre-push')))) return null
+    if (installed && /(?:^|[\s/"'])hooks\/pre-push(?![\w.-])/m.test(commands) && (await isOurs(installed))) return null
+  } catch {
+    // There, but not to be read.
+  }
+
+  return { state: 'unsure', file }
 }
 
 /** The board's text with one more line in its attention section (in place of its "none"). */

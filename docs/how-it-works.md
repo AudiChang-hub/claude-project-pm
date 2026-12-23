@@ -159,7 +159,7 @@ Point the `guidelines` option at a Markdown file of your own rules (how to commi
 
 - **A request against the rules is asked about first.** The session says which rule the request breaks and asks whether to make an exception this time, and goes ahead only on a clear yes.
 - **An exception is one-off.** Once that request is done the rules apply again, and a similar request later is asked about again. The PM notes each approved exception on its work item.
-- **The rules change only when you ask.** An edit to the guidelines file is refused unless your latest message in that session asks about the guidelines (it mentions 準則, 守則 or "guideline"). The refusal tells the session to ask you first.
+- **The rules change only when you ask.** An edit to the guidelines file is refused unless the message of yours that the turn answers asks about the guidelines (it mentions 準則, 守則 or "guideline"); a turn that something else starts afterwards, such as an agent finishing, is locked again. The refusal tells the session to ask you first.
 - **A change you did not agree to is warned about** (CLI). If the guidelines file or setting changes in a turn where you did not agree to a guidelines change, the board lists it under *Needs attention* for a week: when, which session noticed it, and how to undo it yourself (a read-only copy of what the file held when you last spoke, and `git log -p` for a project's file). Project PM never puts the file back.
 
 <p align="center">
