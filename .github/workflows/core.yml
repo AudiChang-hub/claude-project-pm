@@ -33,9 +33,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The exact Node the release is built with; release.yml says why, and what to do before raising it (T-103).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version-file: core/.node-version
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck

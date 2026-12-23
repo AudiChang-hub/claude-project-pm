@@ -33,9 +33,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # One exact Node, in core/.node-version, because it becomes the program (T-103): with 24.24.0, postject left the
+      # macOS x64 program unable to start (dyld: "unsupported thread-local, larger than 4GB"). Before raising it, run
+      # this workflow by hand on the branch that raises it, and see all five programs start ("Test the built program").
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version-file: core/.node-version
       - run: npm ci
       - name: The tag is the package's version, and the mod's (D7)
         if: github.ref_type == 'tag'
@@ -134,7 +137,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version-file: core/.node-version
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - name: Publish to npm (skipped without the NPM_TOKEN secret)

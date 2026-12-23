@@ -2,6 +2,8 @@
 // dist/project-pm.cjs inside, for the system this runs on: dist/project-pm.exe on Windows, dist/project-pm
 // elsewhere. Run `npm run build` first. macOS gets an ad-hoc signature (codesign --sign -): Apple Silicon does not
 // run a program with none. That signature is not Apple's, and Gatekeeper still warns (5.5).
+// The program is a copy of the Node that runs this, and postject breaks some of them on macOS: the workflows build with
+// the one in core/.node-version. Before raising it, see .github/workflows/release.yml (T-103).
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

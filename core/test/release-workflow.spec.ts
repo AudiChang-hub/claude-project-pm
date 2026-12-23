@@ -63,4 +63,12 @@ describe('the release workflow (T-37: a build to try before publishing)', () => 
     const read = (path: string) => (JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as { version: string }).version
     assert.equal(read('../../.claude-plugin/plugin.json'), read('../package.json'))
   })
+
+  test('one exact Node builds and tests the program, not whichever 24 the runner has (T-103)', () => {
+    const core = parse(readFileSync(new URL('../../.github/workflows/core.yml', import.meta.url), 'utf8')) as Workflow
+    const setups = [flow.jobs.build!, flow.jobs.npm!, core.jobs.test!].map(job => job.steps.find(s => s.uses?.startsWith('actions/setup-node@'))?.with)
+    // The path is from the repository's root: working-directory does not reach an action.
+    assert.deepEqual(setups.map(one => [one?.['node-version'], one?.['node-version-file']]), setups.map(() => [undefined, 'core/.node-version']))
+    assert.match(readFileSync(new URL('../.node-version', import.meta.url), 'utf8'), /^\d+\.\d+\.\d+\n$/)
+  })
 })
