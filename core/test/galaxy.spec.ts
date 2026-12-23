@@ -593,10 +593,22 @@ describe('the galaxy on the web board (T-73)', () => {
     // The picture is drawn again (here, at another size and back) at moments the wall clock is on, a fifth or three fifths
     // of a second past, the half second. Each orbit's place in its lap, read off the page's timeline (its start and
     // delay), must be the same after each drawing as before it, to within one step of the grid (8 a second, 6 dense).
+    // Each size is also waited for until the board has drawn it (T-104), as in the T-87 test below (T-91): on a slow machine
+    // the redraw came after the fixed sleep, so the narrow picture, with fewer orbits, was read as the wide one. The orbits
+    // run from the task that draws them.
     const probe = `(async () => {
       const slot = document.getElementById('core-slot')
       const mod = (a, b) => ((a % b) + b) % b
       const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+      const picture = () => document.querySelector('#galaxy > svg.gx-svg')
+      const redrawn = async (width, was) => {
+        const narrow = width !== ''
+        const until = performance.now() + 5000
+        while (slot.classList.contains('is-narrow') !== narrow || picture() === was) {
+          if (performance.now() > until) throw new Error('waited 5000 ms for the board to redraw at width ' + JSON.stringify(width) + ' (the slot ' + (narrow ? '' : 'not ') + 'narrow, a new picture): the slot is ' + (slot.classList.contains('is-narrow') ? '' : 'not ') + 'narrow, and the picture is ' + (picture() === was ? 'the old one' : 'new'))
+          await sleep(10)
+        }
+      }
       const orbits = () => document.querySelector('#galaxy > svg.gx-svg').getAnimations({ subtree: true }).filter(a => a.playState === 'running' && /gx-orb/.test(a.effect.target.getAttribute('class') || ''))
       // Where each orbit's lap begins on the page's timeline, and how long the lap is.
       const laps = () => orbits().map(a => ({ start: a.startTime + a.effect.getTiming().delay, lap: parseFloat(getComputedStyle(a.effect.target).animationDuration) * 1000 }))
@@ -604,12 +616,16 @@ describe('the galaxy on the web board (T-73)', () => {
       try {
         let before = null
         for (const past of [0, 200, 300, 0, 200]) {
+          const wide = picture()
           slot.style.width = '400px'
           await sleep(150)
+          await redrawn('400px', wide)
+          const narrow = picture()
           // Back to the wide picture, drawn anew, when the clock is \`past\` ms after a half second.
           await sleep(mod(past - (Date.now() % 500), 500))
           slot.style.width = ''
           await sleep(200)
+          await redrawn('', narrow)
           const after = laps()
           const fps = Math.round(Math.max(...orbits().map(a => { const s = getComputedStyle(a.effect.target); return parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10) / parseFloat(s.animationDuration) })))
           if (before) {
