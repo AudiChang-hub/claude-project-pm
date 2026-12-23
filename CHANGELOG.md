@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - Mentioning the guidelines in a message now lets the guidelines file be changed in that turn only, as documented. A turn started afterwards by something else (an agent or a background command finishing, another session's message) is locked and warned about again, where one mention left the file unlocked, and its warnings off, until you spoke again; another session's message that mentions the guidelines no longer unlocks it. The change you asked for still goes through when a Stop hook makes the turn go on, and now also when your message begins with a pasted tag. In the CLI and the desktop mod (T-107).
+- Two sessions updating one work item at the same moment no longer undo each other's QA verdict or owner in the core's ledger: the owner, the verdict and whether a close is refused are decided on the item as it is when the update is written, where a slower update put back what it had read before (a note could turn a fresh QA fail into the old pass). A close decided on a pass that has since failed is refused. An item that keeps changing hands while its owner is being checked is left as it is, and the answer says to try again (T-107).
 
 ## [1.6.4] - 2026-12-23
 

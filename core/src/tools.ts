@@ -239,34 +239,90 @@ async function agentDone(ctx: Ctx, ref: ProjectRef, input: Record<string, unknow
   return { text: t('ledger.agentMarked', { name: agentName(found.one), state: t(`agent.state.${state}`) }), structured: { agent: found.one.id, state } }
 }
 
+/** How often an update decides again on an item others keep changing, before it says so and changes nothing. */
+const UPDATE_TRIES = 6
+
+/** What an update comes to for the item as it stands: its answer (nothing is written), an owner to ask about first, or what to write. */
+type Decided = { answer: ToolResult } | { ask: string } | { owner: string | null; qa: CoreItem['qa']; isRecorded: boolean; refusal: string | null }
+
+/**
+ * An update of one item. The owner, the QA verdict and whether a close is refused are decided on the item as it is
+ * under the lock (T-107): what another session wrote meanwhile stands. The slow parts (git, GitHub, where the owner
+ * stands) are asked before it, and never under it; when the item then has an owner not asked about, all is decided
+ * again on the item as it is now.
+ */
 async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number): Promise<ToolResult> {
   const id = typeof input.id === 'number' ? input.id : Number(input.id)
-  const before = await loadProject(ref, ctx.env)
-  const item = before.ledger.find(i => i.id === id)
-  if (!item) return { text: t('ledger.notFound', { id: String(input.id) }), structured: { error: 'not_found' } }
+  const missing: ToolResult = { text: t('ledger.notFound', { id: String(input.id) }), structured: { error: 'not_found' } }
+  const itemNow = async () => {
+    const project = await loadProject(ref, ctx.env)
+
+    return { item: project.ledger.find(i => i.id === id), pmId: project.pmId }
+  }
+  let { item, pmId } = await itemNow()
+  if (!item) return missing
   const status = str(input.status)
-  const owner = input.owner === undefined ? item.owner : str(input.owner)?.trim() || null
-  const isClosing = status === 'done' && item.status !== 'done' && !(input.force === true && str(input.note)?.trim())
   const asked = str(input.qa_sha)?.trim()
   const head = input.qa !== undefined ? (asked ? await fullSha(ctx, ref, asked) : await headOf(ctx, ref)) : null
-  // The QA core (hooks/qa.ts) decides first: a verdict it cannot record changes nothing.
-  const checked = qaUpdate(item, input, owner, ctx.actor, now, isClosing, head)
-  if ('error' in checked) return { text: `${checked.error}\n${ledgerRow(item)}`, structured: { error: 'qa', message: checked.error, item: itemJson(item) } }
-  let refusal = checked.refusal
-  if (isClosing && !refusal && owner) {
-    const blocker = await ownerBlocker(ctx, ref, owner, before.pmId)
-    if (blocker) refusal = t('ledger.refused', { code: itemCode(id), blocker })
+  // Why each owner asked about holds a close, or null: ownerBlocker's answers, by the owner's id.
+  const blockers = new Map<string, string | null>()
+  const ownerKey = (owner: string) => owner.trim().toLowerCase()
+  const decide = (one: CoreItem): Decided => {
+    const owner = input.owner === undefined ? one.owner : str(input.owner)?.trim() || null
+    const isClosing = status === 'done' && one.status !== 'done' && !(input.force === true && str(input.note)?.trim())
+    // The QA core (hooks/qa.ts) decides first: a verdict it cannot record changes nothing.
+    const checked = qaUpdate(one, input, owner, ctx.actor, now, isClosing, head)
+    if ('error' in checked) return { answer: { text: `${checked.error}\n${ledgerRow(one)}`, structured: { error: 'qa', message: checked.error, item: itemJson(one) } } }
+    let refusal = checked.refusal
+    if (isClosing && !refusal && owner) {
+      const blocker = blockers.get(ownerKey(owner))
+      if (blocker === undefined) return { ask: owner }
+      if (blocker) refusal = t('ledger.refused', { code: itemCode(id), blocker })
+    }
+    if (refusal && !checked.isRecorded) return { answer: { text: `${refusal}\n${ledgerRow(one)}`, structured: { refused: refusal, item: itemJson(one) } } }
+
+    return { owner, qa: checked.qa, isRecorded: checked.isRecorded, refusal }
   }
-  if (refusal && !checked.isRecorded) return { text: `${refusal}\n${ledgerRow(item)}`, structured: { refused: refusal, item: itemJson(item) } }
+  for (let tries = 0; tries < UPDATE_TRIES; tries++) {
+    const early = decide(item)
+    if ('answer' in early) return early.answer
+    if ('ask' in early) {
+      blockers.set(ownerKey(early.ask), await ownerBlocker(ctx, ref, early.ask, pmId))
+      ;({ item, pmId } = await itemNow())
+      if (!item) return missing
+      continue
+    }
+    const written = await writeUpdate(ctx, ref, input, now, id, decide)
+    if (!('ask' in written)) return written.answer
+    ;({ item, pmId } = await itemNow())
+    if (!item) return missing
+  }
+
+  return { text: `${ct('ledger.keptChanging', { code: itemCode(id) })}\n${ledgerRow(item)}`, structured: { error: 'kept_changing', item: itemJson(item) } }
+}
+
+/** Writes an update of item `id` as `decide` has it for the item under the lock; writes nothing when that is an answer or an owner to ask about. */
+async function writeUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number, id: number, decide: (item: CoreItem) => Decided): Promise<{ answer: ToolResult } | { ask: string }> {
+  const status = str(input.status)
   const author = await authorOf(ctx.actor, ref.cwd, ctx.run, ctx.env)
   const commit = str(input.commit)?.trim() ? await fullSha(ctx, ref, str(input.commit)!.trim()) : null
+  let refusal: string | null = null
+  const unwritten: ({ answer: ToolResult } | { ask: string })[] = []
   const done = await changeProject(
     ref,
     project => {
       // Read again under the lock: another session may have changed it since.
-      const now_ = project.ledger.find(i => i.id === id) ?? item
+      const now_ = project.ledger.find(i => i.id === id)
+      const decided = now_ ? decide(now_) : { answer: { text: t('ledger.notFound', { id: String(input.id) }), structured: { error: 'not_found' } } }
+      if (!now_ || 'answer' in decided || 'ask' in decided) {
+        unwritten.push(decided as { answer: ToolResult } | { ask: string })
+
+        return null
+      }
+      const { owner } = decided
+      refusal = decided.refusal
       const criteria = typeof input.criteria === 'string' ? input.criteria.trim() || undefined : now_.criteria
-      const qa = checked.qa && checked.isRecorded ? { ...checked.qa, ...(author.person ? { byPerson: author.person } : {}) } : checked.qa
+      const qa = decided.qa && decided.isRecorded ? { ...decided.qa, ...(author.person ? { byPerson: author.person } : {}) } : decided.qa
       const changed: CoreItem = {
         ...now_,
         text: str(input.text)?.trim() || now_.text,
@@ -294,11 +350,12 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
     },
     ctx.env,
   )
-  const changed = done!.result
-  if (refusal) return { text: `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}`, structured: { refused: refusal, item: itemJson(changed), revision: done!.project.revision } }
+  if (!done) return unwritten[0]!
+  const changed = done.result
+  if (refusal) return { answer: { text: `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}`, structured: { refused: refusal, item: itemJson(changed), revision: done.project.revision } } }
 
   // One line (T-48), the mod's own words (hooks/actions.ts): the PM knows what it asked for.
-  return { text: t('ledger.updated', { code: itemCode(id), fields: updatedFields(input) }), structured: { id, rev: changed.rev, revision: done!.project.revision } }
+  return { answer: { text: t('ledger.updated', { code: itemCode(id), fields: updatedFields(input) }), structured: { id, rev: changed.rev, revision: done.project.revision } } }
 }
 
 export function itemJson(item: CoreItem) {
