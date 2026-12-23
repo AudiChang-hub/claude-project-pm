@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { COMMANDS, DOUBLE_CLICK } from './cli'
 import { run, systemProgram } from './host'
 import { boardAddress, runningServer, serve } from './http'
+import { isSessionShell } from './identity'
 import type { InstallEnv } from './install'
 import { describe, init, readLog, uninstall } from './install'
 import { ct } from './messages'
@@ -251,6 +252,12 @@ COMMANDS.check = async args => {
 }
 
 COMMANDS.skip = async args => {
+  // It is recorded as the person's own word, so a session may not give it (T-108).
+  if (isSessionShell()) {
+    process.stderr.write(`${ct('cli.skipInSession')}\n`)
+
+    return 1
+  }
   const reason = args.join(' ').trim()
   if (!reason) {
     process.stderr.write(`${ct('cli.skipNeedsReason')}\n`)

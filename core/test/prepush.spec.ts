@@ -126,6 +126,46 @@ for (const lang of LANGS) {
       assert.equal(out.status, 0, out.stderr)
     })
 
+    test('git pm skip in a shell of a Claude Code session is refused and writes nothing; the person\'s own terminal still skips (T-108)', { timeout: 120_000 }, async () => {
+      await install()
+      const sha = await addItem()
+      const before = await loadProject(ref, w.env)
+      const skip = (extra: NodeJS.ProcessEnv, ...reason: string[]) => {
+        const own: NodeJS.ProcessEnv = { ...env }
+        delete own.CLAUDECODE
+        delete own.CLAUDE_CODE_SESSION_ID
+
+        return spawnSync('git', ['pm', 'skip', ...reason], { cwd: w.repo, env: { ...own, ...extra }, encoding: 'utf8', windowsHide: true })
+      }
+      // Either variable marks the shell, and no reason given makes no difference.
+      for (const extra of [{ CLAUDECODE: '1' }, { CLAUDE_CODE_SESSION_ID: '00000000-0000-4000-8000-000000000002' }]) {
+        for (const reason of [['docs only'], []]) {
+          const refused = skip(extra, ...reason)
+          assert.equal(refused.status, 1, refused.stderr)
+          assert.equal(refused.stdout, '')
+          assert.match(refused.stderr, lang === 'en' ? /not run in a Claude Code session.*their own terminal.*PM/s : /不能在 Claude Code 的 Session 裡執行.*自己的終端機.*PM/s)
+          assert.deepEqual(await loadProject(ref, w.env), before)
+        }
+      }
+      assert.notEqual(push().status, 0)
+      const skipped = skip({}, 'docs only')
+      assert.equal(skipped.status, 0, skipped.stderr)
+      const item = (await loadProject(ref, w.env)).ledger[0]!
+      assert.deepEqual([item.qa?.result, item.qa?.by, item.qa?.commit, item.updatedBy?.actor], ['skipped', 'user', sha, 'user'])
+      assert.equal(push().status, 0)
+    })
+
+    test('a held push, CLAUDE.md and the skill say who may skip and who records QA (T-108)', { timeout: 60_000 }, async () => {
+      await install()
+      await addItem()
+      const held = push().stderr
+      const section = ct('claude.section', { tool: 'report' })
+      const skill = ct('skill.body', { tool: 'report' })
+      for (const text of [held, section, skill]) assert.match(text, lang === 'en' ? /own terminal/ : /自己的終端機/)
+      for (const text of [section, skill]) assert.match(text, lang === 'en' ? /[Oo]nly the PM records/ : /只有 PM 能記錄/)
+      assert.match(held, lang === 'en' ? /ask the PM to record the skip/ : /請 PM 記錄略過/)
+    })
+
     test('git pm skip with no reason asks for one', { timeout: 60_000 }, async () => {
       await install()
       const out = spawnSync('git', ['pm', 'skip'], { cwd: w.repo, env, encoding: 'utf8', windowsHide: true })

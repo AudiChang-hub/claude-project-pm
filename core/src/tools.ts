@@ -251,7 +251,7 @@ type Decided = { answer: ToolResult } | { ask: string } | { owner: string | null
  * An update of one item. The owner, the QA verdict and whether a close is refused are decided on the item as it is
  * under the lock (T-107): what another session wrote meanwhile stands. The slow parts (git, GitHub, where the owner
  * stands) are asked before it, and never under it; when the item then has an owner not asked about, all is decided
- * again on the item as it is now.
+ * again on the item as it is now. With a PM, only the PM records a verdict (T-108), whoever is the PM under the lock.
  */
 async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number): Promise<ToolResult> {
   const id = typeof input.id === 'number' ? input.id : Number(input.id)
@@ -269,7 +269,9 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
   // Why each owner asked about holds a close, or null: ownerBlocker's answers, by the owner's id.
   const blockers = new Map<string, string | null>()
   const ownerKey = (owner: string) => owner.trim().toLowerCase()
-  const decide = (one: CoreItem): Decided => {
+  const decide = (one: CoreItem, pm: string | null): Decided => {
+    // Any other session's call with a verdict changes nothing, its other fields included.
+    if (input.qa !== undefined && pm && !isSameId(pm, ctx.actor)) return { answer: { text: `${t('ledger.qaNotPm')}\n${ledgerRow(one)}`, structured: { error: 'not_pm', item: itemJson(one) } } }
     const owner = input.owner === undefined ? one.owner : str(input.owner)?.trim() || null
     const isClosing = status === 'done' && one.status !== 'done' && !(input.force === true && str(input.note)?.trim())
     // The QA core (hooks/qa.ts) decides first: a verdict it cannot record changes nothing.
@@ -286,7 +288,7 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
     return { owner, qa: checked.qa, isRecorded: checked.isRecorded, refusal }
   }
   for (let tries = 0; tries < UPDATE_TRIES; tries++) {
-    const early = decide(item)
+    const early = decide(item, pmId)
     if ('answer' in early) return early.answer
     if ('ask' in early) {
       blockers.set(ownerKey(early.ask), await ownerBlocker(ctx, ref, early.ask, pmId))
@@ -304,7 +306,7 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
 }
 
 /** Writes an update of item `id` as `decide` has it for the item under the lock; writes nothing when that is an answer or an owner to ask about. */
-async function writeUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number, id: number, decide: (item: CoreItem) => Decided): Promise<{ answer: ToolResult } | { ask: string }> {
+async function writeUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown>, now: number, id: number, decide: (item: CoreItem, pm: string | null) => Decided): Promise<{ answer: ToolResult } | { ask: string }> {
   const status = str(input.status)
   const author = await authorOf(ctx.actor, ref.cwd, ctx.run, ctx.env)
   const commit = str(input.commit)?.trim() ? await fullSha(ctx, ref, str(input.commit)!.trim()) : null
@@ -315,7 +317,7 @@ async function writeUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unkn
     project => {
       // Read again under the lock: another session may have changed it since.
       const now_ = project.ledger.find(i => i.id === id)
-      const decided = now_ ? decide(now_) : { answer: { text: t('ledger.notFound', { id: String(input.id) }), structured: { error: 'not_found' } } }
+      const decided = now_ ? decide(now_, project.pmId) : { answer: { text: t('ledger.notFound', { id: String(input.id) }), structured: { error: 'not_found' } } }
       if (!now_ || 'answer' in decided || 'ask' in decided) {
         unwritten.push(decided as { answer: ToolResult } | { ask: string })
 

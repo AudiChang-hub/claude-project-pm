@@ -82,6 +82,20 @@ for (const lang of LANGS) {
       assert.ok(board.content[0]!.text.includes('Add the Acme coupon field'))
     })
 
+    test('over MCP a session that is not the PM cannot record QA (T-108)', { timeout: 60_000 }, async () => {
+      await connect(w.repo)
+      await call('pm', { action: 'claim' })
+      const added = await call('ledger', { action: 'add', text: 'Add the Acme coupon field' })
+      assert.equal(added.isError, false, added.content[0]!.text)
+      await client.close()
+      await connect(w.repo, { CLAUDE_CODE_SESSION_ID: '00000000-0000-4000-8000-000000000003' })
+      const refused = await call('ledger', { action: 'update', id: 1, note: 'Checked', qa: 'pass', qa_by: 'user' })
+      assert.equal(refused.structuredContent!.error, 'not_pm')
+      assert.ok(refused.content[0]!.text.startsWith(lang === 'en' ? 'Only this project\'s PM records QA' : '只有這個專案的 PM 能記錄驗收結果'), refused.content[0]!.text)
+      const listed = (await call('ledger', { action: 'list', id: 1 })).structuredContent!.item as { qa: unknown; note: string; rev: number }
+      assert.deepEqual([listed.qa, listed.note, listed.rev], [null, '', 1])
+    })
+
     test('outside a git repository a tool call is an error, said in words', { timeout: 60_000 }, async () => {
       await connect(w.home)
       const out = await call('report', { status: 'done', summary: 'x' })

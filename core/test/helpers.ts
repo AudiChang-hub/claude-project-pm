@@ -52,13 +52,16 @@ export function world(lang: Lang, { legacy = false } = {}): World {
   mkdirSync(home, { recursive: true })
   mkdirSync(repo, { recursive: true })
   if (legacy) mkdirSync(join(home, '.claude', 'project-pm', 'projects'), { recursive: true })
-  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CLAUDE_CODE_HOST_SESSION_ID: process.env.CLAUDE_CODE_HOST_SESSION_ID, CLAUDE_CODE_ENTRYPOINT: process.env.CLAUDE_CODE_ENTRYPOINT }
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CLAUDE_CODE_HOST_SESSION_ID: process.env.CLAUDE_CODE_HOST_SESSION_ID, CLAUDE_CODE_ENTRYPOINT: process.env.CLAUDE_CODE_ENTRYPOINT, CLAUDECODE: process.env.CLAUDECODE, CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID }
   process.env.HOME = home
   process.env.USERPROFILE = home
   // Tests run as Claude Code in a terminal: run from a desktop app session, its id would stand for every session (E2).
   // A test of the desktop app sets these itself.
   delete process.env.CLAUDE_CODE_HOST_SESSION_ID
   delete process.env.CLAUDE_CODE_ENTRYPOINT
+  // Nor what marks a shell Claude Code started (git pm skip is refused there, T-108): a test of that sets them itself.
+  delete process.env.CLAUDECODE
+  delete process.env.CLAUDE_CODE_SESSION_ID
   // LOCALAPPDATA too, as HOME: the machine's own would hold the desktop app's Claude Code, which init finds (T-50).
   const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: join(home, 'AppData', 'Local'), PROJECT_PM_HOME: join(home, '.project-pm'), PROJECT_PM_NO_GH: '1' }
   git(repo, 'init', '-q', '-b', 'main')

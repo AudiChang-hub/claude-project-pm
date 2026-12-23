@@ -73,6 +73,8 @@ At the top of the pane are the completion and three counters (running, waiting o
 
 **QA before a work item closes.** A work item can carry acceptance criteria and a QA verdict. The ledger will not mark an item done without a passed QA, or a skip with its reason, and whoever checks it may not be its owner. Before a code change is pushed, the PM starts an independent QA agent given only the diff and the criteria. *Needs attention* lists items awaiting QA (their owner has delivered and there is no verdict) and items that failed QA, and each work item shows its QA. In the CLI, a git pre-push hook also holds commits no QA passed.
 
+When the project has a PM, only the PM records a QA verdict (pass, fail or skip). From any other session, the item's owner included, the call is refused and nothing in it is written; that session asks the PM. Without a PM, any session records one. For a push that needs no check, `git pm skip "<reason>"` is yours to run, in your own terminal, and is recorded as your decision; in a Claude Code session it is refused, and the PM can record the skip instead. This guards against ordinary misuse, not against a program set on getting around it.
+
 <p align="center">
   <img src="images/how-qa.png" alt="The CLI's web board for a demo project: Needs attention lists T-08 as QA failed, with the checker's note, and T-12 as awaiting QA; the work items show QA passed, QA failed and Awaiting QA." width="640">
 </p>

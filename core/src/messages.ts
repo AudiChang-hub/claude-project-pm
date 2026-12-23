@@ -31,7 +31,7 @@ const zhTW = {
   'board.noSessionsRead': '（讀不到 Session 紀錄：{error}；交辦清單照常列出）',
   'board.ciChecking': '（CI 狀態查詢中，稍後再看一次看板）',
   'board.coreOutdated': '[核心是舊版] 回答這個看板的核心是 v{running}，但設定已經改用 v{configured}：這個 Session 是在更新之前開的，它的 project-pm 工具還在用舊版（/reload-plugins 不會換掉）。看板可能列出已封存的 Session 或漏掉後來的修正，請重新開啟這個 Session。',
-  'board.noPush': '[push 時跳過了檢查] 遠端的 {branch} 有 {n} 個 commit 沒有驗收紀錄（最新的是 {sha}）。請派驗收，或用 git pm skip 補上理由。',
+  'board.noPush': '[push 時跳過了檢查] 遠端的 {branch} 有 {n} 個 commit 沒有驗收紀錄（最新的是 {sha}）。請派驗收，或請 PM 記錄略過，或在你自己的終端機用 git pm skip 補上理由。',
   'board.pushCheckMissing': '[push 的檢查沒有裝好] git 現在用的 hook 資料夾（{folder}）裡沒有能執行的 pre-push hook，所以 push 之前不會檢查有沒有驗收。請在專案資料夾執行 git pm init 看會改什麼，再執行 git pm init --yes 重新裝上。',
   'board.pushCheckUnsure': '[push 的檢查可能沒有裝好] git 的 pre-push hook（{file}）不是 Project PM 裝的那一個（或讀不到），看不出它會不會執行 push 前的驗收檢查。如果不會，push 就不會先檢查：請在專案資料夾執行 git pm init --yes（原本的 hook 會保留，兩個都會跑），或在那個 hook 裡加一行 git pm check pre-push "$@"。',
   'tool.pm.description': '擔任或卸任這個專案的 PM，或查看目前誰是 PM 和網頁看板的網址。claim 會附上 PM 的工作指示。',
@@ -53,9 +53,10 @@ const zhTW = {
   uninstall [--yes] [--hooks] 還原 init 改過的每個檔
   hook claude-code <事件>     給 Claude Code 的 hook 呼叫
   check pre-push              給 git 的 pre-push hook 呼叫
-  skip "<理由>"               明確略過這次 push 的驗收，理由會記在看板上
+  skip "<理由>"               明確略過這次 push 的驗收（在你自己的終端機執行），理由會記在看板上
   --version                   版本`,
   'cli.unknown': '不認得的指令：{command}',
+  'cli.skipInSession': 'git pm skip 不能在 Claude Code 的 Session 裡執行，這次什麼都沒有記錄。它記的是使用者自己的決定：請使用者在自己的終端機（不是 Claude Code 開的）執行，或請 PM 用 ledger 記錄略過（qa: "skip"，qa_note 寫理由）。',
   'cli.skipNeedsReason': '請寫理由，例如：git pm skip "只改說明文字"',
   // A double-click on the program (T-52): its console window waits for Enter before it closes.
   'click.ask': '\n按 Enter 開始設定，關掉視窗取消',
@@ -74,9 +75,10 @@ const zhTW = {
 
 接下來可以：
   1. 請 AI 驗收：{ask}，通過後再 push 一次。
-  2. 這次確定不用驗收（例如只改說明文字）：
+  2. 這次確定不用驗收（例如只改說明文字），在你自己的終端機執行：
        git pm skip "只改說明文字"
-     然後再 push。理由會記在看板上。`,
+     然後再 push。理由會記在看板上。
+     Claude Code 的 Session 不能執行這個指令：請使用者執行，或請 PM 記錄略過。`,
   'push.askItem': '對 PM 說「驗收 {code}」',
   'push.askNone': '對 PM 說「把剛才的改動登記成工作項目並驗收」',
   'push.lineItem': '  • {code}「{text}」：{n} 個 commit，最新的是 {sha}',
@@ -119,8 +121,8 @@ const zhTW = {
 這個專案由 Project PM 管理交辦和驗收。在這個專案工作的每個 Claude Session 都請照做：
 
 - 完成、暫停、卡住或需要使用者決定時，用 project-pm 的 \`report\` 工具（\`{tool}\`）回報，附一句摘要。沒有這個工具時，在最後的摘要寫一行「交付狀態：完成／進行中／卡住」。
-- 程式改完要先驗收才能 push。push 前會檢查每個 commit 有沒有驗收紀錄，沒有就擋下：請 PM 派驗收，通過後再 push。
-- 確定不需要驗收時（例如只改說明文字），請使用者執行 \`git pm skip "<理由>"\`，理由會記在看板上。不要用 \`git push --no-verify\` 繞過檢查。
+- 程式改完要先驗收才能 push。push 前會檢查每個 commit 有沒有驗收紀錄，沒有就擋下：請 PM 派驗收，通過後再 push。只有 PM 能記錄驗收結果。
+- 確定不需要驗收時（例如只改說明文字），請使用者在自己的終端機執行 \`git pm skip "<理由>"\`（在 Session 裡執行會被拒絕），或請 PM 記錄略過，理由會記在看板上。不要用 \`git push --no-verify\` 繞過檢查。
 - 細節見 Skill \`project-pm\`。`,
   'skill.description': '在有 Project PM 的專案裡怎麼工作：回報狀態、push 前先驗收、必要時明確略過驗收。',
   'skill.body': `# Project PM
@@ -131,12 +133,13 @@ const zhTW = {
 - 沒有這個工具時，在最後的摘要寫一行「交付狀態：完成／進行中／卡住」。
 
 ## 驗收
-- 結案前要有驗收：由不是負責人的 Session 或 Agent 檢查，結果用 \`ledger\` 的 update 記下（qa、qa_by、qa_note）。
+- 結案前要有驗收：由不是負責人的 Session 或 Agent 檢查。
+- 只有 PM 能記錄驗收結果，用 \`ledger\` 的 update（qa、qa_by、qa_note）；其他 Session 記錄會被拒絕，請把結果告訴 PM，由 PM 記錄。專案沒有 PM 時，任何 Session 都能記錄。
 - 驗收紀錄記的是當時的 commit。驗收之後又改了程式，要再驗收一次。
 
 ## push
 - push 前，git 的 pre-push hook 會檢查每個要上傳的 commit 有沒有驗收紀錄，沒有就擋下並列出對應的工作項目。
-- 確定不用驗收時，請使用者執行 \`git pm skip "<理由>"\`，再 push 一次。理由會記在看板上。
+- 確定不用驗收時，請使用者在自己的終端機執行 \`git pm skip "<理由>"\`，或請 PM 記錄略過，再 push 一次。理由會記在看板上。你自己在 Session 裡執行會被拒絕。
 - 不要用 \`git push --no-verify\`。它會跳過檢查，看板之後仍會標出「push 時跳過了檢查」。`,
   'init.heading': 'Project PM 的設定：專案「{project}」（{path}）\n\n會做的改動：',
   'init.copy': '• 複製執行檔到 {file}（各設定都寫這個路徑，等於釘選版本）',
@@ -149,14 +152,14 @@ const zhTW = {
   // Added to init.prepush when git's hooks folder is not the repository's own .git/hooks (T-107).
   'init.prepushInTree': '\n    這個專案設定了 git 的 core.hooksPath，所以會寫進 {folder}，不是 .git/hooks。這個資料夾在專案的工作目錄裡：git status 會列出這個檔案，commit 時可能一起上傳。',
   'init.prepushOutside': '\n    git 設定了 core.hooksPath，所以會寫進 {folder}，不是 .git/hooks。這個資料夾在專案外面，其他專案可能也在用。',
-  'init.alias': '• 這個專案的 git alias pm：{value}（讓 git pm skip 在任何終端機都能用）',
+  'init.alias': '• 這個專案的 git alias pm：{value}（讓 git pm skip 在你自己的任何終端機都能用）',
   'init.noClaude': '找不到 claude 指令，沒有加入 Claude Code 的 MCP 設定。裝好 Claude Code 後再執行一次 init。',
   'init.modInstalled': '這台電腦裝了 1.1 以前的 Project PM 桌面版 mod，它自己提供同名的工具和 hook；為了不重複，init 不加 MCP 設定和 Claude Code 的 hook。把 mod 更新到 1.1 以上再執行一次 init，桌面版和 CLI 就會共用同一份交辦清單和 QA 關卡。',
   'init.modOnCore': '這台電腦裝了 Project PM 的桌面版 mod（1.1 以上）：它會改用這裡加入的核心工具，桌面版和 CLI 共用同一份交辦清單和 QA 關卡；桌面版的 Session 由 mod 記錄，Claude Code 的 hook 在那裡不重複記。',
   'init.mcpTaken': 'Claude Code 已經有一個不是 init 加的 project-pm MCP 設定，init 不改它。要換成這一版，先執行 claude mcp remove --scope user project-pm 再跑一次 init。',
   'init.skillTaken': '{file} 已經有別的內容，init 不覆蓋。',
   'init.gitignoreHint': '這個專案裡有 .project-pm/ 資料夾，但 .gitignore 沒有排除它，下次 commit 可能把它一起上傳。Project PM 的資料不放在這裡；如果裡面有交辦內容或真實資料，請在 .gitignore 加一行 .project-pm/（init 不會幫你改）。',
-  'init.aliasTaken': '這個專案已經有別的 git alias pm（{value}），init 不覆蓋。要略過驗收時請改打：{command}',
+  'init.aliasTaken': '這個專案已經有別的 git alias pm（{value}），init 不覆蓋。要略過驗收時，請在你自己的終端機改打：{command}',
   'init.ciTaken': '{file} 已經有別的內容，init 不覆蓋。',
   'init.dryRun': '\n以上只是列出，沒有改任何檔。確認沒問題後執行：project-pm init --yes',
   'init.done': '\n完成，改了 {n} 項。每一項都記在 install-log.json，執行 project-pm uninstall --yes 可以全部還原。',
@@ -238,7 +241,7 @@ const en: Record<CoreKey, string> = {
   'board.noSessionsRead': '(The session records could not be read: {error}; the ledger is listed as usual.)',
   'board.ciChecking': '(Still asking GitHub about CI; look at the board again shortly.)',
   'board.coreOutdated': '[old core] This board comes from core v{running}, but the settings now start v{configured}: this session was opened before the update, and its project-pm tools still run the old one (/reload-plugins does not replace it). The board may list archived sessions or miss later fixes; reopen this session.',
-  'board.noPush': '[pushed without the check] {n} commit(s) on the remote {branch} have no QA record (the latest is {sha}). Send them to QA, or give a reason with git pm skip.',
+  'board.noPush': '[pushed without the check] {n} commit(s) on the remote {branch} have no QA record (the latest is {sha}). Send them to QA, have the PM record a skip, or give a reason with git pm skip in your own terminal.',
   'board.pushCheckMissing': '[push check not in place] The folder git takes its hooks from now ({folder}) has no pre-push hook git can run, so a push is not checked for QA first. In the project folder, run git pm init to see what it would change, then git pm init --yes to put the check back.',
   'board.pushCheckUnsure': '[push check may not be in place] git\'s pre-push hook ({file}) is not the one Project PM put in (or cannot be read), and it cannot be told whether it runs the check for QA before a push. If it does not, pushes are not checked: in the project folder, run git pm init --yes (that hook is kept, and both run), or add the line git pm check pre-push "$@" to it.',
   'tool.pm.description': 'Become or stop being this project\'s PM, or see who the PM is and the web board\'s address. claim also returns the PM\'s instructions.',
@@ -260,9 +263,10 @@ const en: Record<CoreKey, string> = {
   uninstall [--yes] [--hooks] Undo every file init changed
   hook claude-code <event>    Called by Claude Code's hooks
   check pre-push              Called by git's pre-push hook
-  skip "<reason>"             Skip QA for this push on purpose; the reason shows on the board
+  skip "<reason>"             Skip QA for this push on purpose (in your own terminal); the reason shows on the board
   --version                   The version`,
   'cli.unknown': 'Unknown command: {command}',
+  'cli.skipInSession': 'git pm skip does not run in a Claude Code session, and nothing was recorded. It records the person\'s own decision: ask them to run it in their own terminal (not one Claude Code started), or ask the PM to record the skip in the ledger (qa: "skip", the reason in qa_note).',
   'cli.skipNeedsReason': 'Give a reason, for example: git pm skip "docs only"',
   'click.ask': '\nPress Enter to set up, or close this window to cancel',
   'click.close': '\nPress Enter to close',
@@ -279,9 +283,10 @@ Why: uploading work nobody checked can put broken code in front of the people wh
 
 What you can do:
   1. Ask the AI to check it: {ask}, then push again once it passes.
-  2. This change needs no check (say, only the docs changed):
+  2. This change needs no check (say, only the docs changed). In your own terminal, run:
        git pm skip "docs only"
-     then push again. The reason shows on the board.`,
+     then push again. The reason shows on the board.
+     A Claude Code session cannot run it: ask the person to, or ask the PM to record the skip.`,
   'push.askItem': 'tell the PM "QA {code}"',
   'push.askNone': 'tell the PM "put the latest changes on the work list and QA them"',
   'push.lineItem': '  • {code} "{text}": {n} commit(s), the latest is {sha}',
@@ -324,8 +329,8 @@ What you can do:
 Project PM keeps this project's work list and its QA. Every Claude session working in this project:
 
 - Reports when it finishes, pauses, gets stuck or needs the person to decide, with project-pm's \`report\` tool (\`{tool}\`) and a one-line summary. Without the tool, ends its summary with a line "Delivery: done / in progress / stuck".
-- Gets changes checked before they are pushed. Before a push, every commit needs a QA record or the push is stopped: ask the PM for QA, then push again once it passes.
-- When a change needs no check (say, only the docs changed), asks the person to run \`git pm skip "<reason>"\`; the reason shows on the board. Never goes around the check with \`git push --no-verify\`.
+- Gets changes checked before they are pushed. Before a push, every commit needs a QA record or the push is stopped: ask the PM for QA, then push again once it passes. Only the PM records the result.
+- When a change needs no check (say, only the docs changed), asks the person to run \`git pm skip "<reason>"\` in their own terminal (a session that runs it is refused), or asks the PM to record the skip; the reason shows on the board. Never goes around the check with \`git push --no-verify\`.
 - More in the \`project-pm\` skill.`,
   'skill.description': 'How to work in a project with Project PM: report where the work stands, get changes checked before a push, and skip the check on purpose when it is not needed.',
   'skill.body': `# Project PM
@@ -336,12 +341,13 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
 - Without the tool, end your summary with a line "Delivery: done / in progress / stuck".
 
 ## QA
-- Work is checked before it closes, by a session or agent that is not its owner; the verdict goes in with \`ledger\` update (qa, qa_by, qa_note).
+- Work is checked before it closes, by a session or agent that is not its owner.
+- Only the PM records the verdict, with \`ledger\` update (qa, qa_by, qa_note). Any other session is refused: tell the PM the result, and it records it. While the project has no PM, any session may.
 - The verdict records the commit it checked. Change the code after it, and it needs checking again.
 
 ## Pushing
 - Before a push, git's pre-push hook checks that every commit going out has a QA record; it stops the push otherwise and names the work items.
-- When a change needs no check, ask the person to run \`git pm skip "<reason>"\`, then push again. The reason shows on the board.
+- When a change needs no check, ask the person to run \`git pm skip "<reason>"\` in their own terminal, or ask the PM to record the skip, then push again. The reason shows on the board. Run in a session, the command is refused.
 - Never use \`git push --no-verify\`. It skips the check, and the board names the push as "pushed without the check" anyway.`,
   'init.heading': 'Project PM setup for "{project}" ({path})\n\nWhat would change:',
   'init.copy': '• Copy the program to {file} (every setting points at it, which pins this version)',
@@ -353,14 +359,14 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'init.prepush': '• git\'s pre-push hook: {file} (a hook already there becomes pre-push.local, and both run)',
   'init.prepushInTree': '\n    This project sets git\'s core.hooksPath, so it goes into {folder}, not .git/hooks. That folder is in the project\'s working tree: git status lists the file, and a commit may take it along.',
   'init.prepushOutside': '\n    git\'s core.hooksPath is set, so it goes into {folder}, not .git/hooks. That folder is outside the project, and other projects may use it too.',
-  'init.alias': '• This project\'s git alias pm: {value} (so git pm skip works in any terminal)',
+  'init.alias': '• This project\'s git alias pm: {value} (so git pm skip works in any terminal of your own)',
   'init.noClaude': 'The claude command was not found, so Claude Code\'s MCP settings were left alone. Install Claude Code, then run init again.',
   'init.modInstalled': 'A Project PM desktop mod older than 1.1 is installed here and serves the same tools and hooks itself; to avoid running both, init adds neither the MCP server nor Claude Code\'s hooks. Update the mod to 1.1 or later and run init again, and the desktop app and the CLI share one ledger and one QA gate.',
   'init.modOnCore': 'Project PM\'s desktop mod (1.1 or later) is installed here: it uses the core\'s tools added here, so the desktop app and the CLI share one ledger and one QA gate. The mod keeps the desktop sessions\' records, and Claude Code\'s hooks do not record them twice.',
   'init.mcpTaken': 'Claude Code already has a project-pm MCP server that init did not add, and init leaves it alone. To switch to this version, run claude mcp remove --scope user project-pm, then init again.',
   'init.skillTaken': '{file} holds something else; init leaves it alone.',
   'init.gitignoreHint': 'This project has a .project-pm/ folder that .gitignore does not leave out, so a commit may upload it. Project PM keeps nothing there; if it holds work notes or real data, add a line .project-pm/ to .gitignore (init does not change it for you).',
-  'init.aliasTaken': 'This project already has another git alias pm ({value}); init leaves it alone. To skip QA, type this instead: {command}',
+  'init.aliasTaken': 'This project already has another git alias pm ({value}); init leaves it alone. To skip QA, type this in your own terminal instead: {command}',
   'init.ciTaken': '{file} holds something else; init leaves it alone.',
   'init.dryRun': '\nNothing was changed; this is only the list. When it looks right, run: project-pm init --yes',
   'init.done': '\nDone: {n} change(s). Each is recorded in install-log.json; project-pm uninstall --yes undoes them all.',

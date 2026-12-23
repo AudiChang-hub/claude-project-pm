@@ -3492,6 +3492,60 @@ test('the ledger closes an item only once it passed QA, in English', { options: 
   await qaGate($, on, 'en')
 })
 
+for (const lang of ['zh', 'en'] as const) {
+  test(`T-108 (${lang}): with a PM only the PM records QA in the mod's own ledger; without one, any session does`, lang === 'zh' ? ZH : { options: { language: 'en' } }, async ($, on) => {
+    const files: Files = new Map()
+    const item = { id: 1, text: 'Acme coupon field', owner: 'local_open', status: 'open', note: '', createdAt: NOW, updatedAt: NOW }
+    const write = (pmId: string | null) => files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId, isDismissed: false, ledger: [item], nextId: 2 }))
+    write('local_pm')
+    mock.clock(on, { now: NOW })
+    // `lands` happens while the mod asks git for HEAD: after it read the project, before it writes.
+    let lands: (() => void) | null = null
+    world(on, 'local_pm', files, [], argv => {
+      if (argv[0] !== 'git' || argv[1] !== 'rev-parse') return null
+      lands?.()
+
+      return { exitCode: 0, stdout: '3fa1c2e' }
+    })
+    await $.session.start(START)
+    const ledger = async (input: object) => String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, ...input } as never)) as { result?: unknown }).result)
+    const saved = () => JSON.parse(files.get(PROJECT_FILE)!) as { pmId: string | null; ledger: Record<string, unknown>[] }
+    const onlyPm = lang === 'zh' ? /^只有這個專案的 PM 能記錄驗收結果/ : /^Only this project's PM records QA/
+    const verdicts = [
+      { qa: 'pass', qa_by: 'agent:q1' },
+      { qa: 'fail', qa_by: 'agent:q1', qa_note: 'x' },
+      { qa: 'skip', qa_note: 'x' },
+    ]
+
+    // Another session took the PM over: this one, whose tools are still there, records no verdict, nor the rest of that call.
+    write('local_new')
+    for (const verdict of verdicts) {
+      expect(await ledger({ note: 'Checked', status: 'done', ...verdict })).toMatch(onlyPm)
+      expect(saved()).toMatchObject({ pmId: 'local_new', ledger: [item] })
+      expect(saved().ledger[0]!.qa).toBe(undefined)
+    }
+    // The rest of an item is still its to change.
+    await ledger({ note: 'Started' })
+    expect(saved().ledger[0]!.note).toBe('Started')
+
+    // Handed over while the verdict was under way.
+    write('local_pm')
+    lands = () => write('local_new')
+    expect(await ledger({ note: 'Checked', qa: 'pass', qa_by: 'agent:q1' })).toMatch(onlyPm)
+    expect(saved()).toMatchObject({ pmId: 'local_new', ledger: [item] })
+    lands = null
+
+    // The PM, and any session while there is none, as before.
+    for (const pmId of ['local_pm', null]) {
+      for (const verdict of verdicts) {
+        write(pmId)
+        expect(await ledger(verdict)).toMatch(lang === 'zh' ? /^已更新工作項目 T-01/ : /^Updated work item T-01/)
+        expect(saved().ledger[0]!.qa).toMatchObject({ result: verdict.qa === 'skip' ? 'skipped' : verdict.qa })
+      }
+    }
+  })
+}
+
 test('QA is due once the owner has delivered: a session ended, to release or on CI; an agent done or to verify', () => {
   const delivered: Status[] = ['done', 'unreleased', 'ci']
   for (const status of ['running', 'asking', 'failed', 'open', 'unreleased', 'ci', 'waiting', 'done', 'stale'] as Status[]) expect(isDeliveredStatus(status)).toBe(delivered.includes(status))

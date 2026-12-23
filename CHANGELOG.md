@@ -7,6 +7,10 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- When a project has a PM, only the PM records a QA verdict (pass, fail or skip). From any other session, the item's owner included, a ledger update that carries one is refused and nothing of it is written, and the answer says to ask the PM; before, any session could record a pass as long as `qa_by` named someone other than the owner. In the core's ledger and in the mod's own. The PM records as before, and a project without a PM is as it was. Who may change an item's other fields is as before (T-108).
+- `git pm skip` is refused in a shell a Claude Code session started, and writes nothing: it is recorded as your own decision, whoever ran it, so it is now yours to run in your own terminal, or the PM records the skip in the ledger. This includes a command typed with `!` in Claude Code. The message of a held push, the `CLAUDE.md` section and the skill `init` writes, and the tool descriptions say so; run `init` again to update the section and the skill (T-108).
+
 ### Fixed
 - Every delivery line a session is taught to end its summary with is now read, and as what it says: `交付狀態：完成`, `進行中`, `卡住` and `Delivery: in progress`, `stuck`, which the CLAUDE.md section and the skill teach, were not read at all, and `Delivery: done` was read as released, so a session that had committed and not pushed showed nothing left. *Done* now says the work is done and nothing of a push or a release, so what git, CI or its words show is left still shows; *in progress* and *stuck* show as unfinished and hold the close. A line that lists the states to pick from, or explains one, is not a state. Projects set up earlier need no change (T-106).
 - A work item whose owner a usage limit stopped midway no longer closes: the ledger refuses, in the desktop app and in the core alike, and says it was stopped by the usage limit and when the limit resets, where that is known. Only that status was missing from the statuses that hold a close. Once the item has another owner, or its session has gone on and ended normally, it closes as before, and so does `force` with a note (T-106).
