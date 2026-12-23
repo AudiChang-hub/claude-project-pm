@@ -4651,7 +4651,7 @@ const HELD_GATE_WORDS = {
   },
 } as const
 
-async function heldGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', was: 'ended' | 'running', read: 'unreadable' | 'early', check: 'close' | 'awaiting' = 'close') {
+async function heldGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', was: 'ended' | 'running', read: 'unreadable' | 'early', check: 'close' | 'awaiting' | 'pane' = 'close') {
   const words = HELD_GATE_WORDS[lang]
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
@@ -4688,6 +4688,13 @@ async function heldGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', w
   list = [row(false, stopAt)]
   await clock.advance(31_000)
 
+  if (check === 'pane') {
+    // The pane likewise: held as ended, its work item is not counted as awaiting QA.
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } } } as never)
+    expect(await ui.find({ type: 'Text', text: lang === 'zh' ? '已結束' : 'Ended' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: lang === 'zh' ? '1 項待 QA' : '1 awaiting QA' })).toBeUndefined()
+    return
+  }
   if (check === 'awaiting') {
     // Held as ended on the board, but not delivered: its work item does not read as awaiting QA.
     const held = await board()
@@ -4717,6 +4724,9 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   }
   test(`T-100: a held "ended" does not make its owner's work item read as awaiting QA (${lang})`, opts, async ($, on) => {
     await heldGate($, on, lang, 'ended', 'unreadable', 'awaiting')
+  })
+  test(`T-100: a held "ended" does not make its owner's work item count as awaiting QA in the pane (${lang})`, opts, async ($, on) => {
+    await heldGate($, on, lang, 'ended', 'unreadable', 'pane')
   })
 }
 
