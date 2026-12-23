@@ -15,6 +15,7 @@ import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
   AGENT_STATUS,
   STATUS,
+  WORD_SHOWN,
   agentTime,
   ago,
   backgroundOf,
@@ -790,7 +791,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
         look: STATUS[status].color,
         hex: STATUS[status].hex,
         title: sessionName(s, track),
-        said: track ? clip(track.report?.summary || quoteOf(track, words[s.id]) || latestWords(track), 300) : clip(words[s.id]?.said ?? '', 300),
+        said: track ? clip(track.report?.summary || quoteOf(track, words[s.id]) || latestWords(track), 300) : clip(words[s.id]?.said ?? '', WORD_SHOWN),
         at: Math.max(actor ? activeAt(actor) : 0, Date.parse(s.lastActivityAt) || 0),
         plan: { done: plan.filter(p => p.status === 'completed').length, total: plan.length },
         steps: plan.map(p => p.status),

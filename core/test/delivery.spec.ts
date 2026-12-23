@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { MESSAGES } from '../../hooks/messages'
-import { declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
+import { cardSummary, declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -107,8 +107,8 @@ test('done says the work is done, never that it was pushed, released or deployed
     // Steps left on its task list are left, whatever the line says.
     assert.equal(board(line, undefined, { plan: [{ content: 'Add the coupon field', status: 'pending' }] }), 'open', line)
   }
-  // Done and deployed, said in one line: released.
-  for (const line of ['交付：完成部署', '交付：已完成，已部署 2.4.1', 'Delivery: done, deployed as 2.4.1']) assert.equal(declaredOf(line), 'done', line)
+  // A deployment named after it changes nothing: with nothing else left it shows as done anyway.
+  for (const line of ['交付：完成部署', '交付：已完成，已部署 2.4.1', 'Delivery: done, deployed as 2.4.1']) assert.deepEqual([declaredOf(line), board(line)], ['finished', 'done'], line)
   for (const line of ['交付狀態：完成，之後由 PM 部署', 'Delivery: done, not deployed', '交付：完成部署文件']) assert.equal(declaredOf(line), 'finished', line)
 })
 
@@ -154,7 +154,7 @@ test('a line that quotes or explains the format is no state (T-106)', () => {
 const unpushed = (words: string): PushCheck => ({ words, sha: '3fa1c2e', isPushed: false, isOwn: true, isClean: true, checkedAt: NOW })
 const COMMITTED = 'Committed as 3fa1c2e.'
 
-test('done is released only where the line plainly says the release happened (T-106)', () => {
+test('a line that opens with done is never a release, whatever follows (T-106)', () => {
   for (const line of [
     // Asked for, later, conditional, or someone else's.
     '交付狀態：完成，請 PM 部署',
@@ -179,7 +179,19 @@ test('done is released only where the line plainly says the release happened (T-
     assert.ok(leftOf(said, unpushed(said)).includes('push'), line)
     assert.equal(board(said, unpushed(said)), 'unreleased', line)
   }
-  for (const line of ['交付狀態：完成，已發布 1.6.5', '交付：完成，已經部署到正式站', '交付：完成，已隨 2.4.1 上線', '交付：完成，部署完成', 'Delivery: done and deployed', 'Delivery: done, now live', 'Delivery: done, 2.4.1 is released']) assert.equal(declaredOf(line), 'done', line)
+  for (const line of ['交付狀態：完成，已發布 1.6.5', '交付：完成，已經部署到正式站', '交付：完成，已隨 2.4.1 上線', '交付：完成，部署完成', 'Delivery: done and deployed', 'Delivery: done, now live', 'Delivery: done, 2.4.1 is released']) assert.deepEqual([declaredOf(line), board(line)], ['finished', 'done'], line)
+  // Preparing one, another version's, or the product's: the push its words leave still shows, as kept too.
+  for (const line of [
+    '交付狀態：完成發布 1.6.5 的準備',
+    '交付狀態：完成部署到正式站的腳本',
+    '交付狀態：完成，1.6.4 已發布，這項留到下一版',
+    'Delivery: done, 1.6.4 is live, this goes in 1.6.5',
+    '交付狀態：完成，修正已發布版本的下載連結',
+    '交付狀態：完成，部署完成前先別合併',
+  ]) {
+    const said = `改好了，還沒 push。\n${line}`
+    assert.deepEqual([declaredOf(said), board(said), board(keepAnswer(said, 800))], ['finished', 'unreleased', 'unreleased'], line)
+  }
   // What only starts like a release: git and the words say what is left.
   assert.equal(declaredOf('交付：已 commit，尚未 push'), null)
   assert.deepEqual(leftOf('交付：已 commit，尚未 push', undefined), ['push'])
@@ -292,5 +304,115 @@ test('the transcript’s last word keeps the delivery line, where no track is th
   for (const [line, status] of [['交付狀態：卡住', 'open'], ['Delivery: in progress', 'open'], ['Delivery: pending (waiting on the PM)', 'unreleased'], ['交付狀態：完成', 'done']] as const) {
     const word = parseLastWord(`[user] go on\n[assistant] ${long}\n${line}\n[result] done (success), 1 turns`, one.lastActivityAt)
     assert.equal(statusOf(one, undefined, word, NOW), status, line)
+  }
+})
+
+test('a line that opens with the release says it was made, whatever its note; one that names the product does not (T-106)', () => {
+  for (const line of [
+    '交付：已部署（v2.4.1，部署後已驗證）',
+    '交付：已部署（由 CI 自動部署）',
+    '交付：已部署到正式站',
+    '交付：已發布 1.6.5',
+    '交付：已上線',
+    'Delivery: deployed (v2.4.1, released by CI)',
+    'Delivery: released 2.4.1',
+    'Delivery: live on production',
+    'Delivery: shipped.',
+  ]) assert.equal(declaredOf(line), 'done', line)
+  for (const line of ['交付：已部署的訂單加上標籤', '交付：已發布版本的下載連結已修正', 'Delivery: released orders show a badge', 'Delivery: live chat has a new icon']) assert.equal(declaredOf(line), null, line)
+  assert.equal(declaredOf('交付：已部署測試站，正式站待部署'), 'pending')
+})
+
+/** Long text without a word on delivery, `n` characters or a little more. */
+const filler = (n: number, lang: 'zh' | 'en' = 'en') => {
+  const one = lang === 'en' ? 'The coupon field checks its code against the price list. ' : '折扣碼欄位會先比對價目表。'
+
+  return one.repeat(Math.ceil(n / one.length)).trim()
+}
+
+test('what is kept of an answer gives the status the whole answer gives, however long (T-106)', () => {
+  const rows: [string, string][] = [
+    // The question after the line, in an answer that fits and in one that does not.
+    [`Delivery: done\n\n${filler(570)}\nWhich one do you want?`, 'asking'],
+    [`改好了。\n交付狀態：完成\n\n${filler(480, 'zh')}\n要用哪一個？`, 'asking'],
+    [`Delivery: stuck\n\n${filler(570)}\nWhich one do you want?`, 'asking'],
+    [`Fixed.\nDelivery: done\n${filler(3000)}\nWhich one do you want?`, 'asking'],
+    [`${filler(3000)}\nDelivery: done\n${filler(3000)}\nWhich one do you want?`, 'asking'],
+    // What stands right before it.
+    ...[208, 1030, 2108, 9000].flatMap((n): [string, string][] => [
+      [`${filler(n)}\n\nCommitted as 3fa1c2e.\nDelivery: done`, 'unreleased'],
+      [`${filler(n, 'zh')}\n\ncommit 是 3fa1c2e。\n交付狀態：完成`, 'unreleased'],
+      [`${filler(n)}\n\nNot pushed yet.\nDelivery: done`, 'unreleased'],
+      [`${filler(n, 'zh')}\n\n還沒 push。\n交付狀態：完成`, 'unreleased'],
+      [`${filler(n)}\n\nCI is still running.\nDelivery: done`, 'ci'],
+      [`${filler(n)}\n\n交付狀態：卡住`, 'open'],
+    ]),
+  ]
+  const status = (said: string) => board(said, said.includes('3fa1c2e') ? unpushed(said) : undefined)
+  for (const [answer, want] of rows) {
+    const label = `${answer.length}: ${answer.slice(0, 20)} … ${answer.slice(-40)}`
+    assert.equal(status(answer), want, label)
+    for (const max of [800, 2000]) {
+      const kept = keepAnswer(answer, max)
+      assert.equal(status(kept), want, `${max} of ${label}`)
+      assert.ok(kept.length <= max + 5, `${kept.length} of ${label}`)
+      // One that fits is kept whole.
+      const flat = (text: string) => text.replace(/\s+/g, ' ')
+      if (flat(answer).length <= max) assert.equal(flat(kept), flat(answer))
+    }
+    // The transcript's last word, where no track is there to read; the board still shows the start alone.
+    const word = parseLastWord(`[user] go on\n[assistant] ${answer}\n[result] done (success), 1 turns`, one.lastActivityAt)
+    assert.equal(statusOf(one, undefined, word, NOW, undefined, word.said.includes('3fa1c2e') ? unpushed(word.said) : undefined), want, `last word of ${label}`)
+    assert.ok(cardSummary(undefined, word).length <= 140)
+  }
+})
+
+test('taught lines quoted beside the session’s own, or opening an answer, do not change what is kept of it (T-106)', () => {
+  const taught = '交付：不需要部署\n交付：已部署（版本或位置）\n交付：待部署（等什麼）'
+  for (const answer of [taught, `${taught}\n\nThe three forms.`, `交付狀態：完成\n\n${taught}`, `${taught}\n\n交付狀態：完成`]) assert.equal(declaredOf(keepAnswer(answer, 800)), declaredOf(answer), answer)
+})
+
+test('a code block on a list’s line, nested or never closed does not hide the line after it (T-106)', () => {
+  for (const block of ['1. ```sh\n   npm test\n   ```', '- ```\n  npm test\n  ```', '```md\n```sh\nnpm test\n```\n```', '```\nnpm test']) assert.equal(declaredOf(`${block}\n交付狀態：卡住`), 'stuck', block)
+  assert.equal(declaredOf('1. ```\n   交付狀態：卡住\n   ```'), null)
+})
+
+test('a state behind an emoji, a bracket or an item code is read; a share of the work is unfinished (T-106)', () => {
+  for (const line of ['Delivery: 🔴 stuck', '交付狀態：（卡住）', '交付狀態：T-12 卡住', 'Delivery: T-12: stuck']) assert.equal(declaredOf(line), 'stuck', line)
+  for (const line of ['交付狀態：🚧 進行中', '交付狀態：完成 2/3', 'Delivery: done (2/3)', 'Delivery: done 2 of 3']) assert.equal(declaredOf(line), 'in_progress', line)
+  for (const line of ['交付狀態：✅ 完成', '交付狀態：完成 3/3', 'Delivery: done (3/3)', '交付狀態：完成 100%']) assert.equal(declaredOf(line), 'finished', line)
+})
+
+test('of a recap’s delivery line and the answer’s own, the later stands (T-106)', () => {
+  assert.equal(board('交付：已部署 2.4.1', undefined, { recap: '匯出改好了。\n交付：待部署（等 PM 放行）' }), 'done')
+  assert.equal(board('Delivery: stuck', undefined, { recap: 'Fixed.\nDelivery: done' }), 'open')
+})
+
+test('a very long answer, whatever it repeats, is read at once (T-106)', t => {
+  const N = 100_000
+  const spaces = ' '.repeat(N)
+  for (const [name, text] of Object.entries({
+    'spaces after done': `Delivery: done${spaces}x`,
+    'tabs after 已': `交付：完成，已${'\t'.repeat(N)}x`,
+    'spaces in a bracket': `交付：完成（${spaces}x`,
+    'spaces before': `${spaces}交付：完成`,
+    'delivery lines': '交付：完成\n'.repeat(N / 6),
+    'different delivery lines': Array.from({ length: N / 12 }, (_, i) => `交付：完成 ${i}`).join('\n'),
+    'empty delivery lines': '交付：\n'.repeat(N / 4),
+    'blank lines': `交付：${'\n'.repeat(N)}x`,
+    'fences': '```\n'.repeat(N / 4),
+    'brackets': `Delivery: done ${'('.repeat(N)}`,
+    'states': `Delivery: ${'done (a) / '.repeat(N / 11)}`,
+    'marks': `${'*'.repeat(N)}交付：完成`,
+    'one long line': `Delivery: done ${'x'.repeat(N)}`,
+  })) {
+    const from = performance.now()
+    declaredOf(text)
+    const read = performance.now()
+    keepAnswer(text, 800)
+    const kept = performance.now()
+    t.diagnostic(`${name}: read ${Math.round(read - from)} ms, kept ${Math.round(kept - read)} ms`)
+    // Generous, for a slow machine: these took seconds before.
+    assert.ok(read - from < 2000 && kept - read < 2000, `${name}: ${read - from} ms, ${kept - read} ms`)
   }
 })

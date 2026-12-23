@@ -431,7 +431,8 @@ export function latestWords(track: Track): string {
   // A recap written after the last turn ended belongs to the turn still going: it is the newer word.
   if ((track.recapAt ?? 0) > track.turnAt) words.reverse()
 
-  return words.filter(Boolean).join('\n')
+  // Apart, so that a delivery line ending the one and one opening the other are not a list: the later stands (T-106).
+  return words.filter(Boolean).join('\n\n')
 }
 
 /**
@@ -576,7 +577,7 @@ export function liveTracks(list: Session[], tracks: Record<string, Track>, words
     const word = words[one.id]
     if (!track || !isBehind(one, track) || !word || word.error || !word.said || word.activity !== one.lastActivityAt) continue
     // Its background list missed the notifications those turns got too; how its last turn ended is the transcript's.
-    live[one.id] = { ...track, recap: null, recapAt: undefined, ask: word.isAsking ? flat(word.said) : null, lastAnswer: word.said, background: [], endedInError: !!word.isError }
+    live[one.id] = { ...track, recap: null, recapAt: undefined, ask: word.isAsking ? clip(word.said, WORD_SHOWN) : null, lastAnswer: word.said, background: [], endedInError: !!word.isError }
   }
 
   return live
@@ -932,9 +933,9 @@ export type Declared = 'none' | 'done' | 'pending' | 'finished' | 'in_progress' 
  * A delivery line: at the start of its line, or behind a list mark, a number or heading marks, set off in bold or not.
  * Not behind `>`, a quote mark or a code mark: that line is quoted.
  */
-const DECLARED = /^(?:[^\S\n]*(?:#{1,6}(?=\s)|\d{1,2}[.)、]|[-*_•+]))*[^\S\n]*(?:交付(?:狀態)?|Delivery(?: status)?)(?:\*\*|__)?\s*[:：]\s*(.+)$/gim
-/** A code block, or one never closed, to the end. */
-const FENCED = /^[^\S\n]*(`{3,}|~{3,})[^`\n]*$[\s\S]*?(?:^[^\S\n]*\1[`~]*[^\S\n]*$|(?![\s\S]))/gm
+const DECLARED = /^(?: ?(?:#{1,6}(?= )|\d{1,2}[.)、]|[-*_•+]))* ?(?:交付(?:狀態)?|Delivery(?: status)?)(?:\*\*|__)? ?[:：](.*)$/i
+/** A code block's first or last line, on a list's line or not. */
+const FENCE = /^\s*(?:(?:[-*+•]|\d{1,2}[.)、])\s+)*(`{3,}|~{3,})([^`]*)$/
 
 /** Where the work stands, and what its delivery comes to, in the words the taught lines use; each with its note in brackets. */
 const NOTE = String.raw`(?:\s*[（(][^（()）\n]*[）)])?`
@@ -946,7 +947,7 @@ const TAUGHT = String.raw`(?:完成|進行中|卡住|不需要部署|已部署|�
  * (已部署 2.4.1；2.4.2 待部署).
  */
 const FORMAT = new RegExp(
-  String.raw`^[\s<\[（(]*(?:${STAND}\s*[/／|｜]\s*${STAND}|${TAUGHT}(?:\s*[/／|｜]\s*${TAUGHT}){2}|${TAUGHT}(?:\s*[、,，]\s*${TAUGHT}){2,}\s*(?:$|[，,。.；;：:）)\]>])|${TAUGHT}(?:\s*[/／|｜、,，]\s*${TAUGHT})*\s*[,，]?\s*(?:或|or\b)\s*${TAUGHT}|${TAUGHT}\s*(?:表示|代表|是指|指的是|的意思|means?\b|stands for\b))`,
+  String.raw`^(?:${STAND}\s*[/／|｜]\s*${STAND}|${TAUGHT}(?:\s*[/／|｜]\s*${TAUGHT}){2}|${TAUGHT}(?:\s*[、,，]\s*${TAUGHT}){2,}\s*(?:$|[，,。.；;：:）)\]>])|${TAUGHT}(?:\s*[/／|｜、,，]\s*${TAUGHT})*\s*[,，]?\s*(?:或|or\b)\s*${TAUGHT}|${TAUGHT}\s*(?:表示|代表|是指|指的是|的意思|means?\b|stands for\b))`,
   'i',
 )
 /** A note left as the taught lines give it, its place not filled in: 版本或位置, what it waits on, 等…. */
@@ -979,28 +980,14 @@ const IN_PROGRESS = new RegExp(
   ].join('|'),
   'iu',
 )
-/** A share of the work: 完成 80%, 80% done. */
-const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(\d+)\s*[%％]|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
+/** A share of the work: 完成 80%, done (2/3), 80% done. */
+const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(\d+)\s*(?:[%％]|(?:[/／]|of\b)\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
 const DONE_WORK = new RegExp(String.raw`^已?經?(?:全部|都)?完成(?![的後時度率])|^(?:all\s+)?done${ENDS_EN}`, 'iu')
 
-/** A clause that says in so many words that the release was made: 已部署到正式站, 部署完成, deployed as 2.4.1, now live. */
-const MADE_ZH = /已經?\s*(?:成功|全部|都|正式|重新|[隨於]\s*\S{1,20}\s*)?\s*(?:部署|發布|發佈|上線|上正式)(?!\s*(?:的|設定|腳本|流程|文件|檔案|權限|環境|相關|說明|紀錄|指令|步驟|計畫|[前後時](?![台端])))|(?:部署|發布|發佈|上線)(?:完成|完畢|成功|好?了)|^\s*已?經?完成(?:部署|發布|發佈|上線)\s*(?:$|到|至|於|了|v?\d)/i
-const MADE_EN = new RegExp(
-  String.raw`^\s*(?:(?:and|all|both|everything|it|it's|this|is|are|was|has|have|been|now|already|successfully|fully|done|merged|tested|committed|pushed|tagged|v?\d[\w.]*)\s+)*(?:deployed|released|shipped|live)(?=\s*(?:$|[^\p{L}\s])|\s+(?:v?\d|(?:as|to|in|on|at|with|and|now|already|today|successfully|since|via)\b))`,
-  'iu',
-)
-/** A clause that speaks of a release at all, and what keeps it from being one made: not, asked for, to come, conditional, someone else's. */
-const ON_RELEASE = /部署|發布|發佈|上線|正式|deploy|releas|\bship|\blive\b|production/i
-const NOT_MADE =
-  /不|沒|未|待|要|將|等|之後|後(?![台端])|再|會|由|可|請|交給|若|如果|才|應|需|預計|\b(?:not|no|nothing|never|none|to be|will|would|should|could|must|may|might|can|cannot|needs?|once|before|until|after|if|when|unless|ready|please|later|soon|next|tomorrow|yet|by|except)\b|n't/i
-
-/** Whether a line says plainly that the release was made, and nothing in it says that one was not. */
-function isReleaseMade(value: string): boolean {
-  if (/[?？]/.test(value)) return false
-  const clauses = value.split(/[，,、。；;：:（()）—–]|\.\s+/)
-
-  return clauses.some(one => MADE_ZH.test(one) || MADE_EN.test(one)) && !clauses.some(one => ON_RELEASE.test(one) && NOT_MADE.test(one))
-}
+/** A release made: the line opens with the taught form, and goes on with an end, a mark, a version or a place, not with what the product calls so. */
+const RELEASED = /^已經?(?:部署|發布|發佈|上線)(?=$|[^\p{L}]|v\d|了|完成|到|至|於|在|正式|測試)|^(?:deployed|released|shipped|live)(?=$| ?[^\p{L} ]| (?:v\d|(?:as|to|in|on|at)\b))/iu
+/** What may stand before a state: an emoji, a bracket, an item's code (🔴 stuck, （卡住）, T-12 卡住). Not a struck-out word. */
+const BEFORE_STATE = /^(?:(?:T-|#)\d+|[^\p{L}\p{N}~])+/iu
 
 /** Of several states given together, each for an item of its own, the least finished; undefined when none is open. */
 function leastFinished<T>(all: T[], stateOf: (one: T) => Declared | null): T | undefined {
@@ -1028,30 +1015,50 @@ function itemStates(value: string): Declared[] {
 
 function declaredIn(raw: string): Declared | null {
   // The state may be set off: `進行中`, 「進行中」, **進行中**.
-  const value = raw.replace(/[`*「」『』"“”]|__/g, '').trim()
+  const value = flat(raw.replace(/[`*「」『』"“”]|__/g, ''))
   const items = itemStates(value)
   const open = leastFinished(items, one => one)
   if (open) return open
+  const state = value.replace(BEFORE_STATE, '')
 
-  return items.length === 0 && FORMAT.test(value) ? null : stateIn(value)
+  return items.length === 0 && FORMAT.test(state) ? null : stateIn(state)
 }
 
 /** The one state these words give. Unclear between finished and not, they give none, or the unfinished one. */
 function stateIn(value: string): Declared | null {
   if (STUCK.test(value)) return 'stuck'
   const share = SHARE.exec(value)
-  if (IN_PROGRESS.test(value) || (share && Number(share[1] ?? share[2]) < 100)) return 'in_progress'
+  if (IN_PROGRESS.test(value) || (share && Number(share[1] ?? share[3]) < Number(share[2] ?? 100))) return 'in_progress'
+  // 完成 and done speak of the work alone (T-106), whatever follows: git, CI and the words say what is left.
+  if (DONE_WORK.test(value)) return 'finished'
   if (/待(?:部署|發布|發佈|上線)(?!的)|還要(?:部署|發布|上線)|尚未(?:部署|發布|上線)|^(?:待|等)|\bpending\b|\bwaiting\b|\bnot yet\b/i.test(value)) return 'pending'
   if (/^(?:不需要?|不必|不用|無需|無須|毋需|免)|^(?:none|not needed|no (?:deploy|release)|n\/a)\b/i.test(value)) return 'none'
-  // 完成 and done speak of the work alone (T-106), unless the line says the release was made too.
-  if (DONE_WORK.test(value)) return isReleaseMade(value) ? 'done' : 'finished'
-  if (/^已|^(?:deployed|released|shipped|live)\b/i.test(value) && isReleaseMade(value)) return 'done'
 
-  return null
+  return RELEASED.test(value) ? 'done' : null
 }
 
-/** The delivery line that stands in these words: its state, and where it is. */
+/** The delivery line that stands in these words: its state, its text on one line, and where it is. */
 type DeliveryLine = { state: Declared; text: string; start: number; end: number }
+
+/** This much of a delivery line is read, and kept (keepAnswer). */
+const LINE_READ = 400
+
+/** Which rows are in a code block. One never closed is none: it would hide all that follows. */
+function codeRows(rows: string[]): Set<number> {
+  const code = new Set<number>()
+  let open: { at: number; mark: string } | null = null
+  for (const [i, row] of rows.entries()) {
+    const m = FENCE.exec(row)
+    if (!m) continue
+    if (!open) open = { at: i, mark: m[1]! }
+    else if (m[1]!.startsWith(open.mark) && !m[2]!.trim()) {
+      for (let k = open.at; k <= i; k++) code.add(k)
+      open = null
+    }
+  }
+
+  return code
+}
 
 /**
  * The last delivery line stands. Of lines one right under the other, one for each of several items, the least finished
@@ -1063,21 +1070,32 @@ function deliveryLine(text: string): DeliveryLine | null {
 
     return leastFinished(run, one => one.state) ?? run.at(-1)
   }
+  const rows = text.split('\n')
+  const code = codeRows(rows)
   let last: DeliveryLine | null = null
   let run: DeliveryLine[] = []
-  let row = -1
-  // Code blocks blanked to as many spaces: offsets and lines stay.
-  for (const m of text.replace(FENCED, code => code.replace(/[^\n]/g, ' ')).matchAll(DECLARED)) {
-    const state = declaredIn(m[1]!)
+  let next = 0
+  for (let i = 0, start = 0; i < rows.length; start += rows[i]!.length + 1, i++) {
+    let line = code.has(i) ? '' : clip(rows[i]!, LINE_READ)
+    let value = DECLARED.exec(line)?.[1]
+    if (value === undefined) continue
+    let end = i
+    // The state on the next line, under a heading say.
+    if (!value.replace(/[*_]/g, '').trim()) {
+      do end++
+      while (end < rows.length && !rows[end]!.trim())
+      if (end === rows.length || code.has(end) || /^\s*[->+•#]/.test(rows[end]!)) continue
+      value = clip(rows[end]!, LINE_READ - line.length - 1)
+      line = `${line} ${value}`
+    }
+    const state = declaredIn(value)
     if (state === null) continue
-    const end = m.index + m[0].length
-    const at = text.slice(0, end).split('\n').length
-    if (at !== row + 1) {
+    if (i !== next) {
       last = standing(run) ?? last
       run = []
     }
-    row = at
-    run.push({ state, text: m[0], start: m.index, end })
+    next = end + 1
+    run.push({ state, text: line, start, end: start + rows.slice(i, end + 1).join('\n').length })
   }
 
   return standing(run) ?? last
@@ -1094,23 +1112,30 @@ export function declaredOf(text: string): Declared | null {
   return deliveryLine(text)?.state ?? null
 }
 
-/** A delivery line longer than this is cut. */
-const LINE_KEPT = 400
-
 /**
- * A session's last answer as it is kept: on one line and cut at `max`, but its delivery line (T-106), which sessions
- * are taught to end with, whole and on a line of its own, where it can be read again. The text around it is cut instead.
+ * A session's last answer as it is kept: on one line and cut at `max`. With a delivery line (T-106), that stands on a line
+ * of its own, where it is read again, and a longer answer is cut in the middle: its start, what stands right before the
+ * line (the commit, what is left), the line, and the end of what follows (a question) are kept.
  */
 export function keepAnswer(text: string, max: number): string {
+  // What the whole answer does not declare, a part of it on one line must not seem to.
+  const quiet = (part: string) => (declaredOf(part) ? `… ${part}` : part)
   const line = deliveryLine(text)
-  if (!line) return clip(text, max)
-  // On one line, a code block's fence at the start would open one over the delivery line.
-  const cut = (part: string, room: number) => clip(part, room).replace(/^(?:`{3,}|~{3,})/, '`')
-  const after = cut(text.slice(line.end), max / 2)
-  const before = cut(text.slice(0, line.start), max - after.length)
+  if (!line) return quiet(clip(text, max))
+  let before = flat(text.slice(0, line.start))
+  let after = flat(text.slice(line.end))
+  const room = max - line.text.length
+  if (before.length + after.length > room) {
+    const half = Math.floor(room / 2)
+    const forAfter = Math.max(half, room - before.length)
+    if (after.length > forAfter) after = `…${after.slice(-forAfter)}`
+    const forBefore = room - after.length
+    // From the start of a sentence or a word, where one is near.
+    if (before.length > forBefore) before = `${before.slice(0, forBefore >> 1)}…\n${before.slice(-(forBefore >> 1)).replace(/^[^\s。.!?！？；;]{0,40}[\s。.!?！？；;]\s*/, '')}`
+  }
 
-  // A blank line before it: an earlier delivery line that opens the answer is not one of a list with it.
-  return `${before ? `${before}\n\n` : ''}${clip(text.slice(line.start, line.end), LINE_KEPT)}${after ? `\n${after}` : ''}`
+  // Blank lines around it: another delivery line there is not one of a list with it.
+  return [before, line.text, quiet(after)].filter(Boolean).join('\n\n')
 }
 
 /** Whether these words declare the work unfinished: in progress, or stuck. */
@@ -1481,6 +1506,10 @@ export function parseSessions(text: string): Session[] {
   })
 }
 
+/** This much of a transcript's last word is shown; with a delivery line more is kept, for what stands around it to be read. */
+export const WORD_SHOWN = 140
+const WORD_KEPT = 800
+
 /** Reads list_events' plaintext into the session's last word. */
 export function parseLastWord(text: string, activity: string): LastWord {
   const marks: { role: string; end: number; at: number }[] = []
@@ -1498,7 +1527,7 @@ export function parseLastWord(text: string, activity: string): LastWord {
   const isError = isLast && end?.role === 'result' && /^error\b/i.test(end.body)
 
   return {
-    said: said ? keepAnswer(said.body, 140) : '',
+    said: !said ? '' : declaredOf(said.body) ? keepAnswer(said.body, WORD_KEPT) : clip(said.body, WORD_SHOWN),
     isAsking,
     isWaiting: isLast && !isAsking && WAITING.test(reportedText(said.body)),
     activity,
@@ -1969,7 +1998,7 @@ export function boardText(input: BoardInput): string {
         lines.push(t('board.background', { n: background.length, tasks }))
       }
     } else {
-      const said = r.word?.error ? t('board.readFailed', { error: r.word.error }) : (r.word ? flat(r.word.said) : t('board.reading'))
+      const said = r.word?.error ? t('board.readFailed', { error: r.word.error }) : (r.word ? clip(r.word.said, WORD_SHOWN) : t('board.reading'))
       lines.push(t('board.untracked', { said }))
     }
   }
@@ -2015,5 +2044,5 @@ export function cardSummary(track: Track | undefined, word: LastWord | undefined
   }
   if (word?.error) return t('pane.cannotReadTranscript', { error: word.error })
 
-  return word ? flat(word.said) || t('pane.noReport') : t('pane.reading')
+  return word ? clip(word.said, WORD_SHOWN) || t('pane.noReport') : t('pane.reading')
 }

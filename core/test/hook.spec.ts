@@ -915,6 +915,14 @@ for (const lang of LANGS) {
         const kept = (await actor()).lastAnswer!
         assert.ok(kept.length < 2500 && kept.startsWith(lang === 'en' ? 'The coupon field is in' : '折扣碼欄位加好了') && kept.endsWith(`\n${done}`), kept)
       }
+      // What stands right before the line, after a long text: the commit, a push still to make, CI still running.
+      const [left, ci, ask] = lang === 'en' ? ['Not pushed yet.', 'CI is still running.', 'Which price list?'] : ['還沒 push。', 'CI 還在跑。', '要用哪一份價目表？']
+      const before = long.repeat(120)
+      assert.equal(await status(`${before}\n\n${lang === 'en' ? `Committed as ${sha}.` : `commit 是 ${sha}。`}\n${done}`), 'unreleased')
+      assert.equal(await status(`${before}\n\n${left}\n${done}`), 'unreleased')
+      assert.equal(await status(`${before}\n\n${ci}\n${done}`), 'ci')
+      // A question at the end of a long text after it.
+      for (const n of [Math.ceil(1200 / long.length), 120]) assert.equal(await status(`${done}\n\n${long.repeat(n)}\n${ask}`), 'asking')
       // A question after the line still asks.
       assert.equal(await status(`${body}\n${stuck}\n${lang === 'en' ? 'Which price list?' : '要用哪一份價目表？'}`), 'asking')
     })
