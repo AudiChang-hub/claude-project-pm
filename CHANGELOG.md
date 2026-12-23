@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-23
+
 ### Changed
 - When a project has a PM, only the PM records a QA verdict (pass, fail or skip). From any other session, the item's owner included, a ledger update that carries one is refused and nothing of it is written, and the answer says to ask the PM; before, any session could record a pass as long as `qa_by` named someone other than the owner. In the core's ledger and in the mod's own. The PM records as before, and a project without a PM is as it was. Who may change an item's other fields is as before (T-108).
 - `git pm skip` is refused in a shell a Claude Code session started, and writes nothing: it is recorded as your own decision, whoever ran it, so it is now yours to run in your own terminal, or the PM records the skip in the ledger. This includes a command typed with `!` in Claude Code. The message of a held push, the `CLAUDE.md` section and the skill `init` writes, and the tool descriptions say so; run `init` again to update the section and the skill (T-108).
@@ -18,6 +20,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Two sessions updating one work item at the same moment no longer undo each other's QA verdict or owner in the core's ledger: the owner, the verdict and whether a close is refused are decided on the item as it is when the update is written, where a slower update put back what it had read before (a note could turn a fresh QA fail into the old pass). A close decided on a pass that has since failed is refused. An item that keeps changing hands while its owner is being checked is left as it is, and the answer says to try again (T-107).
 - The board now says under *Needs attention* when git no longer runs the push check `init` put in: its pre-push hook is gone or git takes its hooks from another folder now (`core.hooksPath` set later, by a hook manager say), with what to do. A hook manager that still runs the check is not called missing, and where that cannot be told the line says so. Nothing noticed this before (T-107).
 - `init` now says in its list, before it changes anything, when git's hooks folder is not the project's own `.git/hooks`: which folder the pre-push hook goes into, and that it is in the project's working tree or outside the project. What it writes, and where, is as before (T-107).
+- The README overview diagram and platform table are as of v1.6.5 (T-110).
 
 ## [1.6.4] - 2026-12-23
 
