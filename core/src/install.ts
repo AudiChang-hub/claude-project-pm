@@ -16,7 +16,7 @@ import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from 
 import { localRealpath } from './localpath'
 import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
-import { remoteTips } from './prepush'
+import { HOOK_MARKER, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { closedAtMissing, fillClosedAt, paths, readJsonFile, writeAtomic } from './store'
 import { ciTemplate } from './templates'
@@ -26,7 +26,7 @@ import { VERSION } from './version'
 export const START = '<!-- project-pm:start v1 -->'
 export const END = '<!-- project-pm:end -->'
 /** The marker of the files init writes whole in a language with # comments (the git hook, the CI workflow). */
-export const SH_START = '# project-pm:start v1'
+export const SH_START = HOOK_MARKER
 /** Claude Code's events the core's hooks answer, and the tools each one is about ('' is every tool). */
 export const HOOK_EVENTS = { UserPromptSubmit: '', PreToolUse: 'Edit|MultiEdit|Write|NotebookEdit', PostToolUse: 'TodoWrite|TaskCreate|TaskUpdate|Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit', Stop: '' } as const
 /** The section's own budget (5.3). */
@@ -38,7 +38,8 @@ export type Change =
   | { kind: 'text'; file: string; block: string; atTop?: boolean }
   | { kind: 'whole'; file: string; text: string }
   | { kind: 'hooks'; file: string; command: string }
-  | { kind: 'prepush'; file: string; command: string }
+  /** `where` (for init's list alone, not kept): git's hooks folder is in the project's working tree, or outside the project. */
+  | { kind: 'prepush'; file: string; command: string; where?: 'tree' | 'outside' }
   | { kind: 'alias'; repo: string; value: string }
   /** v1.0 wrote the section into AGENTS.md: taken out again as uninstall would (from v1.1 on it is in CLAUDE.md). */
   | { kind: 'retire'; file: string }
@@ -241,7 +242,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   if (skillNow !== null && !skillNow.includes(START)) notes.push(ct('init.skillTaken', { file: skill }))
   else changes.push({ kind: 'whole', file: skill, text: skillText() })
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
-  if (hooksDir) changes.push({ kind: 'prepush', file: join(hooksDir, 'pre-push'), command })
+  if (hooksDir) changes.push({ kind: 'prepush', file: join(hooksDir, 'pre-push'), command, ...(await hooksWhere(hooksDir, ref, ie)) })
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
@@ -255,6 +256,19 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   }
 
   return { changes, notes }
+}
+
+/** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
+async function hooksWhere(hooksDir: string, ref: ProjectRef, ie: InstallEnv): Promise<{ where?: 'tree' | 'outside' }> {
+  const common = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], ref.path)
+  const isIn = (folder: string) => {
+    const rel = relative(resolve(folder), resolve(hooksDir))
+
+    return !isAbsolute(rel) && !/^\.\.(?:[\\/]|$)/.test(rel)
+  }
+  if (!common || isIn(common)) return {}
+
+  return { where: isIn(ref.path) ? 'tree' : 'outside' }
 }
 
 /** The AGENTS.md sections v1.0's init wrote for this project, as its log keeps them. */
@@ -276,7 +290,7 @@ export function describe(change: Change): string {
     case 'hooks':
       return ct('init.hooks', { file: change.file, events: Object.keys(HOOK_EVENTS).join(', '), command: `${change.command} hook claude-code <event>` })
     case 'prepush':
-      return ct('init.prepush', { file: change.file })
+      return ct('init.prepush', { file: change.file }) + (change.where ? ct(change.where === 'tree' ? 'init.prepushInTree' : 'init.prepushOutside', { folder: dirname(change.file) }) : '')
     case 'alias':
       return ct('init.alias', { value: change.value })
     case 'retire':
@@ -372,7 +386,9 @@ export async function apply(change: Change, ie: InstallEnv, ref: ProjectRef): Pr
       await writeAtomic(change.file, prePushScript(change.command))
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
-      return { ...change, at, existed: prior !== null && !isOursAlready, baseline: await remoteTips(ref.path, ie.run), project: ref.key }
+      const { where: _where, ...kept } = change
+
+      return { ...kept, at, existed: prior !== null && !isOursAlready, baseline: await remoteTips(ref.path, ie.run), project: ref.key }
     }
     case 'alias': {
       const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)

@@ -67,7 +67,7 @@ import { checkCi, checkPush, heldCi } from './facts'
 import { alertText, guidelinesAlerts } from './guard'
 import { GIT_TIMEOUT_MS } from './host'
 import { plainLocalPath } from './localpath'
-import { prePushInstalled, pushProblems, pushedUnchecked, withAttention } from './prepush'
+import { prePushInstalled, pushCheckGone, pushProblems, pushedUnchecked, withAttention } from './prepush'
 import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
@@ -733,6 +733,9 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const hook = await prePushInstalled(ref, ctx.env)
   const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)
   if (pushed?.commits.length) attend(ct('board.noPush', { branch: pushed.branch, n: pushed.commits.length, sha: pushed.commits[0]!.slice(0, 7) }))
+  // The push check init put in, when git no longer runs it, or that cannot be told (T-107).
+  const gone = hook && (await pushCheckGone(ref, ctx.run, hook.file))
+  if (gone) attend(gone.state === 'missing' ? ct('board.pushCheckMissing', { folder: gone.folder }) : ct('board.pushCheckUnsure', { file: gone.file }))
   // Pushes the check let through because it could not check them (6.2), for a week.
   const problems = await pushProblems(ref, ctx.env, now)
   for (const problem of problems) attend(ct('board.pushNotChecked', { when: localMinute(problem.at), reason: problem.reason }))
