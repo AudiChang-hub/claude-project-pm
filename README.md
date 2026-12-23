@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.6.3 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; fixed in v1.6.3, the board keeps the last known status while a session is read again, and an agent cut off by an error shows as failed, not done; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.6.4 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; fixed in v1.6.4, the board keeps the last known status while a session is read again, and an agent cut off by an error shows as failed, not done; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -70,7 +70,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 
-As of v1.6.3. Updated with every release.
+As of v1.6.4. Updated with every release.
 
 ## What the PM guards
 
