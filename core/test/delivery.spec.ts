@@ -154,7 +154,7 @@ test('a line that quotes or explains the format is no state (T-106)', () => {
 const unpushed = (words: string): PushCheck => ({ words, sha: '3fa1c2e', isPushed: false, isOwn: true, isClean: true, checkedAt: NOW })
 const COMMITTED = 'Committed as 3fa1c2e.'
 
-test('a line that opens with done is never a release, whatever follows (T-106)', () => {
+test('a line that opens with done is never a release made, whatever follows (T-106)', () => {
   for (const line of [
     // Asked for, later, conditional, or someone else's.
     '交付狀態：完成，請 PM 部署',
@@ -304,6 +304,29 @@ test('the transcript’s last word keeps the delivery line, where no track is th
   for (const [line, status] of [['交付狀態：卡住', 'open'], ['Delivery: in progress', 'open'], ['Delivery: pending (waiting on the PM)', 'unreleased'], ['交付狀態：完成', 'done']] as const) {
     const word = parseLastWord(`[user] go on\n[assistant] ${long}\n${line}\n[result] done (success), 1 turns`, one.lastActivityAt)
     assert.equal(statusOf(one, undefined, word, NOW), status, line)
+  }
+})
+
+test('done with a release still to come is pending, and a date is no share of the work (T-106)', () => {
+  const rows: [string, ReturnType<typeof declaredOf>, ReturnType<typeof board>][] = [
+    ['交付狀態：完成，待部署', 'pending', 'unreleased'],
+    ['交付：完成，待部署 2.4.2', 'pending', 'unreleased'],
+    ['交付：完成（待發布）', 'pending', 'unreleased'],
+    ['Delivery: done, pending release', 'pending', 'unreleased'],
+    ['Delivery: done, waiting for QA', 'pending', 'unreleased'],
+    ['交付狀態：完成（12/23）', 'finished', 'done'],
+    ['交付狀態：完成 1/31', 'finished', 'done'],
+    ['Delivery: done (12/23)', 'finished', 'done'],
+    ['交付狀態：完成 2/3', 'in_progress', 'open'],
+    ['Delivery: done (13/23)', 'in_progress', 'open'],
+    ['Delivery: done (12/32)', 'in_progress', 'open'],
+    ['Delivery: done 12 of 23', 'in_progress', 'open'],
+  ]
+  for (const [line, declared, status] of rows) {
+    for (const said of [line, `Fixed.\n${line}`, `${filler(1200)}\n${line}`]) {
+      const kept = keepAnswer(said, 800)
+      assert.deepEqual([declaredOf(said), board(said), declaredOf(kept), board(kept)], [declared, status, declared, status], line)
+    }
   }
 })
 

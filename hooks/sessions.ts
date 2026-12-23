@@ -980,8 +980,8 @@ const IN_PROGRESS = new RegExp(
   ].join('|'),
   'iu',
 )
-/** A share of the work: 完成 80%, done (2/3), 80% done. */
-const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(\d+)\s*(?:[%％]|(?:[/／]|of\b)\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
+/** A share of the work: 完成 80%, done (2/3), 80% done. Not a date, month and day: 完成（12/23）. */
+const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(?!(?:0?[1-9]|1[0-2])\s*[/／]\s*(?:1[3-9]|2\d|3[01])(?!\d))(\d+)\s*(?:[%％]|(?:[/／]|of\b)\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
 const DONE_WORK = new RegExp(String.raw`^已?經?(?:全部|都)?完成(?![的後時度率])|^(?:all\s+)?done${ENDS_EN}`, 'iu')
 
 /** A release made: the line opens with the taught form, and goes on with an end, a mark, a version or a place, not with what the product calls so. */
@@ -1029,10 +1029,10 @@ function stateIn(value: string): Declared | null {
   if (STUCK.test(value)) return 'stuck'
   const share = SHARE.exec(value)
   if (IN_PROGRESS.test(value) || (share && Number(share[1] ?? share[3]) < Number(share[2] ?? 100))) return 'in_progress'
-  // 完成 and done speak of the work alone (T-106), whatever follows: git, CI and the words say what is left.
-  if (DONE_WORK.test(value)) return 'finished'
   if (/待(?:部署|發布|發佈|上線)(?!的)|還要(?:部署|發布|上線)|尚未(?:部署|發布|上線)|^(?:待|等)|\bpending\b|\bwaiting\b|\bnot yet\b/i.test(value)) return 'pending'
   if (/^(?:不需要?|不必|不用|無需|無須|毋需|免)|^(?:none|not needed|no (?:deploy|release)|n\/a)\b/i.test(value)) return 'none'
+  // 完成 and done speak of the work alone (T-106), whatever release they name: git, CI and the words say what is left.
+  if (DONE_WORK.test(value)) return 'finished'
 
   return RELEASED.test(value) ? 'done' : null
 }
