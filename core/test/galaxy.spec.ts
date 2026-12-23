@@ -301,14 +301,17 @@ describe('the galaxy on the web board (T-73)', () => {
         `(() => { ${inSvg}; return { isBang: svg.classList.contains('is-bang'), shown: getComputedStyle(svg.querySelector('.gx-fx-bang')).display, flash: runs(svg.querySelector('.gx-fx-bang .gx-flash')), shock: runs(svg.querySelector('.gx-fx-bang .gx-shock')) } })()`,
       )
       assert.deepEqual({ ...bang, shown: bang.shown !== 'none' }, { isBang: true, shown: true, flash: 1, shock: 1 })
-      // Then the steady galaxy: running animations, every body where its orbit has moved it a second and a half on.
+      // Then the steady galaxy: running animations, every body where its orbit has moved it a second and a half on. Each
+      // body's place is read within the picture, not on the page (T-105): the board's first draw rises 10 px, on a slow
+      // machine still going at the first reading, which hid a body's own move or passed for one. The slowest body, the
+      // planet, moves at least 3.6 px in that time wherever it is on its orbit.
       const seen = await page.evaluate<{ isBang: boolean; anims: number; moved: number[]; fx: string[]; rings: string[]; ringOpen: string; ringOthers: string[] }>(
         url,
         ready,
         `(async () => {
           ${inSvg}
           const bodies = [...svg.querySelectorAll('.gx-body')]
-          const where = () => bodies.map(n => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
+          const where = () => { const at = svg.getBoundingClientRect(); return bodies.map(n => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2 - at.x, r.y + r.height / 2 - at.y] }) }
           const one = where()
           await new Promise(ok => setTimeout(ok, 1500))
           const two = where()
