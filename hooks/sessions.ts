@@ -919,28 +919,80 @@ export function undeliveredOf(text: string): { kinds: DeliveryKind[]; sha: strin
 }
 
 /**
- * The delivery a session declares, one line in the form the mod asks of the sessions of a project with a PM
- * (role.delivery): 交付：不需要部署, 交付：已部署 2.4.1, 交付：待部署（等 PM 放行）; Delivery: not needed, deployed,
- * pending (waiting on …). `pending` when the line says anything is still to deploy, else `none` or `done` by how it
- * starts; null with no such line, or one that says none of these. The last line stands.
+ * What a delivery line says (declaredOf): `none` (needs no release), `done` (released: live), `pending` (still to
+ * release), `finished` (the work is done, and nothing said of a push or a release), `in_progress` or `stuck`.
  */
-const DECLARED = /^[\s>*_•-]*(?:\*\*)?(?:交付|Delivery)(?:\*\*)?\s*[:：]\s*(?:\*\*)?(.+)$/gim
+export type Declared = 'none' | 'done' | 'pending' | 'finished' | 'in_progress' | 'stuck'
 
-export function declaredOf(text: string): 'none' | 'done' | 'pending' | null {
-  let value: string | null = null
-  for (const m of text.matchAll(DECLARED)) value = m[1]!
-  if (value === null) return null
+const DECLARED = /^[\s>*_•-]*(?:\*\*)?(?:交付(?:狀態)?|Delivery(?: status)?)(?:\*\*)?\s*[:：]\s*(?:\*\*)?(.+)$/gim
+
+/** Where the work stands, and what its delivery comes to, in the words the taught lines use; each with its note in brackets. */
+const NOTE = String.raw`(?:\s*[（(][^（()）\n]*[）)])?`
+const STAND = String.raw`(?:完成|進行中|卡住|done|in progress|stuck)${NOTE}`
+const TAUGHT = String.raw`(?:完成|進行中|卡住|不需要部署|已部署|待部署|done|in progress|stuck|not needed|deployed|pending)${NOTE}`
+/**
+ * A line about the format, not a state (T-106): the states to pick from (完成／進行中／卡住; done, in progress, or
+ * stuck; done | stuck), or what one of them means (完成 表示…, done means …). Not two things said in one line
+ * (已部署 2.4.1；2.4.2 待部署).
+ */
+const FORMAT = new RegExp(
+  String.raw`^[\s<\[（(「『"'` + '`' + String.raw`]*(?:${STAND}\s*[/／|｜]\s*${STAND}|${TAUGHT}(?:\s*[/／|｜]\s*${TAUGHT}){2}|${TAUGHT}(?:\s*[、,，]\s*${TAUGHT}){2,}\s*(?:$|[，,。.；;：:）)\]>」』])|${TAUGHT}(?:\s*[/／|｜、,，]\s*${TAUGHT})*\s*[,，]?\s*(?:或|or\b)\s*${TAUGHT}|${TAUGHT}\s*(?:表示|代表|是指|指的是|的意思|means?\b|stands for\b))`,
+  'i',
+)
+/** A release named as made in a clause of a line that says done: 完成部署, done, deployed as 2.4.1. Not a noun (完成部署文件). */
+const RELEASED = /(?:部署|發布|發佈|上線)(?!\s*(?:設定|腳本|流程|文件|檔案|權限|環境|相關|說明|紀錄|前))|\b(?:deployed|released|shipped|live)\b/i
+/** What keeps such a clause from saying it was made: not, still to come, or someone else's to do. */
+const NOT_RELEASED = /不|沒|未|待|要|將|等|之後|再|會|由|可|\b(?:not|no|to be|will|once|before|until|after|ready|can)\b|n't/i
+
+function declaredIn(value: string): Declared | null {
+  if (FORMAT.test(value)) return null
+  if (/^\s*(?:進行中|未完成)|^\s*(?:in[ -]progress|unfinished|not (?:done|finished))\b/i.test(value)) return 'in_progress'
+  if (/^\s*卡住|^\s*(?:stuck|blocked)\b/i.test(value)) return 'stuck'
   if (/待(?:部署|發布|發佈|上線)|還要(?:部署|發布|上線)|尚未(?:部署|發布|上線)|^\s*(?:待|等)|\bpending\b|\bwaiting\b|\bnot yet\b/i.test(value)) return 'pending'
   if (/^\s*(?:不需要?|不必|不用|無需|無須|毋需|免)|^\s*(?:none|not needed|no (?:deploy|release)|n\/a)\b/i.test(value)) return 'none'
-  if (/^\s*(?:已|完成)|^\s*(?:done|deployed|released|shipped|live)\b/i.test(value)) return 'done'
+  // 完成 and done speak of the work alone (T-106), unless the line names the release too.
+  if (/^\s*已?完成|^\s*done\b/i.test(value)) return value.split(/[，,、。；;（()）]/).some(part => RELEASED.test(part) && !NOT_RELEASED.test(part)) ? 'done' : 'finished'
+  if (/^\s*已|^\s*(?:deployed|released|shipped|live)\b/i.test(value)) return 'done'
 
   return null
 }
 
 /**
+ * The delivery a session declares, one line in a form the sessions of a project with a PM are taught: role.delivery's
+ * (交付：不需要部署, 交付：已部署 2.4.1, 交付：待部署（等 PM 放行）; Delivery: not needed, deployed, pending (waiting on …)),
+ * or the CLAUDE.md section's and the skill's (交付狀態：完成, 進行中, 卡住; Delivery: done, in progress, stuck). Null with
+ * no such line, or one that says none of these. The last line stands; one that quotes or explains the format says
+ * nothing, nor do lines one under the other that lay out three states or more.
+ */
+export function declaredOf(text: string): Declared | null {
+  let last: Declared | null = null
+  // The delivery lines one right under the other, up to this one: their states, and what stood before them.
+  let run: { line: number; states: Set<Declared>; before: Declared | null } = { line: -1, states: new Set(), before: null }
+  for (const m of text.matchAll(DECLARED)) {
+    const state = declaredIn(m[1]!)
+    if (state === null) continue
+    const line = text.slice(0, (m.index ?? 0) + m[0].length).split('\n').length
+    if (line !== run.line + 1) run = { line, states: new Set(), before: last }
+    run.line = line
+    run.states.add(state)
+    last = run.states.size >= 3 ? run.before : state
+  }
+
+  return last
+}
+
+/** Whether these words declare the work unfinished: in progress, or stuck. */
+function isDeclaredOpen(text: string): boolean {
+  const declared = declaredOf(text)
+
+  return declared === 'in_progress' || declared === 'stuck'
+}
+
+/**
  * What a session has left to deliver, facts first. Commit and push: git's answer for these words (PushCheck), when
  * there is one: a clean folder has nothing left to commit; the commit the words name, or a clean folder's HEAD, on a
- * remote branch has nothing left to push; the words' own commit (ownCommitOf) on none has its push left. A release (tag, deploy): the session's declaration, when it made one.
+ * remote branch has nothing left to push; the words' own commit (ownCommitOf) on none has its push left. A release (tag, deploy): the session's declaration, when it made one
+ * that speaks of it (`finished` does not: the work is done, whatever is left to push or release still counts).
  * Otherwise the words (undeliveredOf), which count only work said to be left.
  */
 export function leftOf(text: string, push: PushCheck | undefined): DeliveryKind[] {
@@ -950,7 +1002,7 @@ export function leftOf(text: string, push: PushCheck | undefined): DeliveryKind[
   if (declared === 'done') return []
   const kinds = new Set(undeliveredOf(text)?.kinds ?? [])
   if (declared === 'pending') kinds.add('release')
-  else if (declared) kinds.delete('release')
+  else if (declared === 'none') kinds.delete('release')
   if (push?.words === text) {
     // The words' own commit, in this repository and on no remote branch: not pushed, whatever the words say.
     if (push.isOwn && !push.isPushed) kinds.add('push')
@@ -1167,6 +1219,8 @@ export function statusOf(
     if (reported === 'waiting_user') return 'asking'
     if (reported === 'in_progress' || reported === 'blocked') return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
     if (!isClosed && (track.ask || (!track.report && /[?？]\s*$/.test(track.lastAnswer)))) return 'asking'
+    // Its delivery line says the work is in progress or stuck (T-106): unfinished, as a report that says so.
+    if (!isSettled && isDeclaredOpen(latestWords(track))) return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
     // CI that has not finished is never done, however long ago the session stopped.
     const pending = ciStatus(latestWords(track), ci)
     if (pending) return pending
@@ -1183,6 +1237,7 @@ export function statusOf(
     if (isUndelivered(latestWords(track), push) && !isSettled) return 'unreleased'
   } else {
     if (word?.isAsking && !isClosed) return 'asking'
+    if (word && !isSettled && isDeclaredOpen(word.said)) return 'open'
     const pending = word ? ciStatus(word.said, ci) : null
     if (pending) return pending
     if (word?.isWaiting && minutes < WAITING_MINUTES) return 'waiting'
@@ -1661,6 +1716,8 @@ export function boardText(input: BoardInput): string {
       // steps to give, as the PM's notice says it (T-96, T-100). Only a report that says so: its status stands for a
       // summary it left empty.
       else if (report?.status === 'in_progress' || report?.status === 'blocked') attention.push(t('board.attention.reportedOpen', { name, said: clip(report.summary || `[${report.status}]`, QUOTE) }))
+      // Or by the delivery line it ended with, in progress or stuck (T-106): its words.
+      else if (isDeclaredOpen(ciWords(r.track, r.word))) attention.push(t('board.attention.reportedOpen', { name, said: clip(quoteOf(r.track, r.word), QUOTE) }))
       // Neither a step left nor a report that says so: a status only held while its transcript is read again (T-100).
       // Nothing of why it is unfinished is certain, least of all an older report: only that it stopped and is read.
       else attention.push(t('board.attention.heldOpen', { name }))

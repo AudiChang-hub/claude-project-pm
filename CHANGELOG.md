@@ -7,6 +7,10 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- Every delivery line a session is taught to end its summary with is now read, and as what it says: `交付狀態：完成`, `進行中`, `卡住` and `Delivery: in progress`, `stuck`, which the CLAUDE.md section and the skill teach, were not read at all, and `Delivery: done` was read as released, so a session that had committed and not pushed showed nothing left. *Done* now says the work is done and nothing of a push or a release, so what git, CI or its words show is left still shows; *in progress* and *stuck* show as unfinished and hold the close. A line that lists the states to pick from, or explains one, is not a state. Projects set up earlier need no change (T-106).
+- A work item whose owner a usage limit stopped midway no longer closes: the ledger refuses, in the desktop app and in the core alike, and says it was stopped by the usage limit and when the limit resets, where that is known. Only that status was missing from the statuses that hold a close. Once the item has another owner, or its session has gone on and ended normally, it closes as before, and so does `force` with a note (T-106).
+
 ## [1.6.4] - 2026-12-23
 
 1.6.3 was tagged but never released: its macOS x64 program did not start, so its build stopped before anything was published. Its changes are all here.

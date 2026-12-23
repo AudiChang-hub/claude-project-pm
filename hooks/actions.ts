@@ -1762,9 +1762,11 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
   await checkPush($, ownerId, one.cwd, ciWords(track, words[ownerId]))
   const status = statusOf(one, track, words[ownerId], await $.clock.now(), (await read($, ciChecks))[ownerId], (await read($, pushChecks))[ownerId])
   const said = quoteOf(track, words[ownerId])
-  const blocking: Partial<Record<Status, true>> = { ci: true, failed: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
+  const blocking: Partial<Record<Status, true>> = { ci: true, failed: true, limit: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
   if (!blocking[status]) return null
-  const why = t(`blocker.why.${status as 'ci' | 'failed' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
+  // Stopped midway by a usage limit (T-106): with when the limit resets, as its own words give it.
+  const resets = status === 'limit' ? limitOf(one, track, words[ownerId])?.resets : null
+  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
 
   return said ? t('blocker.lastReport', { title, why, said: clip(said, 120) }) : t('blocker.plain', { title, why })
 }

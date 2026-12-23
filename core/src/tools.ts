@@ -112,7 +112,7 @@ async function fullSha(ctx: Ctx, ref: ProjectRef, sha: string): Promise<string> 
 
 // ── Owners: whether the session or agent an item is handed to has delivered ──
 
-const BLOCKING: Partial<Record<Status, true>> = { ci: true, failed: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
+const BLOCKING: Partial<Record<Status, true>> = { ci: true, failed: true, limit: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
 
 /** Facts for one session's latest words: its CI and push, asked now (an owner's close waits on them). */
 async function factsFor(ctx: Ctx, id: string, cwd: string, track: Track | undefined, word?: LastWord): Promise<{ ci?: CiCheck; push?: PushCheck }> {
@@ -152,7 +152,9 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   const status = statusOf(one, track, words[one.id], ctx.now(), ci, push)
   if (!BLOCKING[status]) return null
   const said = quoteOf(track, words[one.id])
-  const why = t(`blocker.why.${status as 'ci' | 'failed' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
+  // Stopped midway by a usage limit (T-106): with when the limit resets, as its own words give it.
+  const resets = status === 'limit' ? limitOf(one, track, words[one.id])?.resets : null
+  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
 
   return said ? t('blocker.lastReport', { title: one.title, why, said: clip(said, 120) }) : t('blocker.plain', { title: one.title, why })
 }
