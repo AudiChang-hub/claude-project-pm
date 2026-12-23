@@ -142,6 +142,42 @@ describe('the galaxy on the web board (T-73)', () => {
   let served: Served
   let url: string
   const ready = `!!document.getElementById('board') && !document.getElementById('board').hidden && !!document.querySelector('#galaxy svg .gx-body')`
+  /**
+   * For a probe that sets the slot's width: `slot`, `picture()`, and `redrawn(width, was)`, which waits until the board has
+   * drawn that width in place of the picture `was` (T-91, T-104). Its ResizeObserver redraws in a later frame, on a slow
+   * machine (the macos-15-intel runner) after any fixed sleep. draw() marks the slot narrow or not and puts a new picture
+   * in, in one task, so both together say the redraw happened; up to 5 s, then it says what it lacked.
+   */
+  const redrawing = `
+      const slot = document.getElementById('core-slot')
+      const picture = () => document.querySelector('#galaxy > svg.gx-svg')
+      const redrawn = async (width, was) => {
+        const narrow = width !== ''
+        const until = performance.now() + 5000
+        while (slot.classList.contains('is-narrow') !== narrow || picture() === was) {
+          if (performance.now() > until) throw new Error('waited 5000 ms for the board to redraw at width ' + JSON.stringify(width) + ' (the slot ' + (narrow ? '' : 'not ') + 'narrow, a new picture): the slot is ' + (slot.classList.contains('is-narrow') ? '' : 'not ') + 'narrow, and the picture is ' + (picture() === was ? 'the old one' : 'new'))
+          await new Promise(ok => setTimeout(ok, 10))
+        }
+      }`
+  /**
+   * `ready`, which also watches the page for the big bang from its first call, before the board is drawn (T-109): the bang
+   * plays for 4.2 s from the first drawing, and a slow machine may read the page only after that. `hadBang` says it plays
+   * now, or played and lasted: at least 300 ms, as a reading that long after the drawing (test/browser.ts) saw.
+   */
+  const readyWatchingBang = `(() => {
+    if (!window.bangSeen) {
+      const seen = (window.bangSeen = { began: null, ended: null })
+      const look = () => {
+        const on = !!document.querySelector('#galaxy svg.is-bang')
+        if (on && seen.began === null) seen.began = performance.now()
+        if (!on && seen.began !== null && seen.ended === null) seen.ended = performance.now()
+      }
+      new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })
+      look()
+    }
+    return ${ready}
+  })()`
+  const hadBang = `(window.bangSeen.began !== null && (window.bangSeen.ended === null || window.bangSeen.ended - window.bangSeen.began >= 300))`
 
   beforeEach(async () => {
     w = world('en')
@@ -301,14 +337,17 @@ describe('the galaxy on the web board (T-73)', () => {
         `(() => { ${inSvg}; return { isBang: svg.classList.contains('is-bang'), shown: getComputedStyle(svg.querySelector('.gx-fx-bang')).display, flash: runs(svg.querySelector('.gx-fx-bang .gx-flash')), shock: runs(svg.querySelector('.gx-fx-bang .gx-shock')) } })()`,
       )
       assert.deepEqual({ ...bang, shown: bang.shown !== 'none' }, { isBang: true, shown: true, flash: 1, shock: 1 })
-      // Then the steady galaxy: running animations, every body where its orbit has moved it a second and a half on.
+      // Then the steady galaxy: running animations, every body where its orbit has moved it a second and a half on. Each
+      // body's place is read within the picture, not on the page (T-105): the board's first draw rises 10 px, on a slow
+      // machine still going at the first reading, which hid a body's own move or passed for one. The slowest body, the
+      // planet, moves at least 3.6 px in that time wherever it is on its orbit.
       const seen = await page.evaluate<{ isBang: boolean; anims: number; moved: number[]; fx: string[]; rings: string[]; ringOpen: string; ringOthers: string[] }>(
         url,
         ready,
         `(async () => {
           ${inSvg}
           const bodies = [...svg.querySelectorAll('.gx-body')]
-          const where = () => bodies.map(n => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
+          const where = () => { const at = svg.getBoundingClientRect(); return bodies.map(n => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2 - at.x, r.y + r.height / 2 - at.y] }) }
           const one = where()
           await new Promise(ok => setTimeout(ok, 1500))
           const two = where()
@@ -347,12 +386,13 @@ describe('the galaxy on the web board (T-73)', () => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
     const page = await openBrowser(exe)
-    const bang = `document.querySelector('#galaxy svg').classList.contains('is-bang')`
+    // Watched from the page's start (T-109): on a slow machine the bang may be over when the page is read.
+    const bang = hadBang
     try {
       // The first item was opened a moment ago (the file's phase began then): this browser has not played it yet.
-      assert.equal(await page.evaluate<boolean>(url, ready, bang), true)
+      assert.equal(await page.evaluate<boolean>(url, readyWatchingBang, bang), true)
       // Each evaluate is a new tab of the same browser: what the first one stored, the next one reads.
-      assert.equal(await page.evaluate<boolean>(url, ready, bang), false)
+      assert.equal(await page.evaluate<boolean>(url, readyWatchingBang, bang), false)
     } finally {
       await page.close()
     }
@@ -456,8 +496,9 @@ describe('the galaxy on the web board (T-73)', () => {
     // The board's clock (--gx-t) is set when a picture is drawn; the orbits' delays count from it and the other motions'
     // do not. Drawn again at moments a twelfth, an eighth or a sixth of a second past the whole second, every moving
     // part must still change frame on one grid: 8 times a second, 6 once the picture is dense (more than 12 bodies).
+    // Each size is read once the board has drawn it (T-109): read before that, the old picture passed for the new one.
     const probe = `(async () => {
-      const slot = document.getElementById('core-slot')
+      ${redrawing}
       const real = Date.now
       const wait = () => new Promise(ok => setTimeout(ok, 200))
       const mod = (a, b) => ((a % b) + b) % b
@@ -467,8 +508,10 @@ describe('the galaxy on the web board (T-73)', () => {
           Date.now = () => 1800000000000 + ms
           // Narrow, then wide again: each size is drawn anew, with the clock read then.
           for (const width of ['400px', '']) {
+            const was = picture()
             slot.style.width = width
             await wait()
+            await redrawn(width, was)
             const svg = document.querySelector('#galaxy svg')
             const anims = svg.getAnimations({ subtree: true }).filter(a => a.playState === 'running' && a.effect.target.hasAttribute('data-gx'))
             const fps = Math.round(Math.max(...anims.map(a => { const s = getComputedStyle(a.effect.target); return parseInt(/steps\\((\\d+)/.exec(s.animationTimingFunction)[1], 10) / parseFloat(s.animationDuration) })))
@@ -528,16 +571,18 @@ describe('the galaxy on the web board (T-73)', () => {
     // Each part changes frame where the page's timeline meets its start (less its delay) plus a whole number of steps of
     // its lap. Now and an hour from now, those frames must fall on one grid for every part, the galaxy's and its
     // history's (the layers under it and the timeline): a lap said a fraction of a millisecond long would carry its part
-    // further off the grid every lap.
+    // further off the grid every lap. Each size is read once the board has drawn it (T-109).
     const probe = `(async () => {
-      const slot = document.getElementById('core-slot')
+      ${redrawing}
       const wait = () => new Promise(ok => setTimeout(ok, 300))
       const mod = (a, b) => ((a % b) + b) % b
       const out = []
       try {
         for (const width of ['400px', '']) {
+          const was = picture()
           slot.style.width = width
           await wait()
+          await redrawn(width, was)
           const galaxy = document.querySelector('#galaxy > svg.gx-svg')
           const roots = [galaxy, ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
           const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
@@ -593,22 +638,13 @@ describe('the galaxy on the web board (T-73)', () => {
     // The picture is drawn again (here, at another size and back) at moments the wall clock is on, a fifth or three fifths
     // of a second past, the half second. Each orbit's place in its lap, read off the page's timeline (its start and
     // delay), must be the same after each drawing as before it, to within one step of the grid (8 a second, 6 dense).
-    // Each size is also waited for until the board has drawn it (T-104), as in the T-87 test below (T-91): on a slow machine
-    // the redraw came after the fixed sleep, so the narrow picture, with fewer orbits, was read as the wide one. The orbits
-    // run from the task that draws them.
+    // Each size is also waited for until the board has drawn it (T-104): on a slow machine the redraw came after the fixed
+    // sleep, so the narrow picture, with fewer orbits, was read as the wide one. The orbits run from the task that draws
+    // them.
     const probe = `(async () => {
-      const slot = document.getElementById('core-slot')
+      ${redrawing}
       const mod = (a, b) => ((a % b) + b) % b
       const sleep = ms => new Promise(ok => setTimeout(ok, ms))
-      const picture = () => document.querySelector('#galaxy > svg.gx-svg')
-      const redrawn = async (width, was) => {
-        const narrow = width !== ''
-        const until = performance.now() + 5000
-        while (slot.classList.contains('is-narrow') !== narrow || picture() === was) {
-          if (performance.now() > until) throw new Error('waited 5000 ms for the board to redraw at width ' + JSON.stringify(width) + ' (the slot ' + (narrow ? '' : 'not ') + 'narrow, a new picture): the slot is ' + (slot.classList.contains('is-narrow') ? '' : 'not ') + 'narrow, and the picture is ' + (picture() === was ? 'the old one' : 'new'))
-          await sleep(10)
-        }
-      }
       const orbits = () => document.querySelector('#galaxy > svg.gx-svg').getAnimations({ subtree: true }).filter(a => a.playState === 'running' && /gx-orb/.test(a.effect.target.getAttribute('class') || ''))
       // Where each orbit's lap begins on the page's timeline, and how long the lap is.
       const laps = () => orbits().map(a => ({ start: a.startTime + a.effect.getTiming().delay, lap: parseFloat(getComputedStyle(a.effect.target).animationDuration) * 1000 }))
@@ -667,23 +703,15 @@ describe('the galaxy on the web board (T-73)', () => {
     // one: on a slow machine hundreds of milliseconds after the clock (--gx-t) was read, so an orbit drawn again jumped
     // and parts stepped on two phases. Drawn again (another size and back), every part is already started, all at one
     // moment, and that moment on the wall clock is the clock's, within a screen frame.
-    // Each size is read once the board has drawn it (T-91): its ResizeObserver redraws in a later frame, on a slow machine
-    // (the macos-15-intel runner) more than a fixed 50 ms after the width was set. draw() marks the slot narrow or not and
-    // puts a new picture in, in one task, so both together say the redraw happened; up to 5 s, then it says what it lacked.
+    // Each size is read once the board has drawn it (T-91).
     const probe = `(async () => {
-      const slot = document.getElementById('core-slot')
-      const picture = () => document.querySelector('#galaxy > svg.gx-svg')
+      ${redrawing}
       const out = []
       try {
         for (const width of ['400px', '', '400px', '']) {
           const was = picture()
-          const narrow = width !== ''
           slot.style.width = width
-          const until = performance.now() + 5000
-          while (slot.classList.contains('is-narrow') !== narrow || picture() === was) {
-            if (performance.now() > until) throw new Error('waited 5000 ms for the board to redraw at width ' + JSON.stringify(width) + ' (the slot ' + (narrow ? '' : 'not ') + 'narrow, a new picture): the slot is ' + (slot.classList.contains('is-narrow') ? '' : 'not ') + 'narrow, and the picture is ' + (picture() === was ? 'the old one' : 'new'))
-            await new Promise(ok => setTimeout(ok, 10))
-          }
+          await redrawn(width, was)
           const roots = [document.querySelector('#galaxy > svg.gx-svg'), ...document.querySelectorAll('#galaxy > svg.mx-under, #mx-line svg')]
           const anims = roots.flatMap(r => r.getAnimations({ subtree: true })).filter(a => a.playState === 'running')
           const starts = [...new Set(anims.map(a => a.startTime))]
@@ -773,11 +801,12 @@ describe('the galaxy on the web board (T-73)', () => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
     // The first visit plays the bang (the first item was opened a moment ago); when it ends, what it replaced runs again.
+    // It may be over already when a slow machine gets here: the page is watched for it from its start (T-109).
     const probe = `(async () => {
       const steady = ${steadyMotions}
       const sleep = ms => new Promise(ok => setTimeout(ok, ms))
       const svg = document.querySelector('#galaxy > svg.gx-svg')
-      const wasBang = svg.classList.contains('is-bang')
+      const wasBang = ${hadBang}
       for (let i = 0; i < 100 && svg.classList.contains('is-bang'); i++) await sleep(100)
       const ended = !svg.classList.contains('is-bang') && svg.isConnected
       await sleep(50)
@@ -785,7 +814,7 @@ describe('the galaxy on the web board (T-73)', () => {
     })()`
     const page = await openBrowser(exe)
     try {
-      const seen = await page.evaluate<Steady & { wasBang: boolean; ended: boolean }>(url, ready, probe)
+      const seen = await page.evaluate<Steady & { wasBang: boolean; ended: boolean }>(url, readyWatchingBang, probe)
       const at = JSON.stringify(seen)
       assert.equal(seen.wasBang, true, at)
       assert.equal(seen.ended, true, at)
