@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- A work item whose owner a usage limit stopped midway no longer closes: the ledger refuses, in the desktop app and in the core alike, and says it was stopped by the usage limit and when the limit resets, where that is known. Only that status was missing from the statuses that hold a close. Once the item has another owner, or its session has gone on and ended normally, it closes as before, and so does `force` with a note (T-106).
+
 ## [1.6.4] - 2026-12-23
 
 1.6.3 was tagged but never released: its macOS x64 program did not start, so its build stopped before anything was published. Its changes are all here.

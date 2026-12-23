@@ -3939,6 +3939,59 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
 }
 
 /**
+ * T-106 (A): a work item whose owner a usage limit stopped midway does not close, and the refusal says so, with when
+ * the limit resets where it is known. It closes as before once another session owns it, or its owner has gone on and
+ * ended normally; and by force with a note, as ever.
+ */
+const LIMIT_CLOSE_WORDS = {
+  zh: {
+    refused: /^QA 已記錄，但結案被擋：無法將 T-01 標記為完成：負責的 Session「商品列表頁」被用量上限打斷，工作停在半途，3pm \(Asia\/Taipei\) 後可續/,
+    noTime: /^QA 已記錄，但結案被擋：無法將 T-01 標記為完成：負責的 Session「商品列表頁」被用量上限打斷，工作停在半途。/,
+    updated: /^已更新工作項目 T-01/,
+  },
+  en: {
+    refused: /^QA recorded, but closing was refused: Cannot mark T-01 done: The owning session "商品列表頁" was stopped midway by a usage limit; it resumes after 3pm \(Asia\/Taipei\)/,
+    noTime: /^QA recorded, but closing was refused: Cannot mark T-01 done: The owning session "商品列表頁" was stopped midway by a usage limit\./,
+    updated: /^Updated work item T-01/,
+  },
+} as const
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const words = LIMIT_CLOSE_WORDS[lang]
+  const close = { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' }
+  const itemStatus = (files: Files) => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status as string
+
+  test(`T-106: a work item does not close while a usage limit has its owner stopped midway; it does once the owner went on and ended (${lang})`, opts, async ($, on) => {
+    const { files, ledger } = await limitBoard($, on, limitTranscript(HIT_LIMIT), [limitItem(1, 'local_open')])
+    expect(await ledger(close)).toMatch(words.refused)
+    expect(itemStatus(files)).toBe('open')
+    // Its open steps change nothing: the limit is what stopped it.
+    files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan: [{ content: '改第二個檔案', status: 'pending' }], endedInError: true })))
+    expect(await ledger(close)).toMatch(words.refused)
+    expect(itemStatus(files)).toBe('open')
+    // It went on, and its turn ended normally.
+    files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan: [{ content: '改第二個檔案', status: 'completed' }], lastAnswer: 'OK', endedInError: false })))
+    expect(await ledger(close)).toMatch(words.updated)
+    expect(itemStatus(files)).toBe('done')
+  })
+  test(`T-106: a usage limit with no time to read refuses the close too; force with a note still closes (${lang})`, opts, async ($, on) => {
+    const { files, ledger } = await limitBoard($, on, limitTranscript("You've hit your weekly limit"), [limitItem(1, 'local_open')])
+    expect(await ledger(close)).toMatch(words.noTime)
+    expect(itemStatus(files)).toBe('open')
+    expect(await ledger({ ...close, force: true, note: 'Checked by hand' })).toMatch(words.updated)
+    expect(itemStatus(files)).toBe('done')
+  })
+  test(`T-106: a work item a usage limit's session gave to another owner closes as before (${lang})`, opts, async ($, on) => {
+    const { files, ledger } = await limitBoard($, on, limitTranscript(HIT_LIMIT), [limitItem(1, 'local_open')])
+    expect(await ledger(close)).toMatch(words.refused)
+    // An owner no list or record holds any more stands in nobody's way (ownerBlocker).
+    await ledger({ action: 'update', id: 1, owner: 'local_next' })
+    expect(await ledger(close)).toMatch(words.updated)
+    expect(itemStatus(files)).toBe('done')
+  })
+}
+
+/**
  * T-96: a session that reported "in progress" and ticked every step stops: met by a usage limit (`limit`), whose
  * transcript the PM's first look at the stop cannot read yet, or ending its turn as it meant to (`reported`). The
  * PM's notice waits for the transcript, then says the usage limit and when it resets; a stop its report calls

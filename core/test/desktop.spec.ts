@@ -187,6 +187,42 @@ for (const lang of LANGS) {
       }
     })
 
+    test('a work item does not close while a usage limit has its owner stopped midway, and says when it resets; it does once the owner ended normally or changed (T-106)', async () => {
+      const typo = join(w.repo, '.claude', 'worktrees', 'typo')
+      const round = (said: string) =>
+        write(join(legacy, 'rounds', 'local_pm.json'), {
+          sessions: { list, fetchedAt: NOW, error: null },
+          lastWords: { local_word: { said, isAsking: false, isWaiting: false, isError: true, activity: at(20), error: null } },
+          ciChecks: {},
+          pushChecks: {},
+        })
+      const stopped = (endedInError: boolean) =>
+        write(join(legacy, 'sessions', 'local_word.json'), track('local_word', typo, { title: 'Fix the typo in order emails', plan: [{ content: 'Fix 3 templates', status: endedInError ? 'in_progress' : 'completed' }], turnAt: NOW - 20 * 60_000, endedInError }))
+      const close = (extra: object = {}) => ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'skip', qa_note: 'docs only', qa_by: 'local_pm', ...extra })
+      const status = async () => (await loadProject(ref, w.env)).ledger[0]!.status
+      const said = lang === 'en' ? 'was stopped midway by a usage limit' : '被用量上限打斷，工作停在半途'
+      stopped(true)
+      round("You've hit your weekly limit")
+      const noTime = await close()
+      assert.ok(noTime.text.includes(said) && !noTime.text.includes('3pm (Asia/Taipei)'), noTime.text)
+      assert.equal(await status(), 'open')
+      round("You've hit your 5-hour limit · resets 3pm (Asia/Taipei)")
+      const refused = await close()
+      assert.ok(refused.text.includes(lang === 'en' ? `${said}; it resumes after 3pm (Asia/Taipei)` : `${said}，3pm (Asia/Taipei) 後可續`), refused.text)
+      assert.equal(await status(), 'open')
+      // Another owner, whom nobody knows of any more: closed as before.
+      await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, owner: 'local_next' })
+      await close()
+      assert.equal(await status(), 'done')
+      // Its own again, and it went on and ended normally: closed as before.
+      await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'open', owner: 'local_word' })
+      await close()
+      assert.equal(await status(), 'open')
+      stopped(false)
+      await close()
+      assert.equal(await status(), 'done')
+    })
+
     test('a report a desktop session made through the core shows on its card, over the mod\'s older track', async () => {
       await changeActor('local_ask', () => ({ id: 'local_ask', tool: 'claude-code', title: '', cwd: w.repo, projectKey: ref.key, lastSeenAt: NOW, report: { status: 'done', summary: 'Dropped the coupon_v1 columns; migrations pass.' }, reportAt: NOW - 60_000 }), w.env)
       const { json } = await boardOf(w.ctx('local_pm'), ref, false)
