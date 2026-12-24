@@ -1806,8 +1806,9 @@ async function uncommittedIn($: EngineInterface, path: string): Promise<number |
  * does not have, as themselves or picked over (its branch's, else its folder's own HEAD); how many changes it left
  * `uncommitted`; and whether its branch or its folder is still there. Null when git did not say. Only commits made
  * since it began (`since`) are its own: its worktree may have been cut from a branch ahead of the project's folder.
+ * `merged`: the commit of its that is merged already; only what came after it is looked at.
  */
-async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string, since: number): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
+async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string, since: number, merged?: string): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
   const isFolder = await $.fs.exists(`${worktree.path}/.git`)
   const asked: [string, string][] = [[`refs/heads/${worktree.branch}`, cwd]]
   if (isFolder) asked.push(['HEAD', worktree.path])
@@ -1820,7 +1821,7 @@ async function leftBy($: EngineInterface, worktree: { path: string; branch: stri
   }
   let commit: string | undefined
   for (const tip of tips) {
-    const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip], cwd)
+    const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip, ...(merged ? [merged] : [])], cwd)
     if (own?.exitCode !== 0) return null
     const shas = [...own.stdout.matchAll(/^\+ ([0-9a-f]+)/gm)].map(m => m[1]!).slice(-OWN_COMMITS_ASKED)
     if (!shas.length) continue
@@ -1870,7 +1871,8 @@ const droppedLookedAt = new Map<string, string>()
  * says neither, and the next round asks again (T-68). One dropped whose commit turns up in HEAD after all is done. And
  * an ended one whose work items the person closed after it ended takes their word: done, or dropped (settledAgentState).
  * One whose report named no commit goes by what its worktree holds (T-114): to verify while that is not merged or not
- * committed, done once nothing is left there.
+ * committed, done once nothing is left there. So does one whose reported commit is merged while changes stay
+ * uncommitted beside it.
  */
 export async function checkAgents($: EngineInterface) {
   const list = agentRecords()
@@ -1892,7 +1894,7 @@ export async function checkAgents($: EngineInterface) {
     const head = list.some(a => a.state === 'dropped' && a.commit) ? await headOf($, cwd) : null
     for (const one of list) {
       if (one.state === 'verify' && one.worktree && isReadFromWorktree(one)) {
-        const left = await leftBy($, one.worktree, cwd, one.startedAt)
+        const left = await leftBy($, one.worktree, cwd, one.startedAt, one.isCommitFound === false ? one.commit : undefined)
         if (!left) continue
         if (left.commit || left.uncommitted) {
           const fields = leftFields(left, one.commit)
@@ -1919,7 +1921,11 @@ export async function checkAgents($: EngineInterface) {
       }
       if (one.state !== 'verify') continue
       if (await isInHead($, one.commit, cwd)) {
-        changes[one.id] = { state: 'done' }
+        // Merged, with changes left beside it that nobody committed: they are what is left to do, and from here on it
+        // goes by its worktree (above). Git not saying whether there are any says nothing.
+        const uncommitted = one.isolated && one.worktree && one.isCommitFound === undefined ? await uncommittedIn($, one.worktree.path) : 0
+        if (uncommitted) changes[one.id] = { isCommitFound: false, uncommitted }
+        else if (uncommitted === 0) changes[one.id] = { state: 'done', uncommitted: undefined }
         continue
       }
       // Its worktree and branch deleted without a merge: git says the commit is gone, or no branch holds it any more (a

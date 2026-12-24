@@ -168,7 +168,8 @@ export type AgentRecord = {
   commit?: string
   /**
    * Its report named no commit, so `commit` was looked for in what it left (T-114): true while that holds commits not
-   * merged yet, false once they are. Absent when the report named it.
+   * merged yet, false once they are. Absent when the report named it, until that commit is merged and changes stay
+   * uncommitted beside it: false then.
    */
   isCommitFound?: boolean
   /** How many changes it left in its worktree without a commit (T-114); absent for none, or where git did not say. */

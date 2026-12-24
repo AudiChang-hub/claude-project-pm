@@ -276,7 +276,10 @@ export function isSettledAgent(state: AgentState): boolean {
 
 // ── What an agent left that its report does not say (T-114) ──
 
-/** Whether what became of an agent's work is read from the worktree it left: its report named no commit. */
+/**
+ * Whether what became of an agent's work is read from the worktree it left: its report named no commit, or the one it
+ * named is merged (`isCommitFound` false) and changes stay uncommitted beside it.
+ */
 export function isReadFromWorktree(one: AgentRecord): boolean {
   return one.isolated && !!one.worktree && (!one.commit || one.isCommitFound !== undefined)
 }
@@ -306,7 +309,7 @@ export function leftText(one: AgentRecord): string {
 }
 
 /**
- * Why an agent that owns a work item keeps it from closing, or null: it is done, or its report named no commit and the
+ * Why an agent that owns a work item keeps it from closing, or null: it is done, or it goes by its worktree and the
  * PM said outright that what it left is dropped (agent_done). One rule for the mod's ledger and the core's.
  */
 export function agentBlocker(one: AgentRecord, marks: readonly AgentMark[] = []): string | null {

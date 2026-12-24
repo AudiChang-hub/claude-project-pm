@@ -7530,7 +7530,17 @@ const A_TIP = '7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d'
 const A_ITEM = { id: 1, text: 'Acme coupon field', owner: 'agent:a1', status: 'open', note: '', createdAt: NOW - 1000, updatedAt: NOW - 1000 }
 
 /** What git finds of one agent's worktree: its branch's tip (null: no such branch), its commits not in HEAD, its changes. */
-type LeftGit = { tip: string | null; cherry: string; status: string; isSilent?: boolean; isTypo?: boolean; committedAt?: number }
+type LeftGit = {
+  tip: string | null
+  cherry: string
+  status: string
+  isSilent?: boolean
+  isTypo?: boolean
+  committedAt?: number
+  /** `git cherry` asked of one commit alone (`<commit>^`), and of what came after a commit; absent, `cherry`. */
+  cherryOfOne?: string
+  cherryAfter?: string
+}
 
 /** The PM and one agent that ended with `reply`; `git` is what it left, and changes as the test goes. */
 async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', git: LeftGit, reply: string, opts: { hasFolder?: boolean; extra?: string; type?: string } = {}) {
@@ -7543,7 +7553,7 @@ async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', 
     if (argv[1] === 'rev-parse' && /\^\{commit\}$/.test(ref)) return git.isTypo ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: A_TIP }
     if (argv[1] === 'rev-parse') return git.tip ? { exitCode: 0, stdout: git.tip } : { exitCode: 1, stdout: '' }
     if (argv[1] === 'merge-base') return { exitCode: git.cherry.includes('+') ? 1 : 0, stdout: '' }
-    if (argv[1] === 'cherry') return { exitCode: 0, stdout: git.cherry }
+    if (argv[1] === 'cherry') return { exitCode: 0, stdout: (argv[4]?.endsWith('^') ? git.cherryOfOne : argv[4] ? git.cherryAfter : undefined) ?? git.cherry }
     if (argv[1] === 'branch') return { exitCode: 0, stdout: git.tip ? '  worktree-agent-a1' : '' }
     if (argv[1] === 'log' && argv[2] === '--no-walk') return { exitCode: 0, stdout: argv.slice(4).map(() => String(Math.floor((git.committedAt ?? NOW) / 1000))).join('\n') }
     if (argv.includes('status')) return { exitCode: 0, stdout: git.status }
@@ -7673,6 +7683,61 @@ for (const lang of ['zh', 'en'] as const) {
     expect(board).toContain(t('board.attention.agentVerify', { name: 'T-01 Coupon field', commit: '7c1d2e3', branch: 'worktree-agent-a1' }))
     expect(board).toContain(files2())
     git.cherry = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['verify', 'open'])
+    git.status = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  test(`T-114 A (${lang}): changes left beside a commit the report names hold the close after that commit is merged, and are said alone`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    // Merged with nobody asking for a close, and several checks since: still there, on the board and the pane.
+    git.cherry = ''
+    await w.clock.advance(95_000)
+    const board = await w.board()
+    expect(board).toContain(t('board.attention.agentLeft', { state: t('agent.state.uncommitted'), name: 'T-01 Coupon field', left: files2() }))
+    expect(board).not.toContain(t('board.attention.agentVerify', { name: 'T-01 Coupon field', commit: '7c1d2e3', branch: 'worktree-agent-a1' }))
+    expect(await w.pane()).toContain(t('agent.state.uncommitted'))
+    const refused = await w.close()
+    expect(refused).toContain(files2())
+    expect(refused).not.toContain(left('7c1d2e3'))
+    expect(refused).toContain('agent_done')
+    expect(w.status()).toBe('open')
+    // Git says nothing for a round: nothing is let go.
+    git.isSilent = true
+    await w.close()
+    expect(w.status()).toBe('open')
+    git.isSilent = false
+    // They are committed on the branch: the new commit is to be merged too.
+    Object.assign(git, { tip: '8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', cherry: '+ 8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', status: '' })
+    expect(await w.close()).toContain(left('8d2e3f4'))
+    expect(w.status()).toBe('open')
+    git.cherry = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  test(`T-114 A (${lang}): changes left beside a merged commit no longer hold the close once the PM drops them`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: '', status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    await w.close()
+    expect(w.status()).toBe('open')
+    await w.ledger({ action: 'agent_done', agent: 'a1', status: 'dropped' })
+    await w.close()
+    expect(w.status()).toBe('done')
+  })
+
+  test(`T-114 A (${lang}): once those changes are gone, a commit before the one picked over holds nothing, as before`, options, async ($, on) => {
+    // The PM took the reported commit alone: the branch's first commit stays out, and says nothing here.
+    const git: LeftGit = { tip: A_TIP, cherry: `+ 1111111111111111111111111111111111111111\n- ${A_TIP}`, cherryOfOne: `- ${A_TIP}`, cherryAfter: '', status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    const refused = await w.close()
+    expect(refused).toContain(files2())
+    expect(refused).not.toContain(left('7c1d2e3'))
+    expect(w.status()).toBe('open')
+    git.status = ''
     await w.close()
     expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
   })
