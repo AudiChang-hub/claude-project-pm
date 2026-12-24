@@ -408,6 +408,64 @@ for (const lang of LANGS) {
       assert.deepEqual(aside(), [])
     })
 
+    for (const [name, bytes] of [['empty', ''], ['cut off', '{ "ledger": [{ "id": 1,']] as const) {
+      test(`the mod's copy ${name} beside a sound one of the core's: kept under another name before it is written, and the board says so`, async () => {
+        await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+        const [file, used] = [paths(w.env).legacyProject(ref), paths(w.env).project(ref)]
+        writeFileSync(file, bytes)
+        const lines = async () => ((await boardTool(w.ctx(), {})).structured.attention as { text: string }[]).map(a => a.text)
+        const early = await lines()
+        assert.ok(early.some(line => line.includes(file) && line.includes(used) && line.includes(ct('board.dataDamagedInPlace'))), early.join('\n'))
+        assert.equal(readFileSync(file, 'utf8'), bytes)
+        const added = await ledgerTool(w.ctx(), { action: 'add', text: 'Acme order emails' })
+        assert.ok(!added.isError, added.text)
+        const kept = readdirSync(dirname(file)).filter(one => one.includes('.damaged-'))
+        assert.equal(kept.length, 1)
+        assert.match(kept[0]!, /\.json\.damaged-\d+-[0-9a-f]{6}$/)
+        assert.equal(readFileSync(join(dirname(file), kept[0]!), 'utf8'), bytes)
+        assert.deepEqual((JSON.parse(readFileSync(file, 'utf8')) as CoreProject).ledger.map(i => i.text), ['Acme coupon field', 'Acme order emails'])
+        const later = await lines()
+        assert.ok(later.some(line => line.includes(ct('board.dataDamagedKept', { kept: join(dirname(file), kept[0]!) }))), later.join('\n'))
+        assert.deepEqual(aside(), [])
+      })
+    }
+
+    test('a copy the mod is in the middle of writing is not taken for a damaged one', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+      const file = paths(w.env).legacyProject(ref)
+      const whole = readFileSync(file, 'utf8')
+      writeFileSync(file, whole.slice(0, 40))
+      setTimeout(() => writeFileSync(file, whole), 100)
+      const added = await ledgerTool(w.ctx(), { action: 'add', text: 'Acme order emails' })
+      assert.ok(!added.isError, added.text)
+      assert.deepEqual(readdirSync(dirname(file)).filter(one => one.includes('.damaged-')), [])
+      const said = (await boardTool(w.ctx(), {})).text
+      assert.ok(!said.includes(file), said)
+    })
+
+    test('a copy of the mod\'s that cannot be opened right now is left as it is, and one that alone holds the project stops the write', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+      const file = paths(w.env).legacyProject(ref)
+      const before = readFileSync(file, 'utf8')
+      const restore = patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (args[0] === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+      })
+      try {
+        const added = await ledgerTool(w.ctx(), { action: 'add', text: 'Acme order emails' })
+        assert.ok(!added.isError, added.text)
+        assert.equal(readFileSync(file, 'utf8'), before)
+        rmSync(paths(w.env).project(ref))
+        const out = await ledgerTool(w.ctx(), { action: 'add', text: 'x' })
+        assert.equal(out.isError, true)
+        assert.match(out.text, lang === 'en' ? /cannot be opened right now \(EBUSY/ : /現在打不開.*EBUSY/)
+      } finally {
+        restore()
+      }
+      assert.equal(existsSync(paths(w.env).project(ref)), false)
+      assert.equal(readFileSync(file, 'utf8'), before)
+    })
+
     test(`only the mod has the project and its copy is damaged: said, never taken for an empty project and written over`, async () => {
       const file = paths(w.env).legacyProject(ref)
       writeFileSync(file, '{ "ledger": [')
