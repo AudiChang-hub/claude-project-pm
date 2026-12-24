@@ -1673,6 +1673,9 @@ async function isInHead($: EngineInterface, commit: string, cwd: string): Promis
   return ancestor && cherry ? false : null
 }
 
+/** How many of the newest commits an agent's branch holds alone are asked when they were made. */
+const OWN_COMMITS_ASKED = 50
+
 /** How many changes a worktree holds without a commit: 0 once its folder is gone, null when git did not say. */
 async function uncommittedIn($: EngineInterface, path: string): Promise<number | null> {
   // A worktree has a `.git` of its own: without it, git would answer for the repository the folder stands in.
@@ -1685,9 +1688,10 @@ async function uncommittedIn($: EngineInterface, path: string): Promise<number |
 /**
  * What an agent left in its worktree (T-114): `commit`, the tip that holds commits the project's checked-out branch
  * does not have, as themselves or picked over (its branch's, else its folder's own HEAD); how many changes it left
- * `uncommitted`; and whether its branch or its folder is still there. Null when git did not say.
+ * `uncommitted`; and whether its branch or its folder is still there. Null when git did not say. Only commits made
+ * since it began (`since`) are its own: its worktree may have been cut from a branch ahead of the project's folder.
  */
-async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
+async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string, since: number): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
   const isFolder = await $.fs.exists(`${worktree.path}/.git`)
   const asked: [string, string][] = [[`refs/heads/${worktree.branch}`, cwd]]
   if (isFolder) asked.push(['HEAD', worktree.path])
@@ -1702,7 +1706,12 @@ async function leftBy($: EngineInterface, worktree: { path: string; branch: stri
   for (const tip of tips) {
     const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip], cwd)
     if (own?.exitCode !== 0) return null
-    if (/^\+/m.test(own.stdout)) commit ??= tip.slice(0, 7).toLowerCase()
+    const shas = [...own.stdout.matchAll(/^\+ ([0-9a-f]+)/gm)].map(m => m[1]!).slice(-OWN_COMMITS_ASKED)
+    if (!shas.length) continue
+    const times = await gitAnswer($, ['git', 'log', '--no-walk', '--format=%ct', ...shas], cwd)
+    if (times?.exitCode !== 0) return null
+    // A minute's room: the agent was already at work when its record was made.
+    if (times.stdout.split('\n').some(at => Number(at) * 1000 >= since - 60_000)) commit ??= tip.slice(0, 7).toLowerCase()
   }
   const uncommitted = await uncommittedIn($, worktree.path)
 
@@ -1728,7 +1737,7 @@ async function leftWith($: EngineInterface, one: AgentRecord, state: AgentRecord
   if (state === 'verify') return { ...none, uncommitted: (await uncommittedIn($, worktree.path)) || undefined }
   // Failed, or waiting on a decision: that holds its work item by itself, and what it had left before stays known.
   if (state !== 'done') return { state, uncommitted: undefined }
-  const left = await leftBy($, worktree, cwd)
+  const left = await leftBy($, worktree, cwd, one.startedAt)
   if (!left) return { ...none, state: 'verify' }
 
   return left.commit || left.uncommitted ? { state: 'verify', ...leftFields(left, one.commit) } : none
@@ -1767,7 +1776,7 @@ export async function checkAgents($: EngineInterface) {
     const head = list.some(a => a.state === 'dropped' && a.commit) ? await headOf($, cwd) : null
     for (const one of list) {
       if (one.state === 'verify' && one.worktree && isReadFromWorktree(one)) {
-        const left = await leftBy($, one.worktree, cwd)
+        const left = await leftBy($, one.worktree, cwd, one.startedAt)
         if (!left) continue
         if (left.commit || left.uncommitted) {
           const fields = leftFields(left, one.commit)
@@ -1804,7 +1813,7 @@ export async function checkAgents($: EngineInterface) {
       const isGone = found.exitCode === 1
       // A commit git does not know (mistyped in the report): what its worktree holds says what it left (T-114).
       if (isGone && one.worktree && one.isCommitFound === undefined) {
-        const left = await leftBy($, one.worktree, cwd)
+        const left = await leftBy($, one.worktree, cwd, one.startedAt)
         if (!left) continue
         if (left.commit || left.uncommitted) {
           changes[one.id] = leftFields(left, undefined)

@@ -7320,7 +7320,7 @@ const A_TIP = '7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d'
 const A_ITEM = { id: 1, text: 'Acme coupon field', owner: 'agent:a1', status: 'open', note: '', createdAt: NOW - 1000, updatedAt: NOW - 1000 }
 
 /** What git finds of one agent's worktree: its branch's tip (null: no such branch), its commits not in HEAD, its changes. */
-type LeftGit = { tip: string | null; cherry: string; status: string; isSilent?: boolean; isTypo?: boolean }
+type LeftGit = { tip: string | null; cherry: string; status: string; isSilent?: boolean; isTypo?: boolean; committedAt?: number }
 
 /** The PM and one agent that ended with `reply`; `git` is what it left, and changes as the test goes. */
 async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', git: LeftGit, reply: string, opts: { hasFolder?: boolean; extra?: string; type?: string } = {}) {
@@ -7335,6 +7335,7 @@ async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', 
     if (argv[1] === 'merge-base') return { exitCode: git.cherry.includes('+') ? 1 : 0, stdout: '' }
     if (argv[1] === 'cherry') return { exitCode: 0, stdout: git.cherry }
     if (argv[1] === 'branch') return { exitCode: 0, stdout: git.tip ? '  worktree-agent-a1' : '' }
+    if (argv[1] === 'log' && argv[2] === '--no-walk') return { exitCode: 0, stdout: argv.slice(4).map(() => String(Math.floor((git.committedAt ?? NOW) / 1000))).join('\n') }
     if (argv.includes('status')) return { exitCode: 0, stdout: git.status }
     return null
   })
@@ -7469,6 +7470,8 @@ for (const lang of ['zh', 'en'] as const) {
   for (const [name, git, opts] of [
     ['its worktree left as it was', { tip: A_TIP, cherry: '', status: '' }, {}],
     ['its worktree and branch cleaned up', { tip: null, cherry: '', status: '' }, { hasFolder: false }],
+    // Commits the project's folder lacks, all made before the agent began: its worktree was cut from a branch ahead of it.
+    ['its worktree cut from another branch, ahead of the project folder', { tip: A_TIP, cherry: `+ ${A_TIP}`, status: '', committedAt: NOW - 86_400_000 }, {}],
     ['no worktree in its notice', { tip: null, cherry: `+ ${A_TIP}`, status: ' M a.ts' }, { extra: '' }],
     ['one that only reads', { tip: null, cherry: `+ ${A_TIP}`, status: ' M a.ts' }, { extra: '', type: 'Explore' }],
   ] as [string, LeftGit, { hasFolder?: boolean; extra?: string; type?: string }][]) {
