@@ -65,6 +65,7 @@ const zhTW = {
   --version                   版本`,
   'cli.unknown': '不認得的指令：{command}',
   'cli.skipInSession': 'git pm skip 不能在 Claude Code 的 Session 裡執行，這次什麼都沒有記錄。它記的是使用者自己的決定：請使用者在自己的終端機（不是 Claude Code 開的）執行，或請 PM 用 ledger 記錄略過（qa: "skip"，qa_note 寫理由）。',
+  'cli.skipInSessionNoPm': 'git pm skip 不能在 Claude Code 的 Session 裡執行，這次什麼都沒有記錄。它記的是使用者自己的決定：請使用者在自己的終端機（不是 Claude Code 開的）執行。這個專案目前沒有 PM，所以使用者要你記的話，也可以由這個 Session 用 ledger 記錄略過（qa: "skip"，qa_note 寫使用者給的理由）。',
   'cli.skipNeedsReason': '請寫理由，例如：git pm skip "只改說明文字"',
   // A double-click on the program (T-52): its console window waits for Enter before it closes.
   'click.ask': '\n按 Enter 開始設定，關掉視窗取消',
@@ -290,6 +291,7 @@ const en: Record<CoreKey, string> = {
   --version                   The version`,
   'cli.unknown': 'Unknown command: {command}',
   'cli.skipInSession': 'git pm skip does not run in a Claude Code session, and nothing was recorded. It records the person\'s own decision: ask them to run it in their own terminal (not one Claude Code started), or ask the PM to record the skip in the ledger (qa: "skip", the reason in qa_note).',
+  'cli.skipInSessionNoPm': 'git pm skip does not run in a Claude Code session, and nothing was recorded. It records the person\'s own decision: ask them to run it in their own terminal (not one Claude Code started). This project has no PM, so if they tell you to, this session can also record the skip in the ledger (qa: "skip", the reason they give in qa_note).',
   'cli.skipNeedsReason': 'Give a reason, for example: git pm skip "docs only"',
   'click.ask': '\nPress Enter to set up, or close this window to cancel',
   'click.close': '\nPress Enter to close',

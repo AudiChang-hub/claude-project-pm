@@ -307,6 +307,16 @@ for (const lang of LANGS) {
       assert.deepEqual(await items(), kept)
     })
 
+    test('a PM whose session id changed is told how to take the role again, not only to ask the PM (T-113)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
+      const kept = await items()
+      const out = await ledgerTool(w.ctx('claude-code:pm1-reopened'), { action: 'update', id: 1, qa: 'pass', qa_by: 'agent:qa1' })
+      assert.ok(out.text.startsWith(says.onlyPm), out.text)
+      assert.match(out.text, lang === 'en' ? /Ask the PM.*If this session was the PM.*tell the user.*once they agree.*claim/s : /請 PM 記錄.*這個 Session 原本就是 PM.*告訴使用者.*同意後.*claim/s)
+      assert.deepEqual(await items(), kept)
+    })
+
     test('the ledger tool says that only the PM records QA (T-108)', () => {
       for (const key of ['tool.ledger.description', 'tool.ledger.qa', 'ledger.qaNone'] as const) assert.match(t(key), lang === 'en' ? /only the PM/ : /只有 PM 能/, key)
     })

@@ -18,7 +18,7 @@ import { skipPush, withAttention } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { loadProject } from '../src/store'
-import { boardTool, ledgerTool } from '../src/tools'
+import { boardTool, ledgerTool, pmTool } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, fakeClaude, git, hostWith, serverCommand, world } from './helpers'
 
@@ -124,6 +124,22 @@ for (const lang of LANGS) {
       assert.equal(item.qa?.commit, sha)
       const out = push()
       assert.equal(out.status, 0, out.stderr)
+    })
+
+    test('refused in a session, git pm skip says ask the PM only where there is one (T-113)', { timeout: 60_000 }, async () => {
+      await install()
+      const refusal = () => {
+        const out = spawnSync('git', ['pm', 'skip', 'docs only'], { cwd: w.repo, env: { ...env, CLAUDECODE: '1' }, encoding: 'utf8', windowsHide: true })
+        assert.equal(out.status, 1, out.stderr)
+
+        return out.stderr
+      }
+      const askPm = lang === 'en' ? /ask the PM/ : /請 PM/
+      const none = refusal()
+      assert.doesNotMatch(none, askPm)
+      assert.match(none, lang === 'en' ? /own terminal.*has no PM.*if they tell you to.*qa: "skip"/s : /自己的終端機.*沒有 PM.*使用者要你記.*qa: "skip"/s)
+      await pmTool(w.ctx(), { action: 'claim' })
+      assert.match(refusal(), askPm)
     })
 
     test('git pm skip in a shell of a Claude Code session is refused and writes nothing; the person\'s own terminal still skips (T-108)', { timeout: 120_000 }, async () => {

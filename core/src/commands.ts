@@ -13,6 +13,7 @@ import { describe, init, readLog, uninstall } from './install'
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import { resolveProject } from './project'
+import { loadProject } from './store'
 
 /** How this program starts itself again: the single executable alone, or Node with its loader and the script. */
 export function selfCommand(...args: string[]): { command: string; args: string[] } {
@@ -259,7 +260,9 @@ COMMANDS.check = async args => {
 COMMANDS.skip = async args => {
   // It is recorded as the person's own word, so a session may not give it (T-108).
   if (isSessionShell()) {
-    process.stderr.write(`${ct('cli.skipInSession')}\n`)
+    const where = await resolveProject(process.cwd())
+    const project = where && (await loadProject(where).catch(() => null))
+    process.stderr.write(`${ct(project && !project.pmId ? 'cli.skipInSessionNoPm' : 'cli.skipInSession')}\n`)
 
     return 1
   }
