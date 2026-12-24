@@ -13,6 +13,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Two sessions waiting for a data file whose last writer died no longer both take it, and one that finishes late no longer frees it under another that has taken it since (T-113).
 - `init`, an update and `uninstall` no longer turn a `CLAUDE.md` or a `~/.claude/settings.json` that is a link into a plain file: they change the file the link leads to, and the link stays a link. The list `init` shows first names that file, and says when it is outside the project. A link that leads nowhere is said, and nothing is changed. A link an earlier version already replaced does not come back by itself (T-113).
 - Run from a `node_modules` folder, `init` no longer writes `npx -y project-pm@<version>` into the hooks, the MCP setting, the git hook and the git alias: Project PM is not on npm, so whoever registered that name could have run their code there. It writes the full path of the program. Run from npx's own cache folder, which can be cleared at any time, `init` changes nothing and says what to do instead (T-113).
+- On macOS and Linux, Project PM's data folder (`~/.project-pm`) and the files in it are closed to other accounts on the computer from the moment they are made; before, they took the usual access, and the web board's key was closed only after it was written. A folder an earlier version left open is closed by the next command. On Windows, when the web board's key cannot be closed, the board says so while that server runs, with what to check, where it said nothing (T-113).
 
 ## [1.6.5] - 2026-12-23
 

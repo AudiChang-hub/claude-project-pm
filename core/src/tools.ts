@@ -659,6 +659,16 @@ async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boole
   }
 }
 
+/** Whether a process still runs (0, or none: a server that stopped). */
+function isRunning(pid: number | undefined): boolean {
+  if (!pid) return false
+  try {
+    return process.kill(pid, 0)
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 /** The board of one project: the mod's board text, and the same as JSON for the web board and other programs. */
 export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
   const project = await loadProject(ref, ctx.env)
@@ -733,6 +743,9 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   }
   // The core's copy of the project was damaged, and the mod's stood in for it (T-113).
   for (const { file, used, kept } of await damagedFiles(ref, ctx.env, now)) attend(ct('board.dataDamaged', { file, used, kept: kept ? ct('board.dataDamagedKept', { kept }) : ct('board.dataDamagedInPlace') }))
+  // The running web board's key, which Windows did not close to other accounts (T-113).
+  const server = await readJsonFile<{ pid?: number; isNotClosed?: boolean }>(paths(ctx.env).server).catch(() => null)
+  if (server?.isNotClosed && isRunning(server.pid)) attend(ct('board.serverNotClosed', { file: paths(ctx.env).server }))
   // This core is older than the one the settings start now (T-74): a session opened before an update keeps the program
   // it started with, /reload-plugins or not, and its board is that old program's.
   const configured = serverCoreVersion(await readJsonFile(paths(ctx.env).installLog).catch(() => null))

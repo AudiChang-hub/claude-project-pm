@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import type { open as openFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -8,11 +9,13 @@ import { promisify } from 'node:util'
 
 import { isSameId } from '../../hooks/qa'
 import { isHandedOff } from '../../hooks/sessions'
+import { main } from '../src/cli'
+import { serve } from '../src/http'
 import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { fillClosedAt, loadProject, mergeLegacy, paths, withLock, writeAtomic } from '../src/store'
-import { boardTool, ledgerTool, pmTool } from '../src/tools'
+import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
 import { LANGS, patchFs, world } from './helpers'
@@ -485,5 +488,74 @@ describe('a lock left by a process that died (T-113)', () => {
       writeFileSync(lock, 'another holder\n')
     })
     assert.equal(readFileSync(lock, 'utf8'), 'another holder\n')
+  })
+})
+
+describe('the data folder is closed to other accounts (T-113)', { skip: process.platform === 'win32' ? 'Windows has no modes: a folder there takes the access of the one it is in' : false }, () => {
+  let w: World
+  let umask: number
+  beforeEach(() => {
+    w = world('en')
+    // The loosest a computer can be set to: what is closed here is closed by Project PM.
+    umask = process.umask(0)
+  })
+  afterEach(() => {
+    process.umask(umask)
+    w.done()
+  })
+  /** Every file and folder under `root`, itself too, that the group or others may do anything with. */
+  const open = (root: string): string[] => {
+    const stat = lstatSync(root)
+    const here = stat.mode & 0o077 ? [`${(stat.mode & 0o777).toString(8)} ${root}`] : []
+
+    return stat.isDirectory() ? [...here, ...readdirSync(root).flatMap(name => open(join(root, name)))] : here
+  }
+
+  test('every file and folder made there is closed from the moment it is made', async () => {
+    const made: string[] = []
+    const restore = patchFs(fsp => {
+      const real = fsp.open as unknown as typeof openFile
+      fsp.open = async (path: string, flags: string, mode?: number) => {
+        const handle = await real(path, flags, mode)
+        if (flags === 'wx') made.push(`${((await handle.stat()).mode & 0o777).toString(8)}`)
+
+        return handle
+      }
+    })
+    try {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Checkout page' })
+      await reportTool(w.ctx('claude-code:dev1'), { status: 'done', summary: 'Checkout page is ready', detail: 'What was done to the checkout page.' })
+      const served = await serve({ port: 0, env: w.env, ctx: { cwd: w.repo } })
+      await served.close()
+    } finally {
+      restore()
+    }
+    assert.ok(made.length > 4)
+    assert.deepEqual([...new Set(made)], ['600'])
+    assert.ok(existsSync(join(w.env.PROJECT_PM_HOME!, 'reports')))
+    assert.deepEqual(open(w.env.PROJECT_PM_HOME!), [])
+  })
+
+  test('a folder an earlier version left open is closed by the next command', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    const home = w.env.PROJECT_PM_HOME!
+    for (const folder of [home, join(home, 'projects')]) chmodSync(folder, 0o755)
+    const saved = process.env.PROJECT_PM_HOME
+    process.env.PROJECT_PM_HOME = home
+    try {
+      await main(['board', '--json'])
+    } finally {
+      if (saved === undefined) delete process.env.PROJECT_PM_HOME
+      else process.env.PROJECT_PM_HOME = saved
+    }
+    assert.deepEqual(open(home), [])
+  })
+
+  test('a file outside the data folder keeps the usual access', async () => {
+    const file = join(w.repo, 'acme', 'notes.md')
+    process.umask(0o022)
+    await writeAtomic(file, 'Acme', { isPrivate: false })
+    assert.deepEqual([statSync(file).mode & 0o777, statSync(join(file, '..')).mode & 0o777], [0o644, 0o755])
   })
 })

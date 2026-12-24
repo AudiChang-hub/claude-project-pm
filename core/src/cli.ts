@@ -4,6 +4,7 @@ import { McpSession, serveStdio } from './mcp'
 import { ct, initLang } from './messages'
 import { newCtx } from './context'
 import type { Ctx, ToolResult } from './context'
+import { closeHome } from './store'
 import { boardTool } from './tools'
 import { VERSION } from './version'
 
@@ -48,6 +49,7 @@ export async function main(argv: string[], isTerminal = process.stdin.isTTY === 
 
     return 0
   }
+  await closeHome()
   if (!command && isTerminal && DOUBLE_CLICK.run) return DOUBLE_CLICK.run()
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     process.stdout.write(`${ct('cli.usage')}\n`)

@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, link, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
+import { chmod, copyFile, link, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { cosmosAfter } from '../../hooks/galaxy'
@@ -50,17 +50,33 @@ export function paths(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 
+/**
+ * Closes a data folder an earlier version left open to other accounts, and the folders in it (T-113). Windows has no
+ * modes; a folder this account may not change stays as it is.
+ */
+export async function closeHome(env: NodeJS.ProcessEnv = process.env) {
+  if (process.platform === 'win32') return
+  const { home } = paths(env)
+  try {
+    if (!((await stat(home)).mode & 0o077)) return
+    for (const entry of await readdir(home, { withFileTypes: true })) if (entry.isDirectory()) await chmod(join(home, entry.name), 0o700)
+    await chmod(home, 0o700)
+  } catch {
+    // Not there yet, or not this account's.
+  }
+}
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Runs `fn` holding `<file>.lock`, made with the exclusive flag; a lock older than STALE_LOCK_MS is cleared. */
 export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`
   const mine = `${process.pid} ${randomBytes(8).toString('hex')}\n`
-  await mkdir(dirname(file), { recursive: true })
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const started = Date.now()
   for (let attempt = 0; ; attempt++) {
     try {
-      const handle = await open(lock, 'wx')
+      const handle = await open(lock, 'wx', 0o600)
       await handle.writeFile(mine)
       await handle.close()
       break
@@ -126,12 +142,14 @@ export async function flush(handle: { sync: () => Promise<void> }) {
 /**
  * Writes `text` to a temporary file beside `file` and renames it over `file`: a reader sees the old file or the new
  * one. The bytes are on the disk before the rename, so a power cut just after it does not leave an empty file (T-113).
+ * It and the folders made for it are closed to other accounts from the start (macOS, Linux), unless `isPrivate` is
+ * false: a file of the project's or of Claude Code's takes the usual access.
  */
-export async function writeAtomic(file: string, text: string | Uint8Array) {
-  await mkdir(dirname(file), { recursive: true })
+export async function writeAtomic(file: string, text: string | Uint8Array, { isPrivate = true }: { isPrivate?: boolean } = {}) {
+  await mkdir(dirname(file), { recursive: true, mode: isPrivate ? 0o700 : 0o777 })
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    const handle = await open(temp, 'wx')
+    const handle = await open(temp, 'wx', isPrivate ? 0o600 : 0o666)
     try {
       await handle.writeFile(text, 'utf8')
       await flush(handle)
@@ -342,7 +360,7 @@ export async function changeProject<R>(
       ? { ...changed.project, schema: 2 }
       : { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1, cosmos: cosmosAfter(current.cosmos, current.ledger, changed.project.ledger, Date.now()) }
     await writeAtomic(coreFile, `${JSON.stringify(next, null, 2)}\n`)
-    if (existsSync(p.legacy)) await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2))
+    if (existsSync(p.legacy)) await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2), { isPrivate: false })
 
     return { project: next, result: changed.result }
   })
@@ -376,7 +394,7 @@ export async function fillClosedAt(ref: ProjectRef, env: NodeJS.ProcessEnv = pro
       if (current.closedAtFilledAt !== undefined || !current.ledger.some(lacksClosedAt)) return null
       for (const [file, folder] of [[p.project(ref), 'projects'], [p.legacyProject(ref), 'legacy-projects']] as const) {
         if (!existsSync(file)) continue
-        await mkdir(join(backups, folder), { recursive: true })
+        await mkdir(join(backups, folder), { recursive: true, mode: 0o700 })
         await copyFile(file, join(backups, folder, `${ref.file}.json`))
       }
 

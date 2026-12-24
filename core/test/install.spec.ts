@@ -520,6 +520,23 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(join(copy, '..')))
     })
 
+    test('the program and what init sets aside go into folders closed to other accounts (T-113)', async t => {
+      if (process.platform === 'win32') return t.skip('Windows has no modes')
+      const exe = join(w.root, 'Downloads', 'project-pm')
+      write(exe, 'acme stand-in for the program')
+      const settings = join(claude(), 'settings.json')
+      const mode = (file: string) => (statSync(file).mode & 0o777).toString(8)
+      const was = mode(settings)
+      const out = await init(ref, ie({ exe }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      const home = w.env.PROJECT_PM_HOME!
+      const backup = out.applied.find(d => d.kind === 'hooks')!.backup!
+      assert.deepEqual([home, join(home, 'bin'), join(home, 'backups'), join(backup, '..')].map(mode), ['700', '700', '700', '700'])
+      assert.deepEqual([binPath(w.env), paths(w.env).installLog].map(mode), ['700', '600'])
+      // What is not Project PM's own is as open as before.
+      assert.equal(mode(settings), was)
+    })
+
     test('a copy that cannot be deleted (Windows: the program running) leaves a sound log, the rest undone, and the way on', async () => {
       const before = snapshot(w.home, w.repo)
       const exe = join(w.root, 'Downloads', 'project-pm.exe')

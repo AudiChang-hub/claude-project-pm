@@ -157,7 +157,7 @@ async function linkedFile(file: string): Promise<string | null> {
 
 /** Writes a file of the project's or the person's; through a link, the file it leads to. */
 async function writeThrough(file: string, text: string) {
-  await writeAtomic((await linkedFile(file)) ?? file, text)
+  await writeAtomic((await linkedFile(file)) ?? file, text, { isPrivate: false })
 }
 
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
@@ -342,7 +342,7 @@ function describeOne(change: Change): string {
 async function backupOf(ie: InstallEnv, file: string): Promise<string | undefined> {
   if (!existsSync(file)) return undefined
   const backup = join(paths(ie.env).home, 'backups', String(ie.now), `${Math.random().toString(36).slice(2, 8)}-${basename(file)}`)
-  await mkdir(dirname(backup), { recursive: true })
+  await mkdir(dirname(backup), { recursive: true, mode: 0o700 })
   await copyFile(file, backup)
 
   return backup
@@ -380,7 +380,7 @@ async function placeProgram(from: string, to: string) {
   let aside: string | null = null
   try {
     await copyFile(from, temp)
-    if (process.platform !== 'win32') await chmod(temp, 0o755)
+    if (process.platform !== 'win32') await chmod(temp, 0o700)
     const handle = await open(temp, 'r+')
     await flush(handle).finally(() => handle.close())
     const isThere = existsSync(to)
@@ -434,11 +434,11 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
   const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
     case 'copy': {
-      await mkdir(dirname(change.file), { recursive: true })
+      await mkdir(dirname(change.file), { recursive: true, mode: 0o700 })
       await clearMovedAside(dirname(change.file))
       // The same program is there already, and may be running: another project was set up with it (T-115).
       if (change.from !== change.file && !(await isSameFile(change.from, change.file))) await placeProgram(change.from, change.file)
-      if (process.platform !== 'win32') await chmod(change.file, 0o755)
+      if (process.platform !== 'win32') await chmod(change.file, 0o700)
 
       return { ...change, at, root: paths(ie.env).home }
     }
@@ -481,7 +481,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const prior = await textOf(change.file)
       const isOursAlready = prior !== null && prior.includes(SH_START)
       if (prior !== null && !isOursAlready) await rename(change.file, join(dirname(change.file), 'pre-push.local'))
-      await writeAtomic(change.file, prePushScript(change.command))
+      await writeAtomic(change.file, prePushScript(change.command), { isPrivate: false })
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       const { where: _where, ...kept } = change
@@ -657,7 +657,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return async () => {
         if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
         if (prior === null) return unlink(change.file).catch(() => undefined)
-        await (change.kind === 'prepush' ? writeAtomic : writeThrough)(change.file, prior)
+        await (change.kind === 'prepush' ? writeAtomic(change.file, prior, { isPrivate: false }) : writeThrough(change.file, prior))
         if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
       }
     }

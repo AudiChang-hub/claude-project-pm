@@ -7,7 +7,6 @@
  * never reaches a server or a Referer, and sends it as a header.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -32,7 +31,7 @@ const PORT_TRIES = 20
 export const IDLE_MS = 30 * 60_000
 const MAX_BODY = 1024 * 1024
 
-export type ServerInfo = { port: number; token: string; pid: number; startedAt: number; version: string }
+export type ServerInfo = { port: number; token: string; pid: number; startedAt: number; version: string; isNotClosed?: boolean }
 
 export type Served = { server: Server; info: ServerInfo; close: () => Promise<void> }
 
@@ -76,17 +75,17 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
-/** Makes server.json readable by the person alone: mode 600, or on Windows an ACL that grants only them. */
-async function lockDown(file: string) {
-  if (process.platform !== 'win32') {
-    await chmod(file, 0o600)
-
-    return
-  }
+/**
+ * Makes server.json readable by the person alone on Windows: an ACL that grants only them. Elsewhere it is made with
+ * mode 600. False when Windows did not do it.
+ */
+async function lockDown(file: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true
   const user = process.env.USERNAME
-  if (!user) return
+  if (!user) return false
   const who = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user
-  await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)
+
+  return (await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)) !== null
 }
 
 /**
@@ -226,7 +225,8 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
   const info: ServerInfo = { port, token, pid: process.pid, startedAt: Date.now(), version: VERSION }
   const file = paths(env).server
   await writeAtomic(file, JSON.stringify(info))
-  await lockDown(file).catch(() => {})
+  // Not closed: written down, so every board says so while this server runs (T-113).
+  if (!(await lockDown(file).catch(() => false))) await writeAtomic(file, JSON.stringify(Object.assign(info, { isNotClosed: true })))
 
   const idleMs = options.idleMs ?? IDLE_MS
   const timer = setInterval(() => {

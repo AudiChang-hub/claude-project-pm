@@ -15,6 +15,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { setLang } from '../../hooks/messages'
 import type { Served } from '../src/http'
 import { boardAddress, runningServer, serve } from '../src/http'
+import { ct } from '../src/messages'
 import { isBadPort } from '../src/ports'
 import { paths } from '../src/store'
 import { projectRefOf, resolveProject } from '../src/project'
@@ -219,3 +220,33 @@ test('serve never listens on a port browsers refuse to open, which the system ma
     w.done()
   }
 })
+
+for (const lang of LANGS) {
+  test(`Windows does not close server.json to other accounts: the board says so in one line, while that server runs (T-113, ${lang})`, { skip: process.platform === 'win32' ? false : 'only Windows closes it with a program (icacls)' }, async () => {
+    const w = world(lang)
+    const user = process.env.USERNAME
+    // An account that is not there: icacls refuses it.
+    process.env.USERNAME = 'acme-nobody'
+    let served: Served | null = null
+    try {
+      const ref = projectRefOf(w.repo)
+      const line = ct('board.serverNotClosed', { file: paths(w.env).server })
+      const times = async () => (await boardOf(w.ctx(), ref, false)).text.split(line).length - 1
+      served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      setLang(lang)
+      assert.equal(await times(), 1)
+      assert.ok(await runningServer(w.env))
+      await served.close()
+      assert.equal(await times(), 0)
+      process.env.USERNAME = user
+      served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      setLang(lang)
+      assert.equal(await times(), 0)
+    } finally {
+      await served?.close()
+      if (user === undefined) delete process.env.USERNAME
+      else process.env.USERNAME = user
+      w.done()
+    }
+  })
+}
