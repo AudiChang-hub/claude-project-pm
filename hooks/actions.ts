@@ -523,6 +523,7 @@ export async function readTracks($: EngineInterface, list: Session[]) {
   const reported = await mtimesIn($, actorsDir)
   const wanted = new Set(list.map(s => s.id))
   const fresh: Record<string, Track> = {}
+  const emptied = new Set<string>()
   for (const id of wanted) {
     const own = entries.get(`${id}.json`)
     const core = reported.get(`${encodeURIComponent(id)}.json`)
@@ -531,18 +532,20 @@ export async function readTracks($: EngineInterface, list: Session[]) {
     if (trackSeen.get(id) === seen) continue
     const kept = own === undefined ? null : await readJson<Track>($, `${dir}/${id}.json`)
     const track = core === undefined ? kept : trackWithReport(kept, await readJson<CoreActor>($, `${actorsDir}/${encodeURIComponent(id)}.json`))
-    // An empty track would hide the transcript's last word: leave it out until it holds a report.
-    if (hasReport(track)) {
-      fresh[id] = track
-      trackSeen.set(id, seen)
-    }
+    // Not read (a file half written): asked again next round, and what is held stands until then.
+    if (!track) continue
+    trackSeen.set(id, seen)
+    // An empty track would hide the transcript's last word: leave it out until it holds a report, and with it the older
+    // one held, whose turn is no longer the newest (T-111).
+    if (hasReport(track)) fresh[id] = track
+    else emptied.add(id)
   }
   const held = await read($, tracks)
-  const isStale = Object.entries(held).some(([id, track]) => !wanted.has(id) || !hasReport(track))
+  const isStale = Object.entries(held).some(([id, track]) => !wanted.has(id) || emptied.has(id) || !hasReport(track))
   if (Object.keys(fresh).length === 0 && !isStale) return
   await update($, tracks, all => {
     // Held values outlive a reload of the module: an empty track kept from before goes too.
-    const kept = Object.fromEntries(Object.entries(all).filter(([id, track]) => wanted.has(id) && hasReport(track)))
+    const kept = Object.fromEntries(Object.entries(all).filter(([id, track]) => wanted.has(id) && !emptied.has(id) && hasReport(track)))
 
     return { ...kept, ...fresh }
   })

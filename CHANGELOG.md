@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- A session whose newest turn was cut off before it said a word (a usage limit, an API error) now shows as that: stopped at its usage limit with when it resets, or interrupted, the PM is told, and its work item does not close. The board kept the turn before it, so the session showed as ended with its old report, its work item as awaiting QA, and nothing was said of the limit. A turn that ended with nothing said for any other reason no longer leaves the older turn's report standing either: the transcript's last message is used (T-111).
+
 ## [1.6.5] - 2026-12-23
 
 ### Changed

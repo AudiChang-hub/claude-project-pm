@@ -5206,6 +5206,74 @@ test('T-100: what is kept by a session\'s activity goes once it acted again or l
   expect([...slow]).toEqual([['local_c@2026-10-17T11:50:00.000Z', 1]])
 })
 
+/**
+ * T-111: a session with no task list ended a turn with a report of its work done, and its next turn, a minute on, was cut
+ * off before it said a word: by a usage limit (`limit`), by another API error (`error`), or by the person (`aborted`). What
+ * that turn's end wrote holds no answer and no report. It counts all the same: never the turn before it.
+ */
+async function cutOffAtOnce($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'limit' | 'error' | 'aborted') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const file = `${DIR}/sessions/local_open.json`
+  files.set(file, JSON.stringify(track('local_open', { lastAnswer: '匯出 CSV 完成。', report: { status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' }, reportAt: NOW, turnAt: NOW })))
+  const stopAt = NOW + 60_000
+  const row = (at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(NOW)]
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string) => ({ value: { content: [{ type: 'text' as const, text: body }], isError: false } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, () => text(kind === 'aborted' ? '[user] 要連庫存一起匯出嗎\n[assistant] 要連庫存一起匯出嗎？\n[result] done (success), 1 turns' : limitTranscript(kind === 'limit' ? HIT_LIMIT : 'API Error: 529 Overloaded')))
+  world(on, 'local_pm', files)
+  const tool = async (name: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${name}`, ...input } as never)) as { result?: unknown }).result)
+  await $.session.start(START)
+  await clock.advance(400)
+  expect(await tool('board')).toContain('匯出 CSV 完成')
+
+  files.set(file, JSON.stringify(track('local_open', { lastPrompt: '繼續', turnAt: stopAt, endedInError: kind !== 'aborted' })))
+  list = [row(stopAt)]
+  await clock.advance(91_000)
+  const board = await tool('board')
+  // The turn before it is over: neither its report nor its answer speaks for the session.
+  expect(board).not.toContain('匯出 CSV 完成')
+  if (kind === 'aborted') {
+    // Nothing was said in it: the transcript's last word stands, as for a session with no track.
+    expect(board).toMatch(lang === 'zh' ? /\[待回覆\]/ : /\[Waiting on you\]/)
+
+    return
+  }
+  expect(board).toMatch(kind === 'limit' ? LIMIT_WORDS[lang].heading : LIMIT_WORDS[lang].interrupted)
+  expect(toasts).toEqual([
+    kind === 'limit'
+      ? lang === 'zh'
+        ? '「商品列表頁」用完額度，停在半途，3pm (Asia/Taipei) 後可續'
+        : '"商品列表頁" stopped midway at a usage limit; resumes after 3pm (Asia/Taipei)'
+      : lang === 'zh'
+        ? '「商品列表頁」因錯誤中斷，工作未完成：API Error: 529 Overloaded'
+        : '"商品列表頁" was interrupted by an error; its work is not finished: API Error: 529 Overloaded',
+  ])
+  // A QA pass does not close its work item: its owner stopped midway.
+  await tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-111: a turn a usage limit cut off before it said a word counts over the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'limit')
+  })
+  test(`T-111: a turn another error cut off before it said a word counts over the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'error')
+  })
+  test(`T-111: a turn that ended with nothing said leaves nothing of the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'aborted')
+  })
+}
+
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
   const clock = mock.clock(on, { now: NOW })
