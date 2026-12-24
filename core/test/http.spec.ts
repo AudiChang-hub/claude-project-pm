@@ -6,16 +6,19 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
+import { setLang } from '../../hooks/messages'
 import type { Served } from '../src/http'
 import { boardAddress, runningServer, serve } from '../src/http'
+import { ct } from '../src/messages'
 import { isBadPort } from '../src/ports'
 import { paths } from '../src/store'
-import { resolveProject } from '../src/project'
+import { projectRefOf, resolveProject } from '../src/project'
 import { boardOf, ledgerTool, pmTool } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, NOW, hostWith, world } from './helpers'
@@ -168,6 +171,30 @@ for (const lang of LANGS) {
       assert.equal(existsSync(paths(w.env).project(ref)), false)
     })
 
+    test('a project whose data file cannot be read is named with what to do, and never swapped for another one (T-113)', async () => {
+      // The server read the system's language when it started.
+      setLang(lang)
+      const auth = { Host: `127.0.0.1:${port}`, Authorization: `Bearer ${token}` }
+      const ref = (await resolveProject(w.repo))!
+      const file = paths(w.env).legacyProject(ref)
+      writeFileSync(file, '')
+      const other = projectRefOf(join(w.root, 'acme-blog'))
+      writeFileSync(paths(w.env).legacyProject(other), JSON.stringify({ key: other.key, name: other.name, path: other.path, pmId: null, isDismissed: false, nextId: 1, ledger: [] }))
+      const projects = JSON.parse((await raw(port, `/api/projects?p=${encodeURIComponent(ref.key)}`, auth)).body) as { projects: { key: string }[]; unreadable: { key: string; name: string }[] }
+      assert.deepEqual(projects.projects.map(p => p.key), [other.key])
+      assert.deepEqual(projects.unreadable, [{ key: ref.key, name: 'acme-shop' }])
+      const board = await raw(port, `/api/board?p=${encodeURIComponent(ref.key)}`, auth)
+      const said = JSON.parse(board.body) as { error: string; message: string }
+      assert.deepEqual([board.status, said.error], [500, 'unreadable'])
+      assert.ok(said.message.includes(file), said.message)
+      assert.match(said.message, lang === 'en' ? /What to do:/ : /可以這樣做：/)
+      // Without a key asked for, it goes by the name its file has, which the board answers to as well.
+      const [named] = (JSON.parse((await raw(port, '/api/projects', auth)).body) as { unreadable: { key: string }[] }).unreadable
+      assert.equal(named!.key, ref.file)
+      assert.equal((JSON.parse((await raw(port, `/api/board?p=${named!.key}`, auth)).body) as { error: string }).error, 'unreadable')
+      assert.equal(readFileSync(file, 'utf8'), '')
+    })
+
     test('the empty states say what to do next in plain words, in both languages', async () => {
       const app = (await raw(port, '/app.js', { Host: `127.0.0.1:${port}` })).body
       const empties = [...app.matchAll(/(noPm|noProject|noSessions|readonly): (\[[^\]]*\]|'[^']*')/g)].map(m => m[2]!)
@@ -193,3 +220,33 @@ test('serve never listens on a port browsers refuse to open, which the system ma
     w.done()
   }
 })
+
+for (const lang of LANGS) {
+  test(`Windows does not close server.json to other accounts: the board says so in one line, while that server runs (T-113, ${lang})`, { skip: process.platform === 'win32' ? false : 'only Windows closes it with a program (icacls)' }, async () => {
+    const w = world(lang)
+    const user = process.env.USERNAME
+    // An account that is not there: icacls refuses it.
+    process.env.USERNAME = 'acme-nobody'
+    let served: Served | null = null
+    try {
+      const ref = projectRefOf(w.repo)
+      const line = ct('board.serverNotClosed', { file: paths(w.env).server })
+      const times = async () => (await boardOf(w.ctx(), ref, false)).text.split(line).length - 1
+      served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      setLang(lang)
+      assert.equal(await times(), 1)
+      assert.ok(await runningServer(w.env))
+      await served.close()
+      assert.equal(await times(), 0)
+      process.env.USERNAME = user
+      served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      setLang(lang)
+      assert.equal(await times(), 0)
+    } finally {
+      await served?.close()
+      if (user === undefined) delete process.env.USERNAME
+      else process.env.USERNAME = user
+      w.done()
+    }
+  })
+}

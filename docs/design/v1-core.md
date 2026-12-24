@@ -443,7 +443,7 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 
 | 項目 | Claude Code（① 版） | 其他工具（③ ④ 版，開工時查證確切路徑） |
 | --- | --- | --- |
-| MCP 設定 | `claude mcp add --scope user project-pm -- <執行檔的絕對路徑> mcp`（用官方指令，不直接改 JSON）[C1]。執行檔路徑是 `~/.project-pm/bin/project-pm-<版本>`，等於釘選版本；用 npm 安裝的開發者寫 `npx -y project-pm@<版本> mcp` | （其他工具的設定：Codex 的 `~/.codex/config.toml` [X1]，Copilot CLI、Antigravity、Cursor、Devin 各自的設定檔 [H1][A1][U1][W1]，隨其他平台已取消（2026-11-20，使用者決定：只支援 Claude、專注單人作業，見 9.2 節）） |
+| MCP 設定 | `claude mcp add --scope user project-pm -- <執行檔的絕對路徑> mcp`（用官方指令，不直接改 JSON）[C1]。執行檔路徑是 `~/.project-pm/bin/project-pm-<版本>`，等於釘選版本；從 `node_modules` 執行時一樣寫完整路徑，不寫 `npx -y project-pm@<版本>`：npm 上這個名稱不是我們持有的，誰先註冊，誰的程式就會被執行；從 npx 的暫存資料夾執行時 `init` 會拒絕（T-113） | （其他工具的設定：Codex 的 `~/.codex/config.toml` [X1]，Copilot CLI、Antigravity、Cursor、Devin 各自的設定檔 [H1][A1][U1][W1]，隨其他平台已取消（2026-11-20，使用者決定：只支援 Claude、專注單人作業，見 9.2 節）） |
 | 指示 | v1.1 起：專案 `CLAUDE.md` 的段落（5.3 節）。v1.0：專案的 `AGENTS.md` 段落；若專案有 `CLAUDE.md` 且沒有 `@AGENTS.md`，在 `CLAUDE.md` 開頭加一行 `@AGENTS.md`（Claude Code 有 CLAUDE.md 時不讀 AGENTS.md [C2]） | 同一份 `AGENTS.md` 段落；Antigravity 的 `.agents/rules` 要 frontmatter，Cursor 的 rules 要 `.mdc` [A2][U2]，只有在該工具不讀 AGENTS.md 時才另寫 |
 | Skills | `~/.claude/skills/project-pm/SKILL.md`：怎麼回報、怎麼派驗收、怎麼略過 | 各工具的 skills 目錄（格式都是 SKILL.md）[X10][A4][V4][U9][W1] |
 | hooks（第 3 層） | 使用者層級 `~/.claude/settings.json`：Stop、UserPromptSubmit 等事件呼叫 `project-pm hook claude-code <事件>` | 各工具的 hook 設定 [X3][A3][H3][U3][W2] |

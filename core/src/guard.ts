@@ -201,7 +201,7 @@ async function keepCopy(bytes: Buffer, sha: string, env: NodeJS.ProcessEnv, now:
       return copy
     }
     await writeAtomic(copy, bytes)
-    await chmod(copy, 0o444)
+    await chmod(copy, 0o400)
 
     return copy
   } catch {

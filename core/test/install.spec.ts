@@ -6,10 +6,11 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { installSelf, isNpxCache } from '../src/commands'
 import type { InstallEnv } from '../src/install'
 import type { Done } from '../src/install'
 import { END, apply, binPath, claudeSection, deleteAfterExit, mcpLauncher, SECTION_LIMIT, START, init, readLog, shCommand, skillText, uninstall, withBlock, withoutBlock, writeLog } from '../src/install'
@@ -20,7 +21,7 @@ import { projectRefOf, resolveProject } from '../src/project'
 import { paths } from '../src/store'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, serverCommand, watchFs, world } from './helpers'
+import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, patchFs, serverCommand, watchFs, world } from './helpers'
 
 /** Every file under `dir` (but the core's own data folder and git's objects), with its bytes and, off Windows, its mode. */
 function snapshot(...dirs: string[]): Record<string, string> {
@@ -519,6 +520,23 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(join(copy, '..')))
     })
 
+    test('the program and what init sets aside go into folders closed to other accounts (T-113)', async t => {
+      if (process.platform === 'win32') return t.skip('Windows has no modes')
+      const exe = join(w.root, 'Downloads', 'project-pm')
+      write(exe, 'acme stand-in for the program')
+      const settings = join(claude(), 'settings.json')
+      const mode = (file: string) => (statSync(file).mode & 0o777).toString(8)
+      const was = mode(settings)
+      const out = await init(ref, ie({ exe }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      const home = w.env.PROJECT_PM_HOME!
+      const backup = out.applied.find(d => d.kind === 'hooks')!.backup!
+      assert.deepEqual([home, join(home, 'bin'), join(home, 'backups'), join(backup, '..')].map(mode), ['700', '700', '700', '700'])
+      assert.deepEqual([binPath(w.env), paths(w.env).installLog].map(mode), ['700', '600'])
+      // What is not Project PM's own is as open as before.
+      assert.equal(mode(settings), was)
+    })
+
     test('a copy that cannot be deleted (Windows: the program running) leaves a sound log, the rest undone, and the way on', async () => {
       const before = snapshot(w.home, w.repo)
       const exe = join(w.root, 'Downloads', 'project-pm.exe')
@@ -588,6 +606,100 @@ for (const lang of LANGS) {
       }
     })
 
+    /** Makes `file` a link to `target`; false where this account may not (Windows without Developer Mode: GitHub's may). */
+    const link = (target: string, file: string) => {
+      mkdirSync(join(file, '..'), { recursive: true })
+      rmSync(file, { force: true })
+      try {
+        symlinkSync(target, file, 'file')
+      } catch (err) {
+        if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') return false
+        throw err
+      }
+
+      return true
+    }
+    const NO_LINKS = 'this Windows account may not make file links'
+
+    test('a CLAUDE.md or settings.json that is a link stays one: init, an update and uninstall change the file it leads to (T-113)', async t => {
+      const settings = join(claude(), 'settings.json')
+      const kept = join(w.root, 'acme-dotfiles', 'settings.json')
+      const agents = join(w.repo, 'docs', 'AGENTS.md')
+      write(kept, readFileSync(settings, 'utf8'))
+      write(agents, '# Acme rules\n')
+      if (!link(kept, settings)) return t.skip(NO_LINKS)
+      link(join('docs', 'AGENTS.md'), join(w.repo, 'CLAUDE.md'))
+      const before = snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles'))
+      const areLinks = () => {
+        assert.equal(readlinkSync(settings), kept)
+        assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), join('docs', 'AGENTS.md'))
+      }
+      const { changes } = await init(ref, ie(), { yes: false, ci: false }, say)
+      assert.ok(changes.some(text => text.includes(settings) && text.endsWith(ct('init.linkOutside', { file: settings, target: kept }))), changes.join('\n'))
+      assert.ok(changes.some(text => text.endsWith(ct('init.link', { file: join(w.repo, 'CLAUDE.md'), target: agents }))), changes.join('\n'))
+      assert.deepEqual(snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles')), before)
+      // Set up, then updated to another program.
+      for (const program of ['/opt/acme/project-pm-1', '/opt/acme/project-pm-2']) {
+        const out = await init(ref, ie({ self: [program] }), { yes: true, ci: false }, say)
+        assert.deepEqual(out.failed, [])
+        areLinks()
+        assert.ok(readFileSync(kept, 'utf8').includes(`${program} hook claude-code Stop`))
+        assert.equal(readFileSync(agents, 'utf8'), `# Acme rules\n\n${claudeSection()}\n`)
+      }
+      // An update that fails is put back through the links too.
+      const run = fakeClaude(w.home, hostWith())
+      const failing: InstallEnv['run'] = async (argv, cwd, timeoutMs) => (argv[1] === 'mcp' && argv[2] === 'list' ? 'nothing' : run(argv, cwd, timeoutMs))
+      assert.notDeepEqual((await init(ref, ie({ self: ['/opt/acme/project-pm-3'], run: failing }), { yes: true, ci: false }, say)).failed, [])
+      areLinks()
+      assert.ok(readFileSync(kept, 'utf8').includes('/opt/acme/project-pm-2 hook claude-code Stop'))
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      areLinks()
+      assert.deepEqual(snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles')), before)
+    })
+
+    test('changed since init, a file behind a link loses only what init put in, and the link stays (T-113)', async t => {
+      const kept = join(w.root, 'acme-notes', 'CLAUDE.md')
+      write(kept, '# Acme rules\n')
+      if (!link(kept, join(w.repo, 'CLAUDE.md'))) return t.skip(NO_LINKS)
+      const { changes } = await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), kept)
+      assert.ok(changes.some(text => text.endsWith(ct('init.linkOutside', { file: join(w.repo, 'CLAUDE.md'), target: kept }))), changes.join('\n'))
+      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\nMore Acme rules\n`)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), kept)
+      assert.equal(readFileSync(kept, 'utf8'), '# Acme rules\n\nMore Acme rules\n')
+    })
+
+    test('a broken link stops init before anything is changed, and uninstall leaves it and says so (T-113)', async t => {
+      const files = [join(w.repo, 'CLAUDE.md'), join(claude(), 'settings.json')]
+      const own = readFileSync(files[1]!, 'utf8')
+      const gone = join(w.root, 'acme-gone.md')
+      for (const file of files) {
+        if (!link(gone, file)) return t.skip(NO_LINKS)
+        for (const yes of [false, true]) {
+          said = []
+          const out = await init(ref, ie(), { yes, ci: false }, say)
+          const why = ct('init.brokenLink', { reason: ct('link.broken', { file, target: gone }) })
+          assert.deepEqual([out.applied, out.changes, out.failed, said], [[], [], [why], [why]])
+          assert.equal(readlinkSync(file), gone)
+          assert.ok(!existsSync(gone))
+          assert.ok(!existsSync(join(w.repo, '.git', 'hooks', 'pre-push')))
+          assert.deepEqual((await readLog(w.env)).entries, [])
+        }
+        rmSync(file)
+        if (file === files[1]) write(file, own)
+      }
+      write(gone, '# Acme rules\n')
+      link(gone, files[0]!)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(gone)
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.ok(said.some(text => text.includes(ct('link.broken', { file: files[0]!, target: gone }))), said.join('\n'))
+      assert.ok(lstatSync(files[0]!).isSymbolicLink())
+      assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['text'])
+    })
+
     test('no .project-pm/ folder in the project: no reminder', async () => {
       const out = await init(ref, ie(), { yes: false, ci: false }, say)
       assert.ok(!out.notes.some(note => note.includes('.gitignore')))
@@ -600,6 +712,101 @@ for (const lang of LANGS) {
       assert.equal(await uninstall(ref, ie(), { yes: false, hooksOnly: false }, say), 0)
       assert.deepEqual(snapshot(w.home, w.repo), after)
       assert.ok(said.join('\n').includes(ct('uninstall.dryRun')))
+    })
+  })
+}
+
+for (const lang of LANGS) {
+  describe(`the program is already in ~/.project-pm/bin, and running (T-115, ${lang})`, () => {
+    let w: World
+    let ref: ProjectRef
+    let other: ProjectRef
+    let program: string
+    let download: string
+    const running: ChildProcess[] = []
+    const ie = (extra: Partial<InstallEnv> = {}): InstallEnv => ({ env: w.env, run: fakeClaude(w.home, hostWith()), home: w.home, self: [], exe: download, now: Date.now(), ...extra })
+    const setUp = (where: ProjectRef, extra: Partial<InstallEnv> = {}) => init(where, ie(extra), { yes: true, ci: false }, () => undefined)
+    const stop = () => Promise.all(running.splice(0).map(child => new Promise<void>(done => (child.exitCode === null ? child.once('exit', () => done()) && child.kill() : done()))))
+    const inBin = () => readdirSync(join(program, '..')).sort()
+
+    beforeEach(async () => {
+      w = world(lang)
+      writeFileSync(join(w.home, '.claude.json'), '{}\n')
+      ref = (await resolveProject(w.repo))!
+      const repo = join(w.root, 'acme-blog')
+      mkdirSync(repo)
+      git(repo, 'init', '-q', '-b', 'main')
+      other = (await resolveProject(repo))!
+      program = binPath(w.env)
+      // Node itself stands for the program: a real one, run from where init put it, as a session's MCP server is.
+      download = join(w.root, basename(program))
+      copyFileSync(process.execPath, download)
+      assert.deepEqual((await setUp(ref)).failed, [])
+      const child = spawn(program, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      running.push(child)
+      await new Promise(done => child.stdout!.once('data', done))
+    })
+    afterEach(async () => {
+      await stop()
+      w.done()
+    })
+
+    test('the same program: a second project is set up without a copy, and one that fails leaves it there', { timeout: 120_000 }, async () => {
+      const before = statSync(program)
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[1] === 'mcp' && argv[2] === 'list' ? '' : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      assert.deepEqual((await setUp(ref, { run: unlisted })).failed, [ct('init.mcpNotListed'), ct('init.rolledBack')])
+      assert.ok(existsSync(program))
+      assert.deepEqual((await setUp(other)).failed, [])
+      const after = statSync(program)
+      assert.deepEqual([after.ino, after.mtimeMs, after.size], [before.ino, before.mtimeMs, before.size])
+      assert.deepEqual(inBin(), [basename(program)])
+      assert.equal((await readLog(w.env)).entries.filter(e => e.kind === 'copy').length, 1)
+      // The first project's uninstall keeps what the second still uses; the last one takes the program out.
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(existsSync(program))
+      await stop()
+      await uninstall(other, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(!existsSync(join(program, '..')))
+    })
+
+    test('another program of the same size: it takes the place of the running one, which goes on, and is cleared away later', { timeout: 120_000 }, async () => {
+      const bytes = readFileSync(download)
+      bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff
+      writeFileSync(download, bytes)
+      assert.deepEqual((await setUp(other)).failed, [])
+      assert.ok(readFileSync(program).equals(bytes))
+      if (process.platform !== 'win32') assert.equal(statSync(program).mode & 0o100, 0o100)
+      assert.equal(running[0]!.exitCode, null)
+      assert.ok(!inBin().some(name => name.endsWith('.tmp')), inBin().join())
+      await stop()
+      // The next setup clears away the old one, which nothing runs any more.
+      assert.deepEqual((await setUp(ref)).failed, [])
+      assert.deepEqual(inBin(), [basename(program)])
+      for (const one of [ref, other]) await uninstall(one, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(!existsSync(join(program, '..')))
+    })
+
+    test('another program, and the one in place can be neither replaced nor moved: said with what to do, and nothing half done', { timeout: 120_000 }, async () => {
+      const before = readFileSync(program)
+      writeFileSync(download, Buffer.concat([before, Buffer.from('acme')]))
+      const busy = () => Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))
+      const restore = patchFs(fsp => {
+        const { rename, copyFile } = fsp as unknown as Record<'rename' | 'copyFile', (...args: unknown[]) => Promise<void>>
+        Object.assign(fsp, {
+          rename: (from: unknown, to: unknown) => (from === program || to === program ? busy() : rename(from, to)),
+          copyFile: (from: unknown, to: unknown, ...more: unknown[]) => (to === program ? busy() : copyFile(from, to, ...more)),
+        })
+      })
+      let failed: string[]
+      try {
+        ;({ failed } = await setUp(ref))
+      } finally {
+        restore()
+      }
+      assert.ok(failed[0]!.includes(ct('init.programInUse', { file: program, reason: 'EBUSY: resource busy or locked' })), failed.join('\n'))
+      assert.equal(failed.at(-1), ct('init.rolledBack'))
+      assert.ok(readFileSync(program).equals(before))
+      assert.deepEqual(inBin(), [basename(program)])
     })
   })
 }
@@ -726,6 +933,60 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
     assert.equal(out.applied, 0)
     assert.deepEqual(out.failed, [])
     assert.deepEqual(snapshot(w.home, w.repo), before)
+  })
+
+  /** Runs the program by a path in `folder`, as npm and npx lay it out: a link to this one. */
+  const pmFrom = (folder: string, ...args: string[]) => {
+    const { command, args: before } = serverCommand(...args)
+    const script = before.findIndex(arg => /[\\/]src[\\/]main\.ts$/.test(arg))
+    assert.ok(script >= 0)
+    const core = join(before[script]!, '..', '..')
+    const there = join(folder, 'node_modules', 'project-pm')
+    if (!existsSync(there)) {
+      mkdirSync(join(there, '..'), { recursive: true })
+      symlinkSync(core, there, 'junction')
+    }
+    const path = join(there, relative(core, before[script]!))
+
+    return { path, ran: spawnSync(command, before.with(script, path), { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en' }, encoding: 'utf8', windowsHide: true, timeout: 120_000 }) }
+  }
+
+  test('run from node_modules, init writes the full path of the program, never npx and a name on npm (T-113)', t => {
+    if (process.env.PROJECT_PM_BIN) return t.skip('the built program is not run from node_modules')
+    const { path, ran } = pmFrom(join(w.root, 'acme-tools'), 'init', '--json')
+    assert.equal(ran.status, 0, ran.stderr)
+    const { changes } = JSON.parse(ran.stdout.trim()) as { changes: string[] }
+    assert.ok(changes.some(text => text.includes(`${path.replace(/\\/g, '/')} hook claude-code`)), changes.join('\n'))
+    assert.ok(!changes.some(text => /\bnpx\b/.test(text)), changes.join('\n'))
+  })
+
+  test('run from npx\'s cache, init refuses, says why and what to do, and changes nothing; uninstall still works (T-113)', t => {
+    if (process.env.PROJECT_PM_BIN) return t.skip('the built program is not run from node_modules')
+    const cache = join(w.root, 'npm-cache', '_npx', '0a1b2c3d')
+    const before = snapshot(w.home, w.repo)
+    for (const args of [['init'], ['init', '--yes']]) {
+      const { ran } = pmFrom(cache, ...args)
+      assert.equal(ran.status, 1)
+      assert.equal(ran.stdout.trim(), ct('init.npxCache'))
+      const json = pmFrom(cache, ...args, '--json').ran
+      assert.equal(json.status, 1)
+      assert.deepEqual(JSON.parse(json.stdout.trim()), { project: w.repo, changes: [], notes: [ct('init.npxCache')], applied: 0, failed: [ct('init.npxCache')] })
+    }
+    assert.deepEqual(snapshot(w.home, w.repo), before)
+    assert.equal(pmFrom(cache, 'uninstall', '--yes').ran.status, 0)
+  })
+
+  test('the program\'s own path is known by either separator (T-113)', () => {
+    const script = process.argv[1]!
+    try {
+      for (const path of ['/opt/acme/node_modules/project-pm/main.js', 'C:\\Acme\\node_modules\\project-pm\\main.js', 'C:/Acme/node_modules/project-pm/main.js']) {
+        process.argv[1] = path
+        assert.deepEqual([installSelf().self[0], installSelf().self.at(-1), isNpxCache(path)], [process.execPath, path, false])
+      }
+      for (const path of ['/home/acme/.npm/_npx/0a1b/node_modules/project-pm/main.js', 'C:\\Acme\\npm-cache\\_npx\\0a1b\\node_modules\\project-pm\\main.js']) assert.ok(isNpxCache(path), path)
+    } finally {
+      process.argv[1] = script
+    }
   })
 
   test('init --json outside a git project says notGit, in JSON', () => {

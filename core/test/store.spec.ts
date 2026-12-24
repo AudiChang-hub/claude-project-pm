@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import type { open as openFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -8,13 +9,16 @@ import { promisify } from 'node:util'
 
 import { isSameId } from '../../hooks/qa'
 import { isHandedOff } from '../../hooks/sessions'
+import { main } from '../src/cli'
+import { serve } from '../src/http'
+import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
-import { fillClosedAt, loadProject, mergeLegacy, paths } from '../src/store'
-import { ledgerTool } from '../src/tools'
+import { fillClosedAt, loadProject, mergeLegacy, paths, withLock, writeAtomic } from '../src/store'
+import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
-import { LANGS, world } from './helpers'
+import { LANGS, patchFs, world } from './helpers'
 
 const item = (id: number, extra: Partial<CoreItem> = {}): CoreItem => ({ id, text: `Item ${id}`, owner: null, status: 'open', note: '', createdAt: 1, updatedAt: 1, ...extra })
 const project = (ledger: CoreItem[], extra: Partial<CoreProject> = {}): CoreProject => ({ key: 'k', name: 'acme-shop', path: '/acme-shop', pmId: null, isDismissed: false, ledger, nextId: ledger.length + 1, ...extra })
@@ -319,5 +323,239 @@ describe('filling in when old work was closed changes nothing else (T-76)', () =
     assert.equal(await fillClosedAt(ref, w.env, 9000), 1)
     const expected = { ...older, closedAtFilledAt: 9000, ledger: [{ ...ledger[0]!, closedAt: 5000 }, ledger[1]!, ledger[2]!] }
     for (const file of files) assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), expected, file)
+  })
+})
+
+for (const lang of LANGS) {
+  describe(`a project file a crash left unreadable (T-113, ${lang})`, () => {
+    let w: World
+    let ref: ProjectRef
+    beforeEach(async () => {
+      w = world(lang, { legacy: true })
+      ref = (await resolveProject(w.repo))!
+    })
+    afterEach(() => w.done())
+    const folder = () => dirname(paths(w.env).project(ref))
+    const aside = () => readdirSync(folder()).filter(name => name.includes('.damaged-'))
+
+    test('a file is flushed to the disk before it takes the old one\'s place', async () => {
+      const done: string[] = []
+      const restore = patchFs(fsp => {
+        const { open, rename } = fsp as unknown as { open: (...args: unknown[]) => Promise<{ sync: () => Promise<void> }>; rename: (...args: unknown[]) => Promise<void> }
+        Object.assign(fsp, {
+          open: async (...args: unknown[]) => {
+            const handle = await open(...args)
+            const sync = handle.sync.bind(handle)
+            handle.sync = async () => {
+              done.push('flushed')
+              await sync()
+            }
+
+            return handle
+          },
+          rename: async (...args: unknown[]) => {
+            done.push('renamed')
+            await rename(...args)
+          },
+        })
+      })
+      try {
+        await writeAtomic(join(w.root, 'acme.json'), '{}')
+      } finally {
+        restore()
+      }
+      assert.deepEqual(done, ['flushed', 'renamed'])
+      assert.equal(readFileSync(join(w.root, 'acme.json'), 'utf8'), '{}')
+    })
+
+    for (const [name, bytes] of [['empty', ''], ['full of zeros', '\0'.repeat(64)], ['cut off', '{ "ledger": [{ "id": 1,'], ['null', 'null']] as const) {
+      test(`the core's copy ${name}: the mod's copy is used, the bad file is kept under another name, and the board says so`, async () => {
+        await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+        const file = paths(w.env).project(ref)
+        writeFileSync(file, bytes)
+        const listed = await ledgerTool(w.ctx(), { action: 'list' })
+        assert.ok(listed.text.includes('Acme coupon field'), listed.text)
+        // Reading moves nothing; the board already says it.
+        assert.equal(readFileSync(file, 'utf8'), bytes)
+        const early = (await boardTool(w.ctx(), {})).structured.attention as { text: string }[]
+        assert.ok(early.some(a => a.text === ct('board.dataDamaged', { file, used: paths(w.env).legacyProject(ref), kept: ct('board.dataDamagedInPlace') })), JSON.stringify(early))
+        const added = await ledgerTool(w.ctx(), { action: 'add', text: 'Acme order emails' })
+        assert.ok(!added.isError, added.text)
+        assert.deepEqual((JSON.parse(readFileSync(file, 'utf8')) as CoreProject).ledger.map(i => i.text), ['Acme coupon field', 'Acme order emails'])
+        const [kept] = aside()
+        assert.equal(aside().length, 1)
+        assert.equal(readFileSync(join(folder(), kept!), 'utf8'), bytes)
+        const later = (await boardTool(w.ctx(), {})).structured.attention as { text: string }[]
+        assert.ok(later.some(a => a.text === ct('board.dataDamaged', { file, used: paths(w.env).legacyProject(ref), kept: ct('board.dataDamagedKept', { kept: join(folder(), kept!) }) })), JSON.stringify(later))
+        // Damaged again: the first one kept stays too.
+        writeFileSync(file, '{')
+        await ledgerTool(w.ctx(), { action: 'add', text: 'Acme returns page' })
+        assert.equal(aside().length, 2)
+        assert.equal(readFileSync(join(folder(), kept!), 'utf8'), bytes)
+      })
+    }
+
+    test(`neither copy can be read: every tool says so with what to do, and no file is touched`, async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+      const files = [paths(w.env).project(ref), paths(w.env).legacyProject(ref)]
+      for (const file of files) writeFileSync(file, '{ not json')
+      for (const call of [ledgerTool(w.ctx(), { action: 'list' }), ledgerTool(w.ctx(), { action: 'add', text: 'x' }), boardTool(w.ctx(), {}), boardTool(w.ctx(), { scope: 'all' }), pmTool(w.ctx(), { action: 'claim' })]) {
+        const out = await call
+        for (const file of files) assert.ok(out.text.includes(file), out.text)
+        assert.match(out.text, lang === 'en' ? /acme-shop.*What to do:.*backup.*rename/s : /acme-shop.*可以這樣做：.*備份.*改名/s)
+      }
+      for (const file of files) assert.equal(readFileSync(file, 'utf8'), '{ not json')
+      assert.deepEqual(aside(), [])
+    })
+
+    test(`only the mod has the project and its copy is damaged: said, never taken for an empty project and written over`, async () => {
+      const file = paths(w.env).legacyProject(ref)
+      writeFileSync(file, '{ "ledger": [')
+      const out = await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+      assert.equal(out.isError, true)
+      assert.ok(out.text.includes(file), out.text)
+      assert.equal(readFileSync(file, 'utf8'), '{ "ledger": [')
+    })
+
+    test('a file another program holds for a moment is not taken for a damaged one', async () => {
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field' })
+      const file = paths(w.env).project(ref)
+      const restore = patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (args[0] === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+      })
+      try {
+        const out = await ledgerTool(w.ctx(), { action: 'add', text: 'x' })
+        assert.equal(out.isError, true)
+      } finally {
+        restore()
+      }
+      assert.deepEqual(aside(), [])
+      assert.equal((await loadProject(ref, w.env)).ledger.length, 1)
+    })
+  })
+}
+
+describe('a lock left by a process that died (T-113)', () => {
+  let w: World
+  let file: string
+  beforeEach(() => {
+    w = world('en')
+    file = join(w.root, 'acme.json')
+  })
+  afterEach(() => w.done())
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+  test('two waiters that both found it old do not both take it', { timeout: 30_000 }, async () => {
+    const lock = `${file}.lock`
+    writeFileSync(lock, '1\n')
+    const old = Date.now() / 1000 - 60
+    utimesSync(lock, old, old)
+    // The second waiter hears how old the lock is only after the first has taken it.
+    let asked = 0
+    const restore = patchFs(fsp => {
+      const stat = fsp.stat as unknown as (...args: unknown[]) => Promise<unknown>
+      Object.assign(fsp, {
+        stat: async (...args: unknown[]) => {
+          const found = await stat(...args)
+          if (args[0] === lock && ++asked === 2) await pause(300)
+
+          return found
+        },
+      })
+    })
+    let inside = 0
+    let most = 0
+    const hold = () =>
+      withLock(file, async () => {
+        most = Math.max(most, ++inside)
+        await pause(700)
+        inside -= 1
+      })
+    try {
+      await Promise.all([hold(), hold()])
+    } finally {
+      restore()
+    }
+    assert.equal(most, 1)
+    assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')), [])
+  })
+
+  test('a holder that finishes late leaves the lock another has taken since', async () => {
+    const lock = `${file}.lock`
+    await withLock(file, async () => {
+      rmSync(lock)
+      writeFileSync(lock, 'another holder\n')
+    })
+    assert.equal(readFileSync(lock, 'utf8'), 'another holder\n')
+  })
+})
+
+describe('the data folder is closed to other accounts (T-113)', { skip: process.platform === 'win32' ? 'Windows has no modes: a folder there takes the access of the one it is in' : false }, () => {
+  let w: World
+  let umask: number
+  beforeEach(() => {
+    w = world('en')
+    // The loosest a computer can be set to: what is closed here is closed by Project PM.
+    umask = process.umask(0)
+  })
+  afterEach(() => {
+    process.umask(umask)
+    w.done()
+  })
+  /** Every file and folder under `root`, itself too, that the group or others may do anything with. */
+  const open = (root: string): string[] => {
+    const stat = lstatSync(root)
+    const here = stat.mode & 0o077 ? [`${(stat.mode & 0o777).toString(8)} ${root}`] : []
+
+    return stat.isDirectory() ? [...here, ...readdirSync(root).flatMap(name => open(join(root, name)))] : here
+  }
+
+  test('every file and folder made there is closed from the moment it is made', async () => {
+    const made: string[] = []
+    const restore = patchFs(fsp => {
+      const real = fsp.open as unknown as typeof openFile
+      fsp.open = async (path: string, flags: string, mode?: number) => {
+        const handle = await real(path, flags, mode)
+        if (flags === 'wx') made.push(`${((await handle.stat()).mode & 0o777).toString(8)}`)
+
+        return handle
+      }
+    })
+    try {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Checkout page' })
+      await reportTool(w.ctx('claude-code:dev1'), { status: 'done', summary: 'Checkout page is ready', detail: 'What was done to the checkout page.' })
+      const served = await serve({ port: 0, env: w.env, ctx: { cwd: w.repo } })
+      await served.close()
+    } finally {
+      restore()
+    }
+    assert.ok(made.length > 4)
+    assert.deepEqual([...new Set(made)], ['600'])
+    assert.ok(existsSync(join(w.env.PROJECT_PM_HOME!, 'reports')))
+    assert.deepEqual(open(w.env.PROJECT_PM_HOME!), [])
+  })
+
+  test('a folder an earlier version left open is closed by the next command', async () => {
+    await pmTool(w.ctx(), { action: 'claim' })
+    const home = w.env.PROJECT_PM_HOME!
+    for (const folder of [home, join(home, 'projects')]) chmodSync(folder, 0o755)
+    const saved = process.env.PROJECT_PM_HOME
+    process.env.PROJECT_PM_HOME = home
+    try {
+      await main(['board', '--json'])
+    } finally {
+      if (saved === undefined) delete process.env.PROJECT_PM_HOME
+      else process.env.PROJECT_PM_HOME = saved
+    }
+    assert.deepEqual(open(home), [])
+  })
+
+  test('a file outside the data folder keeps the usual access', async () => {
+    const file = join(w.repo, 'acme', 'notes.md')
+    process.umask(0o022)
+    await writeAtomic(file, 'Acme', { isPrivate: false })
+    assert.deepEqual([statSync(file).mode & 0o777, statSync(join(file, '..')).mode & 0o777], [0o644, 0o755])
   })
 })

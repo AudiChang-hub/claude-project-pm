@@ -13,7 +13,7 @@ import { describe, init, readLog, uninstall } from './install'
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import { resolveProject } from './project'
-import { VERSION } from './version'
+import { loadProject } from './store'
 
 /** How this program starts itself again: the single executable alone, or Node with its loader and the script. */
 export function selfCommand(...args: string[]): { command: string; args: string[] } {
@@ -80,22 +80,26 @@ export function isSea(): boolean {
 
 /**
  * How Claude Code's settings and git's hooks start this program: the single executable (init copies it into
- * ~/.project-pm/bin first); from npm, npx with this exact version (5.2), since npx's cache folder may move; from
- * the source, Node with its loader and the script.
+ * ~/.project-pm/bin first); else Node, with its loader when it runs from the source, and the script's full path,
+ * from node_modules too. Never `npx project-pm@…` (T-113): that name on npm is not ours, so whoever registered it
+ * would have their code run by every setting.
  */
 export function installSelf(): { self: string[]; exe: string | null } {
   if (isSea()) return { self: [process.execPath], exe: process.execPath }
-  const script = process.argv[1] ?? ''
-  if (/[\/]node_modules[\/]|[\/]_npx[\/]/.test(script)) return { self: ['npx', '-y', `project-pm@${VERSION}`], exe: null }
   const self = selfCommand()
 
   return { self: [self.command, ...self.args], exe: null }
 }
 
+/** Whether a script is in npx's cache, which can be cleared at any time: init sets up nothing that would start it. */
+export function isNpxCache(script: string): boolean {
+  return /[\\/]_npx[\\/]/.test(script)
+}
+
 function installEnv(): InstallEnv {
   const { self, exe } = installSelf()
 
-  return { env: process.env, run, home: homedir(), self, exe, now: Date.now() }
+  return { env: process.env, run, home: homedir(), self, exe, isPassing: !exe && isNpxCache(process.argv[1] ?? ''), now: Date.now() }
 }
 
 const say = (text: string) => process.stdout.write(`${text}\n`)
@@ -171,7 +175,9 @@ async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open
   }
   // init's list as a dry run prints it, but its last line (run init --yes): Enter stands for that here.
   const dryRun = ct('init.dryRun')
-  await init(ref, ie, { yes: false, ci: false }, text => text !== dryRun && console.write(text))
+  const listed = await init(ref, ie, { yes: false, ci: false }, text => text !== dryRun && console.write(text))
+  // Refused (a broken link, npx's cache, T-113): init has said so, and there is nothing to press Enter for.
+  if (listed.failed.length) return 1
   console.write(ct('click.ask'))
   if (!(await console.enter())) return null
   // The list is on screen already: of the run, only its last words (done, or what did not work).
@@ -254,7 +260,9 @@ COMMANDS.check = async args => {
 COMMANDS.skip = async args => {
   // It is recorded as the person's own word, so a session may not give it (T-108).
   if (isSessionShell()) {
-    process.stderr.write(`${ct('cli.skipInSession')}\n`)
+    const where = await resolveProject(process.cwd())
+    const project = where && (await loadProject(where).catch(() => null))
+    process.stderr.write(`${ct(project && !project.pmId ? 'cli.skipInSessionNoPm' : 'cli.skipInSession')}\n`)
 
     return 1
   }

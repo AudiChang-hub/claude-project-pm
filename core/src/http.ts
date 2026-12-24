@@ -7,19 +7,19 @@
  * never reaches a server or a Referer, and sends it as a header.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { getLang } from '../../hooks/messages'
+import { keyFile } from '../../hooks/sessions'
 import type { Ctx } from './context'
 import { newCtx } from './context'
 import { run as hostRun } from './host'
 import { McpSession, handleText } from './mcp'
 import { isBadPort } from './ports'
 import { projectRefOf } from './project'
-import { keptProjects, paths, readJsonFile, writeAtomic } from './store'
+import { allProjects, paths, readJsonFile, writeAtomic } from './store'
 import { boardOf } from './tools'
 import type { CoreProject } from './types'
 import { VERSION } from './version'
@@ -31,7 +31,7 @@ const PORT_TRIES = 20
 export const IDLE_MS = 30 * 60_000
 const MAX_BODY = 1024 * 1024
 
-export type ServerInfo = { port: number; token: string; pid: number; startedAt: number; version: string }
+export type ServerInfo = { port: number; token: string; pid: number; startedAt: number; version: string; isNotClosed?: boolean }
 
 export type Served = { server: Server; info: ServerInfo; close: () => Promise<void> }
 
@@ -75,22 +75,27 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
-/** Makes server.json readable by the person alone: mode 600, or on Windows an ACL that grants only them. */
-async function lockDown(file: string) {
-  if (process.platform !== 'win32') {
-    await chmod(file, 0o600)
-
-    return
-  }
+/**
+ * Makes server.json readable by the person alone on Windows: an ACL that grants only them. Elsewhere it is made with
+ * mode 600. False when Windows did not do it.
+ */
+async function lockDown(file: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true
   const user = process.env.USERNAME
-  if (!user) return
+  if (!user) return false
   const who = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user
-  await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)
+
+  return (await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)) !== null
 }
 
-/** The project the page asks about (its key), or every project the core keeps. */
-async function projectsKept(ctx: Ctx): Promise<CoreProject[]> {
-  return keptProjects(ctx.env)
+/**
+ * Every project the core keeps, and those whose data cannot be read (T-113), each of these under the key asked about
+ * (`key`) when that one's file is it, else under its file's name: which project it is stands in the file itself.
+ */
+async function projectsKept(ctx: Ctx, key: string | null): Promise<{ kept: CoreProject[]; unreadable: { key: string; name: string; message: string }[] }> {
+  const { kept, unreadable } = await allProjects(ctx.env)
+
+  return { kept, unreadable: unreadable.map(({ file, name, message }) => ({ key: key && keyFile(key) === file ? key : file, name, message })) }
 }
 
 export type ServeOptions = { port?: number; env?: NodeJS.ProcessEnv; idleMs?: number; ctx?: Partial<Ctx>; onIdle?: () => void }
@@ -121,14 +126,16 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
     }
     if (path === '/mcp') return mcp(req, res)
     if (path === '/api/projects' && req.method === 'GET') {
-      const kept = await projectsKept(ctx)
+      const { kept, unreadable } = await projectsKept(ctx, url.searchParams.get('p'))
 
-      return json(res, 200, { lang: getLang(), version: VERSION, projects: kept.map(p => ({ key: p.key, name: p.name, path: p.path, revision: p.revision ?? 0, open: p.ledger.filter(i => i.status === 'open').length })) })
+      return json(res, 200, { lang: getLang(), version: VERSION, unreadable: unreadable.map(({ key, name }) => ({ key, name })), projects: kept.map(p => ({ key: p.key, name: p.name, path: p.path, revision: p.revision ?? 0, open: p.ledger.filter(i => i.status === 'open').length })) })
     }
     if (path === '/api/board' && req.method === 'GET') {
-      const kept = await projectsKept(ctx)
       const key = url.searchParams.get('p')
+      const { kept, unreadable } = await projectsKept(ctx, key)
       const chosen = kept.find(p => p.key === key) ?? (key ? undefined : kept[0])
+      const bad = chosen ? undefined : unreadable.find(p => p.key === key) ?? (key ? undefined : unreadable[0])
+      if (bad) return json(res, 500, { error: 'unreadable', message: bad.message, lang: getLang() })
       if (!chosen) return json(res, 404, { error: 'no_project', lang: getLang() })
       const { json: board } = await boardOf(ctx, projectRefOf(chosen.path), url.searchParams.get('done') === '1')
       const body = JSON.stringify({ ...board, lang: getLang() })
@@ -218,7 +225,8 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
   const info: ServerInfo = { port, token, pid: process.pid, startedAt: Date.now(), version: VERSION }
   const file = paths(env).server
   await writeAtomic(file, JSON.stringify(info))
-  await lockDown(file).catch(() => {})
+  // Not closed: written down, so every board says so while this server runs (T-113).
+  if (!(await lockDown(file).catch(() => false))) await writeAtomic(file, JSON.stringify(Object.assign(info, { isNotClosed: true })))
 
   const idleMs = options.idleMs ?? IDLE_MS
   const timer = setInterval(() => {

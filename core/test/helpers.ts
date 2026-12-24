@@ -260,3 +260,16 @@ export function watchFs(links: Record<string, string> = {}): { remote: string[];
     },
   }
 }
+
+/** The real node:fs/promises, whose functions a test stands in for; `restore` puts them back. */
+export function patchFs(swap: (fsp: Record<string, (...args: never[]) => unknown>) => void): () => void {
+  const fsp = createRequire(import.meta.url)('node:fs/promises') as Record<string, (...args: never[]) => unknown>
+  const real = { ...fsp }
+  swap(fsp)
+  syncBuiltinESMExports()
+
+  return () => {
+    Object.assign(fsp, real)
+    syncBuiltinESMExports()
+  }
+}

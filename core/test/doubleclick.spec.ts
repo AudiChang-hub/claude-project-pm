@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -102,6 +102,21 @@ for (const lang of LANGS) {
       assert.equal(c.said.at(-2)!.trim().split('\n')[0], ct('init.done', { n: (await readLog(w.env)).entries.length }).trim().split('\n')[0])
       assert.equal(c.asked, 2)
       assert.deepEqual(board.calls, [])
+    })
+
+    test('a CLAUDE.md that is a broken link: says so and only waits to close (T-113)', async t => {
+      const [file, gone] = [join(w.repo, 'CLAUDE.md'), join(w.root, 'acme-gone.md')]
+      try {
+        symlinkSync(gone, file, 'file')
+      } catch (err) {
+        if (process.platform !== 'win32') throw err
+
+        return t.skip('this Windows account may not make file links')
+      }
+      const c = consoleWith(true, true)
+      assert.equal(await doubleClick(w.repo, ie, c, opened().open), 1)
+      assert.deepEqual(c.said, [ct('init.brokenLink', { reason: ct('link.broken', { file, target: gone }) }), ct('click.close')])
+      assert.equal(c.asked, 1)
     })
 
     test('closing the window instead of Enter changes nothing', async () => {
