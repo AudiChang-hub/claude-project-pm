@@ -7819,6 +7819,25 @@ for (const lang of ['zh', 'en'] as const) {
   })
 }
 
+test("T-114 D: a session's record says a turn is under way from its start to its end, and no longer", ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_open', files)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start(START)
+  const kept = () => JSON.parse(files.get(`${DIR}/sessions/local_open.json`)!) as { turnStartedAt?: number; turnAt: number }
+  await $.turn.start({ turnId: 'one' } as never)
+  expect(kept().turnStartedAt).toBe(NOW)
+  await clock.advance(1_000)
+  // An agent's own turns are not the session's.
+  await $.turn.start({ turnId: 'sub', agentId: 'a1' } as never)
+  expect(kept().turnStartedAt).toBe(NOW)
+  await $.turn.complete({ answer: 'Coupon field added.', durationMs: 1, isAborted: false, turnId: 'one', reason: 'answer' })
+  expect('turnStartedAt' in kept()).toBe(false)
+  expect(kept().turnAt).toBe(NOW + 1_000)
+})
+
 // ── T-114 (D): an owner the app no longer lists (archived), by the state it was in when last seen ──
 
 /** Its last turn, 10 minutes ago, as the app's list gave its last activity. */
@@ -7872,6 +7891,18 @@ for (const lang of ['zh', 'en'] as const) {
     ['waiting for the user', { track: { ask: 'Keep the v1 columns?' } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
     ["waiting for the user, by the core's report", { track: {}, actor: { report: { status: 'waiting_user', summary: 'Keep the v1 columns?' } } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
   ]
+  // It waited on its own background work, or was in the middle of a turn: nothing of either goes on, and it never said it was done.
+  const open = (why: () => string) => () => ({ why: why(), tag: statusText('open', null, 'tag'), label: statusText('open', null, 'label'), at: step('stopped') })
+  const waited = open(() => t('blocker.why.goneWaiting', { tasks: 'acme dev server' }))
+  const cut = open(() => t('blocker.why.goneInTurn'))
+  const done = (reportAt: number) => ({ report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt })
+  UNFINISHED.push(
+    ['waiting on its own background work', { track: { background: BACK } }, waited],
+    ['reported done before its background work began', { track: { ...done(BACK_AT - 1000), background: BACK } }, waited],
+    ['in the middle of a turn', { track: { ...done(NOW - 700_000), turnAt: NOW - 650_000, planAt: NOW - 650_000, turnStartedAt: NOW - 600_000 } }, cut],
+    ['in the middle of its first turn', { track: { lastAnswer: '', turnAt: 0, planAt: 0, lastPrompt: 'Add the coupon field', turnStartedAt: NOW - 600_000 } }, cut],
+    ['in the middle of a turn, by a task list changed after the last one ended', { track: { plan: [{ content: 'Write the tests', status: 'completed' }], turnAt: NOW - 650_000, planAt: NOW - 600_000 } }, cut],
+  )
   for (const [name, kept, words] of UNFINISHED) {
     test(`T-114 D (${lang}): an archived owner last seen unfinished holds the close, says which state and what to do (${name})`, options, async ($, on) => {
       const w = await goneWorld($, on, lang, kept)
@@ -7922,7 +7953,8 @@ for (const lang of ['zh', 'en'] as const) {
   const FINISHED: [string, Parameters<typeof goneWorld>[3]][] = [
     ['reported done', { track: { report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: NOW - 600_000 } }],
     ['its last words leave nothing', { track: { lastAnswer: 'Coupon field added, tests pass.' } }],
-    ['a background program ended with it', { track: { background: BACK } }],
+    ['reported done beside a background program', { track: { ...done(NOW - 600_000), background: BACK } }],
+    ['reported done in the turn it was archived in', { track: { ...done(NOW - 600_000), turnAt: NOW - 700_000, planAt: NOW - 700_000, turnStartedAt: NOW - 650_000 } }],
     ['asked, then reported done through the core', { track: { report: { status: 'waiting_user', summary: 'Which?' }, reportAt: NOW - 600_000 }, actor: { report: { status: 'done', delivery: 'released', summary: 'Released' } } }],
     ['no record of it', {}],
   ]

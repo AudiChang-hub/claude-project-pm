@@ -1906,29 +1906,50 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
 
 /** The kept record and word of session `id`, no longer listed, as a session that stopped then; null when nothing says where it stood. */
 export function goneSessionOf(id: string, kept: Track | null | undefined, heard: LastWord | undefined): GoneSession | null {
-  const track = hasReport(kept) ? kept : undefined
+  // One cut off in its very first turn holds no words yet, but that turn.
+  const track = kept && (kept.turnStartedAt !== undefined || hasReport(kept)) ? kept : undefined
   // A status held while its transcript was to be read again is no word of its own: nothing reads it any more.
   const { held: _held, ...said } = heard ?? NO_WORD_HEARD
   const word = said.said && !said.error ? said : undefined
   if (!track && !word) return null
-  const spokeAt = Math.max(track?.turnAt ?? 0, track?.planAt ?? 0, track?.reportAt ?? 0)
+  const spokeAt = Math.max(track?.turnAt ?? 0, track?.turnStartedAt ?? 0, track?.planAt ?? 0, track?.reportAt ?? 0)
   const heardAt = Date.parse(word?.activity ?? '') || 0
   // Its last turn and the word read of it are the same moment a little apart: the word's, by which it is told (limitOf).
   const lastActivityAt = word && heardAt >= spokeAt - BEHIND_MS ? word.activity : new Date(spokeAt).toISOString()
   const session: Session = { id, title: track?.title || id, cwd: track?.cwd ?? '', isRunning: false, lastActivityAt, isPinned: false, hasOpenPr: false }
   const live = track && liveTracks([session], { [id]: track }, word ? { [id]: word } : {})[id]
 
+  const cut = track && cutOf(track, Date.parse(lastActivityAt) || 0)
+
   // What it ran in the background ended with it.
-  return { session, track: live && { ...live, background: [] }, word }
+  return { session, track: live && { ...live, background: [] }, word, ...(cut ? { cut } : {}) }
+}
+
+/**
+ * What a session last seen at `at` was in the middle of and never said was done. A turn that had not ended, by its start
+ * (an older mod's track: a task list changed after the last turn's end), with neither a report nor a wrap_up of its own
+ * since; or the background work it waited on, as statusOf has a listed session wait (isReportedDoneBeside).
+ */
+function cutOf(track: Track, at: number): GoneSession['cut'] {
+  const turnFrom = track.turnStartedAt ?? (track.planAt > track.turnAt ? track.turnAt : null)
+  if (turnFrom !== null && Math.max(track.reportAt ?? 0, track.recapAt ?? 0) <= turnFrom) return { by: 'turn' }
+  const waited = backgroundOf(track, at)
+
+  return waited.length && !isReportedDoneBeside(track, waited) ? { by: 'background', tasks: waited.map(task => task.label) } : undefined
 }
 const NO_WORD_HEARD: LastWord = { said: '', isAsking: false, isWaiting: false, activity: '', error: null }
 
 /** Where it stood, with what GitHub and git say now of the CI and the push its words leave. */
-export function goneOwnerOf(gone: GoneSession, ci?: CiCheck, push?: PushCheck): GoneOwner {
+export function goneOwnerOf({ cut, ...gone }: GoneSession, ci?: CiCheck, push?: PushCheck): GoneOwner {
   // Judged past the time in which words alone say it waits on something: nothing of it runs any more.
   const at = (Date.parse(gone.session.lastActivityAt) || 0) + WAITING_MINUTES * 60_000
 
-  return { ...gone, ci, push, status: statusOf(gone.session, gone.track, gone.word, at, ci, push) }
+  const status = statusOf(gone.session, gone.track, gone.word, at, ci, push)
+  // A turn cut off is the last that is known of it, whatever the one before left, but for a usage limit, which says when
+  // it could go on. Background work holds it where nothing else does.
+  const isCut = cut?.by === 'turn' ? status !== 'limit' : !!cut && (status === 'done' || status === 'stale')
+
+  return isCut ? { ...gone, ci, push, status: 'open', cut } : { ...gone, ci, push, status }
 }
 
 /** Whether it had not finished when it was last seen, so that its open work item needs another owner. */
@@ -1959,10 +1980,13 @@ export function goneStatusText(gone: GoneOwner, form: 'tag' | 'label'): string {
 /** Why an owner no longer listed keeps its item from closing, and what to do; null once it had finished. The mod's rule and the core's. */
 export function goneBlocker(gone: GoneOwner): string | null {
   if (!isGoneOpen(gone)) return null
-  const { session, track, word, status, ci, push } = gone
+  const { session, track, word, status, ci, push, cut } = gone
   const resets = status === 'limit' ? limitOf(session, track, word)?.resets : null
-  const why =
-    status === 'failed' && ci?.target
+  const why = cut
+    ? cut.by === 'turn'
+      ? t('blocker.why.goneInTurn')
+      : t('blocker.why.goneWaiting', { tasks: clip(cut.tasks.join(t('list.steps')), 120) })
+    : status === 'failed' && ci?.target
       ? t('blocker.ciFailedOn', { target: ci.target })
       : status === 'ci'
         ? t('blocker.ciRunning')
@@ -1971,7 +1995,8 @@ export function goneBlocker(gone: GoneOwner): string | null {
           : resets
             ? t('blocker.why.limitResumes', { time: resets })
             : t(`blocker.why.${status === 'open' ? openWhy(session, track, word) : (status as 'limit' | 'asking' | 'failed')}`)
-  const said = clip((status === 'open' && errorEndOf(session, track, word)?.said) || quoteOf(track, word), 120)
+  // The turn that was cut off said nothing yet: what is kept is of the one before.
+  const said = cut?.by === 'turn' ? '' : clip((status === 'open' && errorEndOf(session, track, word)?.said) || quoteOf(track, word), 120)
 
   return t('blocker.gone', { title: sessionName(session, track), why, said: said ? t('blocker.goneSaid', { said }) : '', next: t('blocker.goneNext') })
 }

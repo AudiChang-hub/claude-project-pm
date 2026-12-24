@@ -47,6 +47,7 @@ export function trackOf(actor: Actor): Track {
     lastPrompt: actor.lastPrompt ?? '',
     lastAnswer: actor.lastAnswer ?? '',
     turnAt: actor.turnAt ?? actor.lastSeenAt ?? 0,
+    ...((actor.promptAt ?? 0) > (actor.turnAt ?? 0) ? { turnStartedAt: actor.promptAt } : {}),
     planAt: actor.planAt ?? 0,
     ...(actor.background ? { background: actor.background } : {}),
     ...(actor.agents ? { agents: actor.agents } : {}),
@@ -197,7 +198,7 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
     // A desktop session (local_…) no list holds: its track is in the mod's folder; the desktop app alone knows if it still runs.
     const actor = actorById.get(id)
     const track = withReport(await loadLegacyTrack(id, env), actor) ?? (actor ? trackOf(actor) : null)
-    const activeTime = track ? Math.max(track.turnAt, track.planAt, track.reportAt ?? 0) : 0
+    const activeTime = track ? Math.max(track.turnAt, track.turnStartedAt ?? 0, track.planAt, track.reportAt ?? 0) : 0
     // Not in the app's list, and nothing since it was taken: archived, an owner gone as the pane has it (T-59). What is
     // kept of it says whether it had finished (T-114).
     if (archived.some(s => s.id === id) || (round && isUnlisted(id, activeTime, round, pmId))) {

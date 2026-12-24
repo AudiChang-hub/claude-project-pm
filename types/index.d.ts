@@ -52,6 +52,8 @@ export type Track = {
   lastAnswer: string
   /** When the last turn ended, ms. */
   turnAt: number
+  /** When the turn now under way started, ms (T-114): gone once it ends; absent in a track an older mod wrote. */
+  turnStartedAt?: number
   /** When the task list last changed, ms. */
   planAt: number
   /** When wrap_up last wrote the recap, ms: a turn that ends after it without its own wrap_up drops it. */
@@ -282,8 +284,14 @@ export type ProjectTrouble = { blocked: ProjectBlocked | null; damaged: DamagedF
 export type Status = 'running' | 'asking' | 'failed' | 'limit' | 'open' | 'unreleased' | 'ci' | 'waiting' | 'done' | 'stale'
 
 /** What is kept of a session the app no longer lists: its record and its last word, as they were when it was last seen. */
-export type GoneSession = { session: Session; track: Track | undefined; word: LastWord | undefined }
-/** The same with where it stood: the status its record, its words, git and GitHub give, its processes gone with it. */
+export type GoneSession = {
+  session: Session
+  track: Track | undefined
+  word: LastWord | undefined
+  /** What it was in the middle of and never said was done: a turn, or work of its own in the background (their names). */
+  cut?: { by: 'turn' } | { by: 'background'; tasks: string[] }
+}
+/** The same with where it stood: the status its record, its words, git and GitHub give; `cut` only where that decides it. */
 export type GoneOwner = GoneSession & { status: Status; ci?: CiCheck; push?: PushCheck }
 
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */

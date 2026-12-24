@@ -274,6 +274,8 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'blocker.why.blocked': '回報工作卡住了',
   'blocker.why.saysInProgress': '最後的交付狀態寫著進行中',
   'blocker.why.saysStuck': '最後的交付狀態寫著卡住',
+  'blocker.why.goneWaiting': '還在等自己的背景工作（{tasks}），之後沒有回報完成',
+  'blocker.why.goneInTurn': '有一輪工作還沒跑完',
   'blocker.why.unread': '的對話紀錄正在重新讀取，目前的狀態還沒確認，請稍後再試',
 
   // The ledger's answers.
@@ -988,6 +990,8 @@ Delivery: pending (what it waits on)`,
   'blocker.why.blocked': 'reported its work is blocked',
   'blocker.why.saysInProgress': 'ended with a delivery line that says in progress',
   'blocker.why.saysStuck': 'ended with a delivery line that says stuck',
+  'blocker.why.goneWaiting': 'was still waiting on its own background work ({tasks}), and never reported it done after that work began',
+  'blocker.why.goneInTurn': 'was in the middle of a turn',
   'blocker.why.unread': 'is having its transcript read again, so its status is not confirmed yet; try again in a moment',
 
   'ledger.empty': 'No work items yet.',

@@ -409,7 +409,12 @@ export const register: Register = (on, options) => {
 
   // The main conversation's turn that starts: a report made in it is kept with it (noteKeyState).
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) startTurn(e.turnId)
+    if (e.agentId === undefined) {
+      startTurn(e.turnId)
+      // An owner archived before this turn ends has not finished (goneSessionOf, T-114).
+      const now = await $.clock.now()
+      await changeMine($, t => ({ ...t, turnStartedAt: now })).catch(() => undefined)
+    }
 
     return next(e)
   })
@@ -422,6 +427,7 @@ export const register: Register = (on, options) => {
         ...t,
         lastAnswer: keepAnswer(e.answer, ANSWER_KEPT),
         turnAt: now,
+        turnStartedAt: undefined,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).
         endedInError: e.reason === 'error',
