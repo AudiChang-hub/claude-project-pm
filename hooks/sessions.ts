@@ -1350,6 +1350,28 @@ export function caveatOf(track: Track | undefined, push?: PushCheck): string | n
 }
 
 /**
+ * Whether the background work a session left running does not hold it (T-114): it reported done after starting every
+ * one of them, so the report speaks for the work with them running (a development server, say). Not one whose delivery,
+ * CI or own words say that CI or a release is still to come: that is what it waits on.
+ */
+function isReportedDoneBeside(track: Track, background: readonly BackgroundTask[]): boolean {
+  const { report, reportAt = 0 } = track
+  if (report?.status !== 'done' || report.delivery === 'pending') return false
+  const said = [report.summary, report.ci ? `CI ${report.ci}` : ''].filter(Boolean).join('\n')
+
+  return background.every(task => task.at < reportAt) && !isCiPending(said) && !isDeclaredOpen(said) && declaredOf(said) !== 'pending'
+}
+
+/** The background work a session left running, in one line, as its card and the board say it; '' for none. */
+export function backgroundText(track: Track | undefined, now: number): string {
+  const running = backgroundOf(track, now)
+  if (!running.length) return ''
+  const tasks = running.map(task => t('board.backgroundTask', { label: clip(task.label, 80), ago: ago(task.at, now) })).join(t('list.steps'))
+
+  return t('board.background', { n: running.length, tasks })
+}
+
+/**
  * What the CI the words left running comes to, as GitHub last answered for those same words:
  * `ci` while it runs or cannot be checked, `failed` once it failed, null when it passed or none is running.
  */
@@ -1404,7 +1426,9 @@ export function statusOf(
     if (pending) return pending
     // A session that ended its turn to wait on its own background work has not stopped midway,
     // whatever its task list still holds: while the work runs (its notification not yet in), however long that takes.
-    if (backgroundOf(track, now).length > 0) return 'waiting'
+    // One that reported done after starting it does not wait on it: what is left is judged below (T-114).
+    const background = backgroundOf(track, now)
+    if (background.length > 0 && !isReportedDoneBeside(track, background)) return 'waiting'
     // Words alone say the same for a while: a session that never came back has stopped after all.
     // Only for a turn that left neither a report nor a wrap_up recap: one that did said where it stands, and the work it
     // waits on is tracked (its background commands and agents, above). Its words may well describe waiting (要等它完成
@@ -2005,7 +2029,7 @@ export function boardText(input: BoardInput): string {
   for (const r of rows) {
     const isOwner = openLedger.some(item => isSameId(item.owner, r.one.id))
     const isCaveat = !!caveatOf(r.track, push[r.one.id]) && settled(r.one.id) === undefined
-    if (!input.isIncludingDone && !isActive(r.status) && !isCaveat && !r.one.hasOpenPr && !isOwner) continue
+    if (!input.isIncludingDone && !isActive(r.status) && !isCaveat && !r.one.hasOpenPr && !isOwner && !backgroundOf(r.track, now).length) continue
     listed += 1
     const flags = [r.one.hasOpenPr ? t('board.flag.pr') : '', r.one.isPinned ? t('board.flag.pinned') : ''].filter(Boolean).join(t('list.joiner'))
     const heading = `### [${statusText(r.status, r.limit, 'tag')}] ${sessionName(r.one, r.track)}`
@@ -2036,11 +2060,8 @@ export function boardText(input: BoardInput): string {
       if (!report && r.track.recap) lines.push(t('board.recap', { text: clip(r.track.recap, SAID) }))
       else if (!report && r.track.lastAnswer) lines.push(t('board.answer', { text: clip(r.track.lastAnswer, SAID) }))
       if (r.track.ask) lines.push(t('board.ask', { text: r.track.ask }))
-      const background = backgroundOf(r.track, now)
-      if (background.length) {
-        const tasks = background.map(task => t('board.backgroundTask', { label: clip(task.label, 80), ago: ago(task.at, now) })).join(t('list.steps'))
-        lines.push(t('board.background', { n: background.length, tasks }))
-      }
+      const background = backgroundText(r.track, now)
+      if (background) lines.push(background)
     } else {
       const said = r.word?.error ? t('board.readFailed', { error: r.word.error }) : (r.word ? clip(r.word.said, WORD_SHOWN) : t('board.reading'))
       lines.push(t('board.untracked', { said }))

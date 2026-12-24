@@ -6,7 +6,7 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, hasDelivered, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, hasDelivered, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import { progressOf } from './progress'
@@ -226,7 +226,7 @@ function paneModel(d: PaneInputs, view: Scope) {
   const isOwner = (one: Session) => ledgers.some(({ item }) => isSameId(item.owner, one.id))
   /** The sessions in sight: the session list's and the core's, as the web board's actors are (core/src/tools.ts). */
   const active = (list: Session[]) =>
-    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one)).sort(byRank)
+    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one) || backgroundOf(all[one.id], now).length > 0).sort(byRank)
 
   // ── Header and KPIs ──
 
@@ -528,6 +528,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     // Its context, idle time and what waking it costs (T-48); the PM's, its last compaction too.
     const context = contextLine(one, track, liveFigures[one.id], now)
     const compacted = isPm ? compactedLine(track) : null
+    // What it left running in the background, also once it reported done beside it (T-114).
+    const background = backgroundText(track, now)
     // Its sweep ring (T-63): the steps round a dial with "3/7" in it; with no plan, the dial holds its rune. Where the
     // surface draws no Svg, the card is as before: its mark as a dot.
     const done = plan.length - left.length
@@ -587,6 +589,11 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {compacted && (
           <Text key={`compacted:${one.id}`} size="footnote" dimColor tabular wrap="truncate-end">
             {compacted}
+          </Text>
+        )}
+        {background && (
+          <Text key={`background:${one.id}`} size="footnote" dimColor wrap="truncate-end">
+            {background}
           </Text>
         )}
         {current && (

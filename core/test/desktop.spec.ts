@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
-import { STATUS, boardText, keyFile, kpiOf, projectKey } from '../../hooks/sessions'
+import { STATUS, ago, boardText, keyFile, kpiOf, projectKey } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
 import { ROUND_FRESH_MS, projectSessions } from '../src/actors'
 import { boardCommand } from '../src/cli'
@@ -572,6 +572,25 @@ for (const lang of LANGS) {
       await ledgerTool(w.ctx('local_pm'), { action: 'agent_done', agent: 'a1b2c3', status: 'dropped' })
       await close()
       assert.equal(await isDone(), true)
+    })
+
+    test('a report of done made after a background program was started closes the item, and the board still says the program runs (T-114 B)', async () => {
+      const startedAt = NOW - 1_200_000
+      const put = (reportAt: number) =>
+        write(join(legacy, 'sessions', 'local_ask.json'), track('local_ask', w.repo, { title: 'Retire v1 coupon fields', report: { status: 'done', delivery: 'not_needed', summary: 'Fields retired' }, reportAt, background: [{ id: 'b1', label: 'acme dev server', at: startedAt }] }))
+      ledgerOf([item(1, 'local_ask', 'open', NOW - 3_600_000)])
+      const background = t('board.background', { n: 1, tasks: t('board.backgroundTask', { label: 'acme dev server', ago: ago(startedAt, NOW) }) })
+      const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const actorOf = async () => (await boardOf(w.ctx('local_pm'), ref, false)).json.actors.find(a => a.id === 'local_ask')!
+      put(startedAt - 1)
+      assert.ok((await close()).includes(t('blocker.why.waiting')))
+      assert.deepEqual([(await actorOf()).status, (await actorOf()).background], ['waiting', background])
+      put(NOW - 10 * 60_000)
+      await close()
+      assert.equal((await loadProject(ref, w.env)).ledger[0]!.status, 'done')
+      const actor = await actorOf()
+      assert.deepEqual([actor.status, actor.background, actor.isActive], ['done', background, true])
+      assert.ok((await boardOf(w.ctx('local_pm'), ref, false)).text.includes(background))
     })
 
     test('items an older core closed without closedAt get their last update as it, once, after a backup, with nothing else changed (T-74)', async () => {

@@ -19,6 +19,7 @@ import {
   agentTime,
   ago,
   backgroundOf,
+  backgroundText,
   boardText,
   cardSummary,
   caveatOf,
@@ -588,6 +589,8 @@ export type BoardActor = {
   context: string | null
   /** The PM's last compaction: "Compacted the conversation: 310k → 21k", else null. */
   compacted: string | null
+  /** What it left running in the background, also once it reported done beside it (T-114), else null. */
+  background: string | null
 }
 
 /** A body of the galaxy as the web board's card shows it: `key` names it in the picture; `ref` the session or agent, for programs. */
@@ -819,10 +822,11 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
         current: now_ ? `▸ ${now_.content}${left.length > 1 ? t('pane.moreSteps', { n: left.length - 1 }) : ''}` : null,
         caveat: caveat ? clip(caveat, 160) : null,
         summary: clip(cardSummary(kept, words[s.id]), 160),
-        isActive: isActive(status) || !!caveat || s.hasOpenPr || isOwner(s),
+        isActive: isActive(status) || !!caveat || s.hasOpenPr || isOwner(s) || backgroundOf(track, now).length > 0,
         untracked: !kept,
         context: contextLine(s, track, undefined, now),
         compacted: s.id === project.pmId ? compactedLine(track) : null,
+        background: backgroundText(track, now) || null,
       }
     })
     .sort((a, b) => STATUS[a.status].rank - STATUS[b.status].rank || b.at - a.at)

@@ -1370,6 +1370,8 @@
     // Its context, idle time and what waking it costs (T-48); the PM's card, its last compaction too.
     if (one.context) body.append(el('p', 'scard__context', one.context))
     if (one.compacted) body.append(el('p', 'scard__context', one.compacted))
+    // What it left running in the background (T-114).
+    if (one.background) body.append(el('p', 'scard__context', one.background))
     if (one.current) body.append(el('p', `scard__current${one.status === 'open' ? ' is-open' : ''}`, one.current))
     if (one.caveat) {
       const line = el('p', 'scard__caveat')

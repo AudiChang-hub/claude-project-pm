@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { HELD_MS, QUOTE, applyPlan, betterCi, boardText, cardSummary, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { ago, HELD_MS, QUOTE, applyPlan, betterCi, boardText, cardSummary, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
@@ -7466,4 +7466,63 @@ for (const lang of ['zh', 'en'] as const) {
       expect(w.status()).toBe('done')
     })
   }
+}
+
+// ── T-114 (B): a report of done made after a background program was started ──
+
+const BACK_AT = NOW - 1_200_000
+const BACK = [{ id: 'b1', label: 'acme dev server', at: BACK_AT }]
+
+test('T-114 B: a report of done counts over a background program started before it; no report, an older one or one that waits on CI or a release does not', ZH, async () => {
+  const one = { id: 'x', title: 't', cwd: PROJECT, isRunning: false, lastActivityAt: new Date(NOW - 600_000).toISOString(), isPinned: false, hasOpenPr: false }
+  const status = (report: object | undefined, extra: object = {}) => statusOf(one, track('x', { lastAnswer: 'ok', background: BACK, ...(report ? { report, reportAt: NOW - 600_000 } : {}), ...extra }) as never, undefined, NOW)
+  const done = { status: 'done', summary: 'Coupon field added, tests pass' }
+  for (const report of [done, { ...done, delivery: 'released' }, { ...done, delivery: 'not_needed' }]) expect(status(report)).toBe('done')
+  // No report, or one made before the program was started (or in the same moment): it waits, as before.
+  expect(status(undefined)).toBe('waiting')
+  expect(status(done, { reportAt: BACK_AT - 1 })).toBe('waiting')
+  expect(status(done, { reportAt: BACK_AT })).toBe('waiting')
+  expect(status(done, { background: [...BACK, { id: 'b2', label: 'load test', at: NOW - 300_000 }] })).toBe('waiting')
+  // It says CI or the release is still to come: in its delivery, its CI, or its own words.
+  for (const extra of [{ delivery: 'pending' }, { ci: 'pending' }, { ci: 'CI is still running' }, { summary: '已推送，CI 還在跑' }, { summary: 'Pushed; waiting for CI' }, { summary: '改好了\n交付：待發布' }, { summary: 'Fixed\nDelivery: pending' }]) expect(status({ ...done, ...extra })).toBe('waiting')
+  // Any other report is as before.
+  expect(status({ status: 'in_progress', summary: 'x' })).toBe('waiting')
+  expect(status({ status: 'waiting_user', summary: 'x' })).toBe('asking')
+  // The other conditions still hold.
+  expect(status(done, { plan: [{ content: 'Write the tests', status: 'pending' }] })).toBe('open')
+})
+
+for (const lang of ['zh', 'en'] as const) {
+  const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
+  for (const [when, reportAt] of [['before', BACK_AT - 60_000], ['after', NOW - 600_000]] as const) test(`T-114 B (${lang}): an item whose owner reported done ${when} its program was started, and the program on the board and the pane`, options, async ($, on) => {
+    const files: Files = new Map()
+    files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+    files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { report: { status: 'done', delivery: 'not_needed', summary: 'Coupon field added' }, reportAt, background: BACK })))
+    const clock = mock.clock(on, { now: NOW })
+    world(on, 'local_pm', files)
+    await $.session.start(START)
+    setLang(lang === 'zh' ? 'zh-TW' : 'en')
+    await clock.advance(400)
+    const call = async (tool: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
+    const close = () => call('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+    const status = () => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status
+    const background = t('board.background', { n: 1, tasks: t('board.backgroundTask', { label: 'acme dev server', ago: ago(BACK_AT, NOW) }) })
+    if (when === 'before') {
+      expect(await call('board')).toContain(background)
+      expect(await close()).toContain(t('blocker.why.waiting'))
+      expect(status()).toBe('open')
+      return
+    }
+    expect(await call('board')).not.toContain(`[${t('status.waiting.tag')}]`)
+    await close()
+    expect(status()).toBe('done')
+    // Nothing keeps the session in sight now but its program.
+    const shown = await call('board')
+    expect(shown).toContain(`[${t('status.done.tag')}] 商品列表頁`)
+    expect(shown).toContain(background)
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    await ui.unmount()
+    expect(texts).toContain(background)
+  })
 }
