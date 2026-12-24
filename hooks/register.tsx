@@ -10,6 +10,7 @@ import {
   LEDGER_TOOL,
   MGMT,
   PANE,
+  PAUSE,
   POLL_MS,
   REPORT_TOOL,
   ROLE,
@@ -32,6 +33,7 @@ import {
   noteKeyState,
   noticeProject,
   openBoard,
+  pause,
   reason,
   refresh,
   refreshSoon,
@@ -528,6 +530,13 @@ export const register: Register = (on, options) => {
     refreshSoon($, 100)
 
     return { consumed: `project-pm: update from ${id}` }
+  })
+
+  // The mod's own wait for a round under way (actions.ts waitFor): answered here, no server is asked.
+  on('mcp.call', { server: PAUSE }, async ($, e) => {
+    await pause($, e.args)
+
+    return { value: { content: [], isError: false } }
   })
 
   on('tool.call', { tool: BOARD_TOOL }, async ($, e, next) => {

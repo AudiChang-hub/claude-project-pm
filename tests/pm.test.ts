@@ -5257,6 +5257,209 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+// ── T-111: whoever needs a fresh round waits for one ──
+
+/**
+ * A PM whose app answers when told to: each list_sessions and list_events call, once `hold` names its tool, waits in
+ * `waiting` until it is let go (`answer`, the oldest first). `lists` counts the lists asked for, `most` how many rounds
+ * asked for one at the same time; `list` is what the app lists as each call comes in.
+ */
+async function heldApp($: Parameters<TestBody>[0], on: On, extra: { sessions?: object[]; host?: Host } = {}) {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_a')], nextId: 2 }))
+  const row = (id: string, title: string, more: object = {}) => ({ sessionId: id, title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600_000).toISOString(), ...more })
+  const app = { list: extra.sessions ?? [row('local_a', '商品列表頁')], hold: '' as '' | 'list_sessions' | 'list_events', lists: 0, open: 0, most: 0, events: [] as string[] }
+  const waiting: { tool: string; go: () => void }[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  const text = (body: string) => ({ value: { content: [{ type: 'text' as const, text: body }], isError: false } })
+  const held = (tool: string) => (app.hold === tool ? new Promise<void>(go => void waiting.push({ tool, go })) : Promise.resolve())
+  on('mcp.call', { tool: 'list_sessions' }, async () => {
+    app.lists += 1
+    app.open += 1
+    app.most = Math.max(app.most, app.open)
+    const listed = JSON.stringify(app.list)
+    await held('list_sessions')
+    app.open -= 1
+
+    return text(listed)
+  })
+  on('mcp.call', { tool: 'list_events' }, async ($, e) => {
+    const id = String(e.args?.session_id)
+    app.events.push(id)
+    await held('list_events')
+
+    return text(`[assistant] ${id} 要用哪個顏色？\n[result] done (success), 1 turns`)
+  })
+  const counts: Counts = { reads: 0, calls: [] }
+  world(on, 'local_pm', files, [], extra.host, [], [], counts)
+  await $.session.start(START)
+  await clock.advance(400)
+  /** Until `is` holds, however slow the machine: the rounds' own work goes on while the clock stands still. */
+  const until = async (is: () => boolean) => {
+    for (let i = 0; i < 2_000 && !is(); i++) await clock.advance(0)
+    expect(is()).toBe(true)
+  }
+  /** Answers the call that waits, once there is one. */
+  const answer = async () => {
+    await until(() => waiting.length > 0)
+    waiting.shift()!.go()
+  }
+  /** A tool called and not waited for: `text` once it answered. */
+  const call = (name: string, input: object = {}) => {
+    const made = { text: null as string | null }
+    void $.tool.call({ tool: `mcp__project-pm__${name}`, ...input } as never).then(out => {
+      made.text = String((out as { result?: unknown }).result)
+    })
+
+    return made
+  }
+
+  return { files, app, waiting, clock, row, answer, until, call, calls: counts.calls }
+}
+
+test('T-111: a board asked for while a round is at work waits for it, and answers from a round begun after it was asked', ZH, async ($, on) => {
+  const { app, waiting, clock, row, answer, until, call, calls } = await heldApp($, on)
+  app.hold = 'list_sessions'
+  // The poll's round has asked the app for its list; then a session opens, and the PM asks for the board.
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const before = app.lists
+  app.list = [...app.list, row('local_b', '金流對帳')]
+  const board = call('board')
+  await clock.advance(1)
+  expect(board.text).toBeNull()
+  // The round at work ends: it knows nothing of the new session, so it is not the one to answer from.
+  await answer()
+  await until(() => waiting.length === 1)
+  expect(board.text).toBeNull()
+  await answer()
+  await until(() => board.text !== null)
+  expect(board.text).toContain('金流對帳')
+  // Its wait is the mod's own (PAUSE): no server was asked for one.
+  expect(calls).not.toContain('wait')
+  expect(app.lists - before).toBe(1)
+  expect(app.most).toBe(1)
+})
+
+test('T-111: callers who ask while a round is at work share the next one, as wide as the widest asked', ZH, async ($, on) => {
+  const asked: string[] = []
+  const other = 'C:\\Users\\dev\\Projects\\Weather app'
+  const host: Host = (argv, cwd) => {
+    if (argv[0] === 'git') asked.push(String(cwd))
+
+    return { exitCode: 1, stdout: '' }
+  }
+  const { files, app, waiting, clock, answer, until, call } = await heldApp($, on, { host })
+  files.set(`${DIR}/sessions/local_w.json`, JSON.stringify(track('local_w', { cwd: other, lastAnswer: '已 commit 9b8c7d6，還沒 push。' })))
+  app.list = [...app.list, { ...app.list[0], sessionId: 'local_w', title: '天氣圖示', cwd: other } as never]
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const before = app.lists
+  const narrow = call('board')
+  const wide = call('board', { scope: 'all' })
+  const again = call('board')
+  await clock.advance(1)
+  await answer()
+  await until(() => waiting.length === 1)
+  // The round at work was the PM's own project's; no one has an answer yet.
+  expect(asked.some(cwd => cwd.includes('Weather'))).toBe(false)
+  expect([narrow.text, wide.text, again.text]).toEqual([null, null, null])
+  await answer()
+  await until(() => [narrow, wide, again].every(one => one.text !== null))
+  expect(narrow.text).toContain('商品列表頁')
+  expect(again.text).toContain('商品列表頁')
+  expect(wide.text).toContain('天氣圖示')
+  // One round for the three of them, and it asked git about the other project's work.
+  expect(app.lists - before).toBe(1)
+  expect(asked.some(cwd => cwd.includes('Weather'))).toBe(true)
+  expect(app.most).toBe(1)
+})
+
+test('T-111: a close asked for while a round is at work is decided on a round begun after it', ZH, async ($, on) => {
+  const { files, app, waiting, clock, row, answer, until, call } = await heldApp($, on)
+  files.set(`${DIR}/sessions/local_a.json`, JSON.stringify(track('local_a', { lastAnswer: '匯出 CSV 完成。', endedInError: false })))
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  // Its owner has just been set to work again.
+  app.list = [row('local_a', '商品列表頁', { isRunning: true })]
+  const close = call('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+  await clock.advance(1)
+  await answer()
+  await answer()
+  await until(() => close.text !== null)
+  expect(close.text).toMatch(/結案被擋/)
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+})
+
+test('T-111: an app that never answers holds a board no longer than two waits of 20 seconds', ZH, async ($, on) => {
+  const { app, waiting, clock, until, call } = await heldApp($, on)
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const board = call('board')
+  await clock.advance(19_000)
+  expect(board.text).toBeNull()
+  // Without an answer for 20 seconds the round at work is given up, and one of the board's own is tried as long.
+  await clock.advance(1_000)
+  await until(() => waiting.length === 2)
+  expect(board.text).toBeNull()
+  await clock.advance(20_000)
+  await until(() => board.text !== null)
+  expect(board.text).toContain('商品列表頁')
+})
+
+test('T-111: a round that takes long but goes on keeps its place: no second one starts beside it', { ...ZH, timeoutMs: 20_000 }, async ($, on) => {
+  const { app, waiting, clock, row, answer, until, call } = await heldApp($, on)
+  // Four sessions acted: the round reads four transcripts, 15 seconds each, past a poll and past 20 seconds in all.
+  app.list = ['local_c', 'local_d', 'local_e', 'local_f'].map(id => row(id, id, { lastActivityAt: new Date(NOW).toISOString() }))
+  app.hold = 'list_events'
+  await clock.advance(30_000)
+  const before = app.lists
+  const board = call('board')
+  for (let i = 0; i < 4; i++) {
+    await until(() => waiting.length === 1)
+    expect(board.text).toBeNull()
+    await clock.advance(15_000)
+    expect(app.lists).toBe(before)
+    await answer()
+  }
+  await until(() => board.text !== null)
+  expect(app.lists).toBe(before + 1)
+  expect(board.text).toContain('local_f 要用哪個顏色？')
+  // Each transcript was read once.
+  expect(app.events.filter(id => id !== 'local_a').sort()).toEqual(['local_c', 'local_d', 'local_e', 'local_f'])
+})
+
+test('T-111: a round given up on that comes back keeps what it had read and stops there', ZH, async ($, on) => {
+  const { app, waiting, clock, row, answer, until } = await heldApp($, on)
+  app.list = ['local_c', 'local_d'].map(id => row(id, id, { lastActivityAt: new Date(NOW).toISOString() }))
+  app.hold = 'list_events'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  expect(app.events.slice(-1)).toEqual(['local_c'])
+  // Its first read hangs: the next poll's round takes its place and asks for the same transcript.
+  await clock.advance(30_000)
+  await until(() => waiting.length === 2)
+  expect(app.events.slice(-2)).toEqual(['local_c', 'local_c'])
+  // The first read answers after all: the round it belongs to reads nothing more.
+  await answer()
+  for (let i = 0; i < 200; i++) await clock.advance(0)
+  expect(app.events.filter(id => id === 'local_d')).toEqual([])
+  expect(waiting.length).toBe(1)
+  // The round in its place goes on.
+  await answer()
+  await until(() => waiting.length === 1)
+  expect(app.events.filter(id => id === 'local_d')).toEqual(['local_d'])
+  app.hold = ''
+  await answer()
+  const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  expect(board).toContain('local_c 要用哪個顏色？')
+  expect(board).toContain('local_d 要用哪個顏色？')
+})
+
 /**
  * T-100 (QA round): an agent's reply counts as an error's own words only in the app's own form: "API Error: …" with
  * its colon, or a usage limit's message whose first clause is the limit's words and nothing more. A report that only

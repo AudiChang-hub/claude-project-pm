@@ -489,7 +489,20 @@ async function transcriptOwner($: EngineInterface): Promise<string | null> {
 
 // ── Reading the other sessions ──
 
-let fetchingSince = 0
+/**
+ * A round under way (refresh): when something it asked last answered, and its end, which never fails. One without an
+ * answer for STUCK_MS is stuck: another may take its place, and it stops there should it come back (T-111).
+ */
+type RunningRound = { answeredAt: number; ended: Promise<void> }
+let running: RunningRound | null = null
+/** The one round that follows the one under way, for every caller who waits for it: as wide as the widest asked for. */
+let next: { isWide: boolean; ended: Promise<void> } | null = null
+
+/** Something the round under way asked has answered: it goes on. */
+async function noteAnswer($: EngineInterface) {
+  if (running) running.answeredAt = await $.clock.now()
+}
+
 const trackSeen = new Map<string, string>()
 /** Each session's status at the last refresh, so the PM hears about a change once. */
 let statusesBefore: Map<string, Status> | null = null
@@ -714,9 +727,10 @@ function isSlowReadDue(one: Session, track: Track | undefined, word: LastWord | 
 
 /**
  * Reads the last word of sessions untracked, tracked but behind, or whose track leaves how its last turn ended to the
- * transcript (a usage limit's words are there alone), that did something since they were last read.
+ * transcript (a usage limit's words are there alone), that did something since they were last read. `goesOn`: whether
+ * the round it is part of still has its place (refresh); without it, what was read is kept and nothing more is read.
  */
-export async function catchUp($: EngineInterface, list: Session[], asked = list) {
+export async function catchUp($: EngineInterface, list: Session[], asked = list, goesOn: () => Promise<boolean> = async () => true) {
   const known = await read($, lastWords)
   const tracked = await read($, tracks)
   const now = await $.clock.now()
@@ -742,6 +756,11 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list)
     if (tracked[one.id]?.endedInError === true) endReads.set(endKey(one), endReadsOf(one) + 1)
     fresh[one.id] = await readLastWord($, one)
     if (fresh[one.id]!.error && tracked[one.id]?.endedInError !== true) failedReads.set(endKey(one), failedReadsOf(one) + 1)
+    if (await goesOn()) continue
+    // Read too slowly for its round, but read: kept, unless the round in its place read of something later.
+    await update($, lastWords, all => ({ ...all, ...Object.fromEntries(Object.entries(fresh).filter(([id, word]) => !word.error && (all[id]?.activity ?? '') <= word.activity)) }))
+
+    return
   }
   // While a transcript is read again, the boards keep the status they last showed (T-100): held on its last word, in
   // the same write as the words just read, so no board shows what an unread transcript leaves in between.
@@ -764,6 +783,8 @@ async function run($: EngineInterface, argv: string[], cwd: string, timeoutMs: n
   } catch {
     // No such folder, no git or gh, or too slow: GitHub stays unasked.
     return null
+  } finally {
+    await noteAnswer($)
   }
 }
 
@@ -1077,9 +1098,87 @@ const RETRIES = 20
 let retriesLeft = RETRIES
 
 /**
- * One round: the sessions the app lists, their files and last words, and what git and GitHub say about the
- * work their words left. Only this session's project is asked about, unless `isWide` (the board tool's every
- * project, a ledger owner's work) or the board shows every project: each PM asks about its own.
+ * The name a hook waits under for a round another hook runs (T-111), as if it were an MCP server of its own: this mod's
+ * mcp.call hook answers it (pause), and nothing leaves the process. The engine gives a hook 10 to 40 seconds of its own
+ * time and then drops it, a board or a close with it; a `$` call in flight is free, a plain wait or a $.clock one is not.
+ */
+export const PAUSE = 'project-pm-pause'
+/** One pause at most: well inside the time the engine gives the hook that answers it. */
+const PAUSE_MS = 5_000
+const pauses = new Map<string, Promise<unknown>>()
+let pauseNo = 0
+
+/** Waits for `ended`, `ms` at most. */
+async function within($: EngineInterface, ended: Promise<unknown>, ms: number) {
+  let wake: () => void = () => undefined
+  const isUp = new Promise<void>(resolve => {
+    wake = resolve
+  })
+  const timer = $.clock.after(ms, () => wake())
+  await Promise.race([ended, isUp])
+  timer.cancel()
+}
+
+/** Answers a pause (PAUSE): once what it waits for has ended, or its time is up. */
+export async function pause($: EngineInterface, args: Record<string, unknown> | undefined) {
+  await within($, pauses.get(String(args?.id)) ?? Promise.resolve(), Number(args?.ms) || 0)
+}
+
+/**
+ * Waits for `ended` until nothing has answered for `patience` (`answeredAt` says when something last did): whether it
+ * ended. `isOwn`: this hook runs the round itself, whose `$` calls are in flight meanwhile: no pause is needed.
+ */
+async function waitFor($: EngineInterface, ended: Promise<unknown>, answeredAt: () => number, patience: number, isOwn = false): Promise<boolean> {
+  let isEnded = false
+  const end = ended.then(() => void (isEnded = true))
+  const id = String(++pauseNo)
+  pauses.set(id, end)
+  let before = -Infinity
+  try {
+    while (!isEnded) {
+      const now = await $.clock.now()
+      // Timers that no longer wait (a copy of the module that is gone): never round and round without time passing.
+      if (now <= before) return false
+      before = now
+      const ms = Math.min(answeredAt() + patience - now, isOwn ? patience : PAUSE_MS)
+      if (ms <= 0) return false
+      // Where the engine does not hand the pause to this mod it answers at once, in error: waited here then.
+      const isPaused = !isOwn && (await $.mcp.call(PAUSE, 'wait', { id, ms }).then(out => !out.isError, () => false))
+      if (!isPaused && !isEnded) await within($, end, ms)
+    }
+  } finally {
+    pauses.delete(id)
+  }
+
+  return true
+}
+
+/**
+ * Lets this hook read what the round it waited for wrote: every read of one dispatch is of one moment, until a write of
+ * its own. This one is meant to miss (no value stands at that version), so it changes nothing and redraws nothing.
+ */
+async function readAnew($: EngineInterface) {
+  await $.state.set({ plugin: 'project-pm', key: 'confirm' } as const, null, { ifVersion: Number.MAX_SAFE_INTEGER })
+}
+
+/** Starts a round in the place of any before it, and waits for it unless it is stuck. */
+async function startRound($: EngineInterface, isWide: boolean, now: number) {
+  const one: RunningRound = { answeredAt: now, ended: Promise.resolve() }
+  running = one
+  // A failure outside what the round itself reports: a copy of the module that is gone.
+  one.ended = runRound($, one, isWide)
+    .catch(() => undefined)
+    .then(() => {
+      if (running === one) running = null
+    })
+  await waitFor($, one.ended, () => one.answeredAt, STUCK_MS, true)
+}
+
+/**
+ * Brings the board up to date with a round (runRound). The poll's stands aside for one under way. A forced one (the
+ * board tool, a close, an archive) answers from a round begun after it was asked for (T-111): while one is under way
+ * it waits for that one's end and runs the next, which every caller waiting meanwhile shares. Two rounds never run
+ * side by side, but for a stuck one, which nobody waits on past STUCK_MS.
  */
 export async function refresh($: EngineInterface, isForced = false, isWide = false) {
   const self = await read($, me)
@@ -1090,11 +1189,58 @@ export async function refresh($: EngineInterface, isForced = false, isWide = fal
   // Left to run on its own: getting the program may take minutes.
   if (isPaneOpen && self && !self.isScratch) void checkSetup($, self.projectPath, self.projectKey).catch(err => $.ui.log(`project-pm: setup: ${reason(err)}`))
   await ensureTools($)
+  const now = await $.clock.now()
+  if (!isForced && (next || (running && now - running.answeredAt < STUCK_MS))) return
+  if (next) {
+    const shared = next
+    shared.isWide ||= isWide
+    // The hook that runs it may be gone (its turn stopped): not waited for past the wait for each of the two rounds.
+    if (!(await waitFor($, shared.ended, () => Math.max(now, running?.answeredAt ?? 0), 2 * STUCK_MS)) && next === shared) next = null
+    await readAnew($)
+
+    return
+  }
+  if (!isForced || !running) return startRound($, isWide, now)
+  const before = running
+  const mine = { isWide, ended: Promise.resolve() }
+  next = mine
+  mine.ended = (async () => {
+    try {
+      await waitFor($, before.ended, () => before.answeredAt, STUCK_MS)
+      await readAnew($)
+      const at = await $.clock.now()
+      next = null
+      await startRound($, mine.isWide, at)
+    } catch {
+      // A copy of the module, or a hook, that is gone.
+    } finally {
+      if (next === mine) next = null
+    }
+  })()
+
+  return mine.ended
+}
+
+/**
+ * One round: the sessions the app lists, their files and last words, and what git and GitHub say about the
+ * work their words left. Only this session's project is asked about, unless `isWide` (the board tool's every
+ * project, a ledger owner's work) or the board shows every project: each PM asks about its own.
+ */
+async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) {
+  /** Whether this round still has its place, asked between its steps: one that was stuck and replaced stops. */
+  const goesOn = async () => {
+    if (running !== one) return false
+    await noteAnswer($)
+
+    return running === one
+  }
+  const self = await read($, me)
+  const pane = (await $.ui.panes()).find(open => open.id === PANE)
+  const isPaneOpen = pane !== undefined
   const started = Date.now()
-  if (fetchingSince && started - fetchingSince < STUCK_MS) return
-  fetchingSince = started
   try {
     const result = await $.mcp.call(MGMT, 'list_sessions', { limit: 100 })
+    if (!(await goesOn())) return
     const text = textOf(result)
     if (result.isError) throw new Error(text || t('error.listFailed'))
     const list = parseSessions(text)
@@ -1108,24 +1254,29 @@ export async function refresh($: EngineInterface, isForced = false, isWide = fal
     // What the boards last showed is held before the list says a session stopped (T-100): see holdActed.
     if (isNews) await holdActed($, held.list, asked)
     if (isNews || (pane?.isShown && pane.isPlaced)) await update($, sessions, () => ({ list, fetchedAt: started, error: null }))
-    await readTracks($, list)
-    await readProjects($, list)
-    await catchUp($, list, asked)
-    await verifyCi($, list, asked)
-    await verifyPushes($, list, asked)
-    if (self?.isPm) await checkAgents($)
-    await rememberShown($, list, asked)
-    await announce($)
-    await saveRound($)
+    const steps = [
+      () => readTracks($, list),
+      () => readProjects($, list),
+      () => catchUp($, list, asked, goesOn),
+      () => verifyCi($, list, asked),
+      () => verifyPushes($, list, asked),
+      async () => (self?.isPm ? checkAgents($) : undefined),
+      () => rememberShown($, list, asked),
+      () => announce($),
+      () => saveRound($),
+    ]
+    for (const step of steps) {
+      if (!(await goesOn())) return
+      await step()
+    }
   } catch (err) {
+    if (running !== one) return
     const message = reason(err)
     await update($, sessions, s => (s.error === message ? s : { ...s, error: message }))
     if (retriesLeft > 0) {
       retriesLeft -= 1
       refreshSoon($, RETRY_MS)
     }
-  } finally {
-    if (fetchingSince === started) fetchingSince = 0
   }
 }
 
@@ -1453,6 +1604,8 @@ async function gitAnswer($: EngineInterface, argv: string[], cwd: string): Promi
     return { exitCode: out.exitCode, stdout: out.stdout.trim() }
   } catch {
     return null
+  } finally {
+    await noteAnswer($)
   }
 }
 
