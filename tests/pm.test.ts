@@ -5978,6 +5978,200 @@ test('a core that cannot be reached: /pm writes the mod\'s own copy, which the c
   expect(files.has(CORE_PROJECT_FILE)).toBe(false)
 })
 
+// ── A project file that cannot be read (T-113): never taken for an empty project, never written over ──
+
+/** The call `work`, with the clock moved on until it answers: a file that does not read is looked at again after a wait. */
+async function during<T>(clock: { advance: (ms: number) => Promise<unknown> }, work: Promise<T>): Promise<T> {
+  let isDone = false
+  const end = work.finally(() => {
+    isDone = true
+  })
+  for (let i = 0; i < 100 && !isDone; i++) await clock.advance(50)
+
+  return end
+}
+
+const SOUND = JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_ask', isDismissed: false, ledger: [{ id: 1, text: 'Acme coupon field', owner: null, status: 'open', note: '', createdAt: NOW - 600_000, updatedAt: NOW - 600_000 }], nextId: 2 })
+
+/** A world whose project files are `files`, as session local_pm sees it, and what it wrote among them and said. */
+function damagedWorld($: any, on: On, files: Files, more: Partial<Counts> = {}, tools: string[] = []) {
+  const clock = mock.clock(on, { now: NOW })
+  const counts: Counts = { reads: 0, calls: [], writes: [], ...more }
+  const toasts: string[] = []
+  on('ui.toast', (_$: unknown, e: { text: string }) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  world(on, 'local_pm', files, [], () => null, tools, [], counts)
+  const text = (out: unknown) => String((out as { text?: unknown; result?: unknown }).text ?? (out as { result?: unknown }).result ?? '')
+
+  return {
+    clock,
+    toasts,
+    start: () => during(clock, $.session.start(START)),
+    pm: async (args = '') => text(await during(clock, $.command.run({ command: 'pm', args } as never))),
+    tool: async (name: string, args: object = {}) => text(await during(clock, $.tool.call({ tool: `mcp__project-pm__${name}`, ...args } as never))),
+    band: () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never),
+    pane: () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never),
+    /** The project files written, of either copy. */
+    written: () => counts.writes!.filter(path => path.includes('/projects/')),
+    kept: () => [...files.keys()].filter(path => path.includes('.damaged-')),
+  }
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  for (const [name, bytes] of [['empty', ''], ['cut off', SOUND.slice(0, 120)], ['no project', '[]']] as const) {
+    test(`T-113 (${lang}): the only copy ${name}: no button, command or tool writes over it, and each says which file and what to do`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, bytes]])
+      const { clock, toasts, start, pm, tool, band, pane, written } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      const words = lang === 'zh' ? /讀不到「Acme 商店後台」的工作清單：資料檔 (\S+) 壞掉了.*備份/ : /The work list of "Acme 商店後台" cannot be read: its data file (.+?) is damaged.*backup/
+      const ui = await band()
+      const said = async (where: { findAll: (q: object) => Promise<{ props: unknown; text?: string }[]> }) => JSON.stringify(await where.findAll({ type: 'Text' }))
+      expect(await said(ui)).toContain(keyFile(projectKey(PROJECT)))
+      for (const key of ['pm:start', 'pm:here', 'pm:no']) expect(await ui.find({ key })).toBeUndefined()
+      expect(await pm()).toMatch(words)
+      for (const args of [{ action: 'add', text: 'x' }, { action: 'list' }, { action: 'update', id: 1, status: 'done' }]) expect(await tool('ledger', args)).toMatch(words)
+      expect(await tool('board')).toMatch(words)
+      const open = await pane()
+      expect(await said(open)).toContain(keyFile(projectKey(PROJECT)))
+      expect(await open.find({ key: 'claim' })).toBeUndefined()
+      await open.unmount()
+      expect(await tool('report', { status: 'done', summary: 'x' })).toMatch(words)
+      await ui.press({ key: 'pm:hide' })
+      expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+      expect(written()).toEqual([])
+      expect(files.get(PROJECT_FILE)).toBe(bytes)
+      expect(toasts).toEqual([])
+      await ui.unmount()
+
+      // The backup is back in its place: read within a poll, with nothing to press.
+      files.set(PROJECT_FILE, SOUND)
+      await clock.advance(31_000)
+      expect(await tool('board')).toContain('Acme coupon field')
+      const after = await band()
+      expect(await after.find({ key: 'pm:hide' })).toBeUndefined()
+      await after.unmount()
+    })
+  }
+
+  test(`T-113 (${lang}): a damaged copy of the mod's beside a sound one of the core's is kept before it is written over, and the board and the pane say so`, opts, async ($, on) => {
+    const bytes = SOUND.slice(0, 90)
+    const files: Files = new Map([[PROJECT_FILE, bytes], [CORE_PROJECT_FILE, SOUND.replace('local_ask', 'local_pm')]])
+    const { clock, start, tool, pane, kept } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('board')).toMatch(lang === 'zh' ? /\[資料檔壞過\] 桌面版的那一份資料檔 .*還在原位/ : /\[data file was damaged\] The desktop app's copy .*still in its place/)
+    expect(kept()).toEqual([])
+    expect(await tool('ledger', { action: 'add', text: 'Acme order emails' })).toContain('Acme order emails')
+    expect(kept().length).toBe(1)
+    expect(kept()[0]!.startsWith(`${PROJECT_FILE}.damaged-`)).toBe(true)
+    expect(kept()[0]!).toMatch(/\.json\.damaged-\d+-[0-9a-f]{6}$/)
+    expect(files.get(kept()[0]!)).toBe(bytes)
+    expect(JSON.parse(files.get(PROJECT_FILE)!).ledger.map((i: { text: string }) => i.text)).toEqual(['Acme coupon field', 'Acme order emails'])
+    const board = await tool('board')
+    expect(board).toMatch(lang === 'zh' ? /壞掉的檔案沒有刪除，保留在 / : /The damaged file was not deleted: it is kept at /)
+    expect(board).toContain(kept()[0]!.split('/').pop()!)
+    const open = await pane()
+    expect(JSON.stringify(await open.findAll({ type: 'Text' }))).toContain(kept()[0]!.split('/').pop()!)
+    await open.unmount()
+  })
+
+  test(`T-113 (${lang}): a project file that cannot be opened right now stops every write, and is read once it can be`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, SOUND]])
+    let isShut = true
+    const { clock, toasts, start, pm, tool, band, written } = damagedWorld($, on, files, {
+      read: e => {
+        if (isShut && norm(e.path) === PROJECT_FILE) throw new Error('EBUSY: resource busy')
+
+        return undefined
+      },
+    })
+    await start()
+    await clock.advance(2_000)
+    const words = lang === 'zh' ? /現在打不開「Acme 商店後台」的資料檔 .*這次什麼都沒有改/ : /The data file of "Acme 商店後台", .*cannot be opened right now \(.*nothing was changed/
+    expect(await pm()).toMatch(words)
+    expect(await tool('ledger', { action: 'add', text: 'x' })).toMatch(words)
+    const ui = await band()
+    expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+    expect(await ui.find({ key: 'pm:hide' })).toBeDefined()
+    isShut = false
+    await during(clock, clock.advance(31_000))
+    // It has a PM: nothing is left to say or to offer.
+    expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+    expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+    expect(written()).toEqual([])
+    expect(toasts).toEqual([])
+    expect(files.get(PROJECT_FILE)).toBe(SOUND)
+    await ui.unmount()
+  })
+}
+
+for (const key of ['pm:no', 'pm:here', 'pm:start']) {
+  test(`T-113: a button pressed before the damage was seen writes nothing and says why (${key})`, ZH, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, SOUND.replace('"local_ask"', 'null')]])
+    const { clock, toasts, start, band, written } = damagedWorld($, on, files)
+    await start()
+    const ui = await band()
+    expect(await ui.find({ key })).toBeDefined()
+    files.set(PROJECT_FILE, '')
+    await during(clock, ui.press({ key }))
+    expect(toasts.length).toBe(1)
+    expect(toasts[0]).toMatch(/讀不到「Acme 商店後台」的工作清單/)
+    expect(files.get(PROJECT_FILE)).toBe('')
+    expect(written()).toEqual([])
+    expect(await ui.find({ key: 'pm:hide' })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('T-113: a core that refuses the claim is answered with its own words, and the mod writes no copy of its own', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const refusal = '讀不到「Acme 商店後台」的工作清單：核心說的原因。'
+  const { start, pm, band, toasts } = damagedWorld($, on, files, { core: () => ({ text: refusal, isError: true }) }, ['pm'])
+  await start()
+  expect(await pm()).toBe(refusal)
+  expect([...files.keys()].filter(path => path.includes('/projects/'))).toEqual([])
+  const ui = await band()
+  if (await ui.find({ key: 'pm:here' })) {
+    await ui.press({ key: 'pm:here' })
+    expect(toasts).toEqual([refusal])
+  }
+  expect([...files.keys()].filter(path => path.includes('/projects/'))).toEqual([])
+  await ui.unmount()
+})
+
+test('T-113: a file read in the middle of a write is looked at again, and raises no alarm', ZH, async ($, on) => {
+  const whole = SOUND.replace('local_ask', 'local_pm')
+  const files: Files = new Map([[PROJECT_FILE, whole]])
+  const { clock, start, tool, band, kept } = damagedWorld($, on, files)
+  /** What `work` answers when the file is empty as it starts, cut off a moment later, and whole after 150 ms. */
+  const midWrite = async <T>(work: () => Promise<T>): Promise<T> => {
+    files.set(PROJECT_FILE, '')
+    const end = work()
+    await clock.advance(60)
+    files.set(PROJECT_FILE, whole.slice(0, 60))
+    await clock.advance(90)
+    files.set(PROJECT_FILE, whole)
+
+    return during(clock, end)
+  }
+  await start()
+  await clock.advance(2_000)
+  const alarm = /資料檔壞過|讀不到|打不開/
+  expect(await midWrite(() => tool('board'))).not.toMatch(alarm)
+  const ui = await band()
+  expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+  expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+  await ui.unmount()
+  expect(await midWrite(() => tool('ledger', { action: 'add', text: 'Acme order emails' }))).toContain('Acme order emails')
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger.length).toBe(2)
+  expect(kept()).toEqual([])
+  expect(await tool('board')).not.toMatch(alarm)
+})
+
 test('the ledger as both copies hold it, merged as the core merges them; a report made through the core shows', ZH, async ($, on) => {
   const files: Files = new Map()
   const item = (id: number, text: string, updatedAt: number, extra: object = {}) => ({ id, text, owner: null, status: 'open', note: '', createdAt: NOW - 7_200_000, updatedAt, ...extra })
@@ -6800,6 +6994,22 @@ test('T-48: a new PM claims on the hand-over marker only when the old PM started
   expect(pmOf()).toBe('local_new')
 })
 
+test('T-113: a hand-over writes nothing while the project cannot be read, and goes through once it can', ZH, async ($, on) => {
+  const files: Files = new Map()
+  files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { lastAnswer: '交接中。', selfHandoff: { at: NOW, tokens: 320_000, to: 'local_new' } })))
+  const { clock } = quotaWorld($, on, 'local_new', files)
+  const whole = files.get(PROJECT_FILE)!
+  files.set(PROJECT_FILE, whole.slice(0, 50))
+  await during(clock, $.session.start(START))
+  await during(clock, $.prompt.submit({ text: `${handoverMarker('local_pm')} 你是「Acme 商店後台」的 PM，先讀交接筆記。` } as never) as Promise<unknown>)
+  await clock.advance(1_000)
+  expect(files.get(PROJECT_FILE)).toBe(whole.slice(0, 50))
+  files.set(PROJECT_FILE, whole)
+  await clock.advance(5_000)
+  expect(JSON.parse(files.get(PROJECT_FILE)!).pmId).toBe('local_new')
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger).toEqual(JSON.parse(whole).ledger)
+})
+
 test('T-48: /pm context shows, sets and resets the thresholds', ZH, async ($, on) => {
   const files: Files = new Map()
   quotaWorld($, on, 'local_pm', files)
@@ -7320,7 +7530,17 @@ const A_TIP = '7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d'
 const A_ITEM = { id: 1, text: 'Acme coupon field', owner: 'agent:a1', status: 'open', note: '', createdAt: NOW - 1000, updatedAt: NOW - 1000 }
 
 /** What git finds of one agent's worktree: its branch's tip (null: no such branch), its commits not in HEAD, its changes. */
-type LeftGit = { tip: string | null; cherry: string; status: string; isSilent?: boolean; isTypo?: boolean; committedAt?: number }
+type LeftGit = {
+  tip: string | null
+  cherry: string
+  status: string
+  isSilent?: boolean
+  isTypo?: boolean
+  committedAt?: number
+  /** `git cherry` asked of one commit alone (`<commit>^`), and of what came after a commit; absent, `cherry`. */
+  cherryOfOne?: string
+  cherryAfter?: string
+}
 
 /** The PM and one agent that ended with `reply`; `git` is what it left, and changes as the test goes. */
 async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', git: LeftGit, reply: string, opts: { hasFolder?: boolean; extra?: string; type?: string } = {}) {
@@ -7333,7 +7553,7 @@ async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', 
     if (argv[1] === 'rev-parse' && /\^\{commit\}$/.test(ref)) return git.isTypo ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: A_TIP }
     if (argv[1] === 'rev-parse') return git.tip ? { exitCode: 0, stdout: git.tip } : { exitCode: 1, stdout: '' }
     if (argv[1] === 'merge-base') return { exitCode: git.cherry.includes('+') ? 1 : 0, stdout: '' }
-    if (argv[1] === 'cherry') return { exitCode: 0, stdout: git.cherry }
+    if (argv[1] === 'cherry') return { exitCode: 0, stdout: (argv[4]?.endsWith('^') ? git.cherryOfOne : argv[4] ? git.cherryAfter : undefined) ?? git.cherry }
     if (argv[1] === 'branch') return { exitCode: 0, stdout: git.tip ? '  worktree-agent-a1' : '' }
     if (argv[1] === 'log' && argv[2] === '--no-walk') return { exitCode: 0, stdout: argv.slice(4).map(() => String(Math.floor((git.committedAt ?? NOW) / 1000))).join('\n') }
     if (argv.includes('status')) return { exitCode: 0, stdout: git.status }
@@ -7433,6 +7653,29 @@ for (const lang of ['zh', 'en'] as const) {
     expect(w.agent().uncommitted).toBe(undefined)
   })
 
+  for (const [name, reply] of [['found on its branch', '[done] x'], ['named by its report', '[done, 7c1d2e3] x']] as const) {
+    test(`T-116 (${lang}): a merged commit with changes left beside it: its item and its row say the same step (${name})`, options, async ($, on) => {
+      const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: ' M a.ts\n M b.ts' }
+      const w = await leftWorld($, on, lang, git, reply)
+      const awaiting = lang === 'zh' ? '[待 QA]' : '[Awaiting QA]'
+      const [waiting, stopped] = [t('progress.at', { pct: 70, step: t('progress.step.waitingQa') }), t('progress.at', { pct: 50, step: t('progress.step.stopped') })]
+      // Not merged yet: there is a commit to check.
+      expect(await w.board()).toContain(awaiting)
+      expect(await w.drawn()).toContain(waiting)
+      git.cherry = ''
+      await w.clock.advance(95_000)
+      const board = await w.board()
+      expect(board).toContain(t('agent.state.uncommitted'))
+      expect(board).not.toContain(awaiting)
+      const pane = await w.pane()
+      expect(pane).toContain(t('agent.state.uncommitted'))
+      expect(pane).not.toContain(waiting)
+      const drawn = await w.drawn()
+      expect(drawn).toContain(stopped)
+      expect(drawn).not.toContain(waiting)
+    })
+  }
+
   test(`T-114 A (${lang}): while git gives no answer, what an agent left is not known, and that is no delivery`, options, async ($, on) => {
     const git: LeftGit = { tip: A_TIP, cherry: '', status: '', isSilent: true }
     const w = await leftWorld($, on, lang, git, '[done] x')
@@ -7463,6 +7706,61 @@ for (const lang of ['zh', 'en'] as const) {
     expect(board).toContain(t('board.attention.agentVerify', { name: 'T-01 Coupon field', commit: '7c1d2e3', branch: 'worktree-agent-a1' }))
     expect(board).toContain(files2())
     git.cherry = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['verify', 'open'])
+    git.status = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  test(`T-114 A (${lang}): changes left beside a commit the report names hold the close after that commit is merged, and are said alone`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    // Merged with nobody asking for a close, and several checks since: still there, on the board and the pane.
+    git.cherry = ''
+    await w.clock.advance(95_000)
+    const board = await w.board()
+    expect(board).toContain(t('board.attention.agentLeft', { state: t('agent.state.uncommitted'), name: 'T-01 Coupon field', left: files2() }))
+    expect(board).not.toContain(t('board.attention.agentVerify', { name: 'T-01 Coupon field', commit: '7c1d2e3', branch: 'worktree-agent-a1' }))
+    expect(await w.pane()).toContain(t('agent.state.uncommitted'))
+    const refused = await w.close()
+    expect(refused).toContain(files2())
+    expect(refused).not.toContain(left('7c1d2e3'))
+    expect(refused).toContain('agent_done')
+    expect(w.status()).toBe('open')
+    // Git says nothing for a round: nothing is let go.
+    git.isSilent = true
+    await w.close()
+    expect(w.status()).toBe('open')
+    git.isSilent = false
+    // They are committed on the branch: the new commit is to be merged too.
+    Object.assign(git, { tip: '8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', cherry: '+ 8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', status: '' })
+    expect(await w.close()).toContain(left('8d2e3f4'))
+    expect(w.status()).toBe('open')
+    git.cherry = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  test(`T-114 A (${lang}): changes left beside a merged commit no longer hold the close once the PM drops them`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: '', status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    await w.close()
+    expect(w.status()).toBe('open')
+    await w.ledger({ action: 'agent_done', agent: 'a1', status: 'dropped' })
+    await w.close()
+    expect(w.status()).toBe('done')
+  })
+
+  test(`T-114 A (${lang}): once those changes are gone, a commit before the one picked over holds nothing, as before`, options, async ($, on) => {
+    // The PM took the reported commit alone: the branch's first commit stays out, and says nothing here.
+    const git: LeftGit = { tip: A_TIP, cherry: `+ 1111111111111111111111111111111111111111\n- ${A_TIP}`, cherryOfOne: `- ${A_TIP}`, cherryAfter: '', status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    const refused = await w.close()
+    expect(refused).toContain(files2())
+    expect(refused).not.toContain(left('7c1d2e3'))
+    expect(w.status()).toBe('open')
+    git.status = ''
     await w.close()
     expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
   })
@@ -7544,6 +7842,25 @@ for (const lang of ['zh', 'en'] as const) {
   })
 }
 
+test("T-114 D: a session's record says a turn is under way from its start to its end, and no longer", ZH, async ($, on) => {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_open', files)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start(START)
+  const kept = () => JSON.parse(files.get(`${DIR}/sessions/local_open.json`)!) as { turnStartedAt?: number; turnAt: number }
+  await $.turn.start({ turnId: 'one' } as never)
+  expect(kept().turnStartedAt).toBe(NOW)
+  await clock.advance(1_000)
+  // An agent's own turns are not the session's.
+  await $.turn.start({ turnId: 'sub', agentId: 'a1' } as never)
+  expect(kept().turnStartedAt).toBe(NOW)
+  await $.turn.complete({ answer: 'Coupon field added.', durationMs: 1, isAborted: false, turnId: 'one', reason: 'answer' })
+  expect('turnStartedAt' in kept()).toBe(false)
+  expect(kept().turnAt).toBe(NOW + 1_000)
+})
+
 // ── T-114 (D): an owner the app no longer lists (archived), by the state it was in when last seen ──
 
 /** Its last turn, 10 minutes ago, as the app's list gave its last activity. */
@@ -7597,6 +7914,18 @@ for (const lang of ['zh', 'en'] as const) {
     ['waiting for the user', { track: { ask: 'Keep the v1 columns?' } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
     ["waiting for the user, by the core's report", { track: {}, actor: { report: { status: 'waiting_user', summary: 'Keep the v1 columns?' } } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
   ]
+  // It waited on its own background work, or was in the middle of a turn: nothing of either goes on, and it never said it was done.
+  const open = (why: () => string) => () => ({ why: why(), tag: statusText('open', null, 'tag'), label: statusText('open', null, 'label'), at: step('stopped') })
+  const waited = open(() => t('blocker.why.goneWaiting', { tasks: 'acme dev server' }))
+  const cut = open(() => t('blocker.why.goneInTurn'))
+  const done = (reportAt: number) => ({ report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt })
+  UNFINISHED.push(
+    ['waiting on its own background work', { track: { background: BACK } }, waited],
+    ['reported done before its background work began', { track: { ...done(BACK_AT - 1000), background: BACK } }, waited],
+    ['in the middle of a turn', { track: { ...done(NOW - 700_000), turnAt: NOW - 650_000, planAt: NOW - 650_000, turnStartedAt: NOW - 600_000 } }, cut],
+    ['in the middle of its first turn', { track: { lastAnswer: '', turnAt: 0, planAt: 0, lastPrompt: 'Add the coupon field', turnStartedAt: NOW - 600_000 } }, cut],
+    ['in the middle of a turn, by a task list changed after the last one ended', { track: { plan: [{ content: 'Write the tests', status: 'completed' }], turnAt: NOW - 650_000, planAt: NOW - 600_000 } }, cut],
+  )
   for (const [name, kept, words] of UNFINISHED) {
     test(`T-114 D (${lang}): an archived owner last seen unfinished holds the close, says which state and what to do (${name})`, options, async ($, on) => {
       const w = await goneWorld($, on, lang, kept)
@@ -7647,7 +7976,8 @@ for (const lang of ['zh', 'en'] as const) {
   const FINISHED: [string, Parameters<typeof goneWorld>[3]][] = [
     ['reported done', { track: { report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: NOW - 600_000 } }],
     ['its last words leave nothing', { track: { lastAnswer: 'Coupon field added, tests pass.' } }],
-    ['a background program ended with it', { track: { background: BACK } }],
+    ['reported done beside a background program', { track: { ...done(NOW - 600_000), background: BACK } }],
+    ['reported done in the turn it was archived in', { track: { ...done(NOW - 600_000), turnAt: NOW - 700_000, planAt: NOW - 700_000, turnStartedAt: NOW - 650_000 } }],
     ['asked, then reported done through the core', { track: { report: { status: 'waiting_user', summary: 'Which?' }, reportAt: NOW - 600_000 }, actor: { report: { status: 'done', delivery: 'released', summary: 'Released' } } }],
     ['no record of it', {}],
   ]

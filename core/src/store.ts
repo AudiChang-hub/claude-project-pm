@@ -10,8 +10,10 @@ import { chmod, copyFile, link, mkdir, open, readFile, readdir, rename, stat, un
 import { basename, dirname, join } from 'node:path'
 
 import { cosmosAfter } from '../../hooks/galaxy'
+import { LOOK_AGAIN_MS, blockedBy, blockedText, damagedName, keptNames, projectIn } from '../../hooks/projectfile'
+import type { Copy } from '../../hooks/projectfile'
 import { emptyProject } from '../../hooks/sessions'
-import type { Track } from '../../types'
+import type { DamagedFile, Track } from '../../types'
 import { actorFile, dataHome, legacyHome } from './host'
 import { plainLocalPath } from './localpath'
 import { mergeLegacy } from './merge'
@@ -27,9 +29,6 @@ const LOCK_WAIT_MS = 15_000
 
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
-
-/** A data file that was read but is not JSON, or not what it should hold: a crash while it was written leaves one so. */
-class DamagedError extends StoreError {}
 
 export function paths(env: NodeJS.ProcessEnv = process.env) {
   const home = dataHome(env)
@@ -165,24 +164,20 @@ export async function writeAtomic(file: string, text: string | Uint8Array, { isP
 
 /** A JSON file, or null when there is none; a file that is not JSON is a StoreError (it is never overwritten). */
 export async function readJsonFile<T>(file: string): Promise<T | null> {
-  return ((await parsedFile(file)) as { value: T } | null)?.value ?? null
-}
-
-/** What a JSON file holds, or null when there is no such file. */
-async function parsedFile(file: string): Promise<{ value: unknown } | null> {
   let text: string
   try {
     text = await readFile(file, 'utf8')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }), { cause: err })
+    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }))
   }
   try {
-    return { value: JSON.parse(text.replace(/^﻿/, '')) as unknown }
+    return JSON.parse(text.replace(/^﻿/, '')) as T
   } catch (err) {
-    throw new DamagedError(ct('error.corrupt', { file, reason: (err as Error).message }))
+    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }))
   }
 }
+
 
 async function mtimeOf(file: string): Promise<number> {
   try {
@@ -201,85 +196,82 @@ function filled(ref: ProjectRef, file: Partial<CoreProject> | null): CoreProject
 
 export { mergeLegacy }
 
-/** One copy of a project, or null when there is none. Throws DamagedError when what it holds is not a project. */
-async function readProjectFile(file: string): Promise<CoreProject | null> {
-  const found = await parsedFile(file)
-  if (!found) return null
-  if (!found.value || typeof found.value !== 'object' || Array.isArray(found.value)) throw new DamagedError(ct('error.corrupt', { file, reason: 'not a JSON object' }))
+/** The text of each file found damaged, so that it is not looked at again and again while it stays as it is. */
+const foundDamaged = new Map<string, string>()
 
-  return found.value as CoreProject
+/**
+ * One copy of a project. One that holds no project is looked at again a few times before it is called damaged: the
+ * mod does not write its copy in one step (LOOK_AGAIN_MS).
+ */
+async function readCopy(file: string): Promise<Copy> {
+  for (let look = 0; ; look++) {
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { state: 'none' } : { state: 'closed', reason: (err as Error).message }
+    }
+    const found = projectIn(text)
+    if ('value' in found) {
+      foundDamaged.delete(file)
+
+      return { state: 'sound', file: found.value }
+    }
+    if (look === LOOK_AGAIN_MS.length || foundDamaged.get(file) === text) {
+      foundDamaged.set(file, text)
+
+      return { state: 'damaged', text }
+    }
+    await sleep(LOOK_AGAIN_MS[look]!)
+  }
 }
 
-/** The project's file: the core's own, merged with the mod's (E1); the mod's alone while the core has none, or its own is damaged. */
+/** The project's file: the core's own, merged with the mod's (E1); one alone while the other is not there, or is damaged. */
 export async function loadProject(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<CoreProject> {
   return (await readProject(ref, env)).project
 }
 
-/** loadProject, and whether the core's copy is damaged and the mod's stood in for it (T-113). Nothing is written here. */
-async function readProject(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ project: CoreProject; isDamaged: boolean }> {
+/** loadProject, and how each copy was found (T-113). Nothing is written here. */
+async function readProject(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ project: CoreProject; core: Copy; mods: Copy }> {
   const p = paths(env)
   const coreFile = p.project(ref)
   const legacyFile = p.legacyProject(ref)
-  let core: CoreProject | null = null
-  let isDamaged = false
-  try {
-    core = await readProjectFile(coreFile)
-  } catch (err) {
-    // One that cannot be opened (another program has it for a moment) may be sound: never passed over for the mod's.
-    if (!(err instanceof DamagedError)) throw new StoreError(ct('error.projectClosed', { project: ref.name, file: coreFile, reason: reasonOf(err) }))
-    isDamaged = true
-  }
-  let legacy: CoreProject | null = null
-  let isLegacyDamaged = false
-  try {
-    legacy = await readProjectFile(legacyFile)
-  } catch {
-    // Beside a sound copy of the core's it is passed over: it is the mod's to write.
-    isLegacyDamaged = true
-  }
+  const core = await readCopy(coreFile)
+  const mods = await readCopy(legacyFile)
   // Nothing to go on with: said, never taken for an empty project, which the next write would put in its place.
-  if (!core && (isLegacyDamaged || (isDamaged && !Array.isArray(legacy?.ledger)))) {
-    throw new StoreError(unreadableText(ref.name, [...(isDamaged ? [coreFile] : []), ...(isLegacyDamaged ? [legacyFile] : [])]))
-  }
-  if (!core) return { project: filled(ref, legacy), isDamaged }
-  if (!legacy) return { project: filled(ref, core), isDamaged }
+  const blocked = blockedBy({ path: coreFile, copy: core }, { path: legacyFile, copy: mods })
+  if (blocked) throw new StoreError(blockedText(ref.name, blocked))
+  const own = core.state === 'sound' ? filled(ref, core.file as Partial<CoreProject>) : null
+  const theirs = mods.state === 'sound' ? filled(ref, mods.file as Partial<CoreProject>) : null
+  const project = own && theirs ? mergeLegacy(own, theirs, (await mtimeOf(legacyFile)) > (await mtimeOf(coreFile))) : (own ?? theirs ?? filled(ref, null))
 
-  return { project: mergeLegacy(filled(ref, core), filled(ref, legacy), (await mtimeOf(legacyFile)) > (await mtimeOf(coreFile))), isDamaged }
+  return { project, core, mods }
 }
-
-const reasonOf = (err: unknown) => (((err as StoreError).cause as Error | undefined) ?? (err as Error)).message
-
-/** Why a project cannot be read, and what the person can do about it. */
-const unreadableText = (name: string, files: string[]) => ct('error.projectUnreadable', { project: name, files: files.join(ct('error.projectUnreadableAnd')) })
-
-/** What comes after a damaged file's name when it is kept, before the time it was put aside. */
-const DAMAGED = '.damaged-'
-
-/** How long the board says that a damaged file was put aside. */
-const DAMAGED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Keeps a damaged file under a name of its own, beside where it was: nothing writes over it or removes it after that. */
 async function putAside(file: string) {
   try {
-    await renameOver(file, `${file}${DAMAGED}${Date.now()}-${randomBytes(3).toString('hex')}`)
+    await renameOver(file, damagedName(file, Date.now(), randomBytes(3).toString('hex')))
   } catch (err) {
     throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
   }
 }
 
 /**
- * The damaged files of the core's copy of a project, for the board (T-113): one still in its place (`kept` null: the
- * next change puts it aside), and those put aside in the last week.
+ * The damaged files of a project's two copies, for the board (T-113): one still in its place (`kept` null: the next
+ * change puts it aside), and those put aside in the last week.
  */
-export async function damagedFiles(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ file: string; used: string; kept: string | null }[]> {
+export async function damagedFiles(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<DamagedFile[]> {
   const p = paths(env)
-  const file = p.project(ref)
-  const used = p.legacyProject(ref)
-  const start = `${basename(file)}${DAMAGED}`
-  const names = (await readdir(dirname(file)).catch(() => [] as string[])).filter(name => name.startsWith(start) && now - (Number.parseInt(name.slice(start.length), 10) || 0) < DAMAGED_SHOWN_MS)
-  const isInPlace = await readProjectFile(file).then(() => false, err => err instanceof DamagedError)
+  const [own, theirs] = [p.project(ref), p.legacyProject(ref)]
+  const found: DamagedFile[] = []
+  for (const [file, used, isMods] of [[own, theirs, false], [theirs, own, true]] as const) {
+    const names = await readdir(dirname(file)).catch(() => [] as string[])
+    for (const name of keptNames(names, basename(file), now)) found.push({ file, used, kept: join(dirname(file), name), isMods })
+    if ((await readCopy(file)).state === 'damaged') found.push({ file, used, kept: null, isMods })
+  }
 
-  return [...names.sort().map(name => ({ file, used, kept: join(dirname(file), name) })), ...(isInPlace ? [{ file, used, kept: null }] : [])]
+  return found
 }
 
 /**
@@ -298,14 +290,14 @@ export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise
   const p = paths(env)
   const found = new Map<string, string>()
   const damaged = new Map<string, string[]>()
+  const closed = new Map<string, { file: string; reason: string }>()
   for (const dir of [join(p.home, 'projects'), join(p.legacy, 'projects')]) {
     const names = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith('.json'))
     for (const name of names) {
-      const one = await readProjectFile(join(dir, name)).catch(() => {
-        damaged.set(name, [...(damaged.get(name) ?? []), join(dir, name)])
-
-        return null
-      })
+      const copy = await readCopy(join(dir, name))
+      if (copy.state === 'damaged') damaged.set(name, [...(damaged.get(name) ?? []), join(dir, name)])
+      if (copy.state === 'closed') closed.set(name, { file: join(dir, name), reason: copy.reason })
+      const one = copy.state === 'sound' ? (copy.file as Partial<CoreProject>) : null
       // A folder on this computer's own disks only, as everywhere a path is taken in.
       const path = typeof one?.path === 'string' ? plainLocalPath(one.path, one.path) : null
       if (!path || typeof one?.key !== 'string') continue
@@ -318,6 +310,7 @@ export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise
   for (const path of found.values()) {
     const ref = projectRefOf(path)
     damaged.delete(`${ref.file}.json`)
+    closed.delete(`${ref.file}.json`)
     try {
       kept.push(await loadProject(ref, env))
     } catch (err) {
@@ -325,10 +318,11 @@ export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise
     }
   }
   // No copy says where the project is: its name is in the file's (keyFile).
-  for (const [name, files] of damaged) {
+  for (const name of new Set([...damaged.keys(), ...closed.keys()])) {
     const file = name.replace(/\.json$/, '')
     const project = file.replace(/-[0-9a-f]+$/, '')
-    unreadable.push({ file, name: project, message: unreadableText(project, files) })
+    const shut = closed.get(name)
+    unreadable.push({ file, name: project, message: blockedText(project, shut ? { why: 'closed', ...shut } : { why: 'damaged', files: damaged.get(name)! }) })
   }
 
   return { kept, unreadable }
@@ -336,7 +330,8 @@ export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise
 
 /**
  * Changes the project under its lock: `change` gets it as it stands now (read again inside the lock) and returns it
- * changed, with what the caller wants back. A damaged file of the core's is put aside first, never written over (T-113).
+ * changed, with what the caller wants back. A damaged copy, the core's or the mod's, is put aside first, never written
+ * over; a copy of the mod's that cannot be opened right now is left as it is, and merged once it can (T-113).
  * The project is written to the core's folder with `revision` one higher,
  * and to the mod's folder too while the mod keeps one (E1). `change` returning null writes nothing. `isUpkeep` (T-76):
  * a change that is not one of the work, as fillClosedAt's: the revision and the galaxy's phase stay as they were.
@@ -351,16 +346,17 @@ export async function changeProject<R>(
   const coreFile = p.project(ref)
 
   return withLock(coreFile, async () => {
-    const { project: current, isDamaged } = await readProject(ref, env)
+    const { project: current, core, mods } = await readProject(ref, env)
     const changed = await change(current)
     if (!changed) return null
-    if (isDamaged) await putAside(coreFile)
+    if (core.state === 'damaged') await putAside(coreFile)
+    if (mods.state === 'damaged') await putAside(p.legacyProject(ref))
     // The galaxy's phase follows the ledger (T-73): the write that opens the first item or closes the last begins a new one.
     const next: CoreProject = isUpkeep
       ? { ...changed.project, schema: 2 }
       : { ...changed.project, schema: 2, revision: (current.revision ?? 0) + 1, cosmos: cosmosAfter(current.cosmos, current.ledger, changed.project.ledger, Date.now()) }
     await writeAtomic(coreFile, `${JSON.stringify(next, null, 2)}\n`)
-    if (existsSync(p.legacy)) await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2), { isPrivate: false })
+    if (existsSync(p.legacy) && mods.state !== 'closed') await writeAtomic(p.legacyProject(ref), JSON.stringify(next, null, 2), { isPrivate: false })
 
     return { project: next, result: changed.result }
   })

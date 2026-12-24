@@ -11,6 +11,7 @@ import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark,
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
+import { damagedText } from '../../hooks/projectfile'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
   AGENT_STATUS,
@@ -775,8 +776,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     text = withAttention(text, line, t('board.section.attention'), t('board.none'))
     forPeople = withAttention(forPeople, peopleLine, t('board.section.attention'), t('board.none'))
   }
-  // The core's copy of the project was damaged, and the mod's stood in for it (T-113).
-  for (const { file, used, kept } of await damagedFiles(ref, ctx.env, now)) attend(ct('board.dataDamaged', { file, used, kept: kept ? ct('board.dataDamagedKept', { kept }) : ct('board.dataDamagedInPlace') }))
+  // One copy of the project was damaged, the core's or the mod's, and the other stood in for it (T-113).
+  for (const one of await damagedFiles(ref, ctx.env, now)) attend(damagedText(one))
   // The running web board's key, which Windows did not close to other accounts (T-113).
   const server = await readJsonFile<{ pid?: number; isNotClosed?: boolean }>(paths(ctx.env).server).catch(() => null)
   if (server?.isNotClosed && isRunning(server.pid)) attend(ct('board.serverNotClosed', { file: paths(ctx.env).server }))

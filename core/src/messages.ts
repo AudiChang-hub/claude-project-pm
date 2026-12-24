@@ -3,7 +3,7 @@
  * the QA gate, the PM's instructions) stay in hooks/messages.ts and are read through its `t`; the language is set
  * once for both (`initLang`).
  */
-import { getLang, resolveLang, setLang, systemLocale } from '../../hooks/messages'
+import { MESSAGES, getLang, resolveLang, setLang, systemLocale } from '../../hooks/messages'
 import type { Lang } from '../../hooks/messages'
 
 const zhTW = {
@@ -11,9 +11,6 @@ const zhTW = {
   'error.remotePath': '這個路徑（{path}）不是這台電腦磁碟上的一般路徑（可能是網路位置、裝置路徑、磁碟機相對路徑、資料流、保留名稱，或經由連結指到這些地方）。Project PM 不會去開這種路徑：網路位置一開，Windows 就會連到那台主機並送出使用者的登入憑證。請用專案在這台電腦上的資料夾（以磁碟代號開頭的完整路徑，例如 C:\\…）。',
   'error.cannotWrite': 'Project PM 寫不進資料檔（{reason}），這次的內容沒有存下來。',
   'error.corrupt': 'Project PM 的資料檔 {file} 無法讀取（{reason}）。檔案沒有被改動；請備份後修正或刪除它。',
-  'error.projectUnreadable': '讀不到「{project}」的工作清單：資料檔 {files} 壞掉了，通常是寫入時剛好斷電或當機。檔案原封不動，沒有被刪除或蓋掉。可以這樣做：有這個檔的備份，就把備份放回原位；沒有備份，就把這個檔改名（例如在檔名後面加上 .old），Project PM 會從空白的工作清單重新開始，舊檔還在，可以請 AI 從裡面找回內容。',
-  'error.projectUnreadableAnd': ' 和 ',
-  'error.projectClosed': '現在打不開「{project}」的資料檔 {file}（{reason}），這次什麼都沒有改。請過一會兒再試一次；如果一直這樣，請看是不是別的程式（例如備份或防毒軟體）正在使用它，以及你的帳號能不能讀取它。',
   'error.unknownTool': '沒有名為 {name} 的工具。',
   'report.noPmYet': '已記錄：{status}。這個專案還沒有 PM，PM 上任後會在看板看到這份回報。',
   'report.recorded': '已回報給 PM：{status}。',
@@ -35,9 +32,9 @@ const zhTW = {
   'board.ciChecking': '（CI 狀態查詢中，稍後再看一次看板）',
   'board.serverNotClosed': '[看板鑰匙沒有鎖好] Windows 沒能把 {file} 設成只有你能讀。裡面是網頁看板的鑰匙，拿到的人能打開看板、改工作清單。這台電腦只有你一個人用的話，可以不用處理；有其他人的帳號時，請對這個檔案按右鍵 →「內容」→「安全性」，確認只有你和系統管理員能讀。看板的伺服器停止後，這把鑰匙就失效。',
   'board.coreOutdated': '[核心是舊版] 回答這個看板的核心是 v{running}，但設定已經改用 v{configured}：這個 Session 是在更新之前開的，它的 project-pm 工具還在用舊版（/reload-plugins 不會換掉）。看板可能列出已封存的 Session 或漏掉後來的修正，請重新開啟這個 Session。',
-  'board.dataDamaged': '[資料檔壞過] 這個專案的資料檔 {file} 壞掉了，讀不出來（通常是寫入時剛好斷電或當機），Project PM 改用桌面版的那一份（{used}）繼續。壞掉前最後的改動可能不在裡面，請看一下工作項目有沒有少。{kept}',
-  'board.dataDamagedInPlace': '壞掉的檔案還在原位，下次有改動時會先改名保留，不會被刪除或蓋掉。',
-  'board.dataDamagedKept': '壞掉的檔案沒有刪除，保留在 {kept}。',
+  'board.dataDamaged': MESSAGES['zh-TW']['data.damaged'],
+  'board.dataDamagedInPlace': MESSAGES['zh-TW']['data.damagedInPlace'],
+  'board.dataDamagedKept': MESSAGES['zh-TW']['data.damagedKept'],
   'board.noPush': '[push 時跳過了檢查] 遠端的 {branch} 有 {n} 個 commit 沒有驗收紀錄（最新的是 {sha}）。請派驗收，或請 PM 記錄略過，或在你自己的終端機用 git pm skip 補上理由。',
   'board.pushCheckMissing': '[push 的檢查沒有裝好] git 現在用的 hook 資料夾（{folder}）裡沒有能執行的 pre-push hook，所以 push 之前不會檢查有沒有驗收。請在專案資料夾執行 git pm init 看會改什麼，再執行 git pm init --yes 重新裝上。',
   'board.pushCheckUnsure': '[push 的檢查可能沒有裝好] git 的 pre-push hook（{file}）不是 Project PM 裝的那一個（或讀不到），看不出它會不會執行 push 前的驗收檢查。如果不會，push 就不會先檢查：請在專案資料夾執行 git pm init --yes（原本的 hook 會保留，兩個都會跑），或在那個 hook 裡加一行 git pm check pre-push "$@"。',
@@ -237,9 +234,6 @@ const en: Record<CoreKey, string> = {
   'error.remotePath': 'This path ({path}) is not a plain path on this computer\'s own disks (it may be a network location, a device path, a drive-relative path, a stream, a reserved name, or a link to one of these). Project PM does not open such a path: opening a network location makes Windows connect to that host and send the user\'s sign-in credentials. Use the project\'s folder on this computer (a full path starting with a drive letter, such as C:\\…).',
   'error.cannotWrite': 'Project PM could not write its data file ({reason}); nothing from this call was saved.',
   'error.corrupt': 'Project PM cannot read its data file {file} ({reason}). The file was left as it is; back it up, then fix or delete it.',
-  'error.projectUnreadable': 'The work list of "{project}" cannot be read: its data file {files} is damaged, usually by a power cut or a crash while it was being written. The file was left exactly as it is, not deleted or written over. What to do: if you have a backup of the file, put it back in the same place. If not, rename the file (add .old to its name, say): Project PM then starts an empty work list, and the old file is still there for the AI to look for its contents in.',
-  'error.projectUnreadableAnd': ' and ',
-  'error.projectClosed': 'The data file of "{project}", {file}, cannot be opened right now ({reason}), and nothing was changed. Try again in a moment. If it keeps happening, check whether another program (a backup or an antivirus, say) is using it, and whether your account may read it.',
   'error.unknownTool': 'There is no tool named {name}.',
   'report.noPmYet': 'Recorded: {status}. This project has no PM yet; the PM will see this report on the board once there is one.',
   'report.recorded': 'Reported to the PM: {status}.',
@@ -261,9 +255,9 @@ const en: Record<CoreKey, string> = {
   'board.ciChecking': '(Still asking GitHub about CI; look at the board again shortly.)',
   'board.serverNotClosed': '[web board key not closed] Windows did not let Project PM make {file} readable by you alone. It holds the key to the web board: whoever has it can open the board and change the work list. If nobody else has an account on this computer, there is nothing to do. If someone does, right-click the file, choose Properties, then Security, and check that only you and the administrators can read it. The key stops working when the board\'s server stops.',
   'board.coreOutdated': '[old core] This board comes from core v{running}, but the settings now start v{configured}: this session was opened before the update, and its project-pm tools still run the old one (/reload-plugins does not replace it). The board may list archived sessions or miss later fixes; reopen this session.',
-  'board.dataDamaged': '[data file was damaged] This project\'s data file {file} is damaged and cannot be read (usually a power cut or a crash while it was being written), so Project PM went on with the desktop app\'s copy ({used}). The last changes before that may be missing: look whether any work item is. {kept}',
-  'board.dataDamagedInPlace': 'The damaged file is still in its place; the next change renames it first and keeps it, and never deletes it or writes over it.',
-  'board.dataDamagedKept': 'The damaged file was not deleted: it is kept at {kept}.',
+  'board.dataDamaged': MESSAGES.en['data.damaged'],
+  'board.dataDamagedInPlace': MESSAGES.en['data.damagedInPlace'],
+  'board.dataDamagedKept': MESSAGES.en['data.damagedKept'],
   'board.noPush': '[pushed without the check] {n} commit(s) on the remote {branch} have no QA record (the latest is {sha}). Send them to QA, have the PM record a skip, or give a reason with git pm skip in your own terminal.',
   'board.pushCheckMissing': '[push check not in place] The folder git takes its hooks from now ({folder}) has no pre-push hook git can run, so a push is not checked for QA first. In the project folder, run git pm init to see what it would change, then git pm init --yes to put the check back.',
   'board.pushCheckUnsure': '[push check may not be in place] git\'s pre-push hook ({file}) is not the one Project PM put in (or cannot be read), and it cannot be told whether it runs the check for QA before a push. If it does not, pushes are not checked: in the project folder, run git pm init --yes (that hook is kept, and both run), or add the line git pm check pre-push "$@" to it.',

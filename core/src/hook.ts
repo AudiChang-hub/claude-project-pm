@@ -55,7 +55,7 @@ export type HookOutput = Record<string, unknown> | null
  * notification starts a turn too), that they asked about the guidelines in the turn now running and which prompt that
  * was (when Claude Code says), and the task tools' ids.
  */
-type HookActor = Actor & { promptAt?: number; spokeAt?: number; askedGuidelinesAt?: number; askedGuidelinesIn?: string; taskIds?: string[] }
+type HookActor = Actor & { spokeAt?: number; askedGuidelinesAt?: number; askedGuidelinesIn?: string; taskIds?: string[] }
 
 /**
  * Whether the person asked about the guidelines in the turn this event belongs to (T-107). Another prompt's id is

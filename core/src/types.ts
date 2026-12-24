@@ -51,6 +51,8 @@ export type Actor = {
   lastPrompt?: string
   lastAnswer?: string
   turnAt?: number
+  /** When its last prompt came in (the UserPromptSubmit hook): after `turnAt` while that turn is under way. */
+  promptAt?: number
   planAt?: number
   background?: BackgroundTask[]
   agents?: AgentRecord[]

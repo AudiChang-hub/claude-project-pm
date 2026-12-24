@@ -52,6 +52,8 @@ export type Track = {
   lastAnswer: string
   /** When the last turn ended, ms. */
   turnAt: number
+  /** When the turn now under way started, ms (T-114): gone once it ends; absent in a track an older mod wrote. */
+  turnStartedAt?: number
   /** When the task list last changed, ms. */
   planAt: number
   /** When wrap_up last wrote the recap, ms: a turn that ends after it without its own wrap_up drops it. */
@@ -168,7 +170,8 @@ export type AgentRecord = {
   commit?: string
   /**
    * Its report named no commit, so `commit` was looked for in what it left (T-114): true while that holds commits not
-   * merged yet, false once they are. Absent when the report named it.
+   * merged yet, false once they are. Absent when the report named it, until that commit is merged and changes stay
+   * uncommitted beside it: false then.
    */
   isCommitFound?: boolean
   /** How many changes it left in its worktree without a commit (T-114); absent for none, or where git did not say. */
@@ -268,6 +271,29 @@ export type ProjectFile = {
   releases?: { tag: string; at: number }[]
 }
 
+/** Why a project cannot be read (T-113): its damaged files, or the one that cannot be opened right now. */
+export type ProjectBlocked = { why: 'damaged'; files: string[] } | { why: 'closed'; file: string; reason: string }
+
+/** A damaged project file that a sound copy (`used`) stood in for; `kept`: the name it was put aside under, null while it is in its place. */
+export type DamagedFile = { file: string; used: string; kept: string | null; isMods: boolean }
+
+/** What is wrong with a project's data files, for the band and the pane to say (hooks/projectfile.ts words it). */
+export type ProjectTrouble = { blocked: ProjectBlocked | null; damaged: DamagedFile[] }
+
+/** A session's status as the boards read it (hooks/sessions.ts statusOf). */
+export type Status = 'running' | 'asking' | 'failed' | 'limit' | 'open' | 'unreleased' | 'ci' | 'waiting' | 'done' | 'stale'
+
+/** What is kept of a session the app no longer lists: its record and its last word, as they were when it was last seen. */
+export type GoneSession = {
+  session: Session
+  track: Track | undefined
+  word: LastWord | undefined
+  /** What it was in the middle of and never said was done: a turn, or work of its own in the background (their names). */
+  cut?: { by: 'turn' } | { by: 'background'; tasks: string[] }
+}
+/** The same with where it stood: the status its record, its words, git and GitHub give; `cut` only where that decides it. */
+export type GoneOwner = GoneSession & { status: Status; ci?: CiCheck; push?: PushCheck }
+
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
 export type AgentMark = { id: string; state: 'done' | 'dropped'; at: number }
 
@@ -334,6 +360,10 @@ declare module 'claude-code' {
       ciChecks: Record<string, CiCheck>
       pushChecks: Record<string, PushCheck>
       projects: Record<string, ProjectFile>
+      /** What is wrong with a project's data files, by project (T-113); none for a sound one. */
+      troubles: Record<string, ProjectTrouble>
+      /** The owners of open work items the app no longer lists, as they last stood (T-114). */
+      goneOwners: Record<string, GoneOwner>
       scope: Scope
       confirm: string | null
       busy: string | null

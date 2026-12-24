@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { t } from '../../hooks/messages'
 import { STATUS, ago, boardText, keyFile, kpiOf, projectKey, statusText } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
-import { ROUND_FRESH_MS, projectSessions } from '../src/actors'
+import { ROUND_FRESH_MS, projectSessions, trackOf } from '../src/actors'
 import { boardCommand } from '../src/cli'
 import { runHook } from '../src/hook'
 import { actorFile } from '../src/host'
@@ -45,6 +45,14 @@ const track = (id: string, cwd: string, extra: Partial<Track>): Track => ({
   turnAt: NOW - 10 * 60_000,
   planAt: NOW - 10 * 60_000,
   ...extra,
+})
+
+test("a record of the core's says a turn is under way from its prompt to its end, its first turn too (T-114 D)", () => {
+  const actor = { id: 'local_gone', tool: 'claude-code', title: 'Acme coupons', cwd: '/acme', lastSeenAt: NOW }
+  assert.equal(trackOf({ ...actor, promptAt: NOW - 1000 }).turnStartedAt, NOW - 1000)
+  assert.equal(trackOf({ ...actor, turnAt: NOW - 5000, promptAt: NOW - 1000 }).turnStartedAt, NOW - 1000)
+  assert.ok(!('turnStartedAt' in trackOf({ ...actor, promptAt: NOW - 5000, turnAt: NOW - 1000 })))
+  assert.ok(!('turnStartedAt' in trackOf(actor)))
 })
 
 for (const lang of LANGS) {
@@ -560,6 +568,12 @@ for (const lang of LANGS) {
       assert.equal(uncommitted.label, t('agent.state.uncommitted'))
       assert.ok(uncommitted.text.includes(files()), uncommitted.text)
       assert.ok(uncommitted.galaxy.includes(t('progress.at', { pct: 25, step: t('progress.step.stopped') })), uncommitted.galaxy)
+      // Its commit merged, the changes beside it still there: the row and the item at the same step (T-116).
+      agentOf({ commit: '7c1d2e3', isCommitFound: false, uncommitted: 3 })
+      const beside = await read()
+      assert.deepEqual([beside.qa, beside.label], [null, t('agent.state.uncommitted')])
+      assert.ok(beside.galaxy.includes(t('progress.at', { pct: 50, step: t('progress.step.stopped') })), beside.galaxy)
+      agentOf({ uncommitted: 3 })
       assert.ok((await close()).includes(files()))
       agentOf({ commit: '7c1d2e3', isCommitFound: true })
       const commit = t('agent.left.commit', { commit: '7c1d2e3', branch: worktree.branch })
@@ -616,6 +630,8 @@ for (const lang of LANGS) {
         ['interrupted', { endedInError: true }, null, t('blocker.why.error'), state('open'), 'stopped'],
         ['a usage limit', { endedInError: true }, { said: "You've hit your session limit · resets 3pm (Asia/Taipei)", isError: true }, t('blocker.why.limitResumes', { time: '3pm (Asia/Taipei)' }), state('limit', resets), 'limit'],
         ['waiting for the user', { ask: 'Keep the v1 columns?' }, null, t('blocker.why.asking'), state('asking'), 'asking'],
+        ['waiting on its own background work', { background: [{ id: 'b1', label: 'acme dev server', at: last - 60_000 }] }, null, t('blocker.why.goneWaiting', { tasks: 'acme dev server' }), state('open'), 'stopped'],
+        ['in the middle of a turn', { turnStartedAt: last + 60_000 }, null, t('blocker.why.goneInTurn'), state('open'), 'stopped'],
         ['CI not finished', { report: { status: 'waiting_ci', summary: 'Pushed' }, reportAt: last }, null, t('blocker.ciRunning'), state('ci'), null],
       ]
       for (const [name, extra, word, why, { tag, label }, step] of unfinished) {
@@ -639,7 +655,7 @@ for (const lang of LANGS) {
       await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', force: true, note: 'The user confirmed it in chat' })
       assert.equal(await saved(), 'done')
       wordOf(null)
-      for (const extra of [{ report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: last }, { lastAnswer: 'Coupon field added.' }, { background: [{ id: 'b1', label: 'acme dev server', at: last }] }] as Partial<Track>[]) {
+      for (const extra of [{ report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: last }, { lastAnswer: 'Coupon field added.' }, { report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: last, background: [{ id: 'b1', label: 'acme dev server', at: last - 60_000 }] }] as Partial<Track>[]) {
         fresh()
         kept(extra)
         assert.equal((await boardOf(w.ctx('local_pm'), ref, false)).json.items[0]!.qaShown, 'awaiting')

@@ -282,7 +282,8 @@ export const register: Register = (on, options) => {
     await keepBoard($, 'prompt')
     if (e.text.includes(CLAIM)) {
       try {
-        await claim($)
+        const { text, isDone } = await claim($)
+        if (!isDone) $.ui.toast(text)
       } catch (err) {
         $.ui.log(`project-pm: ${reason(err)}`)
       }
@@ -408,7 +409,12 @@ export const register: Register = (on, options) => {
 
   // The main conversation's turn that starts: a report made in it is kept with it (noteKeyState).
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) startTurn(e.turnId)
+    if (e.agentId === undefined) {
+      startTurn(e.turnId)
+      // An owner archived before this turn ends has not finished (goneSessionOf, T-114).
+      const now = await $.clock.now()
+      await changeMine($, t => ({ ...t, turnStartedAt: now })).catch(() => undefined)
+    }
 
     return next(e)
   })
@@ -421,6 +427,7 @@ export const register: Register = (on, options) => {
         ...t,
         lastAnswer: keepAnswer(e.answer, ANSWER_KEPT),
         turnAt: now,
+        turnStartedAt: undefined,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).
         endedInError: e.reason === 'error',
@@ -628,9 +635,9 @@ export const register: Register = (on, options) => {
     if (rules) return { text: await changeGuidelines($, rules[1] ?? '') }
     const context = /^\s*(?:context|上下文|門檻)(?:\s+([\s\S]+))?$/i.exec(e.args)
     if (context) return { text: await changeContext($, context[1] ?? '') }
-    const text = await claim($)
+    const { text, isDone } = await claim($)
     const self = await read($, me)
-    if (!self?.isPm) return { text }
+    if (!isDone || !self?.isPm) return { text }
 
     return {
       text,

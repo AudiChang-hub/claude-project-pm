@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
 
-import type { AgentRecord, CiCheck, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import type { AgentRecord, CiCheck, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
@@ -82,7 +82,9 @@ import {
 } from './sessions'
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
-import { callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
+import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
+import { LOOK_AGAIN_MS, blockedBy, blockedText, damagedName, keptNames, projectIn } from './projectfile'
+import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
 import type { CiRun, GoneOwner, Project, Status } from './sessions'
@@ -97,6 +99,7 @@ const lastWords = atom({ plugin: 'project-pm', key: 'lastWords' } as const, {} a
 const ciChecks = atom({ plugin: 'project-pm', key: 'ciChecks' } as const, {} as Record<string, CiCheck>)
 const pushChecks = atom({ plugin: 'project-pm', key: 'pushChecks' } as const, {} as Record<string, PushCheck>)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
+const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
 const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
@@ -165,24 +168,120 @@ async function mtimeOf($: EngineInterface, path: string): Promise<number> {
   }
 }
 
+/** The text of each file found damaged, so that it is not looked at again and again while it stays as it is. */
+const foundDamaged = new Map<string, string>()
+
+/**
+ * One copy of a project (T-113). One that does not read, or holds no project, is looked at again a few times before it
+ * is called so: this mod's writes are not made in one step (saveProject), so another session may be in the middle of one.
+ */
+async function readCopy($: EngineInterface, path: string): Promise<Copy> {
+  for (let look = 0; ; look++) {
+    const isLast = look === LOOK_AGAIN_MS.length
+    try {
+      if (!(await $.fs.exists(path))) return { state: 'none' }
+      const text = await $.fs.read(path)
+      const found = projectIn(text)
+      if ('value' in found) {
+        foundDamaged.delete(path)
+
+        return { state: 'sound', file: found.value }
+      }
+      if (isLast || foundDamaged.get(path) === text) {
+        foundDamaged.set(path, text)
+
+        return { state: 'damaged', text }
+      }
+    } catch (err) {
+      if (isLast) return { state: 'closed', reason: reason(err) }
+    }
+    await $.clock.sleep(LOOK_AGAIN_MS[look]!)
+  }
+}
+
+/** A project's two copies: the core's (~/.project-pm) and the mod's own (~/.claude/project-pm). */
+async function copiesOf($: EngineInterface, key: string) {
+  const name = `${keyFile(key)}.json`
+  const mods = { path: `${await dataDir($)}/projects/${name}`, copy: { state: 'none' } as Copy }
+  const core = { path: `${await coreHome($)}/projects/${name}`, copy: { state: 'none' } as Copy }
+  mods.copy = await readCopy($, mods.path)
+  core.copy = await readCopy($, core.path)
+
+  return { core, mods, blocked: blockedBy(core, mods) }
+}
+
+/**
+ * Keeps what is wrong with a project's files for the band and the pane to say. `kept`: the damaged ones put aside in
+ * the last week, where the caller looked for them; else those known stay.
+ */
+async function noteTrouble($: EngineInterface, key: string, found: Awaited<ReturnType<typeof copiesOf>>, kept?: ProjectTrouble['damaged']) {
+  const { core, mods, blocked } = found
+  const before = (await read($, troubles))[key]
+  const inPlace = blocked ? [] : [{ one: core, used: mods, isMods: false }, { one: mods, used: core, isMods: true }].filter(({ one }) => one.copy.state === 'damaged').map(({ one, used, isMods }) => ({ file: one.path, used: used.path, kept: null, isMods }))
+  const damaged = [...(kept ?? (before?.damaged ?? []).filter(one => one.kept !== null)), ...inPlace]
+  const now = blocked || damaged.length ? { blocked, damaged } : undefined
+  // A project that can no longer be read is said, also where the band was put away before.
+  if (blocked && !before?.blocked) await update($, isBandHidden, () => false)
+  if (sameJson(before, now)) return
+  await update($, troubles, all => {
+    const { [key]: _was, ...rest } = all
+
+    return now ? { ...rest, [key]: now } : rest
+  })
+}
+
 /**
  * The project as both its copies hold it: the core's (~/.project-pm, where the ledger lives since v1.1) and the mod's
  * own (~/.claude/project-pm, which the core writes back and v1.0 still reads), merged as the core merges them (E2).
- * Without the core, the mod's copy alone, as before.
+ * Without the core, the mod's copy alone, as before. One damaged copy beside a sound one is passed over. `blocked`
+ * (T-113): neither gives anything to go on with, and why, in words: nothing may be written then, and `project` is only
+ * what this session last read of it, or an empty one, to draw.
  */
-export async function loadProject($: EngineInterface, key: string, name: string, path: string): Promise<ProjectFile> {
-  const legacyFile = `${await dataDir($)}/projects/${keyFile(key)}.json`
-  const coreFile = `${await coreHome($)}/projects/${keyFile(key)}.json`
-  const legacy = await readJson<ProjectFile>($, legacyFile)
-  const core = await readJson<ProjectFile>($, coreFile)
-  const isLegacyNewer = !!core && !!legacy && (await mtimeOf($, legacyFile)) > (await mtimeOf($, coreFile))
+export async function openProject($: EngineInterface, key: string, name: string, path: string, kept?: ProjectTrouble['damaged']): Promise<{ project: ProjectFile; blocked: string | null }> {
+  const found = await copiesOf($, key)
+  const { core, mods, blocked } = found
+  await noteTrouble($, key, found, kept)
+  const base = emptyProject(key, name, path)
+  if (blocked) return { project: (await read($, projects))[key] ?? base, blocked: blockedText(name, blocked) }
+  const [own, theirs] = [core, mods].map(one => (one.copy.state === 'sound' ? (one.copy.file as ProjectFile) : null)) as [ProjectFile | null, ProjectFile | null]
+  const isLegacyNewer = !!own && !!theirs && (await mtimeOf($, mods.path)) > (await mtimeOf($, core.path))
 
-  return mergedProject(emptyProject(key, name, path), core, legacy, isLegacyNewer)
+  return { project: mergedProject(base, own, theirs, isLegacyNewer), blocked: null }
 }
 
-export async function saveProject($: EngineInterface, project: ProjectFile) {
-  await $.fs.write(`${await dataDir($)}/projects/${keyFile(project.key)}.json`, JSON.stringify(project, null, 2))
+/**
+ * Writes the mod's copy of a project; null, or why nothing was written, in words for the person (T-113). The file is
+ * looked at once more first: nothing is written while the project cannot be read, and a damaged copy (the core's stands
+ * in for it) is kept under a name of its own before this one takes its place. The engine this mod is tested with has no
+ * rename and writes over a file in place, so it is copied there, read back, and only then written over; and a session
+ * that reads a file while it is being written looks again (readCopy).
+ */
+export async function saveProject($: EngineInterface, project: ProjectFile): Promise<string | null> {
+  const found = await copiesOf($, project.key)
+  const { mods, blocked } = found
+  if (blocked) {
+    await noteTrouble($, project.key, found)
+
+    return blockedText(project.name, blocked)
+  }
+  // The core's copy stands, but this one may hold what the core never got.
+  if (mods.copy.state === 'closed') return blockedText(project.name, { why: 'closed', file: mods.path, reason: mods.copy.reason })
+  if (mods.copy.state === 'damaged') {
+    const hex = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')
+    const aside = damagedName(mods.path, await $.clock.now(), hex)
+    try {
+      await $.fs.write(aside, mods.copy.text)
+      if ((await $.fs.read(aside)) !== mods.copy.text) throw new Error(aside)
+    } catch (err) {
+      return t('data.cannotKeep', { file: mods.path, reason: reason(err) })
+    }
+    const kept = { file: mods.path, used: found.core.path, kept: aside, isMods: true }
+    await update($, troubles, all => ({ ...all, [project.key]: { blocked: null, damaged: [...(all[project.key]?.damaged ?? []).filter(one => one.kept !== null || !one.isMods), kept] } }))
+  }
+  await $.fs.write(mods.path, JSON.stringify(project, null, 2))
   await update($, projects, all => ({ ...all, [project.key]: project }))
+
+  return null
 }
 
 /** This session's own track, kept in the module and mirrored to its file. */
@@ -292,7 +391,7 @@ export async function notifyPm($: EngineInterface) {
   const self = await read($, me)
   const own = getMine()
   if (!self?.id || !own || self.isPm || self.isScratch) return
-  const project = (await read($, projects))[self.projectKey] ?? (await loadProject($, self.projectKey, self.projectName, self.projectPath))
+  const project = (await read($, projects))[self.projectKey] ?? (await openProject($, self.projectKey, self.projectName, self.projectPath)).project
   const pmId = project.pmId
   if (!pmId || pmId === self.id || project.isDismissed) return
   const now = await $.clock.now()
@@ -390,7 +489,9 @@ export async function registerReportTool($: EngineInterface) {
  */
 export async function report($: EngineInterface, input: Record<string, unknown>): Promise<string> {
   const self = await identify($)
-  if (!(await isReporter($))) return t('report.noProject')
+  // The report is kept in this session's own record, whatever became of the project's file; the answer says that too.
+  const { blocked } = self ? await openProject($, self.projectKey, self.projectName, self.projectPath) : { blocked: null }
+  if (!(await isReporter($))) return blocked ?? t('report.noProject')
   const made = reportOf(input)
   if (!made) return t('report.badStatus')
   const now = await $.clock.now()
@@ -407,7 +508,9 @@ export async function report($: EngineInterface, input: Record<string, unknown>)
   await changeMine($, track => ({ ...track, report: made, reportAt: now }))
   await noteKeyState($, keyStateOf(made), true)
 
-  return made.detail ? t('report.savedDetail', { status: made.status, path: made.detail }) : t('report.saved', { status: made.status })
+  const saved = made.detail ? t('report.savedDetail', { status: made.status, path: made.detail }) : t('report.saved', { status: made.status })
+
+  return blocked ? `${saved}\n${blocked}` : saved
 }
 
 export async function identify($: EngineInterface): Promise<Me | null> {
@@ -440,7 +543,7 @@ export async function identify($: EngineInterface): Promise<Me | null> {
     coreAlias = null
   }
   const key = projectKey(cwd)
-  const project = await loadProject($, key, projectName(cwd), projectPath(cwd))
+  const { project } = await openProject($, key, projectName(cwd), projectPath(cwd))
   if (!sameJson((await read($, projects))[key], project)) await update($, projects, all => ({ ...all, [key]: project }))
   const found: Me = {
     id,
@@ -1040,17 +1143,27 @@ export async function readProjects($: EngineInterface, list: Session[]) {
   const cores = await mtimesIn($, `${await coreHome($)}/projects`)
   const held = await read($, projects)
   const loaded: Record<string, ProjectFile> = {}
+  const now = await $.clock.now()
+  const [modsDir, coreDir] = [`${await dataDir($)}/projects`, `${await coreHome($)}/projects`]
   for (const [key, at] of seen) {
     const name = `${keyFile(key)}.json`
     const isListed = mine.has(name) || cores.has(name)
     const mtime = isListed ? `${mine.get(name) ?? ''}:${cores.get(name) ?? ''}` : undefined
     const kept = held[key]
     if (kept && mtime !== undefined && projectSeen.get(name) === mtime) loaded[key] = kept
-    // No file yet: a project nobody has claimed.
-    else if (mine.size + cores.size > 0 && mtime === undefined) loaded[key] = emptyProject(key, at.name, at.path)
+    // No file yet: a project nobody has claimed. One that could not be read a moment ago is looked at, not assumed gone.
+    else if (mine.size + cores.size > 0 && mtime === undefined && !(await read($, troubles))[key]) loaded[key] = emptyProject(key, at.name, at.path)
     else {
-      loaded[key] = await loadProject($, key, at.name, at.path)
-      if (mtime !== undefined) projectSeen.set(name, mtime)
+      // The damaged files put aside in the last week (T-113), by the core or by this mod.
+      const damaged = [
+        ...keptNames(cores.keys(), name, now).map(one => ({ file: `${coreDir}/${name}`, used: `${modsDir}/${name}`, kept: `${coreDir}/${one}`, isMods: false })),
+        ...keptNames(mine.keys(), name, now).map(one => ({ file: `${modsDir}/${name}`, used: `${coreDir}/${name}`, kept: `${modsDir}/${one}`, isMods: true })),
+      ]
+      const { project, blocked } = await openProject($, key, at.name, at.path, damaged)
+      loaded[key] = project
+      // One that cannot be read is asked again every round: what keeps it shut may leave no trace on the file.
+      if (blocked) projectSeen.delete(name)
+      else if (mtime !== undefined) projectSeen.set(name, mtime)
     }
   }
   if (!sameJson(held, loaded)) await update($, projects, () => loaded)
@@ -1061,13 +1174,13 @@ export async function readProjects($: EngineInterface, list: Session[]) {
 }
 
 /** Reads this session's project again into the state: its PM, and whether that is this session. */
-async function takeProject($: EngineInterface, self: Me): Promise<ProjectFile> {
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+async function takeProject($: EngineInterface, self: Me): Promise<{ project: ProjectFile; blocked: string | null }> {
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
   if (!sameJson((await read($, projects))[self.projectKey], project)) await update($, projects, all => ({ ...all, [self.projectKey]: project }))
   const isPm = !!self.id && isSelf(project.pmId, self)
   if (isPm !== self.isPm) await update($, me, m => (m ? { ...m, isPm } : m))
 
-  return project
+  return { project, blocked }
 }
 
 /**
@@ -1080,13 +1193,16 @@ export async function noticeProject($: EngineInterface, isPoll = false) {
   const self = await read($, me)
   if (!self || self.isScratch) return
   const held = (await read($, projects))[self.projectKey]
-  if (isPoll && (self.isPm || held?.pmId || held?.isDismissed)) return
+  // One that could not be read is asked about again until it can (T-113).
+  const isBlocked = !!(await read($, troubles))[self.projectKey]?.blocked
+  if (isPoll && !isBlocked && (self.isPm || held?.pmId || held?.isDismissed)) return
   const name = `${keyFile(self.projectKey)}.json`
   const mtime = `${(await mtimeOf($, `${await dataDir($)}/projects/${name}`)) || ''}:${(await mtimeOf($, `${await coreHome($)}/projects/${name}`)) || ''}`
   // Neither file is there: a project nobody has claimed.
-  if (mtime === ':' || projectSeen.get(name) === mtime) return
-  await takeProject($, self)
-  projectSeen.set(name, mtime)
+  if (!isBlocked && (mtime === ':' || projectSeen.get(name) === mtime)) return
+  const { blocked } = await takeProject($, self)
+  if (blocked) projectSeen.delete(name)
+  else projectSeen.set(name, mtime)
 }
 
 /** Tells the PM, once, when one of its project's sessions starts waiting on the person or stops with steps left. */
@@ -1690,8 +1806,9 @@ async function uncommittedIn($: EngineInterface, path: string): Promise<number |
  * does not have, as themselves or picked over (its branch's, else its folder's own HEAD); how many changes it left
  * `uncommitted`; and whether its branch or its folder is still there. Null when git did not say. Only commits made
  * since it began (`since`) are its own: its worktree may have been cut from a branch ahead of the project's folder.
+ * `merged`: the commit of its that is merged already; only what came after it is looked at.
  */
-async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string, since: number): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
+async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string, since: number, merged?: string): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
   const isFolder = await $.fs.exists(`${worktree.path}/.git`)
   const asked: [string, string][] = [[`refs/heads/${worktree.branch}`, cwd]]
   if (isFolder) asked.push(['HEAD', worktree.path])
@@ -1704,7 +1821,7 @@ async function leftBy($: EngineInterface, worktree: { path: string; branch: stri
   }
   let commit: string | undefined
   for (const tip of tips) {
-    const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip], cwd)
+    const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip, ...(merged ? [merged] : [])], cwd)
     if (own?.exitCode !== 0) return null
     const shas = [...own.stdout.matchAll(/^\+ ([0-9a-f]+)/gm)].map(m => m[1]!).slice(-OWN_COMMITS_ASKED)
     if (!shas.length) continue
@@ -1754,7 +1871,8 @@ const droppedLookedAt = new Map<string, string>()
  * says neither, and the next round asks again (T-68). One dropped whose commit turns up in HEAD after all is done. And
  * an ended one whose work items the person closed after it ended takes their word: done, or dropped (settledAgentState).
  * One whose report named no commit goes by what its worktree holds (T-114): to verify while that is not merged or not
- * committed, done once nothing is left there.
+ * committed, done once nothing is left there. So does one whose reported commit is merged while changes stay
+ * uncommitted beside it.
  */
 export async function checkAgents($: EngineInterface) {
   const list = agentRecords()
@@ -1776,7 +1894,7 @@ export async function checkAgents($: EngineInterface) {
     const head = list.some(a => a.state === 'dropped' && a.commit) ? await headOf($, cwd) : null
     for (const one of list) {
       if (one.state === 'verify' && one.worktree && isReadFromWorktree(one)) {
-        const left = await leftBy($, one.worktree, cwd, one.startedAt)
+        const left = await leftBy($, one.worktree, cwd, one.startedAt, one.isCommitFound === false ? one.commit : undefined)
         if (!left) continue
         if (left.commit || left.uncommitted) {
           const fields = leftFields(left, one.commit)
@@ -1803,7 +1921,11 @@ export async function checkAgents($: EngineInterface) {
       }
       if (one.state !== 'verify') continue
       if (await isInHead($, one.commit, cwd)) {
-        changes[one.id] = { state: 'done' }
+        // Merged, with changes left beside it that nobody committed: they are what is left to do, and from here on it
+        // goes by its worktree (above). Git not saying whether there are any says nothing.
+        const uncommitted = one.isolated && one.worktree && one.isCommitFound === undefined ? await uncommittedIn($, one.worktree.path) : 0
+        if (uncommitted) changes[one.id] = { isCommitFound: false, uncommitted }
+        else if (uncommitted === 0) changes[one.id] = { state: 'done', uncommitted: undefined }
         continue
       }
       // Its worktree and branch deleted without a merge: git says the commit is gone, or no branch holds it any more (a
@@ -1892,53 +2014,68 @@ export async function usesCore($: EngineInterface): Promise<boolean> {
 
 /**
  * Writes the project's PM through the core (`pm claim`, `pm release`), which locks the file and writes both copies;
- * false when the core is not there or did not answer, and the mod writes its own copy instead, which the core reads
- * (E1). Afterwards the project is read again.
+ * null when the core is not there or did not answer, and the mod writes its own copy instead, which the core reads
+ * (E1). Afterwards the project is read again. `refused`: the core answered, and would not, in its words: the mod then
+ * writes nothing of its own either (T-113).
  */
-async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 'release', handoverFrom?: string): Promise<ProjectFile | null> {
+async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 'release', handoverFrom?: string): Promise<{ project: ProjectFile } | { refused: string } | null> {
   if (!(await usesCore($))) return null
   try {
     await callCore($, 'pm', { action, project: self.projectPath, ...(handoverFrom ? { handover_from: handoverFrom } : {}) })
   } catch (err) {
     $.ui.log(`project-pm: ${reason(err)}`)
 
-    return null
+    return err instanceof CoreRefusal ? { refused: err.message } : null
   }
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  if (blocked) return { refused: blocked }
+  // A hand-over the core refused because someone else is the PM by now: never written over their claim.
+  if (handoverFrom && project.pmId && project.pmId !== handoverFrom && !isSelf(project.pmId, self)) return { refused: t('claim.handoverTaken', { project: self.projectName }) }
   await update($, projects, all => ({ ...all, [project.key]: project }))
 
-  return project
+  return { project }
 }
 
-/** Makes this session the project's PM; `handoverFrom`: the old PM it takes over from (its own hand-over, T-48). */
-export async function claim($: EngineInterface, handoverFrom?: string): Promise<string> {
+/**
+ * Makes this session the project's PM; `handoverFrom`: the old PM it takes over from (its own hand-over, T-48).
+ * `isDone`: whether it is; `text` says so, or why not.
+ */
+export async function claim($: EngineInterface, handoverFrom?: string): Promise<{ text: string; isDone: boolean }> {
+  const refused = (text: string) => ({ text, isDone: false })
   const self = await identify($)
-  if (!self?.id) return t('claim.noId')
-  if (self.isScratch) return t('claim.scratch')
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  if (!self?.id) return refused(t('claim.noId'))
+  if (self.isScratch) return refused(t('claim.scratch'))
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  if (blocked) return refused(blocked)
   const before = project.pmId
   const viaCore = await pmThroughCore($, self, 'claim', handoverFrom)
+  if (viaCore && 'refused' in viaCore) return refused(viaCore.refused)
   // Without the core, or a core that named this session otherwise (it saw no desktop id): the mod's copy, written last,
   // names the PM for both (mergeLegacy).
-  if (!viaCore || !isSelf(viaCore.pmId, self)) await saveProject($, { ...(viaCore ?? project), pmId: self.id, isDismissed: false })
+  if (!viaCore || !isSelf(viaCore.project.pmId, self)) {
+    const why = await saveProject($, { ...(viaCore?.project ?? project), pmId: self.id, isDismissed: false })
+    if (why) return refused(why)
+  }
   await update($, me, m => (m ? { ...m, isPm: true } : m))
   if (!viaCore) await registerTools($)
   statusesBefore = null
   await rememberBoard($, true)
   await openBoard($, { ...self, isPm: true })
   refreshSoon($)
+  const isTakeover = before && !isSelf(before, self)
 
-  return before && !isSelf(before, self) ? t('claim.tookOver', { project: self.projectName, before }) : t('claim.done', { project: self.projectName })
+  return { text: isTakeover ? t('claim.tookOver', { project: self.projectName, before }) : t('claim.done', { project: self.projectName }), isDone: true }
 }
 
 /**
- * Whether another session is the project's PM by now, said to the person: the band and the pane offer the role only
- * where there is no PM, as this session last read it, and one may have come since (T-111). /pm takes over all the same.
+ * Whether the role is not on offer, said to the person: another session is the project's PM by now (the band and the
+ * pane offer the role only where there is no PM, as this session last read it, and one may have come since, T-111; /pm
+ * takes over all the same), or the project cannot be read (T-113).
  */
 async function isTaken($: EngineInterface, self: Me): Promise<boolean> {
-  const { pmId } = await takeProject($, self)
-  if (!pmId || isSelf(pmId, self)) return false
-  $.ui.toast(t('claim.taken', { project: self.projectName }))
+  const { project, blocked } = await takeProject($, self)
+  if (!blocked && (!project.pmId || isSelf(project.pmId, self))) return false
+  $.ui.toast(blocked ?? t('claim.taken', { project: self.projectName }))
 
   return true
 }
@@ -1947,16 +2084,20 @@ async function isTaken($: EngineInterface, self: Me): Promise<boolean> {
 export async function claimOffered($: EngineInterface) {
   const self = await identify($)
   if (self && !self.isScratch && (await isTaken($, self))) return
-  await claim($)
+  const { text, isDone } = await claim($)
+  if (!isDone) $.ui.toast(text)
 }
 
 export async function release($: EngineInterface): Promise<string> {
   const self = await read($, me)
   if (!self?.isPm) return t('release.notPm')
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  if (blocked) return blocked
   if (isSelf(project.pmId, self)) {
     const viaCore = await pmThroughCore($, self, 'release')
-    if (!viaCore || viaCore.pmId) await saveProject($, { ...(viaCore ?? project), pmId: null })
+    if (viaCore && 'refused' in viaCore) return viaCore.refused
+    const why = !viaCore || viaCore.project.pmId ? await saveProject($, { ...(viaCore?.project ?? project), pmId: null }) : null
+    if (why) return why
   }
   await update($, me, m => (m ? { ...m, isPm: false } : m))
 
@@ -1995,8 +2136,17 @@ export async function dismissBand($: EngineInterface) {
   const self = await read($, me)
   await update($, isBandHidden, () => true)
   if (!self) return
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
-  await saveProject($, { ...project, isDismissed: true })
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  const why = blocked ?? (await saveProject($, { ...project, isDismissed: true }))
+  if (!why) return
+  // Not kept: said, and the band stays, to say why or to be pressed again.
+  $.ui.toast(why)
+  await update($, isBandHidden, () => false)
+}
+
+/** Puts the band away for this session alone, with nothing written: what it says of a file that cannot be read was seen. */
+export async function hideBand($: EngineInterface) {
+  await update($, isBandHidden, () => true)
 }
 
 export async function archive($: EngineInterface, one: Session) {
@@ -2029,6 +2179,7 @@ export function str(v: unknown): string | undefined {
 export async function board($: EngineInterface, input: Record<string, unknown>): Promise<string> {
   const self = await identify($)
   await refresh($, true, input.scope === 'all')
+  const wrong = await read($, troubles)
   const state = await read($, sessions)
   if (state.error && state.list.length === 0) return t('board.cannotRead', { error: state.error })
   // The PM's own track as this copy holds it: its hand-overs waiting to start, its last compaction (T-48).
@@ -2048,8 +2199,12 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
       : [groups.find(p => p.key === self.projectKey) ?? { key: self.projectKey, name: self.projectName, path: self.projectPath, sessions: [] }]
 
   return chosen
-    .map(p =>
-      boardText({
+    .map(p => {
+      const trouble = wrong[p.key]
+      // What was last read of it is not where it stands: said instead, as the core's board does (T-113).
+      if (trouble?.blocked) return blockedText(p.name, trouble.blocked)
+
+      return boardText({
         project: { name: p.name, path: p.path },
         sessions: p.sessions,
         everyone: state.list,
@@ -2069,8 +2224,9 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         live,
         thresholds: getThresholds(),
         pmId: files[p.key]?.pmId ?? null,
-      }),
-    )
+        damaged: trouble?.damaged,
+      })
+    })
     .join('\n\n---\n\n')
 }
 
@@ -2147,7 +2303,8 @@ async function headOf($: EngineInterface, cwd: string): Promise<string | null> {
 export async function ledger($: EngineInterface, input: Record<string, unknown>): Promise<string> {
   const self = await identify($)
   if (!self || self.isScratch) return t('ledger.noProject')
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  if (blocked) return blocked
   const now = await $.clock.now()
   const action = str(input.action)
   // Each answer is what the call changed or asked for, not the whole ledger: every answer goes into the PM's conversation.
@@ -2166,7 +2323,8 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     const written = str(input.agent) ?? ''
     const found = agentToMark(agents, written)
     if ('error' in found) return agentMarkRefusal(found.error, written, agents)
-    await saveProject($, { ...project, agentMarks: withMark(project.agentMarks, { id: found.one.id, state, at: now }) })
+    const why = await saveProject($, { ...project, agentMarks: withMark(project.agentMarks, { id: found.one.id, state, at: now }) })
+    if (why) return why
     await changeAgents($, all => all.map(a => (a.id === found.one.id ? { ...a, state } : a)))
 
     return t('ledger.agentMarked', { name: agentName(found.one), state: t(`agent.state.${state}`) })
@@ -2185,7 +2343,8 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
       ...(str(input.criteria)?.trim() ? { criteria: str(input.criteria)!.trim() } : {}),
     }
     const ledger = [...project.ledger, item]
-    await saveProject($, { ...project, ledger, nextId: project.nextId + 1, cosmos: cosmosAfter(project.cosmos, project.ledger, ledger, now) })
+    const why = await saveProject($, { ...project, ledger, nextId: project.nextId + 1, cosmos: cosmosAfter(project.cosmos, project.ledger, ledger, now) })
+    if (why) return why
 
     return `${t('ledger.added', { code: itemCode(item.id), id: item.id })}\n${ledgerRow(item, true)}`
   }
@@ -2215,7 +2374,7 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     if (refusal && !checked.isRecorded) return `${refusal}\n${ledgerRow(item)}`
     if (checked.isRecorded) {
       // The PM may have handed over while git and the owner were asked: the verdict is then the new PM's to record.
-      const { pmId } = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+      const { pmId } = (await openProject($, self.projectKey, self.projectName, self.projectPath)).project
       if (pmId && !isSelf(pmId, self)) return `${t('ledger.qaNotPm')}\n${ledgerRow(item)}`
     }
     // Criteria that are not text (a number, null) leave them as they were; an empty string clears them.
@@ -2240,7 +2399,8 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     if (closed === undefined) delete changed.closedAt
     else changed.closedAt = closed
     const list = project.ledger.map(i => (i.id === id ? changed : i))
-    await saveProject($, { ...project, ledger: list, cosmos: cosmosAfter(project.cosmos, project.ledger, list, now) })
+    const why = await saveProject($, { ...project, ledger: list, cosmos: cosmosAfter(project.cosmos, project.ledger, list, now) })
+    if (why) return why
     if (refusal) return `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}`
 
     // One line (T-48): the PM knows what it asked for; the whole row is board's or list's to show.
