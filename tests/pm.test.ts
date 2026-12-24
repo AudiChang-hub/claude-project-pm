@@ -6245,17 +6245,19 @@ test('an untitled session is named by its instruction on the pane and the board,
 
 const CORE_EXE = 'C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe'
 const TOKEN = 'acmeDemoKey_0123456789abcdefABCDEF'
+const MCP_TOKEN = 'acmeProgramsKey_0123456789abcdefABCDEF'
 const PANE_PROPS = { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } }
 
 /** The pane with the core in one of the button's three cases: what ran, what was fetched, and what was logged. */
-async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | 'stopped' | 'none', server: 'answers' | 'gone' = 'answers') {
+async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | 'older' | 'stopped' | 'none', server: 'answers' | 'gone' = 'answers') {
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   if (kind !== 'none') {
     files.set('C:/home/.claude.json', JSON.stringify({ mcpServers: { 'project-pm': { type: 'stdio', command: CORE_EXE, args: ['mcp'] } } }))
     files.set(CORE_EXE.replace(/\\/g, '/'), 'MZ')
   }
-  if (kind === 'running') files.set('C:/home/.project-pm/server.json', JSON.stringify({ port: 47130, token: TOKEN, pid: 4242 }))
+  // A server of this version keeps the programs' own key beside the page's (T-114); an older one has one key for all.
+  if (kind === 'running' || kind === 'older') files.set('C:/home/.project-pm/server.json', JSON.stringify({ port: 47130, token: TOKEN, pid: 4242, ...(kind === 'running' ? { mcpToken: MCP_TOKEN } : {}) }))
   const ran: { argv: readonly string[]; cwd: string | undefined }[] = []
   const fetched: { url: string; auth: string | undefined }[] = []
   const logs: string[] = []
@@ -6312,6 +6314,18 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(await ui.find({ type: 'Text', text: new RegExp(TOKEN) })).toBeUndefined()
     expect(logs.join('\n')).not.toContain(TOKEN)
     await ui.unmount()
+  })
+
+  test(`T-114 C (${lang}): the button never gives the programs' key away; a server an earlier version left running is replaced by the core's own open`, options, async ($, on) => {
+    const { ui, opened, fetched, logs } = await webButton($, on, 'older')
+    expect(fetched).toEqual([])
+    expect(opened).toEqual([{ argv: [CORE_EXE, 'open'], cwd: PROJECT }])
+    expect(await ui.find({ type: 'Text', text: words.started })).toBeDefined()
+    expect(logs.join('\n')).not.toContain(TOKEN)
+    await ui.unmount()
+    // This version's: only the page's key is ever read out of the file.
+    expect(boardAddressOf({ port: 47130, token: TOKEN, mcpToken: MCP_TOKEN }, null)?.url).toBe(`http://127.0.0.1:47130/#t=${TOKEN}`)
+    expect(JSON.stringify(boardAddressOf({ port: 47130, token: TOKEN, mcpToken: MCP_TOKEN }, null))).not.toContain(MCP_TOKEN)
   })
 
   test(`T-45 (${lang}): installed but not running, the button starts the core's own open by its full path`, options, async ($, on) => {

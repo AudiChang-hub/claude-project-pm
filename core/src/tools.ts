@@ -512,10 +512,13 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
   }
 }
 
-/** The web board's address with its token, while `serve` runs (server.json, and its process still alive). */
+/**
+ * The web board's address with the page's key, while `serve` runs (server.json, and its process still alive). Null for a
+ * server an earlier version started: its one key opens more than the page (T-114), and `open` starts this version's.
+ */
 export async function boardUrl(ctx: Ctx, ref?: ProjectRef): Promise<string | null> {
-  const server = await readJsonFile<{ port: number; token: string; pid: number }>(paths(ctx.env).server).catch(() => null)
-  if (!server?.port || !server.token) return null
+  const server = await readJsonFile<{ port: number; token: string; mcpToken?: string; pid: number }>(paths(ctx.env).server).catch(() => null)
+  if (!server?.port || !server.token || !server.mcpToken) return null
   try {
     process.kill(server.pid, 0)
   } catch (err) {

@@ -1,10 +1,12 @@
 /**
  * `project-pm serve` (docs/design/v1-core.md 1.2, 4): the web board and Streamable HTTP MCP on one local server.
  *
- * Security (4.2): it listens on 127.0.0.1 only; every API and MCP request needs the token kept in server.json (only
- * the person can read it); the Host header must name this server (DNS rebinding); /mcp and /api refuse a foreign
- * Origin; answers carry a strict CSP and nosniff, never CORS. The page reads the token from the URL's fragment, which
- * never reaches a server or a Referer, and sends it as a header.
+ * Security (4.2): it listens on 127.0.0.1 only; every API and MCP request needs a key kept in server.json (only the
+ * person can read it); the Host header must name this server (DNS rebinding); /mcp and /api refuse a foreign Origin;
+ * answers carry a strict CSP and nosniff, never CORS. The page reads its key from the URL's fragment, which never
+ * reaches a server or a Referer, and sends it as a header.
+ * There are two keys (T-114): the page's (`token`) opens /api alone, which only reads; /mcp, which can change things,
+ * takes only the programs' (`mcpToken`), which no address, answer, log or error holds.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -31,7 +33,8 @@ const PORT_TRIES = 20
 export const IDLE_MS = 30 * 60_000
 const MAX_BODY = 1024 * 1024
 
-export type ServerInfo = { port: number; token: string; pid: number; startedAt: number; version: string; isNotClosed?: boolean }
+/** `token`: the page's own key, which only reads; `mcpToken`: the programs' key for /mcp, absent where an earlier version serves (T-114). */
+export type ServerInfo = { port: number; token: string; mcpToken?: string; pid: number; startedAt: number; version: string; isNotClosed?: boolean }
 
 export type Served = { server: Server; info: ServerInfo; close: () => Promise<void> }
 
@@ -105,6 +108,7 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
   const env = options.env ?? process.env
   const ctx = newCtx({ actor: 'web', tool: 'web', env, ...options.ctx })
   const token = randomBytes(32).toString('base64url')
+  const mcpToken = randomBytes(32).toString('base64url')
   const sessions = new Map<string, McpSession>()
   let lastUsed = Date.now()
   let port = 0
@@ -122,9 +126,11 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
     if (req.method === 'GET' && asset) return send(res, 200, asset.body, asset.type, { 'Cache-Control': 'no-cache' })
     if (path === '/mcp' || path.startsWith('/api/')) {
       if (!isOwnOrigin(req.headers.origin as string | undefined)) return json(res, 403, { error: 'forbidden_origin' })
-      if (!sameToken(tokenOf(req), token)) return json(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' })
+      if (!sameToken(tokenOf(req), path === '/mcp' ? mcpToken : token)) return json(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' })
     }
     if (path === '/mcp') return mcp(req, res)
+    // The page's API reads, whatever is added to it: nothing else is let through here.
+    if (path.startsWith('/api/') && req.method !== 'GET') return send(res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8', { Allow: 'GET' })
     if (path === '/api/projects' && req.method === 'GET') {
       const { kept, unreadable } = await projectsKept(ctx, url.searchParams.get('p'))
 
@@ -222,7 +228,7 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
   }
   const address = server.address()
   port = typeof address === 'object' && address ? address.port : start
-  const info: ServerInfo = { port, token, pid: process.pid, startedAt: Date.now(), version: VERSION }
+  const info: ServerInfo = { port, token, mcpToken, pid: process.pid, startedAt: Date.now(), version: VERSION }
   const file = paths(env).server
   await writeAtomic(file, JSON.stringify(info))
   // Not closed: written down, so every board says so while this server runs (T-113).
@@ -251,10 +257,14 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
   return { server, info, close }
 }
 
-/** The running server's details, when its process is still alive. */
+/**
+ * The running server's details, when its process is still alive. Not those of a server an earlier version started, whose
+ * one key opens everything (T-114): `open` starts this version's beside it, which takes server.json over; the earlier
+ * one stops by itself once unused.
+ */
 export async function runningServer(env: NodeJS.ProcessEnv = process.env): Promise<ServerInfo | null> {
   const info = await readJsonFile<ServerInfo>(paths(env).server).catch(() => null)
-  if (!info?.pid || !info.port || !info.token) return null
+  if (!info?.pid || !info.port || !info.token || !info.mcpToken) return null
   try {
     process.kill(info.pid, 0)
   } catch (err) {
