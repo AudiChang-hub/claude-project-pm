@@ -73,7 +73,7 @@ Run it in your project's folder, the same one where you ran `init`:
 
 ## npm version (later)
 
-An npm version for developers with Node.js 20 or later (`npx -y project-pm@<version> init`) is planned but **not published yet**: no version is on npm. Use the program above for now.
+An npm version for developers with Node.js 20 or later is planned but **not published yet**: no version is on npm. If you find a package named `project-pm` there, it is not ours: do not install it or run it with `npx`. Use the program above for now. `init` never writes an `npx` command into your settings; it always writes the full path of the program.
 
 ## Known limits
 

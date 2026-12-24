@@ -80,6 +80,8 @@ export type InstallEnv = {
   self: string[]
   /** The single executable to copy into ~/.project-pm/bin, or null (npm, or the source). */
   exe: string | null
+  /** The program runs from npx's cache, which can be cleared at any time: init refuses (T-113). */
+  isPassing?: boolean
   now: number
 }
 
@@ -664,16 +666,20 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
 
 /** init: lists the changes; with `yes`, applies them, records them, and checks Claude Code sees the server. */
 export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: boolean; ci: boolean }, say: (text: string) => void): Promise<InitResult> {
+  const refuse = (why: string): InitResult => {
+    say(why)
+
+    // A note too: the one-click setup shows a dry run's notes.
+    return { applied: [], notes: [why], failed: [why], changes: [] }
+  }
+  if (ie.isPassing) return refuse(ct('init.npxCache'))
   let plan: Awaited<ReturnType<typeof planInstall>>
   try {
     plan = await planInstall(ref, ie, { ci: options.ci })
   } catch (err) {
     if (!(err instanceof BrokenLinkError)) throw err
-    const why = ct('init.brokenLink', { reason: err.message })
-    say(why)
 
-    // A note too: the one-click setup shows a dry run's notes.
-    return { applied: [], notes: [why], failed: [why], changes: [] }
+    return refuse(ct('init.brokenLink', { reason: err.message }))
   }
   const { changes, notes } = plan
   say(ct('init.heading', { project: ref.name, path: ref.path }))

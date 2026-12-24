@@ -10,6 +10,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { installSelf, isNpxCache } from '../src/commands'
 import type { InstallEnv } from '../src/install'
 import type { Done } from '../src/install'
 import { END, apply, binPath, claudeSection, deleteAfterExit, mcpLauncher, SECTION_LIMIT, START, init, readLog, shCommand, skillText, uninstall, withBlock, withoutBlock, writeLog } from '../src/install'
@@ -915,6 +916,60 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
     assert.equal(out.applied, 0)
     assert.deepEqual(out.failed, [])
     assert.deepEqual(snapshot(w.home, w.repo), before)
+  })
+
+  /** Runs the program by a path in `folder`, as npm and npx lay it out: a link to this one. */
+  const pmFrom = (folder: string, ...args: string[]) => {
+    const { command, args: before } = serverCommand(...args)
+    const script = before.findIndex(arg => /[\\/]src[\\/]main\.ts$/.test(arg))
+    assert.ok(script >= 0)
+    const core = join(before[script]!, '..', '..')
+    const there = join(folder, 'node_modules', 'project-pm')
+    if (!existsSync(there)) {
+      mkdirSync(join(there, '..'), { recursive: true })
+      symlinkSync(core, there, 'junction')
+    }
+    const path = join(there, relative(core, before[script]!))
+
+    return { path, ran: spawnSync(command, before.with(script, path), { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en' }, encoding: 'utf8', windowsHide: true, timeout: 120_000 }) }
+  }
+
+  test('run from node_modules, init writes the full path of the program, never npx and a name on npm (T-113)', t => {
+    if (process.env.PROJECT_PM_BIN) return t.skip('the built program is not run from node_modules')
+    const { path, ran } = pmFrom(join(w.root, 'acme-tools'), 'init', '--json')
+    assert.equal(ran.status, 0, ran.stderr)
+    const { changes } = JSON.parse(ran.stdout.trim()) as { changes: string[] }
+    assert.ok(changes.some(text => text.includes(`${path.replace(/\\/g, '/')} hook claude-code`)), changes.join('\n'))
+    assert.ok(!changes.some(text => /\bnpx\b/.test(text)), changes.join('\n'))
+  })
+
+  test('run from npx\'s cache, init refuses, says why and what to do, and changes nothing; uninstall still works (T-113)', t => {
+    if (process.env.PROJECT_PM_BIN) return t.skip('the built program is not run from node_modules')
+    const cache = join(w.root, 'npm-cache', '_npx', '0a1b2c3d')
+    const before = snapshot(w.home, w.repo)
+    for (const args of [['init'], ['init', '--yes']]) {
+      const { ran } = pmFrom(cache, ...args)
+      assert.equal(ran.status, 1)
+      assert.equal(ran.stdout.trim(), ct('init.npxCache'))
+      const json = pmFrom(cache, ...args, '--json').ran
+      assert.equal(json.status, 1)
+      assert.deepEqual(JSON.parse(json.stdout.trim()), { project: w.repo, changes: [], notes: [ct('init.npxCache')], applied: 0, failed: [ct('init.npxCache')] })
+    }
+    assert.deepEqual(snapshot(w.home, w.repo), before)
+    assert.equal(pmFrom(cache, 'uninstall', '--yes').ran.status, 0)
+  })
+
+  test('the program\'s own path is known by either separator (T-113)', () => {
+    const script = process.argv[1]!
+    try {
+      for (const path of ['/opt/acme/node_modules/project-pm/main.js', 'C:\\Acme\\node_modules\\project-pm\\main.js', 'C:/Acme/node_modules/project-pm/main.js']) {
+        process.argv[1] = path
+        assert.deepEqual([installSelf().self[0], installSelf().self.at(-1), isNpxCache(path)], [process.execPath, path, false])
+      }
+      for (const path of ['/home/acme/.npm/_npx/0a1b/node_modules/project-pm/main.js', 'C:\\Acme\\npm-cache\\_npx\\0a1b\\node_modules\\project-pm\\main.js']) assert.ok(isNpxCache(path), path)
+    } finally {
+      process.argv[1] = script
+    }
   })
 
   test('init --json outside a git project says notGit, in JSON', () => {
