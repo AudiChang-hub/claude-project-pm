@@ -102,7 +102,7 @@ async function clearStale(lock: string) {
 }
 
 /** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times. */
-async function renameOver(from: string, to: string) {
+export async function renameOver(from: string, to: string) {
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(from, to)
@@ -117,7 +117,7 @@ async function renameOver(from: string, to: string) {
 }
 
 /** Has the system put a file's bytes on the disk; a file system that has no such call goes without, as before. */
-async function flush(handle: { sync: () => Promise<void> }) {
+export async function flush(handle: { sync: () => Promise<void> }) {
   await handle.sync().catch((err: NodeJS.ErrnoException) => {
     if (!['EINVAL', 'ENOSYS', 'ENOTSUP'].includes(err.code ?? '')) throw err
   })

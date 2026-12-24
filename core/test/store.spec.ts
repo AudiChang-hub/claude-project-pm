@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +15,7 @@ import { fillClosedAt, loadProject, mergeLegacy, paths, withLock, writeAtomic } 
 import { boardTool, ledgerTool, pmTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
-import { LANGS, world } from './helpers'
+import { LANGS, patchFs, world } from './helpers'
 
 const item = (id: number, extra: Partial<CoreItem> = {}): CoreItem => ({ id, text: `Item ${id}`, owner: null, status: 'open', note: '', createdAt: 1, updatedAt: 1, ...extra })
 const project = (ledger: CoreItem[], extra: Partial<CoreProject> = {}): CoreProject => ({ key: 'k', name: 'acme-shop', path: '/acme-shop', pmId: null, isDismissed: false, ledger, nextId: ledger.length + 1, ...extra })
@@ -323,19 +322,6 @@ describe('filling in when old work was closed changes nothing else (T-76)', () =
     for (const file of files) assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), expected, file)
   })
 })
-
-/** The real node:fs/promises, whose functions a test stands in for; `restore` puts them back. */
-function patchFs(swap: (fsp: Record<string, (...args: never[]) => unknown>) => void): () => void {
-  const fsp = createRequire(import.meta.url)('node:fs/promises') as Record<string, (...args: never[]) => unknown>
-  const real = { ...fsp }
-  swap(fsp)
-  syncBuiltinESMExports()
-
-  return () => {
-    Object.assign(fsp, real)
-    syncBuiltinESMExports()
-  }
-}
 
 for (const lang of LANGS) {
   describe(`a project file a crash left unreadable (T-113, ${lang})`, () => {

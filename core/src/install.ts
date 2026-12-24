@@ -5,9 +5,10 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
@@ -18,7 +19,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { closedAtMissing, fillClosedAt, paths, readJsonFile, writeAtomic } from './store'
+import { closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -345,6 +346,60 @@ async function backupOf(ie: InstallEnv, file: string): Promise<string | undefine
   return backup
 }
 
+async function sha256Of(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+
+  return hash.digest('hex')
+}
+
+/** Whether two files hold the same bytes; false when `b` is not there. */
+async function isSameFile(a: string, b: string): Promise<boolean> {
+  const [one, other] = [await stat(a), await stat(b).catch(() => null)]
+
+  return !!other?.isFile() && one.size === other.size && (await sha256Of(a)) === (await sha256Of(b))
+}
+
+/** What a program that was running when another took its place is called until it can be deleted. */
+const MOVED_ASIDE = /^project-pm-.*\.old-[0-9a-f]{8}$/
+
+/** Deletes the programs moved aside that nothing runs any more; the rest wait for the next time. */
+async function clearMovedAside(folder: string) {
+  for (const name of await readdir(folder).catch(() => [])) if (MOVED_ASIDE.test(name)) await unlink(join(folder, name)).catch(() => {})
+}
+
+/**
+ * Puts a copy of the program `from` at `to` (T-115). The copy is made whole beside it and renamed into place. Windows
+ * lets nothing take the place of a program that is running, a session's MCP server say, but does let it be renamed:
+ * it is moved aside and runs on. When that fails too, the program there stays, and the error says what to do.
+ */
+async function placeProgram(from: string, to: string) {
+  const temp = `${to}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  let aside: string | null = null
+  try {
+    await copyFile(from, temp)
+    if (process.platform !== 'win32') await chmod(temp, 0o755)
+    const handle = await open(temp, 'r+')
+    await flush(handle).finally(() => handle.close())
+    const isThere = existsSync(to)
+    try {
+      await rename(temp, to).catch(async () => {
+        if (isThere) {
+          const name = `${to}.old-${randomBytes(4).toString('hex')}`
+          await rename(to, name)
+          aside = name
+        }
+        await renameOver(temp, to)
+      })
+    } catch (err) {
+      if (aside) await renameOver(aside, to)
+      throw isThere ? new Error(ct('init.programInUse', { file: to, reason: (err as Error).message })) : err
+    }
+  } finally {
+    await unlink(temp).catch(() => {})
+  }
+}
+
 type HookGroup = { matcher?: string; hooks?: { type?: string; command?: string }[] }
 type Settings = { hooks?: Record<string, HookGroup[]> } & Record<string, unknown>
 
@@ -378,7 +433,9 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
   switch (change.kind) {
     case 'copy': {
       await mkdir(dirname(change.file), { recursive: true })
-      if (change.from !== change.file) await copyFile(change.from, change.file)
+      await clearMovedAside(dirname(change.file))
+      // The same program is there already, and may be running: another project was set up with it (T-115).
+      if (change.from !== change.file && !(await isSameFile(change.from, change.file))) await placeProgram(change.from, change.file)
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       return { ...change, at, root: paths(ie.env).home }
@@ -459,6 +516,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         if (isThisProgram(done.file) && deleteAfterExit(done.file, ie.env)) return ct('uninstall.deleteLater', { file: done.file })
         throw err
       }
+      await clearMovedAside(dirname(done.file))
       await removeEmptyDirs(dirname(done.file), done.root ?? dirname(done.file))
       return
     case 'mcp':

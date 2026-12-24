@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import type { InstallEnv } from '../src/install'
@@ -20,7 +20,7 @@ import { projectRefOf, resolveProject } from '../src/project'
 import { paths } from '../src/store'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, serverCommand, watchFs, world } from './helpers'
+import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, patchFs, serverCommand, watchFs, world } from './helpers'
 
 /** Every file under `dir` (but the core's own data folder and git's objects), with its bytes and, off Windows, its mode. */
 function snapshot(...dirs: string[]): Record<string, string> {
@@ -694,6 +694,101 @@ for (const lang of LANGS) {
       assert.equal(await uninstall(ref, ie(), { yes: false, hooksOnly: false }, say), 0)
       assert.deepEqual(snapshot(w.home, w.repo), after)
       assert.ok(said.join('\n').includes(ct('uninstall.dryRun')))
+    })
+  })
+}
+
+for (const lang of LANGS) {
+  describe(`the program is already in ~/.project-pm/bin, and running (T-115, ${lang})`, () => {
+    let w: World
+    let ref: ProjectRef
+    let other: ProjectRef
+    let program: string
+    let download: string
+    const running: ChildProcess[] = []
+    const ie = (extra: Partial<InstallEnv> = {}): InstallEnv => ({ env: w.env, run: fakeClaude(w.home, hostWith()), home: w.home, self: [], exe: download, now: Date.now(), ...extra })
+    const setUp = (where: ProjectRef, extra: Partial<InstallEnv> = {}) => init(where, ie(extra), { yes: true, ci: false }, () => undefined)
+    const stop = () => Promise.all(running.splice(0).map(child => new Promise<void>(done => (child.exitCode === null ? child.once('exit', () => done()) && child.kill() : done()))))
+    const inBin = () => readdirSync(join(program, '..')).sort()
+
+    beforeEach(async () => {
+      w = world(lang)
+      writeFileSync(join(w.home, '.claude.json'), '{}\n')
+      ref = (await resolveProject(w.repo))!
+      const repo = join(w.root, 'acme-blog')
+      mkdirSync(repo)
+      git(repo, 'init', '-q', '-b', 'main')
+      other = (await resolveProject(repo))!
+      program = binPath(w.env)
+      // Node itself stands for the program: a real one, run from where init put it, as a session's MCP server is.
+      download = join(w.root, basename(program))
+      copyFileSync(process.execPath, download)
+      assert.deepEqual((await setUp(ref)).failed, [])
+      const child = spawn(program, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      running.push(child)
+      await new Promise(done => child.stdout!.once('data', done))
+    })
+    afterEach(async () => {
+      await stop()
+      w.done()
+    })
+
+    test('the same program: a second project is set up without a copy, and one that fails leaves it there', { timeout: 120_000 }, async () => {
+      const before = statSync(program)
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[1] === 'mcp' && argv[2] === 'list' ? '' : fakeClaude(w.home, hostWith())(argv, cwd, ms))
+      assert.deepEqual((await setUp(ref, { run: unlisted })).failed, [ct('init.mcpNotListed'), ct('init.rolledBack')])
+      assert.ok(existsSync(program))
+      assert.deepEqual((await setUp(other)).failed, [])
+      const after = statSync(program)
+      assert.deepEqual([after.ino, after.mtimeMs, after.size], [before.ino, before.mtimeMs, before.size])
+      assert.deepEqual(inBin(), [basename(program)])
+      assert.equal((await readLog(w.env)).entries.filter(e => e.kind === 'copy').length, 1)
+      // The first project's uninstall keeps what the second still uses; the last one takes the program out.
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(existsSync(program))
+      await stop()
+      await uninstall(other, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(!existsSync(join(program, '..')))
+    })
+
+    test('another program of the same size: it takes the place of the running one, which goes on, and is cleared away later', { timeout: 120_000 }, async () => {
+      const bytes = readFileSync(download)
+      bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff
+      writeFileSync(download, bytes)
+      assert.deepEqual((await setUp(other)).failed, [])
+      assert.ok(readFileSync(program).equals(bytes))
+      if (process.platform !== 'win32') assert.equal(statSync(program).mode & 0o100, 0o100)
+      assert.equal(running[0]!.exitCode, null)
+      assert.ok(!inBin().some(name => name.endsWith('.tmp')), inBin().join())
+      await stop()
+      // The next setup clears away the old one, which nothing runs any more.
+      assert.deepEqual((await setUp(ref)).failed, [])
+      assert.deepEqual(inBin(), [basename(program)])
+      for (const one of [ref, other]) await uninstall(one, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(!existsSync(join(program, '..')))
+    })
+
+    test('another program, and the one in place can be neither replaced nor moved: said with what to do, and nothing half done', { timeout: 120_000 }, async () => {
+      const before = readFileSync(program)
+      writeFileSync(download, Buffer.concat([before, Buffer.from('acme')]))
+      const busy = () => Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))
+      const restore = patchFs(fsp => {
+        const { rename, copyFile } = fsp as unknown as Record<'rename' | 'copyFile', (...args: unknown[]) => Promise<void>>
+        Object.assign(fsp, {
+          rename: (from: unknown, to: unknown) => (from === program || to === program ? busy() : rename(from, to)),
+          copyFile: (from: unknown, to: unknown, ...more: unknown[]) => (to === program ? busy() : copyFile(from, to, ...more)),
+        })
+      })
+      let failed: string[]
+      try {
+        ;({ failed } = await setUp(ref))
+      } finally {
+        restore()
+      }
+      assert.ok(failed[0]!.includes(ct('init.programInUse', { file: program, reason: 'EBUSY: resource busy or locked' })), failed.join('\n'))
+      assert.equal(failed.at(-1), ct('init.rolledBack'))
+      assert.ok(readFileSync(program).equals(before))
+      assert.deepEqual(inBin(), [basename(program)])
     })
   })
 }
