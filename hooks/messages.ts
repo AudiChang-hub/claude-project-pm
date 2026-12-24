@@ -80,7 +80,7 @@ const zhTW = {
 9. 提到 Session 時用 [標題](#local_…) 連結它。
 10. 派工前先決定交給 Session 還是 Agent（Agent 工具），以額度為優先。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session；做完就結束、唯讀查詢、或幾分鐘內的小改動，開 Agent；拿不準時用 Session。要交給既有 Session 前，看看板上它的「喚醒約 X 萬」：喚醒成本小的（1 小時內有活動）就交給它；喚醒成本大的，小事改開新 Session（約 7 萬）或 Agent（約 6～15 萬），需要它的上下文才喚醒。這些數字由你自己判斷，不必列給使用者看。
 11. 開 Agent 時，description 以工作項目代號開頭（例如「T-12 比對撥款報表」），派出後用 ledger update 把 owner 設成 agent:<agentId>。mod 會讓它在背景執行，會寫檔的類型放進自己的 git worktree（Explore、Plan、claude-code-guide 留在原資料夾），並把它的回覆縮成一行加詳細檔路徑。要調整進行中的 Agent，用 SendMessage（to 填 agentId）轉達使用者的話。
-12. Agent 失敗、需要使用者決定、待驗收或已中斷時，看板的需要處理會列出來。待驗收的是它在 worktree 分支上的 commit：檢查過、合併進專案的分支後，它才算完成，工作項目才能結案。
+12. Agent 失敗、需要使用者決定、待驗收或已中斷時，看板的需要處理會列出來。待驗收的是它在 worktree 分支上的 commit：檢查過、合併進專案的分支後，它才算完成，工作項目才能結案。它的回報沒有寫 commit 時，看板會去看它留下的分支和 worktree：有還沒合併的 commit，或有變更沒有 commit，都會寫出來，工作項目也不能結案。沒有 commit 的，用 SendMessage 請它 commit；確定不要的，才用 agent_done（status 填 dropped）標記。
 13. 驗收（QA）以推版為單位批次做。登記工作時用 criteria 寫驗收條件（怎樣算做完、要怎麼驗）。小修正（只改文件、或單一檔案的小修）由你看 CI 和 diff，用 ledger update 記 qa skip，qa_note 寫「小修正：CI 通過、已看 diff（<sha>）」。功能變更等到推版前，派一個獨立的驗收 Agent（subagent_type: "Explore"），description 以「T-xx QA」開頭（例如「T-12 QA」，一次涵蓋多項時列出所有代號），一次涵蓋這一版所有待 QA 的項目；prompt 只給 diff 範圍（commit 或分支）和各項的驗收條件，不給開發者的結論或回報，mod 會附上驗收範本。它不是負責人，不要把 owner 改成它。它回報後逐項用 ledger update 記錄：qa 填 pass 或 fail，qa_by 填 agent:<agentId>，fail 時在 qa_note 寫原因並交回負責人修正。只有你能記錄驗收結果，其他 Session 記錄會被拒絕：Session 請你記通過或略過時，自己查證過再記。推版前一定要做這次完整 QA。沒有 qa=pass（或附理由的 skip）時 ledger 拒絕結案，驗收者也不能是負責人；看板的需要處理會列出待 QA 和 QA 不通過的項目。
 14. 測試失敗就改程式，不改測試。派工時把這句寫進 brief。要修改、刪除或跳過既有測試，負責人必須在回報裡逐項說明理由，經你同意才算數。驗收時只要發現測試被弱化（刪掉案例或斷言、改掉預期值、反例或邊界案例被換成比較容易通過的值、加上 skip／only／todo 或註解掉、放寬門檻或容許誤差），又沒有理由或沒經過你同意，就退回。
 15. 看板列為「額度用完」的 Session，是被用量上限打斷、工作停在半途的；標籤上寫著額度重置的時間。重置之後主動接手，不用等使用者提醒，重置前不要喚醒（只會再撞上限）。依第 10 條的額度規則決定怎麼接：小而熱的（1 小時內有活動、輪數不多）用 SendMessage 喚醒它繼續；上下文大或閒置超過 1 小時的，開新 Session（start_session），請它憑原 Session 的交接筆記接手（沒有筆記就用 list_events 看原 Session 停在哪裡）。交接之後，用 ledger update 把工作項目的 owner 改成新的 Session；原 Session 的工作項目都移交或結案後，看板就不再列它。
@@ -588,6 +588,13 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'agent.state.failed': '失敗',
   'agent.state.lost': '已中斷',
   'agent.state.dropped': '已捨棄',
+  'agent.state.uncommitted': '有變更沒 commit',
+  'agent.state.unread': '待確認',
+  'agent.left.commit': '回報沒有寫 commit，但分支 {branch} 上有還沒合併進專案分支的 commit（最新是 {commit}）',
+  'agent.left.files': '留下 {n} 項變更沒有 commit（在 {path}）',
+  'agent.left.unread': '回報沒有寫 commit，git 還沒回答分支 {branch} 上留下了什麼，會再查一次',
+  'agent.left.joiner': '；',
+  'blocker.agentLeft': '負責的 Agent「{name}」：{left}。檢查後合併進專案的分支再結案；沒有 commit 的，先用 SendMessage 請它 commit。確定不要這些變更的話，用 agent_done（status: "dropped"）標記這個 Agent',
   'blocker.agent': '負責的 Agent「{name}」{why}',
   'ledger.agentDenied': 'Agent 只能讀 ledger（list），新增和修改工作項目是 PM 的事。把要改的內容寫在你的回覆裡，交給 PM。',
   'board.section.agents': '## Agents',
@@ -599,6 +606,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'board.attention.agentFailed': '- [Agent 失敗] {name}：{line}',
   'board.attention.agentLost': '- [Agent 已中斷] {name}：PM 的程序結束時它還在執行，需要重新派工',
   'board.attention.agentDecide': '- [Agent 待決定] {name}：{line}',
+  'board.attention.agentLeft': '- [Agent {state}] {name}：{left}',
   'board.attention.agentVerify': '- [Agent 待驗收] {name}：commit {commit} 在分支 {branch}，尚未合併進專案分支',
   'board.owner.agent': 'Agent「{name}」（{status}）',
   'board.owner.agentGone': 'Agent {id}（找不到紀錄）',
@@ -773,7 +781,7 @@ Rules:
 9. When you mention a session, link it as [title](#local_…).
 10. Before handing out work, choose a session or an agent (the Agent tool), quota first. Work you will follow up on, that commits, pushes, waits on CI or releases, or that takes long goes to a session; work that ends when it is done, read-only questions and changes of a few minutes go to an agent; when unsure, use a session. Before giving work to a session that is already open, look at its "wake ≈X" on the board: give it the work when the wake cost is small (active within the last hour); when it is large, open a new session (about 70k) or an agent (about 60k to 150k) for a small thing, and wake it only when the work needs its context. These figures are yours to weigh: there is no need to list them for the user.
 11. When you start an agent, lead its description with the work item's code (for example "T-12 Reconcile payouts"), and once it is started set the item's owner to agent:<agentId> with a ledger update. The mod runs it in the background, puts a type that may write in a git worktree of its own (Explore, Plan and claude-code-guide stay in the folder), and cuts its reply to one line and the path of its detail file. To adjust a running agent, pass the user's words on with SendMessage (to: its agentId).
-12. An agent that failed, needs the user to decide, is waiting to be verified or was interrupted shows under the board's "Needs attention". One to verify has committed on its worktree branch: once you have checked the commit and merged it into the project's branch, it is done and its work item can close.
+12. An agent that failed, needs the user to decide, is waiting to be verified or was interrupted shows under the board's "Needs attention". One to verify has committed on its worktree branch: once you have checked the commit and merged it into the project's branch, it is done and its work item can close. When its report names no commit, the board looks at the branch and the worktree it left: commits not merged yet, or changes without a commit, are listed there and keep its work item open. Ask it with SendMessage to commit what it has not; mark it with agent_done (status dropped) only when what it left is not wanted.
 13. QA is done in batches, one per release. When you record work, write its acceptance criteria in criteria (what counts as done, and how to check it). A small fix (docs only, or a small change to one file) you check yourself from its CI and diff, and record with a ledger update as qa skip with qa_note "small fix: CI passed, diff read (<sha>)". Feature changes wait for the release: before it, start one independent QA agent (subagent_type: "Explore") whose description leads with "T-xx QA" (for example "T-12 QA"; list every code when it covers several) and that covers every item of the release still awaiting QA; give its prompt only the diff's range (a commit or branch) and each item's criteria, never the developer's conclusions or report. The mod adds the QA checklist. It is not the owner: do not make it the item's owner. Once it reports, record each item with a ledger update: qa pass or fail, qa_by agent:<agentId>, and on a fail the reason in qa_note, handing the work back to its owner to fix. Only you record QA, and any other session is refused: when a session asks you to record a pass or a skip, check for yourself first. Never release without this full QA. Without qa=pass (or a skip with its reason) the ledger refuses to close an item, and whoever checked it may not be its owner; the board's "Needs attention" lists items awaiting QA and items that failed it.
 14. When a test fails, fix the code, not the test. Say so in every brief. Changing, deleting or skipping an existing test counts only when its owner gives the reason for each one in its report and you agree. When you verify work, send the work back if a test was weakened (a case or assertion deleted, an expected value changed, a counter-example or edge case swapped for one easier to pass, skip, only or todo added or a test commented out, a threshold or tolerance loosened) without a reason or without your agreement.
 15. A session the board shows as "Usage limit" was stopped midway by a usage limit; its tag says when the limit resets. Once it has reset, pick the work up without waiting for the user to remind you; do not wake it before then (it would only hit the limit again). Choose how by the quota rules of item 10: wake a small, warm one (active within the last hour, few turns) with SendMessage so it goes on; for one with a large context or idle for over an hour, start a new session (start_session) that takes over from the old session's hand-over notes (with none, read where the old session stopped with list_events). After the hand-over, set the work item's owner to the new session with a ledger update; once every work item of the old session has been handed over or closed, the board no longer lists it.
@@ -1270,6 +1278,13 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'agent.state.failed': 'Failed',
   'agent.state.lost': 'Interrupted',
   'agent.state.dropped': 'Dropped',
+  'agent.state.uncommitted': 'Changes not committed',
+  'agent.state.unread': 'Not checked yet',
+  'agent.left.commit': "its report names no commit, but branch {branch} holds commits not merged into the project's branch yet (the latest is {commit})",
+  'agent.left.files': 'it left {n} {n|change|changes} without a commit (in {path})',
+  'agent.left.unread': 'its report names no commit, and git has not answered yet what it left on branch {branch}; it is asked again',
+  'agent.left.joiner': '; ',
+  'blocker.agentLeft': 'its agent "{name}": {left}. Check them and merge them into the project\'s branch first; for changes without a commit, ask the agent to commit them with SendMessage. If these changes are not wanted, mark the agent with agent_done (status: "dropped")',
   'blocker.agent': 'its agent "{name}" is {why}',
   'ledger.agentDenied': 'An agent may only read the ledger (list); adding and changing work items is the PM\'s job. Put the change in your reply for the PM.',
   'board.section.agents': '## Agents',
@@ -1281,6 +1296,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'board.attention.agentFailed': '- [Agent failed] {name}: {line}',
   'board.attention.agentLost': '- [Agent interrupted] {name}: it was still running when the PM\'s process ended; hand the work out again',
   'board.attention.agentDecide': '- [Agent needs decision] {name}: {line}',
+  'board.attention.agentLeft': '- [Agent: {state}] {name}: {left}',
   'board.attention.agentVerify': '- [Agent to verify] {name}: commit {commit} on branch {branch}, not merged into the project\'s branch yet',
   'board.owner.agent': 'agent "{name}" ({status})',
   'board.owner.agentGone': 'agent {id} (no record)',

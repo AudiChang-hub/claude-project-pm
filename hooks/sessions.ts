@@ -2,7 +2,7 @@
 // who stopped with steps left, and what the PM was asked to keep track of.
 
 import type { AgentRecord, AgentState, BackgroundTask, CiCheck, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
-import { agentName, isInterimNotice, isSettledAgent } from './agents'
+import { agentName, agentStateText, isInterimNotice, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
@@ -1496,6 +1496,11 @@ export function isDeliveredAgent(state: AgentState): boolean {
   return state === 'done' || state === 'verify'
 }
 
+/** Whether an agent has handed its work over: one to verify only once there is a commit to check (T-114). */
+export function hasDelivered(one: AgentRecord): boolean {
+  return isDeliveredAgent(one.state) && (one.state === 'done' || !!one.commit)
+}
+
 /** The ledger's open items, or every item with `isIncludingDone`, a line each; and how many are left out. */
 export function ledgerText(items: LedgerItem[], isIncludingDone = false): string {
   if (items.length === 0) return t('ledger.empty')
@@ -1807,7 +1812,7 @@ export function ownerTextOf(input: BoardInput): (id: string | null) => string {
     if (isAgentId(id)) {
       const agent = agents.find(a => isSameId(`agent:${a.id}`, id))
 
-      return agent ? t('board.owner.agent', { name: agentName(agent), status: t(`agent.state.${agent.state}`) }) : t('board.owner.agentGone', { id: idOf(id) })
+      return agent ? t('board.owner.agent', { name: agentName(agent), status: agentStateText(agent) }) : t('board.owner.agentGone', { id: idOf(id) })
     }
     const one = everyone.find(s => isSameId(s.id, id))
     if (!one) return t('board.owner.gone', { id: idOf(id) })
@@ -1848,7 +1853,7 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
     if (isAgentId(id)) {
       const agent = agents.find(a => isSameId(`agent:${a.id}`, id))
 
-      return agent ? isDeliveredAgent(agent.state) : input.agents !== undefined
+      return agent ? hasDelivered(agent) : input.agents !== undefined
     }
     const one = everyone.find(s => isSameId(s.id, id))
 
@@ -1951,7 +1956,12 @@ export function boardText(input: BoardInput): string {
     if (one.state === 'failed') attention.push(t('board.attention.agentFailed', { name, line }))
     if (one.state === 'lost') attention.push(t('board.attention.agentLost', { name }))
     if (one.state === 'decide') attention.push(t('board.attention.agentDecide', { name, line }))
-    if (one.state === 'verify') attention.push(t('board.attention.agentVerify', { name, commit: one.commit ?? '', branch: one.worktree?.branch ?? '' }))
+    if (one.state === 'verify') {
+      // What it left that its report does not say (T-114): on a line of its own when the report named no commit.
+      const left = leftText(one)
+      if (isReadFromWorktree(one)) attention.push(t('board.attention.agentLeft', { state: agentStateText(one), name, left }))
+      else attention.push([t('board.attention.agentVerify', { name, commit: one.commit ?? '', branch: one.worktree?.branch ?? '' }), left].filter(Boolean).join(t('agent.left.joiner')))
+    }
   }
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
   const sessionOf = (id: string) => everyone.find(s => isSameId(s.id, id))
@@ -1985,7 +1995,7 @@ export function boardText(input: BoardInput): string {
     const listedAgents = shownAgents(agents, now, input.isIncludingDone)
     for (const one of listedAgents) {
       const line = one.result ? t('board.agentLine', { line: clip(one.result, QUOTE) }) : ''
-      lines.push(t('board.agent', { state: t(`agent.state.${one.state}`), name: agentName(one), id: one.id, time: agentTime(one, now), line }))
+      lines.push(t('board.agent', { state: agentStateText(one), name: agentName(one), id: one.id, time: agentTime(one, now), line }))
     }
     if (agents.length > listedAgents.length) lines.push(t('board.agentsHidden', { n: agents.length - listedAgents.length }))
   }

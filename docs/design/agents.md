@@ -104,6 +104,7 @@ type AgentRecord = {
 
 - 失敗或被停掉（`failed`、`killed`）→ `failed`。
 - 回覆第一行寫 `waiting_user` 或 `blocked` → `decide`，需要使用者決定。
+- 沒有 commit、說自己完成、而且有 worktree → 看它的分支和 worktree（T-114）：有還沒合併的 commit → `verify`，記下找到的 commit（`isCommitFound`）；有變更沒 commit → `verify`，記下數量（`uncommitted`）；git 沒回答 → `verify`，之後再查；什麼都沒留下 → `done`。
 - 有 commit 而且有 worktree → `verify`，等 PM 驗收。等 PM 合併進專案分支，也就是 commit 或同樣的修改出現在本機的主要分支上（用 T-21 的比對方式），才變成 `done`。
 - 其他 → `done`。
 

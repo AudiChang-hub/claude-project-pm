@@ -7,8 +7,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { t } from '../../hooks/messages'
-import type { MessageKey } from '../../hooks/messages'
-import { agentMarkRefusal, agentName, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
+import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
@@ -140,9 +139,8 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
     // As the PM marked them (agent_done, T-74): a mark of done lets the close go on.
     const marks = (await loadProject(ref, ctx.env)).agentMarks
     const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? [])], marks).find(a => isSameId(`agent:${a.id}`, owner))
-    if (!record || record.state === 'done') return null
 
-    return t('blocker.agent', { name: record.description, why: t(`agent.state.${record.state}` as MessageKey) })
+    return record ? agentBlocker(record, marks) : null
   }
   const one = everyone.find(s => isSameId(s.id, owner))
   if (!one) return null
@@ -842,7 +840,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     name: agentName(one),
     state: one.state,
     status: AGENT_STATUS[one.state],
-    label: t(`agent.state.${one.state}` as MessageKey),
+    label: agentStateText(one),
     look: STATUS[AGENT_STATUS[one.state]].color,
     hex: STATUS[AGENT_STATUS[one.state]].hex,
     time: agentTime(one, now),
@@ -863,7 +861,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       if (agent) {
         const name = agentName(agent).replace(/^\s*T-\d+\s*/i, '')
 
-        return { ownerLine: t('pane.ownerAgent', { name, status: t(`agent.state.${agent.state}` as MessageKey) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
+        return { ownerLine: t('pane.ownerAgent', { name, status: agentStateText(agent) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
       }
 
       return { ownerLine: t('pane.ownerGone'), ownerLook: 'warning', ...plain }

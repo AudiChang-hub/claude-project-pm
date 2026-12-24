@@ -8,12 +8,14 @@ import type { AgentRecord, CiCheck, KeyState, LastWord, LedgerItem, Me, Notice, 
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
+  agentBlocker,
   agentMarkRefusal,
   agentName,
   agentOfRecipient,
   agentToMark,
   commitOfLine,
   firstLine,
+  isReadFromWorktree,
   isSettledAgent,
   itemOf,
   markedAgents,
@@ -1581,13 +1583,16 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
       }
     }
     const commit = commitOfLine(line)
+    const worktree = notice.worktree ?? one.worktree
+    const { state, ...left } = await leftWith($, one, stateOf(notice.status, line, one.isolated, isErrorReply(line)), worktree)
     updated[notice.id] = {
       ...one,
-      state: stateOf(notice.status, line, one.isolated, isErrorReply(line)),
+      state,
       endedAt: now,
       result: line,
       ...(detail ? { detail } : { detail: undefined }),
       ...(commit ? { commit } : {}),
+      ...left,
       ...(notice.worktree ? { worktree: notice.worktree } : {}),
       ...usage,
     }
@@ -1620,6 +1625,67 @@ async function isInHead($: EngineInterface, commit: string, cwd: string): Promis
   return ancestor && cherry ? false : null
 }
 
+/** How many changes a worktree holds without a commit: 0 once its folder is gone, null when git did not say. */
+async function uncommittedIn($: EngineInterface, path: string): Promise<number | null> {
+  // A worktree has a `.git` of its own: without it, git would answer for the repository the folder stands in.
+  if (!(await $.fs.exists(`${path}/.git`))) return 0
+  const status = await gitAnswer($, ['git', '--no-optional-locks', 'status', '--porcelain'], path)
+
+  return status?.exitCode === 0 ? status.stdout.split('\n').filter(line => line.trim()).length : null
+}
+
+/**
+ * What an agent left in its worktree (T-114): `commit`, the tip that holds commits the project's checked-out branch
+ * does not have, as themselves or picked over (its branch's, else its folder's own HEAD); how many changes it left
+ * `uncommitted`; and whether its branch or its folder is still there. Null when git did not say.
+ */
+async function leftBy($: EngineInterface, worktree: { path: string; branch: string }, cwd: string): Promise<{ commit?: string; uncommitted: number; isThere: boolean } | null> {
+  const isFolder = await $.fs.exists(`${worktree.path}/.git`)
+  const asked: [string, string][] = [[`refs/heads/${worktree.branch}`, cwd]]
+  if (isFolder) asked.push(['HEAD', worktree.path])
+  const tips: string[] = []
+  for (const [ref, folder] of asked) {
+    const found = await gitAnswer($, ['git', 'rev-parse', '--verify', '--quiet', ref], folder)
+    if (!found) return null
+    const tip = found.exitCode === 0 ? /^[0-9a-f]{7,64}$/i.exec(found.stdout)?.[0] : undefined
+    if (tip && !tips.includes(tip)) tips.push(tip)
+  }
+  let commit: string | undefined
+  for (const tip of tips) {
+    const own = await gitAnswer($, ['git', 'cherry', 'HEAD', tip], cwd)
+    if (own?.exitCode !== 0) return null
+    if (/^\+/m.test(own.stdout)) commit ??= tip.slice(0, 7).toLowerCase()
+  }
+  const uncommitted = await uncommittedIn($, worktree.path)
+
+  return uncommitted === null ? null : { ...(commit ? { commit } : {}), uncommitted, isThere: tips.length > 0 || isFolder }
+}
+
+/** A record's fields for what its worktree still holds; `had`: the commit it had, merged since when nothing more is found. */
+function leftFields(left: { commit?: string; uncommitted: number }, had: string | undefined): Pick<AgentRecord, 'commit' | 'isCommitFound' | 'uncommitted'> {
+  const commit = left.commit ?? had
+
+  return { commit, isCommitFound: commit ? !!left.commit : undefined, uncommitted: left.uncommitted || undefined }
+}
+
+/**
+ * Where an agent that just ended stands, with what it left that its report does not say (T-114). One that says it is
+ * done and names no commit is to verify while its worktree holds commits not merged or changes not committed, and until
+ * git has said; done when it changed nothing. Beside a commit its report names, the changes left without one are noted.
+ */
+async function leftWith($: EngineInterface, one: AgentRecord, state: AgentRecord['state'], worktree: AgentRecord['worktree']): Promise<Partial<AgentRecord> & Pick<AgentRecord, 'state'>> {
+  const none = { state, isCommitFound: undefined, uncommitted: undefined }
+  const cwd = (await read($, me))?.projectPath
+  if (!one.isolated || !worktree || !cwd) return none
+  if (state === 'verify') return { ...none, uncommitted: (await uncommittedIn($, worktree.path)) || undefined }
+  // Failed, or waiting on a decision: that holds its work item by itself, and what it had left before stays known.
+  if (state !== 'done') return { state, uncommitted: undefined }
+  const left = await leftBy($, worktree, cwd)
+  if (!left) return { ...none, state: 'verify' }
+
+  return left.commit || left.uncommitted ? { state: 'verify', ...leftFields(left, one.commit) } : none
+}
+
 /** The HEAD each dropped agent's commit was last looked for in (by agent and commit): asked again once HEAD moves. */
 const droppedLookedAt = new Map<string, string>()
 
@@ -1630,6 +1696,8 @@ const droppedLookedAt = new Map<string, string>()
  * or on no branch (its worktree and branch deleted unmerged). A git that gives no answer (too slow on a busy machine)
  * says neither, and the next round asks again (T-68). One dropped whose commit turns up in HEAD after all is done. And
  * an ended one whose work items the person closed after it ended takes their word: done, or dropped (settledAgentState).
+ * One whose report named no commit goes by what its worktree holds (T-114): to verify while that is not merged or not
+ * committed, done once nothing is left there.
  */
 export async function checkAgents($: EngineInterface) {
   const list = agentRecords()
@@ -1650,6 +1718,21 @@ export async function checkAgents($: EngineInterface) {
   if (cwd) {
     const head = list.some(a => a.state === 'dropped' && a.commit) ? await headOf($, cwd) : null
     for (const one of list) {
+      if (one.state === 'verify' && one.worktree && isReadFromWorktree(one)) {
+        const left = await leftBy($, one.worktree, cwd)
+        if (!left) continue
+        if (left.commit || left.uncommitted) {
+          const fields = leftFields(left, one.commit)
+          if (fields.commit !== one.commit || fields.isCommitFound !== one.isCommitFound || fields.uncommitted !== one.uncommitted) changes[one.id] = fields
+          continue
+        }
+        // Nothing left there: merged, or changed back. Its branch and folder gone, its commit says which, below; with
+        // none, whatever it left went with them.
+        if (left.isThere || !one.commit) {
+          changes[one.id] = { state: left.isThere ? 'done' : 'dropped', uncommitted: undefined }
+          continue
+        }
+      }
       if (!one.commit) continue
       if (one.state === 'dropped') {
         // Let go, yet its commit may land later (dropped on a check git could not answer): done once HEAD has it.
@@ -1671,6 +1754,15 @@ export async function checkAgents($: EngineInterface) {
       const found = await gitAnswer($, ['git', 'rev-parse', '--verify', '--quiet', `${one.commit}^{commit}`], cwd)
       if (!found) continue
       const isGone = found.exitCode === 1
+      // A commit git does not know (mistyped in the report): what its worktree holds says what it left (T-114).
+      if (isGone && one.worktree && one.isCommitFound === undefined) {
+        const left = await leftBy($, one.worktree, cwd)
+        if (!left) continue
+        if (left.commit || left.uncommitted) {
+          changes[one.id] = leftFields(left, undefined)
+          continue
+        }
+      }
       const holders = isGone ? '' : await run($, ['git', 'branch', '--all', '--contains', one.commit], cwd, GIT_TIMEOUT_MS)
       if (isGone || holders?.trim() === '') changes[one.id] = { state: 'dropped' }
     }
@@ -1684,12 +1776,12 @@ export async function checkAgents($: EngineInterface) {
   const marks = key ? loaded[key]?.agentMarks : undefined
   for (const one of markedAgents(list, marks)) {
     const was = list.find(a => a.id === one.id)!
-    if (one.state !== was.state && !changes[one.id]) changes[one.id] = { state: one.state }
+    if (one.state !== was.state && !changes[one.id]?.state) changes[one.id] = { ...changes[one.id], state: one.state }
   }
   for (const one of list) {
     if (isSettledAgent(changes[one.id]?.state ?? one.state)) continue
     const settled = settledAgentState(one, items, own, list)
-    if (settled) changes[one.id] = { state: settled }
+    if (settled) changes[one.id] = { ...changes[one.id], state: settled }
   }
   if (Object.keys(changes).length) await changeAgents($, all => all.map(a => (changes[a.id] ? { ...a, ...changes[a.id] } : a)))
   else await mirrorAgents($)
@@ -1933,7 +2025,9 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
     // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
     if (!one) return null
 
-    return one.state === 'done' ? null : t('blocker.agent', { name: agentName(one), why: t(`agent.state.${one.state}`) })
+    const key = (await read($, me))?.projectKey
+
+    return agentBlocker(one, key ? (await read($, projects))[key]?.agentMarks : undefined)
   }
   await refresh($, true, true)
   const list = (await read($, sessions)).list

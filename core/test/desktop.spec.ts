@@ -539,6 +539,41 @@ for (const lang of LANGS) {
       assert.equal((await shown()).state, 'done')
     })
 
+    test('what an agent left that its report does not name holds the close until it is merged or the PM drops it, and only a commit is a delivery (T-114 A)', async () => {
+      const worktree = { path: 'C:/w/agent-a1b2c3', branch: 'worktree-agent-a1b2c3' }
+      const agentOf = (extra: object) =>
+        write(join(legacy, 'sessions', 'local_pm.json'), {
+          ...track('local_pm', w.repo, { title: 'acme-shop · PM' }),
+          agents: [{ id: 'a1b2c3', description: 'T-02 Add alt text', item: 2, type: 'general-purpose', isolated: true, state: 'verify', result: '[done] added', startedAt: NOW - 180_000, endedAt: NOW - 60_000, worktree, ...extra }],
+        })
+      const read = async () => {
+        const { text, json } = await boardOf(w.ctx('local_pm'), ref, false)
+
+        return { text, qa: json.items.find(i => i.id === 2)!.qaShown, label: json.agentCards[0]!.label, galaxy: JSON.stringify(json.cosmos.wide.bodies) }
+      }
+      const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status === 'done'
+      const files = () => t('agent.left.files', { n: 3, path: worktree.path })
+      agentOf({ uncommitted: 3 })
+      const uncommitted = await read()
+      assert.equal(uncommitted.qa, null)
+      assert.equal(uncommitted.label, t('agent.state.uncommitted'))
+      assert.ok(uncommitted.text.includes(files()), uncommitted.text)
+      assert.ok(uncommitted.galaxy.includes(t('progress.at', { pct: 25, step: t('progress.step.stopped') })), uncommitted.galaxy)
+      assert.ok((await close()).includes(files()))
+      agentOf({ commit: '7c1d2e3', isCommitFound: true })
+      const commit = t('agent.left.commit', { commit: '7c1d2e3', branch: worktree.branch })
+      const found = await read()
+      assert.ok(found.text.includes(commit), found.text)
+      assert.equal(found.label, t('agent.state.verify'))
+      assert.ok((await close()).includes(commit))
+      assert.equal(await isDone(), false)
+      // The verdict stands; the PM says outright that these commits are dropped.
+      await ledgerTool(w.ctx('local_pm'), { action: 'agent_done', agent: 'a1b2c3', status: 'dropped' })
+      await close()
+      assert.equal(await isDone(), true)
+    })
+
     test('items an older core closed without closedAt get their last update as it, once, after a backup, with nothing else changed (T-74)', async () => {
       roundOf([...list, listed('local_f1', 'Old footer', 20)])
       // Asked, then its item was closed by a core that kept no closedAt: unsure, so it shows (T-59's P0).

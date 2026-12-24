@@ -7299,3 +7299,171 @@ for (const lang of ['zh', 'en'] as const) {
     })
   }
 }
+
+// ── T-114 (A): an agent that changed code and whose report names no commit ──
+
+const A_TIP = '7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d'
+const A_ITEM = { id: 1, text: 'Acme coupon field', owner: 'agent:a1', status: 'open', note: '', createdAt: NOW - 1000, updatedAt: NOW - 1000 }
+
+/** What git finds of one agent's worktree: its branch's tip (null: no such branch), its commits not in HEAD, its changes. */
+type LeftGit = { tip: string | null; cherry: string; status: string; isSilent?: boolean; isTypo?: boolean }
+
+/** The PM and one agent that ended with `reply`; `git` is what it left, and changes as the test goes. */
+async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', git: LeftGit, reply: string, opts: { hasFolder?: boolean; extra?: string; type?: string } = {}) {
+  const files: Files = new Map()
+  const clock = mock.clock(on, { now: NOW })
+  const w = agentWorld(on, files, argv => {
+    if (argv[1] === 'rev-parse' && argv[2] === '--is-inside-work-tree') return { exitCode: 0, stdout: 'true' }
+    if (git.isSilent) return null
+    const ref = String(argv.at(-1))
+    if (argv[1] === 'rev-parse' && /\^\{commit\}$/.test(ref)) return git.isTypo ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: A_TIP }
+    if (argv[1] === 'rev-parse') return git.tip ? { exitCode: 0, stdout: git.tip } : { exitCode: 1, stdout: '' }
+    if (argv[1] === 'merge-base') return { exitCode: git.cherry.includes('+') ? 1 : 0, stdout: '' }
+    if (argv[1] === 'cherry') return { exitCode: 0, stdout: git.cherry }
+    if (argv[1] === 'branch') return { exitCode: 0, stdout: git.tip ? '  worktree-agent-a1' : '' }
+    if (argv.includes('status')) return { exitCode: 0, stdout: git.status }
+    return null
+  })
+  files.set(PROJECT_FILE, JSON.stringify({ ...JSON.parse(files.get(PROJECT_FILE)!), ledger: [A_ITEM], nextId: 2 }))
+  if (opts.hasFolder !== false) files.set('C:/w/.claude/worktrees/agent-a1/.git', 'gitdir: x')
+  await $.session.start(START)
+  setLang(lang === 'zh' ? 'zh-TW' : 'en')
+  await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-01 Coupon field', prompt: 'x', subagent_type: opts.type ?? 'general-purpose' } as never)
+  await clock.advance(1000)
+  await $.prompt.submit({ text: notice('a1', reply, opts.extra ?? worktreeOf('a1')), isMeta: true } as never)
+  const agent = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents[0] as { state: string; commit?: string; uncommitted?: number; [k: string]: unknown }
+  const call = async (tool: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
+  const close = () => call('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+  const status = () => (JSON.parse(files.get(PROJECT_FILE)!).ledger as { status: string }[])[0]!.status
+  const pane = async () => {
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    await ui.unmount()
+
+    return texts.join('\n')
+  }
+  const drawn = async () => {
+    const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+    const alt = String((await band.find({ type: 'Svg' }))?.props.alt ?? '')
+    await band.unmount()
+
+    return alt
+  }
+
+  return { files, clock, seen: w.seen, agent, board: () => call('board'), ledger: (input: object) => call('ledger', input), close, status, pane, drawn }
+}
+
+for (const lang of ['zh', 'en'] as const) {
+  const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
+  const left = (commit: string) => t('agent.left.commit', { commit, branch: 'worktree-agent-a1' })
+  const files2 = () => t('agent.left.files', { n: 2, path: 'C:/w/.claude/worktrees/agent-a1' })
+
+  test(`T-114 A (${lang}): commits an agent's report does not name are found on its branch: the item awaits QA and closes once all of them are merged`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ 1111111111111111111111111111111111111111\n+ ${A_TIP}`, status: '' }
+    const w = await leftWorld($, on, lang, git, lang === 'zh' ? '[done] 改好了，測試通過' : '[done] fixed, tests pass')
+    expect(w.agent()).toMatchObject({ state: 'verify', commit: '7c1d2e3' })
+    // The PM is told with the notice itself, and on the board.
+    expect(w.seen.at(-1)).toContain(left('7c1d2e3'))
+    const board = await w.board()
+    expect(board).toContain(t('board.attention.agentLeft', { state: t('agent.state.verify'), name: 'T-01 Coupon field', left: left('7c1d2e3') }))
+    expect(board).toContain(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01')
+    const refused = await w.close()
+    expect(refused).toContain(left('7c1d2e3'))
+    expect(refused).toContain('agent_done')
+    expect(w.status()).toBe('open')
+    // Only the last commit was picked over: the other is still left out.
+    git.cherry = `+ 1111111111111111111111111111111111111111\n- ${A_TIP}`
+    await w.clock.advance(31_000)
+    expect(w.agent().state).toBe('verify')
+    expect(await w.close()).toContain(left('7c1d2e3'))
+    git.cherry = ''
+    await w.close()
+    expect(w.agent().state).toBe('done')
+    expect(w.status()).toBe('done')
+  })
+
+  test(`T-114 A (${lang}): found commits the PM explicitly drops no longer hold the close; a branch deleted without a word still does`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: '' }
+    const w = await leftWorld($, on, lang, git, '[done] x')
+    // Its branch and folder deleted unmerged: let go on the board, but nobody said so.
+    git.tip = null
+    w.files.delete('C:/w/.claude/worktrees/agent-a1/.git')
+    await w.clock.advance(31_000)
+    expect(w.agent().state).toBe('dropped')
+    await w.close()
+    expect(w.status()).toBe('open')
+    await w.ledger({ action: 'agent_done', agent: 'a1', status: 'dropped' })
+    await w.close()
+    expect(w.status()).toBe('done')
+  })
+
+  test(`T-114 A (${lang}): changes an agent left uncommitted are shown and hold the close, and are no delivery`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: '', status: ' M src/coupon.ts\n?? src/coupon.test.ts' }
+    const w = await leftWorld($, on, lang, git, '[done] x')
+    expect(w.agent()).toMatchObject({ state: 'verify', uncommitted: 2 })
+    expect(w.agent().commit).toBe(undefined)
+    expect(w.seen.at(-1)).toContain(files2())
+    const board = await w.board()
+    expect(board).toContain(t('board.attention.agentLeft', { state: t('agent.state.uncommitted'), name: 'T-01 Coupon field', left: files2() }))
+    expect(board).not.toContain(lang === 'zh' ? '[待 QA]' : '[Awaiting QA]')
+    expect(await w.pane()).toContain(t('agent.state.uncommitted'))
+    // No later step than it is at: started, and stopped there.
+    expect(await w.drawn()).toContain(t('progress.at', { pct: 25, step: t('progress.step.stopped') }))
+    expect(await w.close()).toContain(files2())
+    expect(w.status()).toBe('open')
+    // It is asked to commit, and does: the commit is found at the next check.
+    Object.assign(git, { cherry: `+ ${A_TIP}`, status: '' })
+    await w.clock.advance(31_000)
+    expect(w.agent()).toMatchObject({ state: 'verify', commit: '7c1d2e3' })
+    expect(w.agent().uncommitted).toBe(undefined)
+  })
+
+  test(`T-114 A (${lang}): while git gives no answer, what an agent left is not known, and that is no delivery`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: '', status: '', isSilent: true }
+    const w = await leftWorld($, on, lang, git, '[done] x')
+    const unread = t('agent.left.unread', { branch: 'worktree-agent-a1' })
+    expect(w.agent().state).toBe('verify')
+    expect(await w.board()).toContain(unread)
+    expect(await w.board()).not.toContain(lang === 'zh' ? '[待 QA]' : '[Awaiting QA]')
+    expect(await w.close()).toContain(unread)
+    // It answers: nothing was changed, and the item closes as it always did.
+    git.isSilent = false
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  test(`T-114 A (${lang}): a report whose commit git does not know (mistyped) goes by the branch it left`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: '', isTypo: true }
+    const w = await leftWorld($, on, lang, git, '[done, 3fa1c2e] x')
+    await w.clock.advance(31_000)
+    expect(w.agent()).toMatchObject({ state: 'verify', commit: '7c1d2e3' })
+    expect(await w.close()).toContain(left('7c1d2e3'))
+  })
+
+  test(`T-114 A (${lang}): a commit the report names is followed as before, and changes left beside it are said`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    expect(w.agent()).toMatchObject({ state: 'verify', commit: '7c1d2e3', uncommitted: 2 })
+    const board = await w.board()
+    expect(board).toContain(t('board.attention.agentVerify', { name: 'T-01 Coupon field', commit: '7c1d2e3', branch: 'worktree-agent-a1' }))
+    expect(board).toContain(files2())
+    git.cherry = ''
+    await w.close()
+    expect([w.agent().state, w.status()]).toEqual(['done', 'done'])
+  })
+
+  for (const [name, git, opts] of [
+    ['its worktree left as it was', { tip: A_TIP, cherry: '', status: '' }, {}],
+    ['its worktree and branch cleaned up', { tip: null, cherry: '', status: '' }, { hasFolder: false }],
+    ['no worktree in its notice', { tip: null, cherry: `+ ${A_TIP}`, status: ' M a.ts' }, { extra: '' }],
+    ['one that only reads', { tip: null, cherry: `+ ${A_TIP}`, status: ' M a.ts' }, { extra: '', type: 'Explore' }],
+  ] as [string, LeftGit, { hasFolder?: boolean; extra?: string; type?: string }][]) {
+    test(`T-114 A (${lang}): an agent that changed nothing closes as before (${name})`, options, async ($, on) => {
+      const w = await leftWorld($, on, lang, git, '[done] looked, nothing to change', opts)
+      expect(w.agent().state).toBe('done')
+      expect(w.seen.at(-1)).toContain('<result>[done] looked, nothing to change</result>')
+      await w.close()
+      expect(w.status()).toBe('done')
+    })
+  }
+}

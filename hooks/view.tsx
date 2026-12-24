@@ -5,8 +5,8 @@ import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
-import { agentName, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, heldStatusOf, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { agentName, agentStateText, markedAgents } from './agents'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, hasDelivered, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import { progressOf } from './progress'
@@ -247,7 +247,7 @@ function paneModel(d: PaneInputs, view: Scope) {
       const agent = agentOwner(item.owner)
       const holdsAgents = !!self?.isPm && project.key === self.projectKey
 
-      return qaShown(item, agent ? isDeliveredAgent(agent.state) : holdsAgents)
+      return qaShown(item, agent ? hasDelivered(agent) : holdsAgents)
     }
     const owner = sessionOwner(item.owner)
 
@@ -657,7 +657,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const ownerText = !item.owner
       ? t('pane.ownerNone')
       : agent
-        ? t('pane.ownerAgent', { name: agentName(agent).replace(/^\s*T-\d+\s*/i, ''), status: t(`agent.state.${agent.state}`) })
+        ? t('pane.ownerAgent', { name: agentName(agent).replace(/^\s*T-\d+\s*/i, ''), status: agentStateText(agent) })
         : owner
           ? t('pane.owner', { title: sessionName(owner, all[owner.id]), status: labelOf(owner, statusOfOne(owner)), elsewhere })
           : t('pane.ownerGone')
@@ -726,7 +726,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               <Box flexShrink={1}>
                 <Text size="caption" wrap="truncate-end">
                   <Text color={look.color} weight="medium">
-                    {t(`agent.state.${one.state}`)}
+                    {agentStateText(one)}
                   </Text>
                   <Text dimColor>{meta.map(m => `　·　${m}`).join('')}</Text>
                 </Text>
