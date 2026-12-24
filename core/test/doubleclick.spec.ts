@@ -57,7 +57,9 @@ describe('the program with no arguments and stdin not a terminal (T-52)', () => 
   test('main without a terminal never waits for Enter', async () => {
     const written: string[] = []
     const write = process.stdout.write
-    process.stdout.write = ((text: string) => written.push(text) > 0) as typeof process.stdout.write
+    // The program writes text. The test runner reports over this same stdout, in Buffers, also while main is awaited:
+    // those go on as they came.
+    process.stdout.write = ((...args: Parameters<typeof write>) => (typeof args[0] === 'string' ? written.push(args[0]) > 0 : write.apply(process.stdout, args))) as typeof write
     try {
       assert.equal(await main([], false), 1)
     } finally {
