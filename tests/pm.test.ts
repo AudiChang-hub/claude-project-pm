@@ -1370,8 +1370,27 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       expect((await end(`${text.slice(0, 600)}\n${left}\n${text.slice(0, 600)}\n${done}`)).status).toBe(status)
     }
     for (const after of [text.slice(0, 570), text]) expect((await end(`${done}\n\n${after}\n${isZh ? '要用哪一個？' : 'Which one do you want?'}`)).status).toBe('asking')
-    // An answer without the line is kept as before: on one line, cut at 800.
-    expect((await end(long)).kept.lastAnswer).toBe(`${long.replace(/\s+/g, ' ').trim().slice(0, 799)}…`)
+    // An answer without the line is kept whole too, on one line (T-112).
+    expect((await end(long)).kept.lastAnswer).toBe(long.replace(/\s+/g, ' ').trim())
+  })
+
+  test(`T-112: what a long answer says is left at its end is read off what the turn's end keeps, without a delivery line (${lang})`, opts, async ($, on) => {
+    const files: Files = new Map()
+    mock.clock(on, { now: NOW })
+    world(on, 'local_me', files)
+    on('turn.complete', () => ({ text: '' }))
+    await $.session.start(START)
+    const isZh = lang === 'zh'
+    const idle = { id: 'local_me', title: 'x', cwd: PROJECT, isRunning: false, lastActivityAt: new Date(NOW).toISOString(), isPinned: false, hasOpenPr: false }
+    const text = (isZh ? '匯出的欄位和列表頁一致。' : 'The columns match the list page. ').repeat(isZh ? 300 : 120)
+    const rows = isZh ? [['還沒 push。', 'unreleased'], ['已推上 main，CI 還在跑，通過後再部署。', 'ci']] : [['Not pushed yet.', 'unreleased'], ["Pushed; CI is still running, I'll deploy once it passes.", 'ci']]
+    for (const [left, status] of rows) {
+      await $.turn.complete({ answer: `${text}\n\n${left}`, durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' })
+      const kept = JSON.parse(files.get(`${DIR}/sessions/local_me.json`)!)
+      expect(statusOf(idle, kept, undefined, NOW + 60_000)).toBe(status)
+      // The card shows as much of it as before.
+      expect(cardSummary(kept, undefined)).toBe(`${text.slice(0, 799)}…`)
+    }
   })
 }
 
@@ -4169,6 +4188,51 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await ledger({ action: 'update', id: 1, owner: 'local_next' })
     expect(await ledger(close)).toMatch(words.updated)
     expect(itemStatus(files)).toBe('done')
+  })
+}
+
+/** T-112: a refused close names what its unfinished owner is held for, not always steps left on its task list. */
+const OPEN_CLOSE_WORDS = {
+  zh: {
+    error: '「商品列表頁」因錯誤中斷，工作停在半途（API Error: 529 Overloaded）。',
+    inProgress: '「商品列表頁」回報工作還在進行中（最後回報：[in_progress] 先改完第一個檔案）。',
+    blocked: '「商品列表頁」回報工作卡住了（最後回報：[blocked] 缺匯出權限）。',
+    saysInProgress: '「商品列表頁」最後的交付狀態寫著進行中（最後回報：改了一半。 交付狀態：進行中）。',
+    saysStuck: '「商品列表頁」最後的交付狀態寫著卡住（最後回報：缺權限。 交付狀態：卡住）。',
+    steps: '「商品列表頁」任務清單仍有未完成步驟（最後回報：先改完第一個檔案。）。',
+  },
+  en: {
+    error: '"商品列表頁" was stopped midway by an error (API Error: 529 Overloaded).',
+    inProgress: '"商品列表頁" reported its work is still in progress (last report: [in_progress] 先改完第一個檔案).',
+    blocked: '"商品列表頁" reported its work is blocked (last report: [blocked] 缺匯出權限).',
+    saysInProgress: '"商品列表頁" ended with a delivery line that says in progress (last report: Half done. Delivery: in progress).',
+    saysStuck: '"商品列表頁" ended with a delivery line that says stuck (last report: No access. Delivery: stuck).',
+    steps: '"商品列表頁" has steps left on its task list (last report: 先改完第一個檔案。).',
+  },
+} as const
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-112: a refused close says why its owner is unfinished: an error, its report, its delivery line or its steps (${lang})`, opts, async ($, on) => {
+    const words = OPEN_CLOSE_WORDS[lang]
+    const { files, ledger } = await limitBoard($, on, limitTranscript('API Error: 529 Overloaded'), [limitItem(1, 'local_open')])
+    const close = () => ledger({ action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+    expect(await close()).toContain(words.error)
+    const left = [{ content: '改第二個檔案', status: 'pending' }]
+    const says = lang === 'zh' ? ['改了一半。\n交付狀態：進行中', '缺權限。\n交付狀態：卡住'] : ['Half done.\nDelivery: in progress', 'No access.\nDelivery: stuck']
+    const rows: [string, object][] = [
+      // A report or a delivery line that says so is what holds it, steps left or not, as the board's status reads it.
+      [words.inProgress, { plan: left, report: { status: 'in_progress', summary: '先改完第一個檔案' }, reportAt: NOW - 600_000 }],
+      [words.blocked, { report: { status: 'blocked', summary: '缺匯出權限' }, reportAt: NOW - 600_000 }],
+      [words.saysInProgress, { plan: left, lastAnswer: says[0] }],
+      [words.saysStuck, { lastAnswer: says[1] }],
+      [words.steps, { plan: left, lastAnswer: '先改完第一個檔案。' }],
+    ]
+    for (const [i, [want, extra]] of rows.entries()) {
+      // A file's time is its length here: each track longer than the last, to be read again.
+      files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan: [], endedInError: false, ...extra, lastPrompt: 'x'.repeat(500 * (i + 1)) })))
+      expect(await close()).toContain(want)
+      expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+    }
   })
 }
 

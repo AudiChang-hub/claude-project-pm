@@ -223,6 +223,35 @@ for (const lang of LANGS) {
       assert.equal(await status(), 'done')
     })
 
+    test('a refused close says why its owner is unfinished: an error, its report, its delivery line or its steps (T-112)', async () => {
+      const typo = join(w.repo, '.claude', 'worktrees', 'typo')
+      const zh = lang !== 'en'
+      const left: Track['plan'] = [{ content: 'Fix 3 templates', status: 'pending' }]
+      const error = zh ? '因錯誤中斷，工作停在半途' : 'was stopped midway by an error'
+      const rows: [string, Partial<Track>, string?][] = [
+        [zh ? `${error}（API Error: 529 Overloaded）。` : `${error} (API Error: 529 Overloaded).`, { plan: left, lastAnswer: 'Next template.', endedInError: true }, 'API Error: 529 Overloaded'],
+        // Which error could not be read.
+        [zh ? `${error}（最後回報：Next template.）。` : `${error} (last report: Next template.).`, { lastAnswer: 'Next template.', endedInError: true }],
+        [zh ? '回報工作還在進行中（最後回報：[in_progress] 1 of 3 fixed）' : 'reported its work is still in progress (last report: [in_progress] 1 of 3 fixed)', { plan: left, report: { status: 'in_progress', summary: '1 of 3 fixed' }, reportAt: NOW - 1_200_000 }],
+        [zh ? '回報工作卡住了（最後回報：[blocked] No access）' : 'reported its work is blocked (last report: [blocked] No access)', { report: { status: 'blocked', summary: 'No access' }, reportAt: NOW - 1_200_000 }],
+        [zh ? '最後的交付狀態寫著進行中' : 'ended with a delivery line that says in progress', { plan: left, lastAnswer: zh ? '改了一個。\n交付狀態：進行中' : 'One fixed.\nDelivery: in progress' }],
+        [zh ? '最後的交付狀態寫著卡住' : 'ended with a delivery line that says stuck', { lastAnswer: zh ? '缺權限。\n交付狀態：卡住' : 'No access.\nDelivery: stuck' }],
+        [zh ? '任務清單仍有未完成步驟（最後回報：One fixed.）' : 'has steps left on its task list (last report: One fixed.)', { plan: left, lastAnswer: 'One fixed.' }],
+      ]
+      for (const [want, extra, said] of rows) {
+        write(join(legacy, 'rounds', 'local_pm.json'), {
+          sessions: { list, fetchedAt: NOW, error: null },
+          lastWords: said ? { local_word: { said, isAsking: false, isWaiting: false, isError: true, activity: at(20), error: null } } : {},
+          ciChecks: {},
+          pushChecks: {},
+        })
+        write(join(legacy, 'sessions', 'local_word.json'), track('local_word', typo, { title: 'Fix the typo in order emails', turnAt: NOW - 20 * 60_000, endedInError: false, ...extra }))
+        const out = await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'skip', qa_note: 'docs only', qa_by: 'local_pm' })
+        assert.ok(out.text.includes(want), `${want}\n${out.text}`)
+        assert.equal((await loadProject(ref, w.env)).ledger[0]!.status, 'open', want)
+      }
+    })
+
     test('a report a desktop session made through the core shows on its card, over the mod\'s older track', async () => {
       await changeActor('local_ask', () => ({ id: 'local_ask', tool: 'claude-code', title: '', cwd: w.repo, projectKey: ref.key, lastSeenAt: NOW, report: { status: 'done', summary: 'Dropped the coupon_v1 columns; migrations pass.' }, reportAt: NOW - 60_000 }), w.env)
       const { json } = await boardOf(w.ctx('local_pm'), ref, false)

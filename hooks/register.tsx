@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, reportOf } from './sessions'
+import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, reportOf } from './sessions'
 import {
   BOARD_TOOL,
   CLAIM,
@@ -413,7 +413,7 @@ export const register: Register = (on, options) => {
       // A turn that ended without its own wrap_up leaves no recap: the one there is an older turn's.
       await changeMine($, t => ({
         ...t,
-        lastAnswer: keepAnswer(e.answer, 800),
+        lastAnswer: keepAnswer(e.answer, ANSWER_KEPT),
         turnAt: now,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).

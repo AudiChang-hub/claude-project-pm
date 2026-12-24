@@ -13,7 +13,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, ownWords } from '../../hooks/guidelines'
 import { t } from '../../hooks/messages'
-import { clip, finishedTasks, keepAnswer, planFromTodos } from '../../hooks/sessions'
+import { ANSWER_KEPT, clip, finishedTasks, keepAnswer, planFromTodos } from '../../hooks/sessions'
 import type { BackgroundTask, Step } from '../../types'
 import type { Run } from './host'
 import type { GuidelinesSetting } from './guard'
@@ -257,7 +257,7 @@ async function stop(id: string, input: HookInput, env: NodeJS.ProcessEnv, now: n
       const next = base(old) as HookActor
       next.state = 'idle'
       next.turnAt = now
-      next.lastAnswer = keepAnswer(said, 2000)
+      next.lastAnswer = keepAnswer(said, ANSWER_KEPT)
       next.ask = null
       if (tokens !== null) next.context = { tokens, at: now }
       // A report from before this turn began spoke of the work as it stood then (the mod drops it the same way).

@@ -7,6 +7,11 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- What a session's last message says is left (CI still running, a commit, push or release still to make) is now read wherever the message says it, also when it has no delivery line: a session read from its transcript was judged by the first 140 characters of its last message, and others by the first 800 (2,000 in the CLI), so one that ended a long message with "not pushed yet" showed as ended. A message is kept up to 8,000 characters for this, and a longer one is cut in the middle; the boards show no more of it than before (T-112).
+- When the ledger refuses to close a work item because its owner is unfinished, it now says why: an error that ended its turn (with the error's words), its own report of *in progress* or *blocked*, a delivery line that says in progress or stuck, or steps left on its task list. It always said the last of these, whatever the reason. What is refused is as before, in the desktop app and in the core alike (T-112).
+- A delivery line that says the release was made successfully or formally, or was checked, is now read as released: `交付：已部署並驗證`, `已成功部署到正式站`, `已正式發布 1.6.5`, `Delivery: deployed and verified`, `deployed successfully`. They were read as no declaration. A line about the product (`已部署版本的…`) still is none, a release still pending is still pending, and a commit git finds on no remote branch still shows (T-112).
+
 ## [1.6.5] - 2026-12-23
 
 ### Changed
