@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
-import { MGMT, changeMine, claim, dataDir, getMine, identify, loadProject, readJson, reason, sameJson, str, textOf } from './actions'
+import { MGMT, changeMine, claim, dataDir, getMine, identify, openProject, readJson, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
   contextOf,
@@ -425,15 +425,18 @@ async function prunePendingHandoffs($: EngineInterface, self: Me) {
 export async function claimHandover($: EngineInterface, from: string, attempt = 0): Promise<boolean> {
   const self = await identify($)
   if (!self?.id || self.isPm || self.isScratch) return false
-  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  // One that cannot be read right now is asked about again, and claimed only once it can (T-113).
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
   const old = project.pmId === from ? await readJson<Track>($, `${await dataDir($)}/sessions/${from}.json`) : null
-  if (old?.selfHandoff?.to === self.id) {
-    await claim($, from)
+  if (!blocked && old?.selfHandoff?.to === self.id) {
+    const { text, isDone } = await claim($, from)
+    if (!isDone) $.ui.toast(text)
 
-    return true
+    return isDone
   }
   const wait = CLAIM_RETRIES_MS[attempt]
-  if (project.pmId === from && wait !== undefined) $.clock.after(wait, () => void claimHandover($, from, attempt + 1).catch(() => undefined))
+  if ((blocked || project.pmId === from) && wait !== undefined) $.clock.after(wait, () => void claimHandover($, from, attempt + 1).catch(() => undefined))
+  else if (blocked) $.ui.toast(blocked)
 
   return false
 }

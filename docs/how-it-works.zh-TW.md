@@ -202,6 +202,8 @@ PM 有兩個專屬工具（不需要你自己呼叫）：
 
 - 每個 Session 只寫自己的紀錄檔：`~/.claude/project-pm/sessions/<session id>.json`（任務清單、最後的收尾摘要、待決策問題、最新指令與最後回報，皆有截斷，以及看板是否開著）。
 - 每個專案一份檔案，記錄 PM 與工作項目：`~/.claude/project-pm/projects/<專案>-<hash>.json`。
+  - 裝了核心時會有兩份：這一份，以及核心放在 `~/.project-pm/projects/` 的那一份，讀的時候合在一起看。其中一份壞掉（寫入時剛好斷電或當機）、另一份完好時，Project PM 用完好的那一份繼續；要寫新內容之前，先把壞掉的檔案保留在旁邊，檔名是 `<原檔名>.damaged-<時間>-<六個字元>`，看板會提醒一週。桌面版這一側的做法是把壞檔的文字另存成新檔名、讀回來核對，所以不是有效文字的位元組不會原樣保留。
+  - 兩份都讀不到，或檔案現在打不開時，什麼都不會寫入：輸入框上方那一列、面板、`/pm` 和各個工具都會說是哪個檔案、可以怎麼處理。讀不出內容的檔案會先在半秒內再看幾次，因為可能只是別的 Session 正在寫。
 - PM 輸入框上方那一列，把每個專案的生命體最後顯示到哪裡（階段，以及最後一件完成工作的能量何時流回）存在 `~/.claude/project-pm/organisms/<專案>-<hash>.json`，讓進化的那一刻只播一次。
 - 看板會把上一輪的結果（列出的 Session、它們的最後訊息、git 與 GitHub 的回答）存在 `~/.claude/project-pm/rounds/<session id>.json`，並用 `~/.claude/project-pm/transcripts.json` 記錄每份對話紀錄屬於哪個 Session，讓恢復的 Session 能立刻畫出看板。
 - Mod 本身不會把資料傳到任何地方。Session 清單、紀錄讀取與封存，都是透過桌面版內建的工具完成。查 CI 與交付狀態時，會在該 Session 的資料夾以唯讀方式執行 `git` 與 `gh`（`git status` 不更新索引、`branch -r --contains`、`rev-parse`，不會 fetch），`gh` 會用你自己的登入向 GitHub 查詢，和你手動執行一樣。

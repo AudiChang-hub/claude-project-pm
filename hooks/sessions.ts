@@ -1,9 +1,10 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
+import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
 import { agentName, agentStateText, isInterimNotice, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
+import { damagedText } from './projectfile'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
 import type { ContextMark, Thresholds } from './context'
@@ -1679,6 +1680,8 @@ export type BoardInput = {
   thresholds?: Thresholds
   /** The project's PM: its track holds the hand-overs waiting to start, and its card its last compaction. */
   pmId?: string | null
+  /** The project's damaged data files that a sound copy stood in for (T-113), on the mod's own board. */
+  damaged?: DamagedFile[]
 }
 
 /** The sessions past the hand-over threshold with work left, as "Needs attention" lists them, and the hand-overs to start (T-48). */
@@ -2007,7 +2010,8 @@ export function boardText(input: BoardInput): string {
   // The open items by kind (T-42) go here, once the owners are known below.
   const breakdownAt = lines.length
 
-  const attention: string[] = []
+  // A damaged copy of its data, first: a sound one stood in for it, and the last changes may be missing (T-113).
+  const attention: string[] = (input.damaged ?? []).map(damagedText)
   // Every project's work items, as each session's status reads them (boardStatusOf).
   const everyItem = ledgerViewsOf(input).all
   for (const r of rows) {

@@ -95,10 +95,20 @@ export function forgetCore() {
   known = null
 }
 
-/** One of the core's tools, called for the mod (`pm claim`, …): its answer's text; throws when it does not answer. */
+/** The core answered, and would not do it: its own words, for the person. */
+export class CoreRefusal extends Error {}
+
+/** What stands in an answer that is the connection's, not the core's: nothing reached it. */
+const NOT_REACHED = /\bnot connected\b|\bconnection closed\b|\btimed out\b/i
+
+/**
+ * One of the core's tools, called for the mod (`pm claim`, …): its answer's text. Throws a CoreRefusal with the core's
+ * words when it would not do it, and any other error when it does not answer.
+ */
 export async function callCore($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<string> {
   const result = await $.mcp.call(CORE_SERVER, tool, args)
   const text = result.content.map(block => (block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('\n').trim()
+  if (result.isError && text && !NOT_REACHED.test(text)) throw new CoreRefusal(text)
   if (result.isError) throw new Error(text || `${CORE_SERVER} ${tool} failed`)
 
   return text

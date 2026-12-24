@@ -268,6 +268,15 @@ export type ProjectFile = {
   releases?: { tag: string; at: number }[]
 }
 
+/** Why a project cannot be read (T-113): its damaged files, or the one that cannot be opened right now. */
+export type ProjectBlocked = { why: 'damaged'; files: string[] } | { why: 'closed'; file: string; reason: string }
+
+/** A damaged project file that a sound copy (`used`) stood in for; `kept`: the name it was put aside under, null while it is in its place. */
+export type DamagedFile = { file: string; used: string; kept: string | null; isMods: boolean }
+
+/** What is wrong with a project's data files, for the band and the pane to say (hooks/projectfile.ts words it). */
+export type ProjectTrouble = { blocked: ProjectBlocked | null; damaged: DamagedFile[] }
+
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
 export type AgentMark = { id: string; state: 'done' | 'dropped'; at: number }
 
@@ -334,6 +343,8 @@ declare module 'claude-code' {
       ciChecks: Record<string, CiCheck>
       pushChecks: Record<string, PushCheck>
       projects: Record<string, ProjectFile>
+      /** What is wrong with a project's data files, by project (T-113); none for a sound one. */
+      troubles: Record<string, ProjectTrouble>
       scope: Scope
       confirm: string | null
       busy: string | null

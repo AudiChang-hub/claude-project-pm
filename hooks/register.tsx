@@ -282,7 +282,8 @@ export const register: Register = (on, options) => {
     await keepBoard($, 'prompt')
     if (e.text.includes(CLAIM)) {
       try {
-        await claim($)
+        const { text, isDone } = await claim($)
+        if (!isDone) $.ui.toast(text)
       } catch (err) {
         $.ui.log(`project-pm: ${reason(err)}`)
       }
@@ -628,9 +629,9 @@ export const register: Register = (on, options) => {
     if (rules) return { text: await changeGuidelines($, rules[1] ?? '') }
     const context = /^\s*(?:context|上下文|門檻)(?:\s+([\s\S]+))?$/i.exec(e.args)
     if (context) return { text: await changeContext($, context[1] ?? '') }
-    const text = await claim($)
+    const { text, isDone } = await claim($)
     const self = await read($, me)
-    if (!self?.isPm) return { text }
+    if (!isDone || !self?.isPm) return { text }
 
     return {
       text,

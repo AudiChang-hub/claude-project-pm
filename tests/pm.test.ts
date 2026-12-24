@@ -5978,6 +5978,200 @@ test('a core that cannot be reached: /pm writes the mod\'s own copy, which the c
   expect(files.has(CORE_PROJECT_FILE)).toBe(false)
 })
 
+// ── A project file that cannot be read (T-113): never taken for an empty project, never written over ──
+
+/** The call `work`, with the clock moved on until it answers: a file that does not read is looked at again after a wait. */
+async function during<T>(clock: { advance: (ms: number) => Promise<unknown> }, work: Promise<T>): Promise<T> {
+  let isDone = false
+  const end = work.finally(() => {
+    isDone = true
+  })
+  for (let i = 0; i < 100 && !isDone; i++) await clock.advance(50)
+
+  return end
+}
+
+const SOUND = JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_ask', isDismissed: false, ledger: [{ id: 1, text: 'Acme coupon field', owner: null, status: 'open', note: '', createdAt: NOW - 600_000, updatedAt: NOW - 600_000 }], nextId: 2 })
+
+/** A world whose project files are `files`, as session local_pm sees it, and what it wrote among them and said. */
+function damagedWorld($: any, on: On, files: Files, more: Partial<Counts> = {}, tools: string[] = []) {
+  const clock = mock.clock(on, { now: NOW })
+  const counts: Counts = { reads: 0, calls: [], writes: [], ...more }
+  const toasts: string[] = []
+  on('ui.toast', (_$: unknown, e: { text: string }) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  world(on, 'local_pm', files, [], () => null, tools, [], counts)
+  const text = (out: unknown) => String((out as { text?: unknown; result?: unknown }).text ?? (out as { result?: unknown }).result ?? '')
+
+  return {
+    clock,
+    toasts,
+    start: () => during(clock, $.session.start(START)),
+    pm: async (args = '') => text(await during(clock, $.command.run({ command: 'pm', args } as never))),
+    tool: async (name: string, args: object = {}) => text(await during(clock, $.tool.call({ tool: `mcp__project-pm__${name}`, ...args } as never))),
+    band: () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never),
+    pane: () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never),
+    /** The project files written, of either copy. */
+    written: () => counts.writes!.filter(path => path.includes('/projects/')),
+    kept: () => [...files.keys()].filter(path => path.includes('.damaged-')),
+  }
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  for (const [name, bytes] of [['empty', ''], ['cut off', SOUND.slice(0, 120)], ['no project', '[]']] as const) {
+    test(`T-113 (${lang}): the only copy ${name}: no button, command or tool writes over it, and each says which file and what to do`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, bytes]])
+      const { clock, toasts, start, pm, tool, band, pane, written } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      const words = lang === 'zh' ? /讀不到「Acme 商店後台」的工作清單：資料檔 (\S+) 壞掉了.*備份/ : /The work list of "Acme 商店後台" cannot be read: its data file (.+?) is damaged.*backup/
+      const ui = await band()
+      const said = async (where: { findAll: (q: object) => Promise<{ props: unknown; text?: string }[]> }) => JSON.stringify(await where.findAll({ type: 'Text' }))
+      expect(await said(ui)).toContain(keyFile(projectKey(PROJECT)))
+      for (const key of ['pm:start', 'pm:here', 'pm:no']) expect(await ui.find({ key })).toBeUndefined()
+      expect(await pm()).toMatch(words)
+      for (const args of [{ action: 'add', text: 'x' }, { action: 'list' }, { action: 'update', id: 1, status: 'done' }]) expect(await tool('ledger', args)).toMatch(words)
+      expect(await tool('board')).toMatch(words)
+      const open = await pane()
+      expect(await said(open)).toContain(keyFile(projectKey(PROJECT)))
+      expect(await open.find({ key: 'claim' })).toBeUndefined()
+      await open.unmount()
+      expect(await tool('report', { status: 'done', summary: 'x' })).toMatch(words)
+      await ui.press({ key: 'pm:hide' })
+      expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+      expect(written()).toEqual([])
+      expect(files.get(PROJECT_FILE)).toBe(bytes)
+      expect(toasts).toEqual([])
+      await ui.unmount()
+
+      // The backup is back in its place: read within a poll, with nothing to press.
+      files.set(PROJECT_FILE, SOUND)
+      await clock.advance(31_000)
+      expect(await tool('board')).toContain('Acme coupon field')
+      const after = await band()
+      expect(await after.find({ key: 'pm:hide' })).toBeUndefined()
+      await after.unmount()
+    })
+  }
+
+  test(`T-113 (${lang}): a damaged copy of the mod's beside a sound one of the core's is kept before it is written over, and the board and the pane say so`, opts, async ($, on) => {
+    const bytes = SOUND.slice(0, 90)
+    const files: Files = new Map([[PROJECT_FILE, bytes], [CORE_PROJECT_FILE, SOUND.replace('local_ask', 'local_pm')]])
+    const { clock, start, tool, pane, kept } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('board')).toMatch(lang === 'zh' ? /\[資料檔壞過\] 桌面版的那一份資料檔 .*還在原位/ : /\[data file was damaged\] The desktop app's copy .*still in its place/)
+    expect(kept()).toEqual([])
+    expect(await tool('ledger', { action: 'add', text: 'Acme order emails' })).toContain('Acme order emails')
+    expect(kept().length).toBe(1)
+    expect(kept()[0]!.startsWith(`${PROJECT_FILE}.damaged-`)).toBe(true)
+    expect(kept()[0]!).toMatch(/\.json\.damaged-\d+-[0-9a-f]{6}$/)
+    expect(files.get(kept()[0]!)).toBe(bytes)
+    expect(JSON.parse(files.get(PROJECT_FILE)!).ledger.map((i: { text: string }) => i.text)).toEqual(['Acme coupon field', 'Acme order emails'])
+    const board = await tool('board')
+    expect(board).toMatch(lang === 'zh' ? /壞掉的檔案沒有刪除，保留在 / : /The damaged file was not deleted: it is kept at /)
+    expect(board).toContain(kept()[0]!.split('/').pop()!)
+    const open = await pane()
+    expect(JSON.stringify(await open.findAll({ type: 'Text' }))).toContain(kept()[0]!.split('/').pop()!)
+    await open.unmount()
+  })
+
+  test(`T-113 (${lang}): a project file that cannot be opened right now stops every write, and is read once it can be`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, SOUND]])
+    let isShut = true
+    const { clock, toasts, start, pm, tool, band, written } = damagedWorld($, on, files, {
+      read: e => {
+        if (isShut && norm(e.path) === PROJECT_FILE) throw new Error('EBUSY: resource busy')
+
+        return undefined
+      },
+    })
+    await start()
+    await clock.advance(2_000)
+    const words = lang === 'zh' ? /現在打不開「Acme 商店後台」的資料檔 .*這次什麼都沒有改/ : /The data file of "Acme 商店後台", .*cannot be opened right now \(.*nothing was changed/
+    expect(await pm()).toMatch(words)
+    expect(await tool('ledger', { action: 'add', text: 'x' })).toMatch(words)
+    const ui = await band()
+    expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+    expect(await ui.find({ key: 'pm:hide' })).toBeDefined()
+    isShut = false
+    await during(clock, clock.advance(31_000))
+    // It has a PM: nothing is left to say or to offer.
+    expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+    expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+    expect(written()).toEqual([])
+    expect(toasts).toEqual([])
+    expect(files.get(PROJECT_FILE)).toBe(SOUND)
+    await ui.unmount()
+  })
+}
+
+for (const key of ['pm:no', 'pm:here', 'pm:start']) {
+  test(`T-113: a button pressed before the damage was seen writes nothing and says why (${key})`, ZH, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, SOUND.replace('"local_ask"', 'null')]])
+    const { clock, toasts, start, band, written } = damagedWorld($, on, files)
+    await start()
+    const ui = await band()
+    expect(await ui.find({ key })).toBeDefined()
+    files.set(PROJECT_FILE, '')
+    await during(clock, ui.press({ key }))
+    expect(toasts.length).toBe(1)
+    expect(toasts[0]).toMatch(/讀不到「Acme 商店後台」的工作清單/)
+    expect(files.get(PROJECT_FILE)).toBe('')
+    expect(written()).toEqual([])
+    expect(await ui.find({ key: 'pm:hide' })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('T-113: a core that refuses the claim is answered with its own words, and the mod writes no copy of its own', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const refusal = '讀不到「Acme 商店後台」的工作清單：核心說的原因。'
+  const { start, pm, band, toasts } = damagedWorld($, on, files, { core: () => ({ text: refusal, isError: true }) }, ['pm'])
+  await start()
+  expect(await pm()).toBe(refusal)
+  expect([...files.keys()].filter(path => path.includes('/projects/'))).toEqual([])
+  const ui = await band()
+  if (await ui.find({ key: 'pm:here' })) {
+    await ui.press({ key: 'pm:here' })
+    expect(toasts).toEqual([refusal])
+  }
+  expect([...files.keys()].filter(path => path.includes('/projects/'))).toEqual([])
+  await ui.unmount()
+})
+
+test('T-113: a file read in the middle of a write is looked at again, and raises no alarm', ZH, async ($, on) => {
+  const whole = SOUND.replace('local_ask', 'local_pm')
+  const files: Files = new Map([[PROJECT_FILE, whole]])
+  const { clock, start, tool, band, kept } = damagedWorld($, on, files)
+  /** What `work` answers when the file is empty as it starts, cut off a moment later, and whole after 150 ms. */
+  const midWrite = async <T>(work: () => Promise<T>): Promise<T> => {
+    files.set(PROJECT_FILE, '')
+    const end = work()
+    await clock.advance(60)
+    files.set(PROJECT_FILE, whole.slice(0, 60))
+    await clock.advance(90)
+    files.set(PROJECT_FILE, whole)
+
+    return during(clock, end)
+  }
+  await start()
+  await clock.advance(2_000)
+  const alarm = /資料檔壞過|讀不到|打不開/
+  expect(await midWrite(() => tool('board'))).not.toMatch(alarm)
+  const ui = await band()
+  expect(await ui.find({ key: 'pm:hide' })).toBeUndefined()
+  expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+  await ui.unmount()
+  expect(await midWrite(() => tool('ledger', { action: 'add', text: 'Acme order emails' }))).toContain('Acme order emails')
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger.length).toBe(2)
+  expect(kept()).toEqual([])
+  expect(await tool('board')).not.toMatch(alarm)
+})
+
 test('the ledger as both copies hold it, merged as the core merges them; a report made through the core shows', ZH, async ($, on) => {
   const files: Files = new Map()
   const item = (id: number, text: string, updatedAt: number, extra: object = {}) => ({ id, text, owner: null, status: 'open', note: '', createdAt: NOW - 7_200_000, updatedAt, ...extra })
@@ -6798,6 +6992,22 @@ test('T-48: a new PM claims on the hand-over marker only when the old PM started
   files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { lastAnswer: '交接中。', selfHandoff: { at: NOW, tokens: 320_000, to: 'local_new' } })))
   await clock.advance(2_100)
   expect(pmOf()).toBe('local_new')
+})
+
+test('T-113: a hand-over writes nothing while the project cannot be read, and goes through once it can', ZH, async ($, on) => {
+  const files: Files = new Map()
+  files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { lastAnswer: '交接中。', selfHandoff: { at: NOW, tokens: 320_000, to: 'local_new' } })))
+  const { clock } = quotaWorld($, on, 'local_new', files)
+  const whole = files.get(PROJECT_FILE)!
+  files.set(PROJECT_FILE, whole.slice(0, 50))
+  await during(clock, $.session.start(START))
+  await during(clock, $.prompt.submit({ text: `${handoverMarker('local_pm')} 你是「Acme 商店後台」的 PM，先讀交接筆記。` } as never) as Promise<unknown>)
+  await clock.advance(1_000)
+  expect(files.get(PROJECT_FILE)).toBe(whole.slice(0, 50))
+  files.set(PROJECT_FILE, whole)
+  await clock.advance(5_000)
+  expect(JSON.parse(files.get(PROJECT_FILE)!).pmId).toBe('local_new')
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger).toEqual(JSON.parse(whole).ledger)
 })
 
 test('T-48: /pm context shows, sets and resets the thresholds', ZH, async ($, on) => {

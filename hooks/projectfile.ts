@@ -2,6 +2,7 @@
 // anything to go on with, and how a damaged one is kept. Pure: the core reads its files through Node, the mod through
 // the engine (hooks/actions.ts), and both go by these rules.
 
+import type { DamagedFile, ProjectBlocked } from '../types'
 import { t } from './messages'
 
 /**
@@ -24,12 +25,6 @@ export function projectIn(text: string): { value: object } | { reason: string } 
 /** One copy of a project: there is none; sound; damaged (read, more than once, and not a project); or it cannot be opened right now. */
 export type Copy = { state: 'none' } | { state: 'sound'; file: object } | { state: 'damaged'; text: string } | { state: 'closed'; reason: string }
 
-/** Why a project cannot be read: its damaged files, or the one that cannot be opened. */
-export type Blocked = { why: 'damaged'; files: string[] } | { why: 'closed'; file: string; reason: string }
-
-/** A damaged file that a sound copy (`used`) stood in for; `kept`: the name it was put aside under, null while it is in its place. */
-export type DamagedFile = { file: string; used: string; kept: string | null; isMods: boolean }
-
 type Placed = { path: string; copy: Copy }
 
 /**
@@ -38,7 +33,7 @@ type Placed = { path: string; copy: Copy }
  * the mod's when the core has none: neither is passed over. A mod's copy without its list does not stand in for a
  * damaged one of the core's.
  */
-export function blockedBy(core: Placed, mods: Placed): Blocked | null {
+export function blockedBy(core: Placed, mods: Placed): ProjectBlocked | null {
   if (core.copy.state === 'sound') return null
   if (core.copy.state === 'closed') return { why: 'closed', file: core.path, reason: core.copy.reason }
   if (mods.copy.state === 'closed') return { why: 'closed', file: mods.path, reason: mods.copy.reason }
@@ -50,7 +45,7 @@ export function blockedBy(core: Placed, mods: Placed): Blocked | null {
 }
 
 /** Why a project cannot be read, and what the person can do about it. */
-export function blockedText(project: string, blocked: Blocked): string {
+export function blockedText(project: string, blocked: ProjectBlocked): string {
   return blocked.why === 'closed'
     ? t('data.closed', { project, file: blocked.file, reason: blocked.reason })
     : t('data.unreadable', { project, files: blocked.files.join(t('data.and')) })
