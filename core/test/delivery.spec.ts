@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { MESSAGES } from '../../hooks/messages'
+import { MESSAGES, getLang, setLang } from '../../hooks/messages'
 import { boardText, cardSummary, declaredOf, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
@@ -480,7 +480,7 @@ test('what is left shows wherever a long answer says it (T-106)', () => {
     for (const [where, keep] of KEPT_IN) assert.equal(keep(answer)[1], want, `${where}, ${answer.length}: ${answer.slice(0, 40)} … ${answer.slice(-60)}`)
   }
   // With no delivery line: kept as ever.
-  for (const [i, max] of [800, 2000, 140].entries()) assert.equal(KEPT_IN[i]![1](summary.repeat(3))[0].length, max)
+  for (const [i, max] of [800, 2000].entries()) assert.equal(KEPT_IN[i]![1](summary.repeat(3))[0].length, max)
   assert.equal(KEPT_IN[0]![1](summary)[1], 'unreleased')
 })
 
@@ -496,6 +496,29 @@ test('an answer kept long is shown as short as before: the board, the cards, the
     const text = boardText({ project: { name: 'Acme Shop', path: '' }, sessions: [one], tracks: track ? { [one.id]: track } : {}, words: word ? { [one.id]: word } : {}, ledger: [], now: NOW } as unknown as Parameters<typeof boardText>[0])
     assert.ok(text.includes('The coupon field'), text)
     for (const line of text.split('\n')) assert.ok(line.split('The coupon field').length < 5, `${where}: ${line.length}: ${line}`)
+  }
+})
+
+test('a transcript answer with no delivery line is shown at 140 characters, on the card and on the board (T-112)', () => {
+  const was = getLang()
+  try {
+    for (const lang of LANGS) {
+      setLang(lang)
+      for (const text of ['en', 'zh'] as const) {
+        for (const left of ['', text === 'en' ? '\nNot pushed yet.' : '\n還沒 push。']) {
+          const answer = `${filler(3000, text)}${left}`
+          const word = lastWord(answer)
+          assert.ok(word.said.length > 2900, String(word.said.length))
+          const shown = `${answer.slice(0, 139)}…`
+          assert.equal(cardSummary(undefined, word), shown)
+          const board = boardText({ project: { name: 'Acme Shop', path: '' }, sessions: [one], tracks: {}, words: { [one.id]: word }, ledger: [], now: NOW, isIncludingDone: true } as unknown as Parameters<typeof boardText>[0])
+          assert.ok(board.includes(MESSAGES[lang]['board.untracked'].replace('{said}', shown)), `${lang}: ${board}`)
+          assert.ok(!board.includes(answer.slice(0, 140)), `${lang}, shown longer: ${board}`)
+        }
+      }
+    }
+  } finally {
+    setLang(was)
   }
 })
 

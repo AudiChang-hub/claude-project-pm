@@ -1370,8 +1370,8 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       expect((await end(`${text.slice(0, 600)}\n${left}\n${text.slice(0, 600)}\n${done}`)).status).toBe(status)
     }
     for (const after of [text.slice(0, 570), text]) expect((await end(`${done}\n\n${after}\n${isZh ? '要用哪一個？' : 'Which one do you want?'}`)).status).toBe('asking')
-    // An answer without the line is kept as before: on one line, cut at 800.
-    expect((await end(long)).kept.lastAnswer).toBe(`${long.replace(/\s+/g, ' ').trim().slice(0, 799)}…`)
+    // An answer without the line is kept whole too, on one line (T-112).
+    expect((await end(long)).kept.lastAnswer).toBe(long.replace(/\s+/g, ' ').trim())
   })
 
   test(`T-112: what a long answer says is left at its end is read off what the turn's end keeps, without a delivery line (${lang})`, opts, async ($, on) => {
