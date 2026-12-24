@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createContext, runInContext } from 'node:vm'
 
 import { MESSAGES, getLang, setLang } from '../../hooks/messages'
 import { boardText, cardSummary, declaredOf, isErrorReply, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
@@ -414,6 +415,29 @@ test('of a recap’s delivery line and the answer’s own, the later stands (T-1
   assert.equal(board('Delivery: stuck', undefined, { recap: 'Fixed.\nDelivery: done' }), 'open')
 })
 
+/**
+ * How long `read` took, in ms, each time it was read: again while it takes `limit` or longer, up to three times in all.
+ * A machine that stalls for a moment is over once; slow code is over every time, and then the last one is too. One that
+ * reaches ten times the limit is stopped there and not read again: some slow patterns would go on for minutes.
+ */
+function timesOf(limit: number, read: () => unknown): number[] {
+  const context = createContext({ read })
+  const times: number[] = []
+  do {
+    const from = performance.now()
+    try {
+      // The one way to stop a search under way from the thread it runs in.
+      runInContext('read()', context, { timeout: limit * 10 })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+    }
+    times.push(performance.now() - from)
+  } while (times.at(-1)! >= limit && times.at(-1)! < limit * 10 && times.length < 3)
+
+  return times
+}
+const inMs = (times: number[]) => `${times.map(ms => Math.round(ms)).join(', ')} ms`
+
 test('a very long answer, whatever it repeats, is read at once (T-106)', t => {
   const N = 100_000
   const spaces = ' '.repeat(N)
@@ -432,14 +456,12 @@ test('a very long answer, whatever it repeats, is read at once (T-106)', t => {
     'marks': `${'*'.repeat(N)}交付：完成`,
     'one long line': `Delivery: done ${'x'.repeat(N)}`,
   })) {
-    const from = performance.now()
-    declaredOf(text)
-    const read = performance.now()
-    keepAnswer(text, 800)
-    const kept = performance.now()
-    t.diagnostic(`${name}: read ${Math.round(read - from)} ms, kept ${Math.round(kept - read)} ms`)
     // Generous, for a slow machine: these took seconds before.
-    assert.ok(read - from < 2000 && kept - read < 2000, `${name}: ${read - from} ms, ${kept - read} ms`)
+    for (const [way, read] of [['read', () => declaredOf(text)], ['kept', () => keepAnswer(text, 800)]] as const) {
+      const times = timesOf(2000, read)
+      t.diagnostic(`${name}: ${way} ${inMs(times)}`)
+      assert.ok(times.at(-1)! < 2000, `${name}: ${way} ${inMs(times)}`)
+    }
   }
 })
 
@@ -569,20 +591,16 @@ test('what a long last message says is left is read from the transcript wherever
 
 test('a very long last message, whatever it repeats, is read at once (T-112)', t => {
   const N = 100_000
-  const slow: string[] = []
+  const stalled: string[] = []
   for (const [name, unit] of Object.entries({ letters: 'x', spaces: ' ', blanks: '\n', questions: '? ', hex: '3fa1c2e ', 'one hash': '3f', negations: '還沒', 'not': 'not ', 於: '於', quotes: '「', backticks: '`', commas: '，', CI: 'CI ', 等: '等', once: 'once it ', 背景: '背景', 的: 'a 的', push: 'push', 'push or': 'push or ', 之後: '之後', commit: 'commit ', bullets: '- a\n', marks: '**', sentences: 'Not pushed. ' })) {
     const text = unit.repeat(Math.ceil(N / unit.length))
     for (const [answer, end] of [[text], [`${text}x`], [`x${text}\nNot pushed yet.`], [`You've hit your weekly limit · ${text}`, 'error']] as const) {
-      const from = performance.now()
-      const word = lastWord(answer, end)
-      const kept = performance.now()
-      statusOf(one, undefined, word, NOW)
-      const read = performance.now()
-      if (read - from >= 200) slow.push(`${name}: kept ${Math.round(kept - from)} ms, read ${Math.round(read - kept)} ms`)
+      const times = timesOf(200, () => statusOf(one, undefined, lastWord(answer, end), NOW))
+      assert.ok(times.at(-1)! < 200, `${name}: ${inMs(times)}`)
+      if (times.length > 1) stalled.push(`${name}: ${inMs(times)}`)
     }
   }
-  t.diagnostic(slow.join('; ') || 'all under 200 ms')
-  assert.deepEqual(slow, [])
+  t.diagnostic(stalled.length ? `over 200 ms, then under it: ${stalled.join('; ')}` : 'all under 200 ms')
 })
 
 test('the words an error ended a turn with, or that name a commit, are read at once whatever they repeat (T-112)', t => {
@@ -601,12 +619,12 @@ test('the words an error ended a turn with, or that name a commit, are read at o
         'after a quote': () => board(`${start}「${mark === '「' ? 'a' : mark}」`.repeat(40) + text),
       }
       for (const [way, read] of Object.entries(ways)) {
-        const from = performance.now()
-        read()
-        const ms = performance.now() - from
+        const times = timesOf(700, read)
+        const ms = times.at(-1)!
+        if (times.length > 1 && ms < 700) t.diagnostic(`over 700 ms, then under it: ${way}: ${start} + ${run}: ${inMs(times)}`)
         if (ms > worst.ms) worst = { ms, name: `${way}: ${start} + ${run}` }
         // Generous, for a slow machine: a run of marks took a second, and one of 2,000 spaces after "commit" half a minute.
-        assert.ok(ms < 700, `${way}: ${start} + ${run}: ${Math.round(ms)} ms`)
+        assert.ok(ms < 700, `${way}: ${start} + ${run}: ${inMs(times)}`)
       }
     }
   }
