@@ -56,8 +56,11 @@ export function isActive(status: Status): boolean {
  * of extra usage, 已達用量上限, 額度已用完: at the very start, before it only punctuation and spaces (never words: 為了避免
  * usage limit exceeded is the model's). Not words that only name a limit (stay under the weekly limit, 已達到上限的檔案),
  * nor another limit (the context, output or rate limit, a file limit, 上下文長度上限, 速率上限), nor any other error.
+ *
+ * LEAD takes all of what stands before the first word or none of it: what follows starts with a letter or a digit, and
+ * tried again from each mark of a long run it took a second (T-112).
  */
-const LEAD = String.raw`^[\s\p{P}\p{S}]*`
+const LEAD = String.raw`^[\s\p{P}\p{S}]*(?![\s\p{P}\p{S}])`
 /** Only a usage limit's own words may stand between "hit your" and "limit": 5-hour, weekly, usage (not maximum file). */
 const KIND = String.raw`(?:5-hour|five-hour|weekly|daily|monthly|session|usage|plan|opus|sonnet)`
 /** Chinese: the usage or quota (用量, 使用量, 額度) must be named; the context and the rate never may. */
@@ -75,7 +78,7 @@ const USAGE_LIMIT = new RegExp(
 /** A message's first clause, cut at a comma or semicolon too: where a usage limit's message says what happened. */
 const FIRST_CLAUSE = /[.。!！·∙•|\n，,；;]/
 /** When the limit resets, as its words give it: resets 3pm (Asia/Taipei), will reset at 3pm, 將於 15:00 重置. */
-const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)\s*([^，。,；;\n]{1,200}?)\s*(?:重置|恢復|重新計算)/i
+const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)(?:\s+|\s*([^\s，。,；;][^，。,；;\n]{0,199}?)(?<!\s)\s*)(?:重置|恢復|重新計算)/i
 
 /** A usage limit that ended a turn: its words, and when it resets (null when they do not say). */
 export type UsageLimit = { said: string; resets: string | null }
@@ -84,7 +87,7 @@ export type UsageLimit = { said: string; resets: string | null }
 export function usageLimitOf(text: string): UsageLimit | null {
   if (!USAGE_LIMIT.test(text.trim().split(FIRST_CLAUSE)[0] ?? '')) return null
   const m = RESETS.exec(text)
-  const resets = (m?.[1] ?? m?.[2] ?? '').trim().replace(/[.。\s]+$/, '')
+  const resets = /^(?:[.。\s]*[^.。\s]+)*/.exec((m?.[1] ?? m?.[2] ?? '').trim())![0]
 
   return { said: text.trim(), resets: resets ? clip(resets, 40) : null }
 }
@@ -265,7 +268,7 @@ const WAITING = new RegExp(
     /(跑完|完成後)[^。\n「」]{0,8}?(會|再|就)/,
     /自動接著/,
     // "Waiting for CI to finish", "I'm still waiting on the checks": not a table's "Waiting on CI (等待 CI)"
-    /(^|[.!?]\s+|\n\s*)(waiting|wait) (for|on)\b|\b(I'm|I am|I'll|I will|still|now|currently|am|are|is)\s+(waiting|wait)\s+(for|on)\b/,
+    /(^|[.!?]\s+|\n[^\S\n]*)(waiting|wait) (for|on)\b|\b(I'm|I am|I'll|I will|still|now|currently|am|are|is)\s+(waiting|wait)\s+(for|on)\b/,
     // "tests are running in the background", "still in the background": not "a command started in the background"
     /\b(running|runs|still|now|keeps?|continues?|moved)\b[^.\n]{0,40}\bin(to)? the background|\bin the background\b[^.\n]{0,20}\b(now|still|running)\b/,
     // "I'll tag it once the checks pass" / "once it finishes, I'll deploy"
@@ -511,7 +514,7 @@ export function ciTargets(text: string): { runs: string[]; shas: string[] } {
       .sort((a, b) => a.distance - b.distance || b.at - a.at)
       .map(f => f.word)
       .filter((w, i, all) => all.indexOf(w) === i)
-  const runs = [...text.matchAll(/(?:actions\/runs\/|\brun\s*(?:id\s*)?[#:：]?\s*)(\d{8,12})\b/gi)].map(m => ({ word: m[1]!, at: (m.index ?? 0) + m[0].length - m[1]!.length }))
+  const runs = [...text.matchAll(/(?:actions\/runs\/|\brun\s*(?:id\s*)?(?:[#:：]\s*)?)(\d{8,12})\b/gi)].map(m => ({ word: m[1]!, at: (m.index ?? 0) + m[0].length - m[1]!.length }))
   const shas = [...text.matchAll(/(?<![0-9a-z_-])[0-9a-f]{7,40}(?![0-9a-z_-])/gi)]
     .filter(m => /\d/.test(m[0]) && /[a-f]/i.test(m[0]))
     .map(m => ({ word: m[0].toLowerCase(), at: m.index ?? 0 }))
@@ -697,7 +700,7 @@ const YET = /還|尚|仍|^未$|yet|^not$|haven't|hasn't|have not|has not/i
  * like done ones (版號, 標籤 and tag are a release's).
  */
 const NO_NEED = new RegExp(
-  String.raw`(?:不需要|不需|不用|無需|無須|毋需|毋須|不必|沒必要)\s*(?:再|做|進行)?\s*((?:${VERBS})|版號|升版|打標籤|標籤|tag)|\b(?:no need to|nothing to|don't need to|do not need to|doesn't need to|does not need to)\s+(?:be\s+)?((?:${VERBS}))`,
+  String.raw`(?:不需要|不需|不用|無需|無須|毋需|毋須|不必|沒必要)\s*(?:(?:再|做|進行)\s*)?((?:${VERBS})|版號|升版|打標籤|標籤|tag)|\b(?:no need to|nothing to|don't need to|do not need to|doesn't need to|does not need to)\s+(?:be\s+)?((?:${VERBS}))`,
   'gi',
 )
 /**
@@ -772,7 +775,7 @@ const MANNER =
  * committed (as) 3fa1c2e, amended into 3fa1c2e.
  */
 const COMMITTED =
-  /\bcommit\s*(?:是|為|:|：)\s*`?[0-9a-f]{7,40}\b|\bamend(?:ed)?\s*(?:成|為|到|into|to|as)?\s*`?[0-9a-f]{7,40}\b|(?:併進|併入|合進|合入)\s*`?[0-9a-f]{7,40}\b|\bcommitted\s+(?:it\s+)?(?:as\s+|to\s+|in\s+)?`?[0-9a-f]{7,40}\b/gi
+  /\bcommit\s*(?:是|為|:|：)\s*`?[0-9a-f]{7,40}\b|\bamend(?:ed)?\s*(?:(?:成|為|到|into|to|as)\s*)?`?[0-9a-f]{7,40}\b|(?:併進|併入|合進|合入)\s*`?[0-9a-f]{7,40}\b|\bcommitted\s+(?:it\s+)?(?:as\s+|to\s+|in\s+)?`?[0-9a-f]{7,40}\b/gi
 
 /** 已推上 main, 已部署, 部署完成, 上線了, pushed to main: the same kinds done, which a later word may say. */
 const DONE = new RegExp(String.raw`(?:已經?|都已|也已|皆已|完成(?!後))[^。，,；;：:\n]{0,4}?(${VERBS})|(${VERB})(?:完成|好了|成功|了)|\b(?:I|we|it|was|were|is|has been|have been)\s+(committed|pushed|deployed|released|merged|shipped)\b`, 'gi')
@@ -809,7 +812,7 @@ const BOARD = /看板|\bboard\b|偵測器?|\bdetector\b/i
 const JUDGE =
   /判成|判定|判為|(?<!修[好掉正了復]?\s*(?:了|完)?\s*(?:一個|這個|那個|兩個|幾個)?\s*小?)(?:誤判|漏判|誤擋|漏擋)(?!\s*(?:已經?|都)?(?:修好|修正|修掉|解決))|列為|列進|標成|標為|顯示成|顯示為|\bflag(?:s|ged)? (?:it |them |this |that )?as\b|\bmark(?:s|ed)? (?:it |them |this |that )?as\b|\breads? (?:it |them |this |that )?as\b|\bmisread/i
 /** A judging verb with a status after it: 列為待發布, 判成「已結束」, 標成需追蹤. */
-const JUDGED_AS = /(?:判成|判為|列為|列進|標成|標為|顯示成|顯示為)\s*[「『"]?\s*(?:待發布|需追蹤|已結束|等待 ?CI|背景執行|待回覆|未完成|CI ?失敗|長期閒置|中斷)/
+const JUDGED_AS = /(?:判成|判為|列為|列進|標成|標為|顯示成|顯示為)\s*(?:[「『"]\s*)?(?:待發布|需追蹤|已結束|等待 ?CI|背景執行|待回覆|未完成|CI ?失敗|長期閒置|中斷)/
 
 /**
  * A sentence that describes a judgment (the board's, a rule's) rather than this session's work: the board and a
@@ -825,9 +828,13 @@ const OWN = /我|自己|本次|這次|這個 ?Session|這邊|目前|現在|本�
 /**
  * The commit the words name as theirs: commit 是 3fa1c2e, 本機 commit **3fa1c2e**, 提交為 3fa1c2e, 本機提交（3fa1c2e）,
  * amend 成 3fa1c2e, 併進 3fa1c2e, committed as 3fa1c2e. Not a hash named otherwise (以 3fa1c2e 為基準, 取代原本的 9b8c7d6).
+ *
+ * Here and in the other patterns on a message, an optional word carries its own spaces, `\s*(?:X\s*)?`: written
+ * `\s*X?\s*`, a long run of spaces (a blanked quote is one, reportedText) is split in every way between the two, and
+ * took half a minute at 2,000 of them (T-112).
  */
 const OWN_COMMIT =
-  /(?:\bcommit(?:ted)?|提交)\s*(?:是|為|成|:|：|hash|as|to|in)?\s*[（(]?\s*[`*]*([0-9a-f]{7,40})\b|\bamend(?:ed)?\s*(?:成|為|到|into|to|as)?\s*[`*]*([0-9a-f]{7,40})\b|(?:併進|併入|合進|合入)\s*[`*]*([0-9a-f]{7,40})\b/i
+  /(?:\bcommit(?:ted)?|提交)\s*(?:(?:是|為|成|:|：|hash|as|to|in)\s*)?(?:[（(]\s*)?[`*]*([0-9a-f]{7,40})\b|\bamend(?:ed)?\s*(?:(?:成|為|到|into|to|as)\s*)?[`*]*([0-9a-f]{7,40})\b|(?:併進|併入|合進|合入)\s*[`*]*([0-9a-f]{7,40})\b/i
 
 export function ownCommitOf(text: string): string | null {
   const m = OWN_COMMIT.exec(text)
@@ -953,13 +960,13 @@ const FORMAT = new RegExp(
   'i',
 )
 /** A note left as the taught lines give it, its place not filled in: 版本或位置, what it waits on, 等…. */
-const UNFILLED = String.raw`\s*(?:版本或位置|等什麼|version or where|what it waits on|(?:等|waiting on)?\s*(?:…|\.\.\.)|)\s*`
+const UNFILLED = String.raw`\s*(?:(?:版本或位置|等什麼|version or where|what it waits on|(?:(?:等|waiting on)\s*)?(?:…|\.\.\.))\s*)?`
 const TEMPLATE = new RegExp(String.raw`[（(]${UNFILLED}[）)]`, 'i')
 /** One item's state among several on a line: 完成（T-12）, T-13 進行中, 已部署 2.4.1. */
 const NAMED = String.raw`(?:T-\d+|#\d+|v?\d+(?:\.\d+)+)`
 const HAS_NAME = new RegExp(NAMED, 'i')
 const ITEM_STATE = new RegExp(
-  String.raw`^\s*(${NAMED})?\s*((?:尚未|還沒|部分|未)?完成|進行中|卡住|暫停|不需要部署|已部署|待部署|done|in progress|stuck|blocked|paused|not needed|deployed|pending)\s*(?:(${NAMED})|[（(]([^（()）]*)[）)])?\s*$`,
+  String.raw`^\s*(?:(${NAMED})\s*)?((?:尚未|還沒|部分|未)?完成|進行中|卡住|暫停|不需要部署|已部署|待部署|done|in progress|stuck|blocked|paused|not needed|deployed|pending)\s*(?:(?:(${NAMED})|[（(]([^（()）]*)[）)])\s*)?$`,
   'i',
 )
 

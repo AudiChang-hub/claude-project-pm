@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { MESSAGES, getLang, setLang } from '../../hooks/messages'
-import { boardText, cardSummary, declaredOf, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
+import { boardText, cardSummary, declaredOf, isErrorReply, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -378,7 +378,7 @@ test('what is kept of an answer gives the status the whole answer gives, however
   for (const [answer, want] of rows) {
     const label = `${answer.length}: ${answer.slice(0, 20)} … ${answer.slice(-40)}`
     assert.equal(status(answer), want, label)
-    for (const max of [800, 2000]) {
+    for (const max of [800, 2000, 8000]) {
       const kept = keepAnswer(answer, max)
       assert.equal(status(kept), want, `${max} of ${label}`)
       assert.ok(kept.length <= 8005, `${kept.length} of ${label}`)
@@ -481,6 +481,7 @@ test('what is left shows wherever a long answer says it (T-106)', () => {
   }
   // With no delivery line: kept as ever.
   for (const [i, max] of [800, 2000].entries()) assert.equal(KEPT_IN[i]![1](summary.repeat(3))[0].length, max)
+  assert.equal(statusOfKept(keepAnswer(summary.repeat(12), 8000))[0].length, 8000)
   assert.equal(KEPT_IN[0]![1](summary)[1], 'unreleased')
 })
 
@@ -582,6 +583,34 @@ test('a very long last message, whatever it repeats, is read at once (T-112)', t
   }
   t.diagnostic(slow.join('; ') || 'all under 200 ms')
   assert.deepEqual(slow, [])
+})
+
+test('the words an error ended a turn with, or that name a commit, are read at once whatever they repeat (T-112)', t => {
+  const N = 8000
+  const runs = { dots: '.', dashes: '—', 'full-width marks': '。', brackets: '（', quotes: '「', backticks: '`', spaces: ' ', 'full-width spaces': '　', 'line ends': '\n', digits: '1', letters: 'a', 'Chinese words': '不' }
+  const open = ['', "You've hit your", "You've hit your weekly limit · resets 3pm", '已達用量上限 於', 'commit', 'amend', '判為', '不用', 'Delivery: done (', 'run']
+  let worst = { ms: 0, name: '' }
+  for (const [run, mark] of Object.entries(runs)) {
+    for (const start of open) {
+      const text = `${start}${mark.repeat(N)}x`
+      const ways: Record<string, () => unknown> = {
+        'the error ends the turn': () => statusOf(one, undefined, { said: text, isAsking: false, isWaiting: false, activity: one.lastActivityAt, error: null, isError: true }, NOW),
+        "an agent's reply": () => isErrorReply(text),
+        'an answer': () => board(text),
+        // A quote is blanked to as many spaces before the rest is read.
+        'after a quote': () => board(`${start}「${mark === '「' ? 'a' : mark}」`.repeat(40) + text),
+      }
+      for (const [way, read] of Object.entries(ways)) {
+        const from = performance.now()
+        read()
+        const ms = performance.now() - from
+        if (ms > worst.ms) worst = { ms, name: `${way}: ${start} + ${run}` }
+        // Generous, for a slow machine: a run of marks took a second, and one of 2,000 spaces after "commit" half a minute.
+        assert.ok(ms < 700, `${way}: ${start} + ${run}: ${Math.round(ms)} ms`)
+      }
+    }
+  }
+  t.diagnostic(`the slowest: ${Math.round(worst.ms)} ms (${worst.name})`)
 })
 
 test('a release said to be made well, formally or checked is one; product text and what is pending are not (T-112)', () => {
