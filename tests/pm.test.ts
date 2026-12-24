@@ -5210,18 +5210,34 @@ async function boardMidRead($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en
   files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
   let list = [kind === 'seen' ? row(true, NOW) : row(false, before)]
   let during: string | null = null
+  const stopAt = NOW + 60_000
   let isWatching = false
   const clock = mock.clock(on, { now: NOW })
   on('ui.toast', () => ({ value: undefined }) as never)
   const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
   const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  setLang(lang === 'zh' ? 'zh-TW' : 'en')
+  // The mod's state as it was last written.
+  const state = new Map<string, unknown>()
+  on('state.set', async ($, e, next) => {
+    const done = await next(e)
+    state.set(e.key, e.value)
+
+    return done
+  })
+  const standing = () => {
+    const { list: listed } = state.get('sessions') as { list: never[] }
+
+    return boardText({ project: { name: 'Acme 商店後台', path: PROJECT }, sessions: listed, tracks: (state.get('tracks') ?? {}) as never, words: (state.get('lastWords') ?? {}) as never, ledger: [limitItem(1, 'local_open')] as never, now: stopAt + 31_000, isIncludingDone: false, pmId: 'local_pm' })
+  }
   on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
   on('mcp.call', { tool: 'list_events' }, async ($, e, next) => {
     if (e.args?.session_id !== 'local_open') return next(e)
-    // The board is asked for while this read is under way: its own refresh stands aside for the round at work.
+    // The board as it stands while this read is under way: what the pane draws from then. The board tool itself waits
+    // for the round at work since T-111, so it cannot answer from inside it.
     if (isWatching && during === null) {
       during = ''
-      during = await board()
+      during = standing()
     }
 
     return isWatching ? text(limitTranscript(HIT_LIMIT)) : text('[user] 改兩個檔案\n[assistant] 先改完第一個檔案。\n[result] done (success), 2 turns')
@@ -5233,7 +5249,6 @@ async function boardMidRead($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en
   expect(await board()).toMatch(was)
 
   // Its turn ends at the usage limit; the next round lists it stopped and starts to read its transcript.
-  const stopAt = NOW + 60_000
   await clock.advance(stopAt - NOW - 400)
   files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })))
   list = [row(false, stopAt)]
