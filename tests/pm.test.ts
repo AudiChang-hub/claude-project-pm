@@ -7,7 +7,7 @@ import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
-import { agentToMark, commitOfLine, isSettledAgent, itemOf, markedAgents, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
+import { agentToMark, commitOfLine, firstLine, isSettledAgent, itemOf, markedAgents, markersOf, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
@@ -7254,3 +7254,48 @@ test('the PM session draws its creature in the band above the prompt, as wide as
   for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await pane.find({ key })).toBeDefined()
   await pane.unmount()
 })
+
+// ── T-117: a reply the harness puts a marker line before ──
+
+const MARKER = '<artifact-content-authored-by-others/>'
+const ESCAPED_MARKER = '&lt;artifact-content-authored-by-others/&gt;'
+
+test('a first line is the first real one after the marker lines the harness adds; ordinary replies read as before (T-117)', () => {
+  expect(firstLine(`${MARKER}\n[done, 3fa1c2e] x\nmore`)).toBe('[done, 3fa1c2e] x')
+  expect(firstLine(`\n${ESCAPED_MARKER}\n\n ${MARKER} \n[blocked] needs a login`)).toBe('[blocked] needs a login')
+  expect(markersOf(`\n${ESCAPED_MARKER}\n\n ${MARKER} \n[done] x\n${MARKER}`)).toEqual([ESCAPED_MARKER, MARKER])
+  // Nothing but a marker: it is all there is to show.
+  expect(firstLine(MARKER)).toBe(MARKER)
+  // Not a marker: words on its line, a tag that opens or closes a part, one of HTML's own, a marker further down.
+  for (const line of [`${MARKER} [done] x`, '<details>', '</details>', '<br/>', '[done] a <b-c/> tag', '<b-c/> <d-e/>']) {
+    expect(firstLine(`${line}\n${MARKER}\nmore`)).toBe(line)
+    expect(markersOf(`${line}\n${MARKER}\nmore`)).toEqual([])
+  }
+})
+
+for (const lang of ['zh', 'en'] as const) {
+  for (const marker of [MARKER, ESCAPED_MARKER]) {
+    test(`a marker line before an agent's reply hides neither its status, commit nor summary, and the PM still reads it (T-117, ${lang}, ${marker === MARKER ? 'plain' : 'escaped'})`, { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } }, async ($, on) => {
+      const files: Files = new Map()
+      mock.clock(on, { now: NOW })
+      const w = agentWorld(on, files, settlingGit(new Set(), { '3fa1c2e': '  worktree-agent-a1' }))
+      await $.session.start(START)
+      setLang(lang === 'zh' ? 'zh-TW' : 'en')
+      const agents = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { state: string; commit?: string; result?: string; detail?: string }[]
+      const summary = lang === 'zh' ? '匯出欄位依範本排序' : 'Export columns follow the template'
+      const asks = lang === 'zh' ? '要一起改匯入嗎？' : 'Change the import too?'
+      for (const n of [1, 2]) await $.tool.call({ tool: 'Agent', tool_use_id: `call-${n}`, description: `T-1${n} x`, prompt: 'x', subagent_type: 'general-purpose' } as never)
+      const reply = `${marker}\n[done, 3fa1c2e] ${summary}\nHow: …`
+      await $.prompt.submit({ text: notice('a1', reply, worktreeOf('a1')), isMeta: true } as never)
+      expect(agents()[0]).toMatchObject({ state: 'verify', commit: '3fa1c2e', result: `[done, 3fa1c2e] ${summary}` })
+      const kept = `${DIR}/reports/agents/a1.md`
+      expect(files.get(kept)).toBe(`${reply}\n`)
+      expect(w.seen.at(-1)).toContain(`<result>${marker}\n[done, 3fa1c2e] ${summary}\n${t('agent.detailLine', { path: kept })}</result>`)
+      await $.prompt.submit({ text: notice('a2', `${marker}\n[waiting_user] ${asks}`), isMeta: true } as never)
+      expect(agents()[1]).toMatchObject({ state: 'decide', result: `[waiting_user] ${asks}` })
+      const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+      expect(board).toContain(`[done, 3fa1c2e] ${summary}`)
+      expect(board).toContain(t('board.attention.agentDecide', { name: 'T-12 x', line: `[waiting_user] ${asks}` }))
+    })
+  }
+}

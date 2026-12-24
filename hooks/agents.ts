@@ -94,9 +94,26 @@ export function noticesOf(text: string): Notice[] {
   })
 }
 
-/** A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. */
+/**
+ * A line the harness puts before a reply, never its writer's: nothing but one closed tag with a dash in its name, as
+ * `<artifact-content-authored-by-others/>` (some of the reply may be written by others), also with its marks escaped.
+ */
+const MARKER_LINE = /^(?:<|&lt;)[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s[^<>]{0,200})?\/(?:>|&gt;)$/i
+
+/** The marker lines a reply starts with, as they came; none for an ordinary reply, or one that holds nothing else (T-117). */
+export function markersOf(result: string): string[] {
+  const lines = result.split('\n').map(line => line.trim()).filter(Boolean)
+  const real = lines.findIndex(line => !MARKER_LINE.test(line))
+
+  return real > 0 ? lines.slice(0, real) : []
+}
+
+/**
+ * A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. The marker lines the
+ * harness puts before it are not it (markersOf).
+ */
 export function firstLine(result: string): string {
-  return clip(result.split('\n').find(line => line.trim()) ?? '', RESULT_LINE)
+  return clip(result.split('\n').filter(line => line.trim())[markersOf(result).length] ?? '', RESULT_LINE)
 }
 
 /** The commit a first line names: `[done, 3fa1c2e] …`. */
@@ -156,7 +173,8 @@ export function briefOf(detail: string | null, item: number | null, isIsolated: 
 }
 
 /**
- * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in.
+ * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in, under
+ * the marker lines the harness put before it: they tell the PM some of it may be written by others (T-117).
  * Anything else (a background command's notification, an agent the PM did not start) stays as it was.
  */
 export function shortNotices(text: string, known: Readonly<Record<string, AgentRecord>>): string {
@@ -165,7 +183,7 @@ export function shortNotices(text: string, known: Readonly<Record<string, AgentR
     const record = id ? known[id] : undefined
     const result = field(block, 'result')
     if (!record || result === undefined) return whole
-    const line = firstLine(result)
+    const line = [...markersOf(result), firstLine(result)].join('\n')
     const kept = record.detail ? `${line}\n${t('agent.detailLine', { path: record.detail })}` : line
 
     return whole.replace(/<result>[\s\S]*?<\/result>/, `<result>${kept}</result>`)
