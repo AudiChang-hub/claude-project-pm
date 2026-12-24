@@ -4,11 +4,13 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
+import { stepWord } from '../../hooks/progress'
+import type { ProgressStep } from '../../hooks/progress'
 import { ct } from '../src/messages'
 import type { Run } from '../src/host'
 import { resolveProject } from '../src/project'
 import { changeActor, loadProject, paths } from '../src/store'
-import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
+import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreProject } from '../src/types'
 import type { World } from './helpers'
 import { LANGS, PROBE_HOST, hostWith, watchFs, world } from './helpers'
@@ -448,6 +450,20 @@ for (const lang of LANGS) {
       assert.equal(json.breakdown.total, 4)
       assert.ok(out.text.includes(`\n${json.breakdown.text}\n`), out.text)
       assert.equal(json.breakdown.text, lang === 'zh-TW' ? '4 項進行中：1 項 QA 不通過・1 項待 QA・1 項未指派・1 項正常' : '4 open: 1 failed QA · 1 awaiting QA · 1 unassigned · 1 on track')
+    })
+
+    test('the web board\'s galaxy says each open item\'s percent and step, by the rule the PM\'s band goes by (T-116)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Tax rounding', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Order emails', owner: 'claude-code:dev2' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 2, qa: 'pass', qa_by: 'agent:q1' })
+      await ledgerTool(w.ctx(), { action: 'update', id: 3, qa: 'fail', qa_by: 'agent:q1', qa_note: 'no subject line' })
+      await reportTool(w.ctx('claude-code:dev1'), { status: 'done', summary: 'Coupon field added', delivery: 'not_needed' })
+      const { json } = await boardOf(w.ctx(), (await resolveProject(w.repo))!, false)
+      const wordOf = (code: string) => json.cosmos.wide.bodies.find(b => b.card.code === code)?.word
+      const at = (pct: number, step: ProgressStep) => t('progress.at', { pct, step: stepWord(step) })
+      assert.deepEqual(['T-01', 'T-02', 'T-03'].map(wordOf), [at(70, 'waitingQa'), at(85, 'qaPassed'), at(50, 'qaFailed')])
     })
 
     test('board answers with the ledger when the session records cannot be read', async () => {

@@ -6,9 +6,10 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, clip, closedAt, kpiOf, groupProjects, heldStatusOf, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, heldStatusOf, isActive, isDeliveredAgent, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
+import { progressOf } from './progress'
 import type { Project, Status } from './sessions'
 import { archive, claimOffered, dataDir, dismissBand, getMine, readJson, refresh, startPmSession } from './actions'
 import { t } from './messages'
@@ -315,8 +316,11 @@ function paneModel(d: PaneInputs, view: Scope) {
     agents: shownAgents(myAgents, now, false).map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
     items: ledgers.map(({ project, item }) => {
       const qa = qaOfItem(item, project)
+      const one = sessionOwner(item.owner)
+      const session = one && { ...one, ...all[one.id], status: statusOfOne(one), words: ciWords(all[one.id], words[one.id]) }
+      const progress = progressOf(item, { qa, agent: agentOwner(item.owner), session, ci: one && ci[one.id] }) ?? undefined
 
-      return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note }
+      return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note, progress }
     }),
     done: itemsDone,
     ratio: hasRatio ? ratio : null,

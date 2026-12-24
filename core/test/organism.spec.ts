@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { CosmosInput, CosmosItem, CosmosSession } from '../../hooks/galaxy'
 import { setLang } from '../../hooks/messages'
-import { growthOf, kardashevOf, organismBand, stageOf } from '../../hooks/organism'
+import { LIST_ROWS, bandHeight, growthOf, kardashevOf, organismBand, stageOf } from '../../hooks/organism'
 import type { Growth, LaidBox, OrganismLeaf } from '../../hooks/organism'
 import { bandWidth } from '../../hooks/sky'
 import { browserPath, openBrowser } from './browser'
@@ -166,6 +166,39 @@ describe('the creature in the PM\'s band as the desktop app draws it (T-92)', ()
               for (const fault of f.faults) faults.push(`${where}: ${fault}`)
             })
           }
+        }
+        assert.deepEqual(faults, [])
+      })
+    })
+
+  for (const lang of ['en', 'zh-TW'] as const)
+    test(`with the open items' progress, at columns 1000, 760, 600 and 375 px: no taller than its list allows, every word of 11 px and more in its laid-out box, off every other and every organ and ring (T-116, ${lang})`, async t => {
+      setLang(lang)
+      const steps = [[50, 'ciFailed'], [25, 'asking'], [70, 'waitingQa'], [25, 'started'], [70, 'waitingQa']] as const
+      const input = acme()
+      input.items = input.items.map((one, i) => ({ ...one, title: i % 2 ? '訂單匯出要包含稅額欄位和幣別' : 'Checkout total ignores the coupon', progress: { percent: steps[i]![0], step: steps[i]![1] } }))
+      input.items.push({ ...item('T-16', 'unassigned', null), progress: { percent: 0, step: 'unassigned' } })
+      const bands = [1000, 760, 600, 375].map(column => ({
+        column,
+        leaves: ['acme-storefront', 'nimbus-notes-web', 'orbit-ledger-34'].map(key => {
+          const band = organismBand(input, growthAt(-1), key, 'Acme Storefront', bandWidth(cellsOf(bandBox(column))))
+          return { ...band.leaf, boxes: band.boxes }
+        }),
+      }))
+      setLang('en')
+      await withBrowser(t, async (browser, dir) => {
+        const faults: string[] = []
+        for (const { column, leaves } of bands) {
+          const file = join(dir, `progress-${column}.html`)
+          writeFileSync(file, page(leaves, Math.max(bandBox(column), leaves[0]!.width)))
+          const seen = await browser.evaluate<Seen>(pathToFileURL(file).href, 'window.framed === true', MEASURE, { width: Math.max(column, leaves[0]!.width) })
+          seen.frames.forEach((f, i) => {
+            const where = `${lang} column ${column} picture ${i + 1}`
+            if (f.scale !== 1) faults.push(`${where}: scaled ${f.scale}`)
+            if (f.h > bandHeight(LIST_ROWS)) faults.push(`${where}: ${f.h} px tall`)
+            if (f.smallest < 11) faults.push(`${where}: a word at ${f.smallest.toFixed(1)} px`)
+            for (const fault of f.faults) faults.push(`${where}: ${fault}`)
+          })
         }
         assert.deepEqual(faults, [])
       })

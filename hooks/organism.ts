@@ -26,6 +26,8 @@ import { experience, releasesOf } from './cosmic'
 import type { Release } from './cosmic'
 import { getLang, t } from './messages'
 import type { MessageKey } from './messages'
+import { isHeldBack, needRank, stepWord } from './progress'
+import type { Progress, ProgressStep } from './progress'
 import type { AgentState } from '../types'
 
 const TAU = Math.PI * 2
@@ -46,12 +48,13 @@ const FULL_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-
  * Bold 1.27 em), 'm' and 'w' (about 1.06 em), '→', which falls back to a symbol face about 1 em wide, and '+' (Verdana
  * Bold 0.84 em, in "Type III+"). And CJK: macOS draws Chinese wider than an em when another face is asked for (CI on
  * macos-latest, Verdana forced: 「平滑身體（發布穩定）」 at 11 px 2.42 px past ten em), its fallback's ideographs or its
- * full-width punctuation; so an ideograph may take 1.03 em and a full-width punctuation mark 1.25.
+ * full-width punctuation; so an ideograph may take 1.03 em and a full-width punctuation mark 1.25. And, since work
+ * items' titles are drawn (T-116): '…', '—', '@' and the like up to an em (Verdana), an emoji about 1.4.
  */
 export const wideMost = (text: string, size: number, bold = false) =>
   [...text].reduce((sum, ch) => {
     const base = ch.charCodeAt(0) > 0x2e7f ? (FULL_PUNCT.test(ch) ? 1.25 : 1.03) : ch === ' ' ? 0.36 : /[A-Z]/.test(ch) ? (bold ? 0.86 : 0.8) : /\d/.test(ch) ? (bold ? 0.72 : 0.66) : bold ? 0.7 : 0.62
-    const extra = ch === '%' ? 0.62 : ch === '→' ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === '+' ? 0.2 : 0
+    const extra = ch === '%' ? 0.62 : ch === '→' ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === '+' ? 0.2 : /[…—@#&<>=~^]/.test(ch) ? 0.42 : ch.length > 1 ? 0.4 : 0
 
     return sum + size * (base + extra)
   }, 0)
@@ -518,6 +521,85 @@ function bud(kind: CosmosItem['kind']): string {
   return `<circle r="3" fill="${INK2}"/>`
 }
 
+// ── Each open item's progress (T-116): the steps and their percent are hooks/progress.ts's ──
+
+/** The ring round a bud or a spore: its radius, and how far out it is drawn. */
+const RING_R = 7.4
+const RING_HALF = 8.6
+/** A step's hue, the form's that means the same: failed a lesion's, waiting on you, on CI, to be checked, dormant. */
+function stepHue(step: ProgressStep): string {
+  if (step === 'qaFailed' || step === 'ciFailed') return HUE.fail
+  if (step === 'stopped' || step === 'limit') return DIM
+  if (step === 'asking') return HUE.ask
+  if (step === 'waitingCi') return HUE.ci
+  if (step === 'waitingQa') return HUE.pod
+
+  return step === 'unassigned' ? HUE.spore : HUE.run
+}
+/** The ring: a thin track, filled clockwise from the top as far as the item is; broken where something holds it back. */
+function ring(p: Progress): string {
+  const a = (Math.min(99.9, p.percent) / 100) * TAU
+  const arc = `<path data-pct="${p.percent}" d="M0 ${-RING_R}A${RING_R} ${RING_R} 0 ${p.percent > 50 ? 1 : 0} 1 ${n2(Math.sin(a) * RING_R)} ${n2(-Math.cos(a) * RING_R)}" fill="none" stroke="${stepHue(p.step)}" stroke-width="2.4"${isHeldBack(p.step) ? ' stroke-dasharray="2.6 1.6"' : ''}/>`
+
+  return `<circle r="${RING_R}" fill="none" stroke="${SLACK}" stroke-width="1"/>${p.percent > 0 ? arc : ''}`
+}
+/** A title as one line (it is the person's own text), at most `max` characters. */
+function lineOf(title: string, max: number): string {
+  const all = [...String(title).replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()]
+
+  return all.length > max ? `${all.slice(0, max - 1).join('')}…` : all.join('')
+}
+/** The start of `words` that fits `w` px, whatever the font. */
+function fitted(words: string, size: number, w: number): string {
+  if (wideMost(words, size) <= w) return words
+  let out = ''
+  for (const ch of words) {
+    if (wideMost(`${out}${ch}…`, size) > w) break
+    out += ch
+  }
+
+  return `${out.trimEnd()}…`
+}
+/** "T-12 Fix the cart: 70% · waiting for QA". */
+const progressLine = (it: CosmosItem, p: Progress, max: number) => t('progress.item', { code: it.code, title: lineOf(it.title, max), at: t('progress.at', { pct: p.percent, step: stepWord(p.step) }) })
+/** What a bud's tooltip says: its progress and what the percent means, or its code alone. */
+const budTip = (it: CosmosItem) => (it.progress ? t('progress.tip', { item: progressLine(it, it.progress, 120) }) : it.code)
+
+type Listed = CosmosItem & { progress: Progress }
+/** The items a band lists: those with a progress, what needs someone first, else as the ledger has them. */
+const listedOf = (items: readonly CosmosItem[]): Listed[] => items.filter((i): i is Listed => !!i.progress).sort((a, b) => needRank(a.progress.step) - needRank(b.progress.step))
+/**
+ * How many rows the list has at most. The desktop app shows a band whole up to about 260 px (11 lines and 40 px) and
+ * scrolls a taller one, which would hide the list: two rows end at 252.
+ */
+export const LIST_ROWS = 2
+const LIST_STEP = lineStep(11, 11)
+/** How tall `rows` rows make the band's picture: the creature's own height with none. */
+export const bandHeight = (rows: number) => (rows ? ORGANISM_H + 18 + (rows - 1) * LIST_STEP : ORGANISM_H)
+/** The list's columns for a picture `width` px wide: two where every row then keeps some of its title, else one. */
+function listLayout(width: number, listed: readonly Listed[]) {
+  const steps: ProgressStep[] = ['unassigned', 'assigned', 'started', 'committed', 'waitingQa', 'qaPassed', 'qaSkipped', 'waitingCi', 'ciPassed', 'qaFailed', 'ciFailed', 'stopped', 'limit', 'asking']
+  const x0 = 16
+  const between = 20
+  const gap = 8
+  const codeW = Math.max(...['T-88', ...listed.map(i => i.code)].map(code => wideMost(code, 11, true)))
+  const pctW = wideMost('95%', 11, true)
+  // The widest step there is, so the columns stay where they are when an item moves on.
+  const stepW = Math.max(...steps.map(step => wideMost(stepWord(step), 11)))
+  const moreW = (n: number) => wideMost(t('progress.more', { n }), 11, true) + 12
+  const cell = (cols: number) => (width - 2 * x0 - (cols - 1) * between) / cols
+  const fixed = codeW + 36 + pctW + stepW + 4 * gap
+  const cols = cell(2) - fixed - moreW(88) >= 40 ? 2 : 1
+  const shown = listed.slice(0, LIST_ROWS * cols)
+  const rest = listed.slice(shown.length)
+  // Where some are folded, "+N more" ends the last row, and its column leaves the room for it in every row.
+  const reserve = rest.length ? moreW(rest.length) : 0
+  const spare = cell(cols) - fixed - reserve
+  const barW = 36 + Math.max(0, Math.min(36, (spare - 100) / 4))
+
+  return { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW: cell(cols), rows: Math.ceil(shown.length / cols) }
+}
+
 // ── Bodies, one per stage, centred on 0 0 ──
 
 type Body = { r: number; rx?: number; svg: string }
@@ -854,7 +936,7 @@ export type Organism = {
   mood: Mood
   growth: Growth
 }
-/** How tall the band's picture is: under the 220 px the band shows whole. */
+/** How tall the creature's picture is, and the band's with no open item: under the 220 px the band shows whole. */
 export const ORGANISM_H = 216
 
 type Node = {
@@ -875,8 +957,9 @@ const sameId = (a: string | null | undefined, b: string) => !!a && a.trim().toLo
 
 /**
  * The band's picture, `width` px wide (hooks/sky.ts bandWidth), ORGANISM_H tall: the creature between its two panels,
- * raising at the left and the monitor at the right (from 700 px), or beside one column of both (narrower). `key` and
- * `name` are the project's: its genome is drawn from the key.
+ * raising at the left and the monitor at the right (from 700 px), or beside one column of both (narrower). Under them,
+ * while items with a progress are open, their list (bandHeight tall in all). `key` and `name` are the project's: its
+ * genome is drawn from the key.
  */
 export function organismBand(input: CosmosInput, growth: Growth, key: string, name: string, width: number, o: OrganismOptions = {}): Organism {
   const g = genomeOf(key)
@@ -888,6 +971,9 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const PAD = 10
   const height = ORGANISM_H
   const isWide = width >= 700
+  const listed = listedOf(input.items)
+  const list = listed.length ? listLayout(width, listed) : null
+  const total = bandHeight(list?.rows ?? 0)
   const boxes: LaidBox[] = []
   const dropped: string[] = []
   const text = (x: number, y: number, words: string, size: number, fill: string, op: { anchor?: 'middle' | 'end'; bold?: boolean } = {}) => {
@@ -1088,6 +1174,8 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   let limbs = ''
   let beads = ''
   let buds = ''
+  /** Where each ringed bud is, for its words once every other word has its place. */
+  const ringed: { it: Listed; x: number; y: number; out: number; owner: Node }[] = []
   const swirl = g.symmetry === 'spiral' ? 0.42 : g.symmetry === 'radial' ? 0.22 : 0.12
   const limbTo = (tx: number, ty: number): Pt[] => {
     const a = Math.atan2(ty - cy, tx - cx)
@@ -1165,25 +1253,32 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
       const from = c.at(0.9)
       let tip: Pt | null = null
       const pref = Math.sin(a) >= 0 ? 1 : -1
+      // How far out a bud is drawn: its progress ring, else its own.
+      const half = it.progress ? RING_HALF : 5.5
+      const tryAt = (px: number, py: number, d: number) => {
+        const at: Pt = [Math.max(fx0 + half + 0.5, Math.min(fx1 - half - 0.5, n.x + px * d)), Math.max(fy0 + half + 0.5, Math.min(fy1 - half - 0.5, n.y + py * d))]
+        const bx = [at[0] - half, at[1] - half, at[0] + half, at[1] + half]
+        const isFree = !boxes.some(b => bx[0]! < b[2] + 1 && b[0] < bx[2]! + 1 && bx[1]! < b[3] + 1 && b[1] < bx[3]! + 1) && !nodes.some(q => q !== n && Math.abs(q.x - at[0]) < q.art.half + half + 1.5 && Math.abs(q.y - at[1]) < q.art.half + half + 1.5)
+        if (isFree) tip = at
+      }
       for (const side of [pref, -pref])
         for (const [back, far] of [[0, 1], [0.5, 1], [1, 1], [0, 1.5], [0.5, 1.5], [-0.5, 1], [-0.5, 1.5]] as const) {
           if (tip) break
           const px = -Math.sin(a) * side - Math.cos(a) * back
           const py = Math.cos(a) * side - Math.sin(a) * back
           const pl = Math.hypot(px, py)
-          const d = (n.art.half * 1.42 + 8 + i * 12) * far
-          const at: Pt = [Math.max(fx0 + 6, Math.min(fx1 - 6, n.x + (px / pl) * d)), Math.max(fy0 + 6, Math.min(fy1 - 6, n.y + (py / pl) * d))]
-          const bx = [at[0] - 5.5, at[1] - 5.5, at[0] + 5.5, at[1] + 5.5]
-          const isFree = !boxes.some(b => bx[0]! < b[2] + 1 && b[0] < bx[2]! + 1 && bx[1]! < b[3] + 1 && b[1] < bx[3]! + 1) && !nodes.some(q => q !== n && Math.abs(q.x - at[0]) < q.art.half + 7 && Math.abs(q.y - at[1]) < q.art.half + 7)
-          if (isFree) tip = at
+          tryAt(px / pl, py / pl, (n.art.half * 1.42 + half + 2.5 + i * (2 * half + 1)) * far)
         }
+      // A ringed bud is wider: where none of those is free, anywhere round its organ, nearest first.
+      if (it.progress) for (let d = n.art.half + half + 3; !tip && d <= n.art.half + 60; d += 6) for (let k = 0; !tip && k < 24; k++) tryAt(Math.cos(a + (k / 24) * TAU), Math.sin(a + (k / 24) * TAU), d)
       if (!tip) {
         // No room for it beside its organ: the item stays in the organ's tooltip, not drawn over another.
         dropped.push(it.code)
         return
       }
-      buds += `<path d="M${n2(from[0])} ${n2(from[1])}Q${n2((from[0] + tip[0]) / 2)} ${n2((from[1] + tip[1]) / 2 + 2)} ${n2(tip[0])} ${n2(tip[1])}" fill="none" stroke="${col}" stroke-width="1"/><g transform="translate(${n2(tip[0])} ${n2(tip[1])})" data-bud="${it.kind}"><title>${escapeText(it.code)}</title>${bud(it.kind)}</g>`
-      mark(tip[0] - 5.5, tip[1] - 5.5, tip[0] + 5.5, tip[1] + 5.5, `bud ${it.code}`)
+      buds += `<path d="M${n2(from[0])} ${n2(from[1])}Q${n2((from[0] + tip[0]) / 2)} ${n2((from[1] + tip[1]) / 2 + 2)} ${n2(tip[0])} ${n2(tip[1])}" fill="none" stroke="${col}" stroke-width="1"/><g transform="translate(${n2(tip[0])} ${n2(tip[1])})" data-bud="${it.kind}"><title>${escapeText(budTip(it))}</title>${bud(it.kind)}${it.progress ? ring(it.progress) : ''}</g>`
+      mark(tip[0] - half, tip[1] - half, tip[0] + half, tip[1] + half, `bud ${it.code}`)
+      if (it.progress) ringed.push({ it: it as Listed, x: tip[0], y: tip[1], out: Math.atan2(tip[1] - n.y, tip[0] - n.x), owner: n })
     })
   }
 
@@ -1243,43 +1338,95 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   let spores = ''
   const unassigned = input.items.filter(i => i.kind === 'unassigned')
   if (unassigned.length) {
-    const k = Math.min(5, unassigned.length)
+    const isRinged = unassigned.every(u => u.progress)
     const said = t('organism.unassigned', { n: unassigned.length })
-    const one = (px: number, py: number) => {
+    const one = (px: number, py: number, isRung: boolean) => {
       let d = ''
       for (let i = 0; i < 8; i++) {
         const aa = (i / 8) * TAU
         d += `M${n2(px + Math.cos(aa) * 3.4)} ${n2(py + Math.sin(aa) * 3.4)}L${n2(px + Math.cos(aa) * 5.4)} ${n2(py + Math.sin(aa) * 5.4)}`
       }
 
-      return `<circle cx="${n2(px)}" cy="${n2(py)}" r="3.4" fill="${HUE.spore}" fill-opacity=".2" stroke="${HUE.spore}" stroke-width="1.2"/><path d="${d}" stroke="${HUE.spore}" stroke-width="1"/>`
+      return `<circle cx="${n2(px)}" cy="${n2(py)}" r="3.4" fill="${HUE.spore}" fill-opacity=".2" stroke="${HUE.spore}" stroke-width="1.2"/><path d="${d}" stroke="${HUE.spore}" stroke-width="1"/>${isRung ? `<g transform="translate(${n2(px)} ${n2(py)})">${ring(unassigned[0]!.progress!)}</g>` : ''}`
     }
+    /** Their words: with rings, their codes and percent too, as much of it as finds room. */
+    const sayings = isRinged ? [...(unassigned.length <= 3 ? [`${said} · ${unassigned.map(u => u.code).join(', ')} · 0%`] : []), `${said} · 0%`, said] : [said]
     let isPlaced = false
     const angles = [...free, ...Array.from({ length: 12 }, (_, i) => (i / 12) * TAU - Math.PI)]
-    search: for (const a of angles)
+    const most = Math.min(5, unassigned.length)
+    // How many are drawn, how far out each is, and from one to the next. Ringed ones take more room: where all do not
+    // fit, fewer (their words count them all), and at last the spores without their rings.
+    const plans = [...(isRinged ? Array.from({ length: most }, (_, i) => ({ k: most - i, half: RING_HALF, apart: 19, isRung: true })) : []), { k: most, half: 6, apart: 12, isRung: false }]
+    search: for (const { k, half, apart, isRung } of plans) for (const a of angles)
       for (const rr of [body0.r + 24, body0.r + 38, body0.r + 52, body0.r + 68]) {
-        const x = Math.max(fx0 + 12, Math.min(fx1 - 12 * k - 8, cx + Math.cos(a) * rr * 1.3))
-        const y = Math.max(fy0 + 12, Math.min(fy1 - 12, cy + Math.sin(a) * rr))
+        const x = Math.max(fx0 + half + 6, Math.min(fx1 - apart * (k - 1) - half - 14, cx + Math.cos(a) * rr * 1.3))
+        const y = Math.max(fy0 + half + 6, Math.min(fy1 - half - 6, cy + Math.sin(a) * rr))
         // Their box, with the room they drift (og-drift: 3 px right, 2 up).
-        const sb = [x - 7, y - 12, x + 12 * (k - 1) + 10, y + 9]
+        const sb = [x - half - 1, y - half - 6, x + apart * (k - 1) + half + 4, y + half + 3]
         if (sb[2]! > fx1 || hit(sb)) continue
         mark(sb[0]!, sb[1]!, sb[2]!, sb[3]!, 'spores')
-        const got = labelOf(x + 6 * (k - 1), y, 10, said, HUE.spore, false, a)
+        const got = sayings.reduce<string | null>((found, words) => found ?? labelOf(x + (apart / 2) * (k - 1), y, half + 4, words, HUE.spore, false, a), null)
         if (!got) {
           boxes.pop()
           continue
         }
         words += got
-        spores = `<g class="og-drift" data-form="spores"><title>${escapeText(`${said}: ${unassigned.map(u => u.code).join(', ')}`)}</title>${unassigned.slice(0, k).map((_, i) => one(x + i * 12, y + (i % 2 ? -4 : 3))).join('')}</g>`
+        spores = `<g class="og-drift" data-form="spores"><title>${escapeText(`${said}: ${unassigned.map(u => u.code).join(', ')}`)}</title>${unassigned.slice(0, k).map((_, i) => one(x + i * apart, y + (i % 2 ? -4 : 3), isRung)).join('')}</g>`
         isPlaced = true
         break search
       }
     if (!isPlaced) dropped.push(said)
   }
   for (const n of labelled.filter(n => !n.isAttention)) labelNode(n)
+  // Last, each ring's code and percent, where there is room: the list, the tooltip and the alt have them all.
+  for (const { it, x, y, out, owner } of ringed) {
+    // An agent's own word already says the code.
+    const isNamed = owner.isAgent && owner.word.startsWith(`${it.code} `) && !dropped.includes(it.code) && !dropped.includes(owner.word)
+    const pct = `${it.progress.percent}%`
+    const hue = stepHue(it.progress.step)
+    const fill = hue === HUE.run ? INK2 : hue
+    words += (isNamed ? null : labelOf(x, y, RING_HALF, `${it.code} ${pct}`, fill, false, out)) ?? labelOf(x, y, RING_HALF, pct, fill, false, out) ?? ''
+  }
 
-  // ── The panels ──
+  // ── The panels, and the list under them ──
   const panels = panelsOf()
+  const progress = progressList()
+  function progressList(): string {
+    if (!list) return ''
+    const { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW } = list
+    let svg = `<title>${escapeText(t('progress.meaning'))}</title><path d="M${PAD} ${height - 5.5}H${width - PAD}" stroke="#1f2c44"/>`
+    shown.forEach((it, i) => {
+      const col = i % cols
+      const x = x0 + col * (cellW + between)
+      const y = height + 8 + Math.floor(i / cols) * LIST_STEP
+      const right = x + cellW - (col === cols - 1 ? reserve : 0)
+      const { percent, step } = it.progress
+      const hue = stepHue(step)
+      const stepX = right - stepW
+      const barX = stepX - gap - pctW - gap - barW
+      let row = `<rect x="${n2(x)}" y="${n2(y - 12)}" width="${n2(right - x)}" height="16" fill="#000" fill-opacity="0"/>${text(x, y, it.code, 11, INK, { bold: true })}`
+      // The person's own words: cut to the room there is, and clipped to it whatever glyphs they hold.
+      const titleX = x + codeW + gap
+      const titleW = barX - gap - titleX
+      if (titleW >= 28) {
+        const words = fitted(lineOf(it.title, 200), 11, titleW - 2)
+        if (words) row += `<clipPath id="og-li-${i}"><rect x="${n2(titleX - 1)}" y="${n2(y - 13)}" width="${n2(titleW + 1)}" height="18"/></clipPath><g clip-path="url(#og-li-${i})">${text(titleX, y, words, 11, INK2)}</g>`
+      }
+      const lit = ((barW - 3) * percent) / 100
+      row += `<rect x="${n2(barX)}" y="${n2(y - 7.5)}" width="${n2(barW)}" height="7" rx="3.5" fill="none" stroke="${SLACK}"/>`
+      if (lit > 0) row += `<path data-pct="${percent}" d="M${n2(barX + 1.5)} ${n2(y - 4)}h${n2(lit)}" stroke="${hue}" stroke-width="4"${isHeldBack(step) ? ' stroke-dasharray="3 2"' : ''}/>`
+      mark(barX, y - 7.5, barX + barW, y - 0.5, `bar ${it.code}`)
+      row += text(stepX - gap, y, `${percent}%`, 11, INK, { anchor: 'end', bold: true }) + text(stepX, y, stepWord(step), 11, hue === HUE.run ? INK2 : hue)
+      svg += `<g data-item="${escapeText(it.code)}"><title>${escapeText(budTip(it))}</title>${row}</g>`
+    })
+    if (rest.length) {
+      const said = rest.slice(0, 30).map(it => progressLine(it, it.progress, 60))
+      const y = height + 8 + (list.rows - 1) * LIST_STEP
+      svg += `<g data-part="more"><title>${escapeText(said.join('; ') + (rest.length > said.length ? '; …' : ''))}</title>${text(width - x0, y, t('progress.more', { n: rest.length }), 11, INK, { anchor: 'end', bold: true })}</g>`
+    }
+
+    return `<g data-part="progress">${svg}</g>`
+  }
   function panelsOf(): string {
     const VAL = isWide ? 14 : 13
     let svg = ''
@@ -1435,16 +1582,16 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     '</defs>'
   const aura = `<ellipse cx="${n2(cx)}" cy="${n2(cy)}" rx="${n2(Math.min(fw / 2, bodyRx * 2.1))}" ry="${n2(Math.min(fh / 2, body0.r * 2.1))}" fill="url(#og-aura)"/>`
   const hex = (x: number, y: number) => `${Array.from({ length: 6 }, (_, i) => `${i ? 'L' : 'M'}${n2(x + Math.cos((i / 6) * TAU) * 3.2)} ${n2(y + Math.sin((i / 6) * TAU) * 3.2)}`).join('')}Z`
-  const frame = `<path d="M14 .5H${width - 0.5}V${height - 14}L${width - 14} ${height - 0.5}H.5V14Z" fill="${SPACE}" stroke="#2c3a57"/><path d="${hex(width - 9, 9)}${hex(9, height - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`
+  const frame = `<path d="M14 .5H${width - 0.5}V${total - 14}L${width - 14} ${total - 0.5}H.5V14Z" fill="${SPACE}" stroke="#2c3a57"/><path d="${hex(width - 9, 9)}${hex(9, total - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`
   const isEvolving = !!evolve
   const age = isEvolving ? o.evolve!.age : o.pulse?.age ?? 0
   const title = t('organism.title', { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) })
   const source =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="og${isEvolving ? ' og-evolve' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
-    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${words}</svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
+    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${progress}${words}</svg>`
   const alt = altOf(input, growth, v, mood, moodN, name, nodes)
 
-  return { leaf: { key: 'band:organism', source, alt, width, height }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth }
+  return { leaf: { key: 'band:organism', source, alt, width, height: total }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth }
 }
 
 /** The genome in words. */
@@ -1494,7 +1641,13 @@ function altOf(input: CosmosInput, growth: Growth, v: Vitals, mood: Mood, moodN:
     asking: v.asking,
     lesions: v.lesions,
     list: list || t('organism.altNone'),
-  }) + (input.items.some(i => i.kind === 'unassigned') ? ` ${t('organism.unassigned', { n: input.items.filter(i => i.kind === 'unassigned').length })}.` : '')
+  }) + (input.items.some(i => i.kind === 'unassigned') ? ` ${t('organism.unassigned', { n: input.items.filter(i => i.kind === 'unassigned').length })}.` : '') + progressAlt(input.items)
+}
+/** Every open item with its percent and step, in the list's order. */
+function progressAlt(items: readonly CosmosItem[]): string {
+  const said = listedOf(items).map(it => progressLine(it, it.progress, 40))
+
+  return said.length ? ` ${t('progress.alt', { list: said.join(getLang() === 'zh-TW' ? '；' : '; ') })}` : ''
 }
 
 // ── Once, and only once: what the band last showed of a project, kept on disk ──
