@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.6.5 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.7.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -27,6 +27,9 @@
   agent an error cut off shows as failed, not done. (Drawn for v1.6.3, whose build failed: it was never released.)
   v1.6.5 (T-108, T-106) replaces it with two of its own changes: only the PM records a QA result, and work whose owner
   was cut off by a usage limit can't be closed.
+  v1.7.0 (T-116) adds how far along each work item is to the window: a ring round its bud and rows under the creature,
+  with a note of its own beside it. The line is v1.7.0's now (T-113, T-114): a damaged data file is kept, never written
+  over, and work whose owner was archived unfinished can't be closed.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -150,7 +153,7 @@
   .win { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
   .win .bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 2px solid var(--line); }
   .win .bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 272px; }
+  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 306px; }
   .win .chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
   .win .msg { height: 10px; border-radius: 5px; background: #2a3350; }
   .win .msg.me { width: 46%; align-self: flex-end; background: #34406a; }
@@ -162,6 +165,9 @@
   .win .ecg { display: block; }
   .win .kbar { height: 9px; border-radius: 5px; border: 1.5px solid #3a4565; padding: 1px; }
   .win .kbar b { display: block; width: 26%; height: 100%; border-radius: 3px; background: #e8dc7a; }
+  .win .prog { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
+  .win .prog span { height: 6px; border-radius: 3px; background: #242e4a; }
+  .win .prog u { display: block; width: var(--w); height: 100%; border-radius: 3px; background: var(--h); }
   .win .prompt { height: 30px; border: 2px solid var(--line); border-radius: 8px; }
   .win .pane { border-left: 2px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #141b30; }
   .win .pane b { font-size: 15px; color: var(--blue); }
@@ -173,7 +179,7 @@
   .where li { font-size: 19px; line-height: 1.45; color: var(--ink-2); padding-left: 22px; position: relative; }
   .where li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--violet)); }
   .where li b { color: var(--ink); font-weight: 700; }
-  /* The patch release's fixes and changes (T-96, T-98, T-100, T-106, T-108): one line, a badge and the words of a .where note. */
+  /* The patch release's fixes and changes (T-96, T-98, T-100, T-106, T-108, T-113, T-114): one line, a badge and the words of a .where note. */
   .fixes { gap: 14px; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
   .fixes b { color: var(--ink); font-weight: 700; }
   .four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
@@ -223,10 +229,11 @@ const COPY = {
     where: [
       ['The creature', 'lives in the PM’s band, right above the prompt, with its vital signs: heartbeat, energy, active, waiting on you, lesions.', 'violet'],
       ['The growth panel', 'shows its form, K, the next form and how much is left, and its mood.', 'green'],
+      ['New in v1.7: progress in percent,', 'a ring round each work item and a list under the creature, counted from the steps it has really passed.', 'gold'],
       ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
-    fixes: ['Changed:', 'only the PM records a QA result; work whose owner was cut off by a usage limit can’t be closed.'],
+    fixes: ['Safer:', 'a damaged data file is never written over; work an archived owner left unfinished can’t close.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -263,10 +270,11 @@ const COPY = {
     where: [
       ['生命體', '住在 PM 的輸入框正上方，旁邊是生命徵象：心跳、能量、活躍、等你、病灶。', 'violet'],
       ['養成欄', '寫出目前的形態、K、下一個形態、還差多少，以及心情。', 'green'],
+      ['v1.7 新增：進度百分比，', '每個工作項目外圍有圓環，生命體下方有清單，依實際走完的步驟計算。', 'gold'],
       ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
-    fixes: ['變更：', '只有 PM 能記錄驗收結果；負責人被用量上限打斷時，工作不能結案。'],
+    fixes: ['更安全：', '資料檔壞掉時會保留原檔，不會被蓋掉；負責人還沒做完就被封存時，工作不能結案。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -313,7 +321,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.6.5</div>
+      <div class="eyebrow">PROJECT PM · v1.7.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -353,11 +361,12 @@ document.getElementById('poster').innerHTML = `
           <div class="msg me"></div><div class="msg" style="width:88%"></div><div class="msg" style="width:70%"></div>
           <div class="tag">${c.whereLabels[0]}</div>
           <div class="sky">
-            <svg width="116" height="75" viewBox="0 0 96 62"><g fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M48 31C38 24 30 17 21 13" stroke="#9fd8a8"/><path d="M48 31C60 22 68 16 76 12" stroke="#9fd8a8"/><path d="M48 31C36 38 26 42 17 44" stroke="#9fd8a8"/><path d="M48 31C60 40 70 44 79 46" stroke="#9fd8a8"/><path d="M48 31C47 42 46 47 45 52" stroke="#ff8a8a"/></g><circle cx="48" cy="31" r="21" fill="rgba(232,220,122,.08)"/><circle cx="48" cy="31" r="12" fill="#2a2a14" stroke="#e8dc7a" stroke-width="2"/><path d="M41 27l7-3 7 3M40 34l8 3 8-3M48 24v13" fill="none" stroke="#e8dc7a" stroke-width="1" opacity=".6"/><circle cx="44" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="48" cy="18.8" r="1.6" fill="#e8dc7a"/><circle cx="52" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="20" cy="12" r="4.4" fill="#060a12" stroke="#f5b44a" stroke-width="1.6"/><path d="M20 9.6v2.6" stroke="#f5b44a" stroke-width="1.5" stroke-linecap="round"/><circle cx="20" cy="14.3" r=".8" fill="#f5b44a"/><circle cx="77" cy="11" r="3.6" fill="#3fe0ff"/><ellipse cx="16" cy="44.5" rx="2.4" ry="4.2" transform="rotate(30 16 44.5)" fill="#c4f550"/><ellipse cx="80" cy="46.5" rx="2.4" ry="4.2" transform="rotate(-30 80 46.5)" fill="#c4f550"/><path d="m44 51 4 1.5-.5 4.5-4.5-.5-1.5-3z" fill="none" stroke="#ff8a8a" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            <svg width="116" height="75" viewBox="0 0 96 62"><g fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M48 31C38 24 30 17 21 13" stroke="#9fd8a8"/><path d="M48 31C60 22 68 16 76 12" stroke="#9fd8a8"/><path d="M48 31C36 38 26 42 17 44" stroke="#9fd8a8"/><path d="M48 31C60 40 70 44 79 46" stroke="#9fd8a8"/><path d="M48 31C47 42 46 47 45 52" stroke="#ff8a8a"/></g><circle cx="48" cy="31" r="21" fill="rgba(232,220,122,.08)"/><circle cx="48" cy="31" r="12" fill="#2a2a14" stroke="#e8dc7a" stroke-width="2"/><path d="M41 27l7-3 7 3M40 34l8 3 8-3M48 24v13" fill="none" stroke="#e8dc7a" stroke-width="1" opacity=".6"/><circle cx="44" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="48" cy="18.8" r="1.6" fill="#e8dc7a"/><circle cx="52" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="20" cy="12" r="4.4" fill="#060a12" stroke="#f5b44a" stroke-width="1.6"/><path d="M20 9.6v2.6" stroke="#f5b44a" stroke-width="1.5" stroke-linecap="round"/><circle cx="20" cy="14.3" r=".8" fill="#f5b44a"/><circle cx="77" cy="11" r="3.6" fill="#3fe0ff"/><ellipse cx="16" cy="44.5" rx="2.4" ry="4.2" transform="rotate(30 16 44.5)" fill="#c4f550"/><ellipse cx="80" cy="46.5" rx="2.4" ry="4.2" transform="rotate(-30 80 46.5)" fill="#c4f550"/><path d="m44 51 4 1.5-.5 4.5-4.5-.5-1.5-3z" fill="none" stroke="#ff8a8a" stroke-width="1.6" stroke-linejoin="round"/><g fill="none" stroke-width="1.5" stroke-linecap="round"><circle cx="16" cy="44.5" r="6.6" stroke="#3a4565"/><path d="M16 37.9a6.6 6.6 0 1 1-6.3 4.6" stroke="#c4f550"/><circle cx="80" cy="46.5" r="6.6" stroke="#3a4565"/><path d="M80 39.9a6.6 6.6 0 0 1 0 13.2" stroke="#f5b44a"/></g></svg>
             <div class="ro">
               <svg class="ecg" width="100%" height="14" viewBox="0 0 120 14" preserveAspectRatio="none"><path d="M0 8h14l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h10" fill="none" stroke="#e8dc7a" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
               <i style="width:80%"></i><i style="width:56%"></i><i class="lime"></i>
               <div class="kbar"><b></b></div></div>
+            <div class="prog"><span><u style="--w:85%;--h:#c4f550"></u></span><span><u style="--w:50%;--h:#f5b44a"></u></span><span><u style="--w:70%;--h:#3fe0ff"></u></span><span><u style="--w:25%;--h:#9fd8a8"></u></span></div>
           </div>
           <div class="prompt"></div>
         </div>
@@ -370,7 +379,7 @@ document.getElementById('poster').innerHTML = `
     </div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.6.5</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.7.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
