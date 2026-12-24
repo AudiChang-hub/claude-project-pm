@@ -2,7 +2,7 @@
 // who stopped with steps left, and what the PM was asked to keep track of.
 
 import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
-import { agentName, agentStateText, isInterimNotice, isReadFromWorktree, isSettledAgent, leftText } from './agents'
+import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { damagedText } from './projectfile'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
@@ -1528,9 +1528,12 @@ export function isDeliveredAgent(state: AgentState): boolean {
   return state === 'done' || state === 'verify'
 }
 
-/** Whether an agent has handed its work over: one to verify only once there is a commit to check (T-114). */
+/**
+ * Whether an agent has handed its work over: one to verify only once there is a commit to check (T-114), and no longer
+ * once that is merged and changes nobody committed are all that is left, as its own row says (T-116).
+ */
 export function hasDelivered(one: AgentRecord): boolean {
-  return isDeliveredAgent(one.state) && (one.state === 'done' || !!one.commit)
+  return isDeliveredAgent(one.state) && (one.state === 'done' || (!!one.commit && !isLeftUncommitted(one)))
 }
 
 /** The ledger's open items, or every item with `isIncludingDone`, a line each; and how many are left out. */

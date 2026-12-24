@@ -7653,6 +7653,29 @@ for (const lang of ['zh', 'en'] as const) {
     expect(w.agent().uncommitted).toBe(undefined)
   })
 
+  for (const [name, reply] of [['found on its branch', '[done] x'], ['named by its report', '[done, 7c1d2e3] x']] as const) {
+    test(`T-116 (${lang}): a merged commit with changes left beside it: its item and its row say the same step (${name})`, options, async ($, on) => {
+      const git: LeftGit = { tip: A_TIP, cherry: `+ ${A_TIP}`, status: ' M a.ts\n M b.ts' }
+      const w = await leftWorld($, on, lang, git, reply)
+      const awaiting = lang === 'zh' ? '[待 QA]' : '[Awaiting QA]'
+      const [waiting, stopped] = [t('progress.at', { pct: 70, step: t('progress.step.waitingQa') }), t('progress.at', { pct: 50, step: t('progress.step.stopped') })]
+      // Not merged yet: there is a commit to check.
+      expect(await w.board()).toContain(awaiting)
+      expect(await w.drawn()).toContain(waiting)
+      git.cherry = ''
+      await w.clock.advance(95_000)
+      const board = await w.board()
+      expect(board).toContain(t('agent.state.uncommitted'))
+      expect(board).not.toContain(awaiting)
+      const pane = await w.pane()
+      expect(pane).toContain(t('agent.state.uncommitted'))
+      expect(pane).not.toContain(waiting)
+      const drawn = await w.drawn()
+      expect(drawn).toContain(stopped)
+      expect(drawn).not.toContain(waiting)
+    })
+  }
+
   test(`T-114 A (${lang}): while git gives no answer, what an agent left is not known, and that is no delivery`, options, async ($, on) => {
     const git: LeftGit = { tip: A_TIP, cherry: '', status: '', isSilent: true }
     const w = await leftWorld($, on, lang, git, '[done] x')

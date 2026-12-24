@@ -568,6 +568,12 @@ for (const lang of LANGS) {
       assert.equal(uncommitted.label, t('agent.state.uncommitted'))
       assert.ok(uncommitted.text.includes(files()), uncommitted.text)
       assert.ok(uncommitted.galaxy.includes(t('progress.at', { pct: 25, step: t('progress.step.stopped') })), uncommitted.galaxy)
+      // Its commit merged, the changes beside it still there: the row and the item at the same step (T-116).
+      agentOf({ commit: '7c1d2e3', isCommitFound: false, uncommitted: 3 })
+      const beside = await read()
+      assert.deepEqual([beside.qa, beside.label], [null, t('agent.state.uncommitted')])
+      assert.ok(beside.galaxy.includes(t('progress.at', { pct: 50, step: t('progress.step.stopped') })), beside.galaxy)
+      agentOf({ uncommitted: 3 })
       assert.ok((await close()).includes(files()))
       agentOf({ commit: '7c1d2e3', isCommitFound: true })
       const commit = t('agent.left.commit', { commit: '7c1d2e3', branch: worktree.branch })
