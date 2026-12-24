@@ -1,7 +1,7 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Step, Track } from '../types'
+import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
 import { agentName, agentStateText, isInterimNotice, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { damagedText } from './projectfile'
@@ -9,7 +9,7 @@ import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
 import type { ContextMark, Thresholds } from './context'
 
-export type Status = 'running' | 'asking' | 'failed' | 'limit' | 'open' | 'unreleased' | 'ci' | 'waiting' | 'done' | 'stale'
+export type { GoneOwner, GoneSession, Status } from '../types'
 
 /** How each status looks: `color` is a theme key (drawn right in light and dark), `hex` the same hue for SVG marks. */
 const LOOK: Record<Status, { color: string; hex: string; rank: number }> = {
@@ -1903,11 +1903,6 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
 }
 
 // ── An owner no longer listed (archived), as it last stood (T-114) ──
-
-/** What is kept of a session the app no longer lists: its record and its last word, as they were when it was last seen. */
-export type GoneSession = { session: Session; track: Track | undefined; word: LastWord | undefined }
-/** The same with where it stood: the status its record, its words, git and GitHub give, its processes gone with it. */
-export type GoneOwner = GoneSession & { status: Status; ci?: CiCheck; push?: PushCheck }
 
 /** The kept record and word of session `id`, no longer listed, as a session that stopped then; null when nothing says where it stood. */
 export function goneSessionOf(id: string, kept: Track | null | undefined, heard: LastWord | undefined): GoneSession | null {

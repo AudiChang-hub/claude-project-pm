@@ -277,6 +277,14 @@ export type DamagedFile = { file: string; used: string; kept: string | null; isM
 /** What is wrong with a project's data files, for the band and the pane to say (hooks/projectfile.ts words it). */
 export type ProjectTrouble = { blocked: ProjectBlocked | null; damaged: DamagedFile[] }
 
+/** A session's status as the boards read it (hooks/sessions.ts statusOf). */
+export type Status = 'running' | 'asking' | 'failed' | 'limit' | 'open' | 'unreleased' | 'ci' | 'waiting' | 'done' | 'stale'
+
+/** What is kept of a session the app no longer lists: its record and its last word, as they were when it was last seen. */
+export type GoneSession = { session: Session; track: Track | undefined; word: LastWord | undefined }
+/** The same with where it stood: the status its record, its words, git and GitHub give, its processes gone with it. */
+export type GoneOwner = GoneSession & { status: Status; ci?: CiCheck; push?: PushCheck }
+
 /** The PM marked one of its ended agents done or dropped, at `at` (T-74). */
 export type AgentMark = { id: string; state: 'done' | 'dropped'; at: number }
 
@@ -345,6 +353,8 @@ declare module 'claude-code' {
       projects: Record<string, ProjectFile>
       /** What is wrong with a project's data files, by project (T-113); none for a sound one. */
       troubles: Record<string, ProjectTrouble>
+      /** The owners of open work items the app no longer lists, as they last stood (T-114). */
+      goneOwners: Record<string, GoneOwner>
       scope: Scope
       confirm: string | null
       busy: string | null
