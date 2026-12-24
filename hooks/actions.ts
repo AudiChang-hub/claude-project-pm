@@ -989,6 +989,35 @@ export async function readProjects($: EngineInterface, list: Session[]) {
   }
 }
 
+/** Reads this session's project again into the state: its PM, and whether that is this session. */
+async function takeProject($: EngineInterface, self: Me): Promise<ProjectFile> {
+  const project = await loadProject($, self.projectKey, self.projectName, self.projectPath)
+  if (!sameJson((await read($, projects))[self.projectKey], project)) await update($, projects, all => ({ ...all, [self.projectKey]: project }))
+  const isPm = !!self.id && isSelf(project.pmId, self)
+  if (isPm !== self.isPm) await update($, me, m => (m ? { ...m, isPm } : m))
+
+  return project
+}
+
+/**
+ * Takes in who this session's project has as its PM by now (T-111): only a PM and a session with its board open run the
+ * rounds that read the projects, so any other kept what it read at its start, a PM that came later or took over unseen.
+ * Asked on each prompt, and on the poll (`isPoll`) only while the band offers the role: the project's two files are
+ * looked at (their mtimes), and read only when one changed.
+ */
+export async function noticeProject($: EngineInterface, isPoll = false) {
+  const self = await read($, me)
+  if (!self || self.isScratch) return
+  const held = (await read($, projects))[self.projectKey]
+  if (isPoll && (self.isPm || held?.pmId || held?.isDismissed)) return
+  const name = `${keyFile(self.projectKey)}.json`
+  const mtime = `${(await mtimeOf($, `${await dataDir($)}/projects/${name}`)) || ''}:${(await mtimeOf($, `${await coreHome($)}/projects/${name}`)) || ''}`
+  // Neither file is there: a project nobody has claimed.
+  if (mtime === ':' || projectSeen.get(name) === mtime) return
+  await takeProject($, self)
+  projectSeen.set(name, mtime)
+}
+
 /** Tells the PM, once, when one of its project's sessions starts waiting on the person or stops with steps left. */
 export async function announce($: EngineInterface) {
   const self = await read($, me)
@@ -1599,6 +1628,25 @@ export async function claim($: EngineInterface, handoverFrom?: string): Promise<
   return before && !isSelf(before, self) ? t('claim.tookOver', { project: self.projectName, before }) : t('claim.done', { project: self.projectName })
 }
 
+/**
+ * Whether another session is the project's PM by now, said to the person: the band and the pane offer the role only
+ * where there is no PM, as this session last read it, and one may have come since (T-111). /pm takes over all the same.
+ */
+async function isTaken($: EngineInterface, self: Me): Promise<boolean> {
+  const { pmId } = await takeProject($, self)
+  if (!pmId || isSelf(pmId, self)) return false
+  $.ui.toast(t('claim.taken', { project: self.projectName }))
+
+  return true
+}
+
+/** The band's and the pane's button: makes this session the PM of a project that still has none. */
+export async function claimOffered($: EngineInterface) {
+  const self = await identify($)
+  if (self && !self.isScratch && (await isTaken($, self))) return
+  await claim($)
+}
+
 export async function release($: EngineInterface): Promise<string> {
   const self = await read($, me)
   if (!self?.isPm) return t('release.notPm')
@@ -1614,7 +1662,7 @@ export async function release($: EngineInterface): Promise<string> {
 
 export async function startPmSession($: EngineInterface) {
   const self = await read($, me)
-  if (!self) return
+  if (!self || (await isTaken($, self))) return
   await update($, busy, () => 'start-pm')
   try {
     const args: Record<string, unknown> = {

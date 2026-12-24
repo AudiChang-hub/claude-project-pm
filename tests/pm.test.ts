@@ -2018,6 +2018,146 @@ test('sessions of a project with a PM are asked to declare their delivery; other
   expect(sections[0]!.text).toMatch(/交付：不需要部署\n交付：已部署（版本或位置）\n交付：待部署（等什麼）/)
 })
 
+// ── T-111: a session learns that its project got a PM, or another one, after it started ──
+
+/**
+ * A session (local_open) of a project no session is the PM of yet, and then `claimBy(id)`: another session becomes its
+ * PM, in the mod's copy of the project or in the core's (`where`). `reads` counts the reads of the project's files.
+ */
+async function lateWorld($: Parameters<TestBody>[0], on: On, where: 'mod' | 'core' = 'mod') {
+  const files: Files = new Map()
+  const file = where === 'mod' ? PROJECT_FILE : `C:/home/.project-pm/projects/${keyFile(projectKey(PROJECT))}.json`
+  const tools: string[] = []
+  const sent: string[] = []
+  const toasts: string[] = []
+  const reads = { n: 0 }
+  const clock = mock.clock(on, { now: NOW })
+  on('session.send', ($, e) => {
+    sent.push(e.to)
+
+    return { isDelivered: false, reason: 'did not accept it' }
+  })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  on('prompt.compose', () => ({ sections: [] }))
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  // The files' mtimes as the folder's listing gives them (world, fs.list).
+  on('fs.stat', ($, e) => {
+    const text = files.get(norm(e.path))
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: text.length, isLink: false } }
+  })
+  const counts: Counts = {
+    reads: 0,
+    calls: [],
+    read: e => {
+      if (norm(e.path) === file) reads.n += 1
+
+      return undefined
+    },
+  }
+  world(on, 'local_open', files, [], () => null, tools, [], counts)
+  // Each write is longer than the last: a file's length stands in for its mtime, which never comes back.
+  let writes = 0
+  const claimBy = (id: string | null) => {
+    writes += 1
+    files.set(file, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: id, isDismissed: false, ledger: [], nextId: 1 }) + ' '.repeat(20 * writes))
+    if (id) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { inbox: 1 })))
+  }
+  const say = (text: string) => $.prompt.submit({ text } as never)
+  const sections = async () => (await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'] as const, tools: [], outputStyle: null, traits: [] })).sections.map(one => one.id)
+  const pmOf = () => JSON.parse(files.get(file)!).pmId as string | null
+
+  return { files, tools, sent, toasts, reads, counts, clock, claimBy, say, sections, pmOf }
+}
+
+for (const where of ['mod', 'core'] as const) {
+  test(`T-111: a session opened before its project got a PM learns of it on its next prompt, and reads the project only when it changed (${where})`, ZH, async ($, on) => {
+    const { tools, sent, reads, claimBy, say, sections } = await lateWorld($, on, where)
+    await $.session.start(START)
+    await say('列表頁加匯出 CSV')
+    expect(await sections()).toEqual([])
+    expect(tools).toEqual([])
+
+    claimBy('local_pm')
+    await say('繼續')
+    expect(tools).toEqual(['report'])
+    expect(await sections()).toEqual(['project-pm:delivery'])
+    await $.tool.call({ tool: 'mcp__project-pm__report', status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' } as never)
+    expect(sent).toEqual(['local_pm'])
+
+    // Nothing changed since: the project is not read again.
+    const before = reads.n
+    await say('再看一次')
+    await say('謝謝')
+    expect(reads.n).toBe(before)
+  })
+}
+
+test('T-111: after the PM handed over, an older session tells the new PM from its next prompt on', ZH, async ($, on) => {
+  const { sent, claimBy, say } = await lateWorld($, on)
+  claimBy('local_pm')
+  await $.session.start(START)
+  await say('列表頁加匯出 CSV')
+  claimBy('local_pm_next')
+  await say('繼續')
+  await $.tool.call({ tool: 'mcp__project-pm__report', status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' } as never)
+  expect(sent).toEqual(['local_pm_next'])
+})
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-111: the band's buttons take the role from no PM: one that came since is left in place, and said (${lang})`, opts, async ($, on) => {
+    const { toasts, counts, claimBy, pmOf } = await lateWorld($, on)
+    await $.session.start(START)
+    const taken = lang === 'zh' ? '「Acme 商店後台」已有 PM，沒有變更。要改由此 Session 擔任，請輸入 /pm。' : '"Acme 商店後台" already has a PM; nothing changed. To make this session the PM instead, type /pm.'
+    for (const key of ['pm:here', 'pm:start']) {
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+      expect(await ui.find({ key })).toBeDefined()
+      claimBy('local_pm')
+      await ui.press({ key })
+      expect(pmOf()).toBe('local_pm')
+      expect(counts.calls).not.toContain('start_session')
+      expect(toasts.splice(0)).toEqual([taken])
+      // The offer is gone with it.
+      expect(await ui.find({ key })).toBeUndefined()
+      await ui.unmount()
+      // The PM steps down: the band offers the role again.
+      claimBy(null)
+      await $.prompt.submit({ text: '繼續' } as never)
+    }
+
+    // No PM: the button makes this session the PM, as before.
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+    await ui.press({ key: 'pm:here' })
+    expect(pmOf()).toBe('local_open')
+    await ui.unmount()
+  })
+}
+
+test('T-111: the band stops offering the role within a poll of another session taking it, with no prompt', ZH, async ($, on) => {
+  const { clock, claimBy } = await lateWorld($, on)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+  expect(await ui.find({ key: 'pm:here' })).toBeDefined()
+  claimBy('local_pm')
+  await clock.advance(31_000)
+  expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('T-111: /pm still takes the role over from another PM', ZH, async ($, on) => {
+  const { claimBy, pmOf } = await lateWorld($, on)
+  await $.session.start(START)
+  claimBy('local_pm')
+  const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
+  expect(said).toContain('原 PM：local_pm')
+  expect(pmOf()).toBe('local_open')
+})
+
 test('a session running an older copy than the installed one reloads, and only then', () => {
   const root = String.raw`C:\Users\dev\.claude\plugins\cache\acme-mods\project-pm\0.5.1`
   const listing = (path: string) => ({

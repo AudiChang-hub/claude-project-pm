@@ -8,6 +8,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [Unreleased]
 
 ### Fixed
+- A session opened before its project got a PM now learns of it on its next prompt: it is asked for its delivery line, gets the guidelines and the `report` tool, and tells the PM where it stands. After a PM handed over, older sessions likewise tell the new PM, no longer the old one. Until now both lasted until the session's process restarted or its board was opened. The project's file is only looked at, and read when it changed (T-111).
+- The buttons *Start a PM session* and *Make this session the PM* no longer take the role from a PM that came after the session was opened: they look first, change nothing, and say the project already has one. The band itself goes within 30 seconds. `/pm` takes the role over as before (T-111).
 - A session whose newest turn was cut off before it said a word (a usage limit, an API error) now shows as that: stopped at its usage limit with when it resets, or interrupted, the PM is told, and its work item does not close. The board kept the turn before it, so the session showed as ended with its old report, its work item as awaiting QA, and nothing was said of the limit. A turn that ended with nothing said for any other reason no longer leaves the older turn's report standing either: the transcript's last message is used (T-111).
 
 ## [1.6.5] - 2026-12-23

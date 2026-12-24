@@ -10,7 +10,7 @@ import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveat
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import type { Project, Status } from './sessions'
-import { archive, claim, dataDir, dismissBand, getMine, readJson, refresh, startPmSession } from './actions'
+import { archive, claimOffered, dataDir, dismissBand, getMine, readJson, refresh, startPmSession } from './actions'
 import { t } from './messages'
 import { openWebBoard } from './webboard'
 import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
@@ -163,7 +163,7 @@ export async function renderBand<R>($: EngineInterface, e: RenderInputOf<'AboveP
         <Text dimColor>{t('band.noPm', { project: self.projectName })}</Text>
       </Text>
       <Button key="pm:start" variant="primary" label={isStarting ? t('band.starting') : t('band.start')} onPress={() => (isStarting ? undefined : startPmSession($))} />
-      <Button key="pm:here" variant="secondary" label={t('band.claim')} onPress={() => void claim($)} />
+      <Button key="pm:here" variant="secondary" label={t('band.claim')} onPress={() => claimOffered($)} />
       <Button key="pm:no" plain dimColor label={t('band.skip')} onPress={() => dismissBand($)} />
     </Box>
   )
@@ -934,7 +934,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           <Text size="footnote" dimColor>
             {t('pane.noPm')}
           </Text>
-          <Button key="claim" variant="secondary" label={t('band.claim')} onPress={() => void claim($)} />
+          <Button key="claim" variant="secondary" label={t('band.claim')} onPress={() => claimOffered($)} />
         </Box>
       )}
       {ledgers.length > 0 && sectionTitle('h:ledger', t('pane.items'), t('pane.itemsOpen', { n: ledgers.length }))}

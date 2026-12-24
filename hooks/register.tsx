@@ -30,6 +30,7 @@ import {
   ledger,
   loadRound,
   noteKeyState,
+  noticeProject,
   openBoard,
   reason,
   refresh,
@@ -241,6 +242,7 @@ async function start($: EngineInterface) {
   await keepBoard($, 'start')
   // A round still running when its copy of the module goes (a reload) has nowhere left to report.
   $.clock.every(POLL_MS, () => void keepBoard($, 'poll')
+    .then(() => noticeProject($, true))
     .then(() => refresh($))
     .then(() => quotaRound($))
     .then(() => reloadIfUpdated($))
@@ -272,6 +274,8 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     await start($)
+    // A PM the project got since, or another one, before the tools and the asks that go by it (T-111).
+    await noticeProject($)
     await ensureTools($)
     await keepBoard($, 'prompt')
     if (e.text.includes(CLAIM)) {
