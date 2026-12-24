@@ -642,9 +642,10 @@ export function groupProjects(list: Session[]): Project[] {
 /**
  * Whether a track holds anything the session reported. A track a session writes when it
  * (re)loads, before its next turn ends, holds nothing: its transcript's last word says more.
+ * That its last turn ended in error is something, though the turn was cut off before it said a word (T-111).
  */
 export function hasReport(track: Track | null | undefined): track is Track {
-  return !!track && (track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.report)
+  return !!track && (track.endedInError === true || track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.report)
 }
 
 /**

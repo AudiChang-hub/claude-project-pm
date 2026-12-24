@@ -10,6 +10,7 @@ import {
   LEDGER_TOOL,
   MGMT,
   PANE,
+  PAUSE,
   POLL_MS,
   REPORT_TOOL,
   ROLE,
@@ -30,7 +31,9 @@ import {
   ledger,
   loadRound,
   noteKeyState,
+  noticeProject,
   openBoard,
+  pause,
   reason,
   refresh,
   refreshSoon,
@@ -241,6 +244,7 @@ async function start($: EngineInterface) {
   await keepBoard($, 'start')
   // A round still running when its copy of the module goes (a reload) has nowhere left to report.
   $.clock.every(POLL_MS, () => void keepBoard($, 'poll')
+    .then(() => noticeProject($, true))
     .then(() => refresh($))
     .then(() => quotaRound($))
     .then(() => reloadIfUpdated($))
@@ -272,6 +276,8 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     await start($)
+    // A PM the project got since, or another one, before the tools and the asks that go by it (T-111).
+    await noticeProject($)
     await ensureTools($)
     await keepBoard($, 'prompt')
     if (e.text.includes(CLAIM)) {
@@ -524,6 +530,13 @@ export const register: Register = (on, options) => {
     refreshSoon($, 100)
 
     return { consumed: `project-pm: update from ${id}` }
+  })
+
+  // The mod's own wait for a round under way (actions.ts waitFor): answered here, no server is asked.
+  on('mcp.call', { server: PAUSE }, async ($, e) => {
+    await pause($, e.args)
+
+    return { value: { content: [], isError: false } }
   })
 
   on('tool.call', { tool: BOARD_TOOL }, async ($, e, next) => {

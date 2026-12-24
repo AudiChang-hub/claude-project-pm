@@ -2037,6 +2037,146 @@ test('sessions of a project with a PM are asked to declare their delivery; other
   expect(sections[0]!.text).toMatch(/交付：不需要部署\n交付：已部署（版本或位置）\n交付：待部署（等什麼）/)
 })
 
+// ── T-111: a session learns that its project got a PM, or another one, after it started ──
+
+/**
+ * A session (local_open) of a project no session is the PM of yet, and then `claimBy(id)`: another session becomes its
+ * PM, in the mod's copy of the project or in the core's (`where`). `reads` counts the reads of the project's files.
+ */
+async function lateWorld($: Parameters<TestBody>[0], on: On, where: 'mod' | 'core' = 'mod') {
+  const files: Files = new Map()
+  const file = where === 'mod' ? PROJECT_FILE : `C:/home/.project-pm/projects/${keyFile(projectKey(PROJECT))}.json`
+  const tools: string[] = []
+  const sent: string[] = []
+  const toasts: string[] = []
+  const reads = { n: 0 }
+  const clock = mock.clock(on, { now: NOW })
+  on('session.send', ($, e) => {
+    sent.push(e.to)
+
+    return { isDelivered: false, reason: 'did not accept it' }
+  })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  on('prompt.compose', () => ({ sections: [] }))
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  // The files' mtimes as the folder's listing gives them (world, fs.list).
+  on('fs.stat', ($, e) => {
+    const text = files.get(norm(e.path))
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: text.length, isLink: false } }
+  })
+  const counts: Counts = {
+    reads: 0,
+    calls: [],
+    read: e => {
+      if (norm(e.path) === file) reads.n += 1
+
+      return undefined
+    },
+  }
+  world(on, 'local_open', files, [], () => null, tools, [], counts)
+  // Each write is longer than the last: a file's length stands in for its mtime, which never comes back.
+  let writes = 0
+  const claimBy = (id: string | null) => {
+    writes += 1
+    files.set(file, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: id, isDismissed: false, ledger: [], nextId: 1 }) + ' '.repeat(20 * writes))
+    if (id) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { inbox: 1 })))
+  }
+  const say = (text: string) => $.prompt.submit({ text } as never)
+  const sections = async () => (await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'] as const, tools: [], outputStyle: null, traits: [] })).sections.map(one => one.id)
+  const pmOf = () => JSON.parse(files.get(file)!).pmId as string | null
+
+  return { files, tools, sent, toasts, reads, counts, clock, claimBy, say, sections, pmOf }
+}
+
+for (const where of ['mod', 'core'] as const) {
+  test(`T-111: a session opened before its project got a PM learns of it on its next prompt, and reads the project only when it changed (${where})`, ZH, async ($, on) => {
+    const { tools, sent, reads, claimBy, say, sections } = await lateWorld($, on, where)
+    await $.session.start(START)
+    await say('列表頁加匯出 CSV')
+    expect(await sections()).toEqual([])
+    expect(tools).toEqual([])
+
+    claimBy('local_pm')
+    await say('繼續')
+    expect(tools).toEqual(['report'])
+    expect(await sections()).toEqual(['project-pm:delivery'])
+    await $.tool.call({ tool: 'mcp__project-pm__report', status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' } as never)
+    expect(sent).toEqual(['local_pm'])
+
+    // Nothing changed since: the project is not read again.
+    const before = reads.n
+    await say('再看一次')
+    await say('謝謝')
+    expect(reads.n).toBe(before)
+  })
+}
+
+test('T-111: after the PM handed over, an older session tells the new PM from its next prompt on', ZH, async ($, on) => {
+  const { sent, claimBy, say } = await lateWorld($, on)
+  claimBy('local_pm')
+  await $.session.start(START)
+  await say('列表頁加匯出 CSV')
+  claimBy('local_pm_next')
+  await say('繼續')
+  await $.tool.call({ tool: 'mcp__project-pm__report', status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' } as never)
+  expect(sent).toEqual(['local_pm_next'])
+})
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-111: the band's buttons take the role from no PM: one that came since is left in place, and said (${lang})`, opts, async ($, on) => {
+    const { toasts, counts, claimBy, pmOf } = await lateWorld($, on)
+    await $.session.start(START)
+    const taken = lang === 'zh' ? '「Acme 商店後台」已有 PM，沒有變更。要改由此 Session 擔任，請輸入 /pm。' : '"Acme 商店後台" already has a PM; nothing changed. To make this session the PM instead, type /pm.'
+    for (const key of ['pm:here', 'pm:start']) {
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+      expect(await ui.find({ key })).toBeDefined()
+      claimBy('local_pm')
+      await ui.press({ key })
+      expect(pmOf()).toBe('local_pm')
+      expect(counts.calls).not.toContain('start_session')
+      expect(toasts.splice(0)).toEqual([taken])
+      // The offer is gone with it.
+      expect(await ui.find({ key })).toBeUndefined()
+      await ui.unmount()
+      // The PM steps down: the band offers the role again.
+      claimBy(null)
+      await $.prompt.submit({ text: '繼續' } as never)
+    }
+
+    // No PM: the button makes this session the PM, as before.
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+    await ui.press({ key: 'pm:here' })
+    expect(pmOf()).toBe('local_open')
+    await ui.unmount()
+  })
+}
+
+test('T-111: the band stops offering the role within a poll of another session taking it, with no prompt', ZH, async ($, on) => {
+  const { clock, claimBy } = await lateWorld($, on)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+  expect(await ui.find({ key: 'pm:here' })).toBeDefined()
+  claimBy('local_pm')
+  await clock.advance(31_000)
+  expect(await ui.find({ key: 'pm:here' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('T-111: /pm still takes the role over from another PM', ZH, async ($, on) => {
+  const { claimBy, pmOf } = await lateWorld($, on)
+  await $.session.start(START)
+  claimBy('local_pm')
+  const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
+  expect(said).toContain('原 PM：local_pm')
+  expect(pmOf()).toBe('local_open')
+})
+
 test('a session running an older copy than the installed one reloads, and only then', () => {
   const root = String.raw`C:\Users\dev\.claude\plugins\cache\acme-mods\project-pm\0.5.1`
   const listing = (path: string) => ({
@@ -5134,18 +5274,34 @@ async function boardMidRead($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en
   files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。' })))
   let list = [kind === 'seen' ? row(true, NOW) : row(false, before)]
   let during: string | null = null
+  const stopAt = NOW + 60_000
   let isWatching = false
   const clock = mock.clock(on, { now: NOW })
   on('ui.toast', () => ({ value: undefined }) as never)
   const text = (body: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: body }], isError } })
   const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  setLang(lang === 'zh' ? 'zh-TW' : 'en')
+  // The mod's state as it was last written.
+  const state = new Map<string, unknown>()
+  on('state.set', async ($, e, next) => {
+    const done = await next(e)
+    state.set(e.key, e.value)
+
+    return done
+  })
+  const standing = () => {
+    const { list: listed } = state.get('sessions') as { list: never[] }
+
+    return boardText({ project: { name: 'Acme 商店後台', path: PROJECT }, sessions: listed, tracks: (state.get('tracks') ?? {}) as never, words: (state.get('lastWords') ?? {}) as never, ledger: [limitItem(1, 'local_open')] as never, now: stopAt + 31_000, isIncludingDone: false, pmId: 'local_pm' })
+  }
   on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
   on('mcp.call', { tool: 'list_events' }, async ($, e, next) => {
     if (e.args?.session_id !== 'local_open') return next(e)
-    // The board is asked for while this read is under way: its own refresh stands aside for the round at work.
+    // The board as it stands while this read is under way: what the pane draws from then. The board tool itself waits
+    // for the round at work since T-111, so it cannot answer from inside it.
     if (isWatching && during === null) {
       during = ''
-      during = await board()
+      during = standing()
     }
 
     return isWatching ? text(limitTranscript(HIT_LIMIT)) : text('[user] 改兩個檔案\n[assistant] 先改完第一個檔案。\n[result] done (success), 2 turns')
@@ -5157,7 +5313,6 @@ async function boardMidRead($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en
   expect(await board()).toMatch(was)
 
   // Its turn ends at the usage limit; the next round lists it stopped and starts to read its transcript.
-  const stopAt = NOW + 60_000
   await clock.advance(stopAt - NOW - 400)
   files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan, lastAnswer: '先改完第一個檔案。', turnAt: stopAt, planAt: stopAt, endedInError: true })))
   list = [row(false, stopAt)]
@@ -5180,6 +5335,209 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await boardMidRead($, on, lang, 'unseen')
   })
 }
+
+// ── T-111: whoever needs a fresh round waits for one ──
+
+/**
+ * A PM whose app answers when told to: each list_sessions and list_events call, once `hold` names its tool, waits in
+ * `waiting` until it is let go (`answer`, the oldest first). `lists` counts the lists asked for, `most` how many rounds
+ * asked for one at the same time; `list` is what the app lists as each call comes in.
+ */
+async function heldApp($: Parameters<TestBody>[0], on: On, extra: { sessions?: object[]; host?: Host } = {}) {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_a')], nextId: 2 }))
+  const row = (id: string, title: string, more: object = {}) => ({ sessionId: id, title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - 600_000).toISOString(), ...more })
+  const app = { list: extra.sessions ?? [row('local_a', '商品列表頁')], hold: '' as '' | 'list_sessions' | 'list_events', lists: 0, open: 0, most: 0, events: [] as string[] }
+  const waiting: { tool: string; go: () => void }[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', () => ({ value: undefined }) as never)
+  const text = (body: string) => ({ value: { content: [{ type: 'text' as const, text: body }], isError: false } })
+  const held = (tool: string) => (app.hold === tool ? new Promise<void>(go => void waiting.push({ tool, go })) : Promise.resolve())
+  on('mcp.call', { tool: 'list_sessions' }, async () => {
+    app.lists += 1
+    app.open += 1
+    app.most = Math.max(app.most, app.open)
+    const listed = JSON.stringify(app.list)
+    await held('list_sessions')
+    app.open -= 1
+
+    return text(listed)
+  })
+  on('mcp.call', { tool: 'list_events' }, async ($, e) => {
+    const id = String(e.args?.session_id)
+    app.events.push(id)
+    await held('list_events')
+
+    return text(`[assistant] ${id} 要用哪個顏色？\n[result] done (success), 1 turns`)
+  })
+  const counts: Counts = { reads: 0, calls: [] }
+  world(on, 'local_pm', files, [], extra.host, [], [], counts)
+  await $.session.start(START)
+  await clock.advance(400)
+  /** Until `is` holds, however slow the machine: the rounds' own work goes on while the clock stands still. */
+  const until = async (is: () => boolean) => {
+    for (let i = 0; i < 2_000 && !is(); i++) await clock.advance(0)
+    expect(is()).toBe(true)
+  }
+  /** Answers the call that waits, once there is one. */
+  const answer = async () => {
+    await until(() => waiting.length > 0)
+    waiting.shift()!.go()
+  }
+  /** A tool called and not waited for: `text` once it answered. */
+  const call = (name: string, input: object = {}) => {
+    const made = { text: null as string | null }
+    void $.tool.call({ tool: `mcp__project-pm__${name}`, ...input } as never).then(out => {
+      made.text = String((out as { result?: unknown }).result)
+    })
+
+    return made
+  }
+
+  return { files, app, waiting, clock, row, answer, until, call, calls: counts.calls }
+}
+
+test('T-111: a board asked for while a round is at work waits for it, and answers from a round begun after it was asked', ZH, async ($, on) => {
+  const { app, waiting, clock, row, answer, until, call, calls } = await heldApp($, on)
+  app.hold = 'list_sessions'
+  // The poll's round has asked the app for its list; then a session opens, and the PM asks for the board.
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const before = app.lists
+  app.list = [...app.list, row('local_b', '金流對帳')]
+  const board = call('board')
+  await clock.advance(1)
+  expect(board.text).toBeNull()
+  // The round at work ends: it knows nothing of the new session, so it is not the one to answer from.
+  await answer()
+  await until(() => waiting.length === 1)
+  expect(board.text).toBeNull()
+  await answer()
+  await until(() => board.text !== null)
+  expect(board.text).toContain('金流對帳')
+  // Its wait is the mod's own (PAUSE): no server was asked for one.
+  expect(calls).not.toContain('wait')
+  expect(app.lists - before).toBe(1)
+  expect(app.most).toBe(1)
+})
+
+test('T-111: callers who ask while a round is at work share the next one, as wide as the widest asked', ZH, async ($, on) => {
+  const asked: string[] = []
+  const other = 'C:\\Users\\dev\\Projects\\Weather app'
+  const host: Host = (argv, cwd) => {
+    if (argv[0] === 'git') asked.push(String(cwd))
+
+    return { exitCode: 1, stdout: '' }
+  }
+  const { files, app, waiting, clock, answer, until, call } = await heldApp($, on, { host })
+  files.set(`${DIR}/sessions/local_w.json`, JSON.stringify(track('local_w', { cwd: other, lastAnswer: '已 commit 9b8c7d6，還沒 push。' })))
+  app.list = [...app.list, { ...app.list[0], sessionId: 'local_w', title: '天氣圖示', cwd: other } as never]
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const before = app.lists
+  const narrow = call('board')
+  const wide = call('board', { scope: 'all' })
+  const again = call('board')
+  await clock.advance(1)
+  await answer()
+  await until(() => waiting.length === 1)
+  // The round at work was the PM's own project's; no one has an answer yet.
+  expect(asked.some(cwd => cwd.includes('Weather'))).toBe(false)
+  expect([narrow.text, wide.text, again.text]).toEqual([null, null, null])
+  await answer()
+  await until(() => [narrow, wide, again].every(one => one.text !== null))
+  expect(narrow.text).toContain('商品列表頁')
+  expect(again.text).toContain('商品列表頁')
+  expect(wide.text).toContain('天氣圖示')
+  // One round for the three of them, and it asked git about the other project's work.
+  expect(app.lists - before).toBe(1)
+  expect(asked.some(cwd => cwd.includes('Weather'))).toBe(true)
+  expect(app.most).toBe(1)
+})
+
+test('T-111: a close asked for while a round is at work is decided on a round begun after it', ZH, async ($, on) => {
+  const { files, app, waiting, clock, row, answer, until, call } = await heldApp($, on)
+  files.set(`${DIR}/sessions/local_a.json`, JSON.stringify(track('local_a', { lastAnswer: '匯出 CSV 完成。', endedInError: false })))
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  // Its owner has just been set to work again.
+  app.list = [row('local_a', '商品列表頁', { isRunning: true })]
+  const close = call('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+  await clock.advance(1)
+  await answer()
+  await answer()
+  await until(() => close.text !== null)
+  expect(close.text).toMatch(/結案被擋/)
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+})
+
+test('T-111: an app that never answers holds a board no longer than two waits of 20 seconds', ZH, async ($, on) => {
+  const { app, waiting, clock, until, call } = await heldApp($, on)
+  app.hold = 'list_sessions'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  const board = call('board')
+  await clock.advance(19_000)
+  expect(board.text).toBeNull()
+  // Without an answer for 20 seconds the round at work is given up, and one of the board's own is tried as long.
+  await clock.advance(1_000)
+  await until(() => waiting.length === 2)
+  expect(board.text).toBeNull()
+  await clock.advance(20_000)
+  await until(() => board.text !== null)
+  expect(board.text).toContain('商品列表頁')
+})
+
+test('T-111: a round that takes long but goes on keeps its place: no second one starts beside it', { ...ZH, timeoutMs: 20_000 }, async ($, on) => {
+  const { app, waiting, clock, row, answer, until, call } = await heldApp($, on)
+  // Four sessions acted: the round reads four transcripts, 15 seconds each, past a poll and past 20 seconds in all.
+  app.list = ['local_c', 'local_d', 'local_e', 'local_f'].map(id => row(id, id, { lastActivityAt: new Date(NOW).toISOString() }))
+  app.hold = 'list_events'
+  await clock.advance(30_000)
+  const before = app.lists
+  const board = call('board')
+  for (let i = 0; i < 4; i++) {
+    await until(() => waiting.length === 1)
+    expect(board.text).toBeNull()
+    await clock.advance(15_000)
+    expect(app.lists).toBe(before)
+    await answer()
+  }
+  await until(() => board.text !== null)
+  expect(app.lists).toBe(before + 1)
+  expect(board.text).toContain('local_f 要用哪個顏色？')
+  // Each transcript was read once.
+  expect(app.events.filter(id => id !== 'local_a').sort()).toEqual(['local_c', 'local_d', 'local_e', 'local_f'])
+})
+
+test('T-111: a round given up on that comes back keeps what it had read and stops there', ZH, async ($, on) => {
+  const { app, waiting, clock, row, answer, until } = await heldApp($, on)
+  app.list = ['local_c', 'local_d'].map(id => row(id, id, { lastActivityAt: new Date(NOW).toISOString() }))
+  app.hold = 'list_events'
+  await clock.advance(30_000)
+  await until(() => waiting.length === 1)
+  expect(app.events.slice(-1)).toEqual(['local_c'])
+  // Its first read hangs: the next poll's round takes its place and asks for the same transcript.
+  await clock.advance(30_000)
+  await until(() => waiting.length === 2)
+  expect(app.events.slice(-2)).toEqual(['local_c', 'local_c'])
+  // The first read answers after all: the round it belongs to reads nothing more.
+  await answer()
+  for (let i = 0; i < 200; i++) await clock.advance(0)
+  expect(app.events.filter(id => id === 'local_d')).toEqual([])
+  expect(waiting.length).toBe(1)
+  // The round in its place goes on.
+  await answer()
+  await until(() => waiting.length === 1)
+  expect(app.events.filter(id => id === 'local_d')).toEqual(['local_d'])
+  app.hold = ''
+  await answer()
+  const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  expect(board).toContain('local_c 要用哪個顏色？')
+  expect(board).toContain('local_d 要用哪個顏色？')
+})
 
 /**
  * T-100 (QA round): an agent's reply counts as an error's own words only in the app's own form: "API Error: …" with
@@ -5269,6 +5627,74 @@ test('T-100: what is kept by a session\'s activity goes once it acted again or l
   expect([...readAt]).toEqual([['local_a@2026-10-17T11:55:00.000Z', 2], ['local_c@2026-10-17T11:50:00.000Z', 4]])
   expect([...slow]).toEqual([['local_c@2026-10-17T11:50:00.000Z', 1]])
 })
+
+/**
+ * T-111: a session with no task list ended a turn with a report of its work done, and its next turn, a minute on, was cut
+ * off before it said a word: by a usage limit (`limit`), by another API error (`error`), or by the person (`aborted`). What
+ * that turn's end wrote holds no answer and no report. It counts all the same: never the turn before it.
+ */
+async function cutOffAtOnce($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kind: 'limit' | 'error' | 'aborted') {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_open')], nextId: 2 }))
+  const file = `${DIR}/sessions/local_open.json`
+  files.set(file, JSON.stringify(track('local_open', { lastAnswer: '匯出 CSV 完成。', report: { status: 'done', summary: '匯出 CSV 完成', delivery: 'not_needed' }, reportAt: NOW, turnAt: NOW })))
+  const stopAt = NOW + 60_000
+  const row = (at: number) => ({ sessionId: 'local_open', title: '商品列表頁', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(at).toISOString() })
+  let list = [row(NOW)]
+  const toasts: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+  const text = (body: string) => ({ value: { content: [{ type: 'text' as const, text: body }], isError: false } })
+  on('mcp.call', { tool: 'list_sessions' }, () => text(JSON.stringify(list)))
+  on('mcp.call', { tool: 'list_events' }, () => text(kind === 'aborted' ? '[user] 要連庫存一起匯出嗎\n[assistant] 要連庫存一起匯出嗎？\n[result] done (success), 1 turns' : limitTranscript(kind === 'limit' ? HIT_LIMIT : 'API Error: 529 Overloaded')))
+  world(on, 'local_pm', files)
+  const tool = async (name: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${name}`, ...input } as never)) as { result?: unknown }).result)
+  await $.session.start(START)
+  await clock.advance(400)
+  expect(await tool('board')).toContain('匯出 CSV 完成')
+
+  files.set(file, JSON.stringify(track('local_open', { lastPrompt: '繼續', turnAt: stopAt, endedInError: kind !== 'aborted' })))
+  list = [row(stopAt)]
+  await clock.advance(91_000)
+  const board = await tool('board')
+  // The turn before it is over: neither its report nor its answer speaks for the session.
+  expect(board).not.toContain('匯出 CSV 完成')
+  if (kind === 'aborted') {
+    // Nothing was said in it: the transcript's last word stands, as for a session with no track.
+    expect(board).toMatch(lang === 'zh' ? /\[待回覆\]/ : /\[Waiting on you\]/)
+
+    return
+  }
+  expect(board).toMatch(kind === 'limit' ? LIMIT_WORDS[lang].heading : LIMIT_WORDS[lang].interrupted)
+  expect(toasts).toEqual([
+    kind === 'limit'
+      ? lang === 'zh'
+        ? '「商品列表頁」用完額度，停在半途，3pm (Asia/Taipei) 後可續'
+        : '"商品列表頁" stopped midway at a usage limit; resumes after 3pm (Asia/Taipei)'
+      : lang === 'zh'
+        ? '「商品列表頁」因錯誤中斷，工作未完成：API Error: 529 Overloaded'
+        : '"商品列表頁" was interrupted by an error; its work is not finished: API Error: 529 Overloaded',
+  ])
+  // A QA pass does not close its work item: its owner stopped midway.
+  await tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+  expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+}
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-111: a turn a usage limit cut off before it said a word counts over the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'limit')
+  })
+  test(`T-111: a turn another error cut off before it said a word counts over the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'error')
+  })
+  test(`T-111: a turn that ended with nothing said leaves nothing of the turn before it (${lang})`, opts, async ($, on) => {
+    await cutOffAtOnce($, on, lang, 'aborted')
+  })
+}
 
 async function usageLimitTurns($: Parameters<TestBody>[0], on: On) {
   const files: Files = new Map()
