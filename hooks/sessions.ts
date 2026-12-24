@@ -1660,6 +1660,8 @@ export type BoardInput = {
    * reads it, and the codes its report names in its own project's. Absent, `ledger` alone.
    */
   ledgers?: Record<string, LedgerItem[]>
+  /** The owners of open work items the app no longer lists, as they last stood (T-114): never counted or listed as sessions. */
+  gone?: Record<string, GoneOwner>
   tracks: Record<string, Track>
   words: Record<string, LastWord>
   ci?: Record<string, CiCheck>
@@ -1839,6 +1841,8 @@ export function ownerTextOf(input: BoardInput): (id: string | null) => string {
       return agent ? t('board.owner.agent', { name: agentName(agent), status: agentStateText(agent) }) : t('board.owner.agentGone', { id: idOf(id) })
     }
     const one = everyone.find(s => isSameId(s.id, id))
+    const gone = one ? undefined : goneOf(input.gone, id)
+    if (isGoneOpen(gone)) return t('board.owner.goneOpen', { title: sessionName(gone.session, gone.track), tag: goneStatusText(gone, 'tag') })
     if (!one) return t('board.owner.gone', { id: idOf(id) })
     const now = status(one)
     const tag = statusText(now, now === 'limit' ? limitOf(one, tracks[one.id], input.words[one.id]) : null, 'tag')
@@ -1882,8 +1886,89 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
     const one = everyone.find(s => isSameId(s.id, id))
 
     // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
-    return !one || (!heldStatusOf(one, input.words[one.id], input.now) && isDeliveredStatus(status(one)))
+    if (!one) return hasGoneDelivered(goneOf(input.gone, id))
+
+    return !heldStatusOf(one, input.words[one.id], input.now) && isDeliveredStatus(status(one))
   }
+}
+
+// ── An owner no longer listed (archived), as it last stood (T-114) ──
+
+/** What is kept of a session the app no longer lists: its record and its last word, as they were when it was last seen. */
+export type GoneSession = { session: Session; track: Track | undefined; word: LastWord | undefined }
+/** The same with where it stood: the status its record, its words, git and GitHub give, its processes gone with it. */
+export type GoneOwner = GoneSession & { status: Status; ci?: CiCheck; push?: PushCheck }
+
+/** The kept record and word of session `id`, no longer listed, as a session that stopped then; null when nothing says where it stood. */
+export function goneSessionOf(id: string, kept: Track | null | undefined, heard: LastWord | undefined): GoneSession | null {
+  const track = hasReport(kept) ? kept : undefined
+  // A status held while its transcript was to be read again is no word of its own: nothing reads it any more.
+  const { held: _held, ...said } = heard ?? NO_WORD_HEARD
+  const word = said.said && !said.error ? said : undefined
+  if (!track && !word) return null
+  const spokeAt = Math.max(track?.turnAt ?? 0, track?.planAt ?? 0, track?.reportAt ?? 0)
+  const heardAt = Date.parse(word?.activity ?? '') || 0
+  // Its last turn and the word read of it are the same moment a little apart: the word's, by which it is told (limitOf).
+  const lastActivityAt = word && heardAt >= spokeAt - BEHIND_MS ? word.activity : new Date(spokeAt).toISOString()
+  const session: Session = { id, title: track?.title || id, cwd: track?.cwd ?? '', isRunning: false, lastActivityAt, isPinned: false, hasOpenPr: false }
+  const live = track && liveTracks([session], { [id]: track }, word ? { [id]: word } : {})[id]
+
+  // What it ran in the background ended with it.
+  return { session, track: live && { ...live, background: [] }, word }
+}
+const NO_WORD_HEARD: LastWord = { said: '', isAsking: false, isWaiting: false, activity: '', error: null }
+
+/** Where it stood, with what GitHub and git say now of the CI and the push its words leave. */
+export function goneOwnerOf(gone: GoneSession, ci?: CiCheck, push?: PushCheck): GoneOwner {
+  // Judged past the time in which words alone say it waits on something: nothing of it runs any more.
+  const at = (Date.parse(gone.session.lastActivityAt) || 0) + WAITING_MINUTES * 60_000
+
+  return { ...gone, ci, push, status: statusOf(gone.session, gone.track, gone.word, at, ci, push) }
+}
+
+/** Whether it had not finished when it was last seen, so that its open work item needs another owner. */
+export function isGoneOpen(gone: GoneOwner | undefined): gone is GoneOwner {
+  return !!gone && gone.status !== 'done' && gone.status !== 'stale'
+}
+
+/** Whether it counts as having handed its work over, by the status a listed session would; one nothing is kept of does. */
+export function hasGoneDelivered(gone: GoneOwner | undefined): boolean {
+  return !gone || isDeliveredStatus(gone.status) || gone.status === 'stale'
+}
+
+/** The kept state of an owner, by its id however it was spaced or cased. */
+export function goneOf(all: Record<string, GoneOwner> | undefined, id: string | null | undefined): GoneOwner | undefined {
+  return id ? Object.values(all ?? {}).find(one => isSameId(one.session.id, id)) : undefined
+}
+
+/** Its facts as an item's progress takes them (hooks/progress.ts), as a listed owner's are. */
+export function goneFacts(gone: GoneOwner) {
+  return { ...gone.session, ...gone.track, status: gone.status, words: ciWords(gone.track, gone.word) }
+}
+
+/** Its status in words: a usage limit with when it resets. */
+export function goneStatusText(gone: GoneOwner, form: 'tag' | 'label'): string {
+  return statusText(gone.status, gone.status === 'limit' ? limitOf(gone.session, gone.track, gone.word) : null, form)
+}
+
+/** Why an owner no longer listed keeps its item from closing, and what to do; null once it had finished. The mod's rule and the core's. */
+export function goneBlocker(gone: GoneOwner): string | null {
+  if (!isGoneOpen(gone)) return null
+  const { session, track, word, status, ci, push } = gone
+  const resets = status === 'limit' ? limitOf(session, track, word)?.resets : null
+  const why =
+    status === 'failed' && ci?.target
+      ? t('blocker.ciFailedOn', { target: ci.target })
+      : status === 'ci'
+        ? t('blocker.ciRunning')
+        : status === 'unreleased'
+          ? t('blocker.undelivered', { kinds: deliveryText(leftOf(ciWords(track, word), push)) })
+          : resets
+            ? t('blocker.why.limitResumes', { time: resets })
+            : t(`blocker.why.${status === 'open' ? openWhy(session, track, word) : (status as 'limit' | 'asking' | 'failed')}`)
+  const said = clip((status === 'open' && errorEndOf(session, track, word)?.said) || quoteOf(track, word), 120)
+
+  return t('blocker.gone', { title: sessionName(session, track), why, said: said ? t('blocker.goneSaid', { said }) : '', next: t('blocker.goneNext') })
 }
 
 export function boardText(input: BoardInput): string {
@@ -1992,7 +2077,15 @@ export function boardText(input: BoardInput): string {
   for (const item of openLedger) {
     if (!item.owner) attention.push(t('board.attention.unassigned', { code: itemCode(item.id), text: item.text }))
     // An agent owner is accounted for by its own record (above, and in the owner's words below).
-    else if (!isAgentId(item.owner) && !sessionOf(item.owner)) attention.push(t('board.attention.lost', { code: itemCode(item.id), text: item.text, owner: input.isForPeople ? shortId(item.owner) : item.owner.trim() }))
+    else if (!isAgentId(item.owner) && !sessionOf(item.owner)) {
+      const gone = goneOf(input.gone, item.owner)
+      const line = { code: itemCode(item.id), text: item.text }
+      // Last seen unfinished (T-114): with its name, where it stood and what to do.
+      if (isGoneOpen(gone)) {
+        const name = sessionName(gone.session, gone.track)
+        attention.push(t('board.attention.lostOpen', { ...line, owner: input.isForPeople ? name : `${name} (${gone.session.id})`, tag: goneStatusText(gone, 'tag') }))
+      } else attention.push(t('board.attention.lost', { ...line, owner: input.isForPeople ? shortId(item.owner) : item.owner.trim() }))
+    }
   }
   /** An owner as the ledger shows it: its name and status, and whether it works from another project's folder. */
   const ownerText = ownerTextOf(input)

@@ -2,7 +2,7 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { ago, HELD_MS, QUOTE, applyPlan, betterCi, boardText, cardSummary, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, undeliveredOf, usageLimitOf } from '../hooks/sessions'
+import { ago, HELD_MS, QUOTE, applyPlan, betterCi, boardText, cardSummary, caveatOf, closeTimeOf, closedAt, finishedTasks, ledgerRow, ledgerText, ciTarget, ciTargets, ciVerdict, declaredOf, heldStatusOf, isCiPending, isDeliveredAgent, isDeliveredStatus, isErrorReply, isPushedContent, keyFile, keyStateOf, kpiOf, leftOf, ownCommitOf, parseLastWord, projectKey, reportOf, reportWords, limitOf, statusOf, statusText, undeliveredOf, usageLimitOf } from '../hooks/sessions'
 import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
@@ -7539,4 +7539,123 @@ for (const lang of ['zh', 'en'] as const) {
     await ui.unmount()
     expect(texts).toContain(background)
   })
+}
+
+// ── T-114 (D): an owner the app no longer lists (archived), by the state it was in when last seen ──
+
+/** Its last turn, 10 minutes ago, as the app's list gave its last activity. */
+const GONE_AT = new Date(NOW - 600_000).toISOString()
+
+const RESETS_3PM = { said: '', resets: '3pm (Asia/Taipei)' }
+
+/** The PM and one open item owned by `local_gone`, a session of the kept record `kept` that the app's list no longer holds. */
+async function goneWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', kept: { track?: object; word?: object; actor?: object }, host: Host = () => null) {
+  const files: Files = new Map()
+  files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [limitItem(1, 'local_gone')], nextId: 2 }))
+  if (kept.track) files.set(`${DIR}/sessions/local_gone.json`, JSON.stringify(track('local_gone', { title: 'Acme coupons', lastAnswer: 'ok', ...kept.track })))
+  if (kept.actor) files.set(`${CORE_DIR}/actors/local_gone.json`, JSON.stringify({ id: 'local_gone', tool: 'claude-code', title: 'Acme coupons', cwd: PROJECT, lastSeenAt: NOW - 300_000, reportAt: NOW - 300_000, ...kept.actor }))
+  // What the PM's last round kept, from when the app still listed it.
+  if (kept.word) files.set(`${DIR}/rounds/local_pm.json`, JSON.stringify({ sessions: { list: SESSIONS, fetchedAt: NOW - 60_000, error: null }, lastWords: { local_gone: { isAsking: false, isWaiting: false, activity: GONE_AT, error: null, ...kept.word } }, ciChecks: {}, pushChecks: {} }))
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], host)
+  await $.session.start(START)
+  setLang(lang === 'zh' ? 'zh-TW' : 'en')
+  await clock.advance(400)
+  const call = async (tool: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
+  const close = (extra: object = {}) => call('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...extra })
+  const status = () => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status as string
+  const pane = async () => {
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    await ui.unmount()
+
+    return texts.join('\n')
+  }
+  const drawn = async () => {
+    const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
+    const alt = String((await band.find({ type: 'Svg' }))?.props.alt ?? '')
+    await band.unmount()
+
+    return alt
+  }
+
+  return { files, call, close, status, pane, drawn }
+}
+
+for (const lang of ['zh', 'en'] as const) {
+  const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
+  const awaits = lang === 'zh' ? '[待 QA]' : '[Awaiting QA]'
+  const step = (name: 'stopped' | 'asking' | 'limit') => t('progress.at', { pct: 25, step: t(`progress.step.${name}`) })
+  const UNFINISHED: [string, Parameters<typeof goneWorld>[3], () => { why: string; tag: string; label: string; at: string }][] = [
+    ['steps left', { track: { plan: [{ content: 'Write the tests', status: 'in_progress' }] } }, () => ({ why: t('blocker.why.open'), tag: statusText('open', null, 'tag'), label: statusText('open', null, 'label'), at: step('stopped') })],
+    ['interrupted', { track: { endedInError: true } }, () => ({ why: t('blocker.why.error'), tag: statusText('open', null, 'tag'), label: statusText('open', null, 'label'), at: step('stopped') })],
+    ['reported in progress', { track: { report: { status: 'in_progress', summary: 'Half of it' }, reportAt: NOW - 600_000, background: BACK } }, () => ({ why: t('blocker.why.inProgress'), tag: statusText('open', null, 'tag'), label: statusText('open', null, 'label'), at: step('stopped') })],
+    ['a usage limit', { track: { endedInError: true }, word: { said: "You've hit your session limit · resets 3pm (Asia/Taipei)", isError: true } }, () => ({ why: t('blocker.why.limitResumes', { time: '3pm (Asia/Taipei)' }), tag: statusText('limit', RESETS_3PM, 'tag'), label: statusText('limit', RESETS_3PM, 'label'), at: step('limit') })],
+    ['waiting for the user', { track: { ask: 'Keep the v1 columns?' } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
+    ["waiting for the user, by the core's report", { track: {}, actor: { report: { status: 'waiting_user', summary: 'Keep the v1 columns?' } } }, () => ({ why: t('blocker.why.asking'), tag: statusText('asking', null, 'tag'), label: statusText('asking', null, 'label'), at: step('asking') })],
+  ]
+  for (const [name, kept, words] of UNFINISHED) {
+    test(`T-114 D (${lang}): an archived owner last seen unfinished holds the close, says which state and what to do (${name})`, options, async ($, on) => {
+      const w = await goneWorld($, on, lang, kept)
+      const { why, tag, label } = words()
+      const refused = await w.close()
+      expect(refused).toContain('Acme coupons')
+      expect(refused).toContain(why)
+      expect(refused).toContain(t('blocker.goneNext'))
+      expect(refused).toContain('force: true')
+      expect(w.status()).toBe('open')
+      const shown = await w.call('board')
+      expect(shown).toContain(t('board.attention.lostOpen', { code: 'T-01', text: 'v1 設計定案 1', owner: 'Acme coupons (local_gone)', tag }))
+      expect(await w.pane()).toContain(t('pane.ownerGoneOpen', { title: 'Acme coupons', status: label }))
+    })
+    test(`T-114 D (${lang}): its item is at the step it stopped at, not awaiting QA (${name})`, options, async ($, on) => {
+      const w = await goneWorld($, on, lang, kept)
+      expect(await w.call('board')).not.toContain(awaits)
+      expect(await w.drawn()).toContain(words().at)
+    })
+  }
+
+  for (const [answer, run, why] of [
+    ['still runs', { status: 'in_progress', conclusion: '' }, () => t('blocker.ciRunning')],
+    ['failed', { status: 'completed', conclusion: 'failure' }, () => t('blocker.ciFailedOn', { target: 'run 7001234567' })],
+    ['passed', { status: 'completed', conclusion: 'success' }, null],
+  ] as const) test(`T-114 D (${lang}): an archived owner that waited on CI is judged by what GitHub says now (${answer})`, options, async ($, on) => {
+    const host: Host = argv => (argv[0] === 'gh' ? { exitCode: 0, stdout: JSON.stringify(argv[2] === 'view' ? run : [run]) } : null)
+    const w = await goneWorld($, on, lang, { track: { report: { status: 'waiting_ci', summary: 'Pushed', ci: 'https://github.com/acme/shop/actions/runs/7001234567' }, reportAt: NOW - 600_000 } }, host)
+    const refused = await w.close()
+    expect(w.status()).toBe(why ? 'open' : 'done')
+    if (!why) return
+    expect(refused).toContain(why())
+    expect(refused).toContain(t('blocker.goneNext'))
+  })
+
+  test(`T-114 D (${lang}): another owner, or the user's word with force and a note, closes it`, options, async ($, on) => {
+    const w = await goneWorld($, on, lang, { track: { ask: 'Keep the v1 columns?' } })
+    await w.close()
+    expect(w.status()).toBe('open')
+    await w.call('ledger', { action: 'update', id: 1, status: 'done', force: true, note: 'The user confirmed it in chat' })
+    expect(w.status()).toBe('done')
+    await w.call('ledger', { action: 'update', id: 1, status: 'open', owner: 'local_open' })
+    expect(w.status()).toBe('open')
+    await w.close()
+    expect(w.status()).toBe('done')
+  })
+
+  const FINISHED: [string, Parameters<typeof goneWorld>[3]][] = [
+    ['reported done', { track: { report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: NOW - 600_000 } }],
+    ['its last words leave nothing', { track: { lastAnswer: 'Coupon field added, tests pass.' } }],
+    ['a background program ended with it', { track: { background: BACK } }],
+    ['asked, then reported done through the core', { track: { report: { status: 'waiting_user', summary: 'Which?' }, reportAt: NOW - 600_000 }, actor: { report: { status: 'done', delivery: 'released', summary: 'Released' } } }],
+    ['no record of it', {}],
+  ]
+  for (const [name, kept] of FINISHED) {
+    test(`T-114 D (${lang}): an archived owner that had finished closes as before (${name})`, options, async ($, on) => {
+      const w = await goneWorld($, on, lang, kept)
+      const shown = await w.call('board')
+      expect(shown).toContain(t('board.attention.lost', { code: 'T-01', text: 'v1 設計定案 1', owner: 'local_gone' }))
+      expect(shown).toContain(awaits)
+      await w.close()
+      expect(w.status()).toBe('done')
+    })
+  }
 }

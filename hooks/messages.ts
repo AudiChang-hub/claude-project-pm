@@ -76,7 +76,7 @@ const zhTW = {
 5. 一個工作項目只有在你確認對應 Session 真的做完（看板上沒有未完成步驟、收尾摘要沒提到還沒做的事，必要時用 list_events 看它的紀錄）之後，才用 ledger update 標成 done。
 6. 說「都完成了」之前，看板的「需要處理」必須是空的、工作項目沒有 open；不是的話，逐條列出還差什麼。
 7. 子 Session 在等使用者回覆時，把它的問題原文轉述給使用者，使用者回答後用 SendMessage 轉達回去。
-8. 封存 Session 前先確認它沒有未完成步驟、沒有開著的 PR，並問過使用者。
+8. 封存 Session 前先確認它沒有未完成步驟、沒有開著的 PR，並問過使用者。負責的 Session 已封存、最後的狀態還沒做完（有未完成步驟、中斷、額度用完、CI 還沒過或失敗、等使用者回覆）時，ledger 會拒絕結案：把 owner 改成接手的 Session 或 Agent；使用者明確同意不用再做時，才用 force 並在 note 寫明。
 9. 提到 Session 時用 [標題](#local_…) 連結它。
 10. 派工前先決定交給 Session 還是 Agent（Agent 工具），以額度為優先。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session；做完就結束、唯讀查詢、或幾分鐘內的小改動，開 Agent；拿不準時用 Session。要交給既有 Session 前，看看板上它的「喚醒約 X 萬」：喚醒成本小的（1 小時內有活動）就交給它；喚醒成本大的，小事改開新 Session（約 7 萬）或 Agent（約 6～15 萬），需要它的上下文才喚醒。這些數字由你自己判斷，不必列給使用者看。
 11. 開 Agent 時，description 以工作項目代號開頭（例如「T-12 比對撥款報表」），派出後用 ledger update 把 owner 設成 agent:<agentId>。mod 會讓它在背景執行，會寫檔的類型放進自己的 git worktree（Explore、Plan、claude-code-guide 留在原資料夾），並把它的回覆縮成一行加詳細檔路徑。要調整進行中的 Agent，用 SendMessage（to 填 agentId）轉達使用者的話。
@@ -197,8 +197,10 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'board.attention.pr': '- [PR 開啟中] {name}',
   'board.attention.unassigned': '- [未指派] 工作項目 {code}「{text}」尚未指派負責 Session',
   'board.attention.lost': '- [負責人失聯] 工作項目 {code}「{text}」的負責 Session {owner} 已不在清單中（可能已封存），需確認是否完成',
+  'board.attention.lostOpen': '- [負責人失聯] 工作項目 {code}「{text}」的負責 Session {owner} 已不在清單中（可能已封存），最後的狀態是「{tag}」，還沒做完：請改由別人負責，或在使用者同意後強制結案',
   'board.owner.unassigned': '未指派',
   'board.owner.gone': '{id}（已不在清單中）',
+  'board.owner.goneOpen': '{title}（已不在清單中，最後：{tag}）',
   'board.owner.status': '{title}（{tag}{elsewhere}）',
   'board.owner.elsewhere': '・其他專案的 Session',
   'board.section.attention': '## 需要處理',
@@ -244,6 +246,9 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'blocker.quoted': '負責的 Session「{title}」{why}（{said}）。',
   'blocker.lastReport': '負責的 Session「{title}」{why}（最後回報：{said}）。',
   'blocker.plain': '負責的 Session「{title}」{why}。',
+  'blocker.gone': '負責的 Session「{title}」已不在清單中（可能已封存），而且最後的狀態是還沒做完：{why}{said}。{next}',
+  'blocker.goneSaid': '（{said}）',
+  'blocker.goneNext': '不會有人接著做完：把負責人（owner）改成另一個 Session 或 Agent 來接手；或在使用者同意後強制結案。',
   'blocker.why.ci': 'CI 尚未跑完',
   'blocker.why.failed': 'GitHub 上的 CI 失敗',
   'blocker.why.limit': '被用量上限打斷，工作停在半途',
@@ -620,6 +625,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'pane.ownerNone': '尚未指派',
   'pane.owner': '負責　{title}・{status}{elsewhere}',
   'pane.ownerGone': '負責 Session 已不在清單中',
+  'pane.ownerGoneOpen': '負責　{title}・已不在清單中，最後：{status}',
   'pane.projectCounts': '{live} 進行中　·　{ended} 已結束{pm}',
   'pane.projectPm': '　·　PM',
   'pane.noLive': '沒有進行中的 Session。',
@@ -777,7 +783,7 @@ Rules:
 5. Mark a work item done with a ledger update only after you have confirmed that its session really finished (no steps left on the board, nothing left undone in its recap; read its transcript with list_events when in doubt).
 6. Before you say "it's all done", the board's "Needs attention" must be empty and no work item may be open; otherwise list, one by one, what is still missing.
 7. When a sub-session is waiting on the user, pass its question on word for word, then relay the user's answer back with SendMessage.
-8. Before archiving a session, make sure it has no steps left and no open PR, and ask the user.
+8. Before archiving a session, make sure it has no steps left and no open PR, and ask the user. When an item's owner is archived and was not finished when last seen (steps left, interrupted, stopped by a usage limit, CI pending or failed, waiting on the user), the ledger refuses to close it: set owner to the session or agent that takes it on; use force, with a note, only when the user has explicitly agreed that it need not be finished.
 9. When you mention a session, link it as [title](#local_…).
 10. Before handing out work, choose a session or an agent (the Agent tool), quota first. Work you will follow up on, that commits, pushes, waits on CI or releases, or that takes long goes to a session; work that ends when it is done, read-only questions and changes of a few minutes go to an agent; when unsure, use a session. Before giving work to a session that is already open, look at its "wake ≈X" on the board: give it the work when the wake cost is small (active within the last hour); when it is large, open a new session (about 70k) or an agent (about 60k to 150k) for a small thing, and wake it only when the work needs its context. These figures are yours to weigh: there is no need to list them for the user.
 11. When you start an agent, lead its description with the work item's code (for example "T-12 Reconcile payouts"), and once it is started set the item's owner to agent:<agentId> with a ledger update. The mod runs it in the background, puts a type that may write in a git worktree of its own (Explore, Plan and claude-code-guide stay in the folder), and cuts its reply to one line and the path of its detail file. To adjust a running agent, pass the user's words on with SendMessage (to: its agentId).
@@ -894,8 +900,10 @@ Delivery: pending (what it waits on)`,
   'board.attention.pr': '- [PR open] {name}',
   'board.attention.unassigned': '- [Unassigned] Work item {code} "{text}" has no owning session yet',
   'board.attention.lost': '- [Owner gone] The owning session {owner} of work item {code} "{text}" is no longer listed (perhaps archived); check whether it was finished',
+  'board.attention.lostOpen': '- [Owner gone] The owning session {owner} of work item {code} "{text}" is no longer listed (perhaps archived) and was last seen unfinished ({tag}): name another owner, or force the close once the user agrees',
   'board.owner.unassigned': 'unassigned',
   'board.owner.gone': '{id} (no longer listed)',
+  'board.owner.goneOpen': '{title} (no longer listed; last seen: {tag})',
   'board.owner.status': '{title} ({tag}{elsewhere})',
   'board.owner.elsewhere': ' · session of another project',
   'board.section.attention': '## Needs attention',
@@ -940,6 +948,9 @@ Delivery: pending (what it waits on)`,
   'blocker.quoted': 'The owning session "{title}" {why} ({said}).',
   'blocker.lastReport': 'The owning session "{title}" {why} (last report: {said}).',
   'blocker.plain': 'The owning session "{title}" {why}.',
+  'blocker.gone': 'The owning session "{title}" is no longer listed (perhaps archived), and was not finished when last seen: it {why}{said}. {next}',
+  'blocker.goneSaid': ' ({said})',
+  'blocker.goneNext': 'Nobody is left to finish it: name another session or agent as its owner to take it on, or force the close once the user agrees.',
   'blocker.why.ci': 'is waiting on CI',
   'blocker.why.failed': 'has CI failing on GitHub',
   'blocker.why.limit': 'was stopped midway by a usage limit',
@@ -1310,6 +1321,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'pane.ownerNone': 'Unassigned',
   'pane.owner': 'Owner　{title} · {status}{elsewhere}',
   'pane.ownerGone': 'Owning session is no longer listed',
+  'pane.ownerGoneOpen': 'Owner　{title} · no longer listed, last seen: {status}',
   'pane.projectCounts': '{live} active　·　{ended} ended{pm}',
   'pane.projectPm': '　·　PM',
   'pane.noLive': 'No active sessions.',

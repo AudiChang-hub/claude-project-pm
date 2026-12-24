@@ -4,12 +4,12 @@
  * the core's hooks stand aside where the mod keeps each session's record. Acme data in a temporary home only.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
-import { STATUS, ago, boardText, keyFile, kpiOf, projectKey } from '../../hooks/sessions'
+import { STATUS, ago, boardText, keyFile, kpiOf, projectKey, statusText } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
 import { ROUND_FRESH_MS, projectSessions } from '../src/actors'
 import { boardCommand } from '../src/cli'
@@ -591,6 +591,70 @@ for (const lang of LANGS) {
       const actor = await actorOf()
       assert.deepEqual([actor.status, actor.background, actor.isActive], ['done', background, true])
       assert.ok((await boardOf(w.ctx('local_pm'), ref, false)).text.includes(background))
+    })
+
+    test('an archived owner last seen unfinished holds the close, and the boards say where it stood; one that had finished closes as before (T-114 D)', async () => {
+      const last = NOW - 2 * 3_600_000
+      const kept = (extra: Partial<Track>) => write(join(legacy, 'sessions', 'local_gone.json'), track('local_gone', w.repo, { title: 'Acme coupons', lastAnswer: 'ok', turnAt: last, planAt: last, ...extra }))
+      /** The item as new: the core's own copy, with the verdicts given so far, goes. */
+      const fresh = () => {
+        rmSync(paths(w.env).project(ref), { force: true })
+        ledgerOf([item(1, 'local_gone', 'open', NOW - 6 * 3_600_000)])
+      }
+      const wordOf = (word: object | null) => {
+        const file = join(legacy, 'rounds', 'local_pm.json')
+        const round = JSON.parse(readFileSync(file, 'utf8'))
+        const { local_gone: _old, ...rest } = round.lastWords
+        write(file, { ...round, lastWords: { ...rest, ...(word ? { local_gone: { isAsking: false, isWaiting: false, activity: new Date(last).toISOString(), error: null, ...word } } : {}) } })
+      }
+      const resets = { said: '', resets: '3pm (Asia/Taipei)' }
+      const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const saved = async () => (await loadProject(ref, w.env)).ledger[0]!.status
+      const state = (status: 'open' | 'limit' | 'asking' | 'ci', limit: typeof resets | null = null) => ({ tag: statusText(status, limit, 'tag'), label: statusText(status, limit, 'label') })
+      const unfinished: [string, Partial<Track>, object | null, string, { tag: string; label: string }, 'stopped' | 'limit' | 'asking' | null][] = [
+        ['steps left', { plan: [{ content: 'Write the tests', status: 'pending' }] }, null, t('blocker.why.open'), state('open'), 'stopped'],
+        ['interrupted', { endedInError: true }, null, t('blocker.why.error'), state('open'), 'stopped'],
+        ['a usage limit', { endedInError: true }, { said: "You've hit your session limit · resets 3pm (Asia/Taipei)", isError: true }, t('blocker.why.limitResumes', { time: '3pm (Asia/Taipei)' }), state('limit', resets), 'limit'],
+        ['waiting for the user', { ask: 'Keep the v1 columns?' }, null, t('blocker.why.asking'), state('asking'), 'asking'],
+        ['CI not finished', { report: { status: 'waiting_ci', summary: 'Pushed' }, reportAt: last }, null, t('blocker.ciRunning'), state('ci'), null],
+      ]
+      for (const [name, extra, word, why, { tag, label }, step] of unfinished) {
+        fresh()
+        kept(extra)
+        wordOf(word)
+        const { text, peopleText, json } = await boardOf(w.ctx('local_pm'), ref, false)
+        if (step) assert.equal(json.items[0]!.qaShown, null, name)
+        const line = (owner: string) => t('board.attention.lostOpen', { code: 'T-01', text: 'Item 1', owner, tag })
+        assert.ok(text.includes(line('Acme coupons (local_gone)')), `${name}\n${text}`)
+        assert.ok(peopleText.includes(line('Acme coupons')), name)
+        assert.equal((json.items[0] as unknown as { ownerLine: string }).ownerLine, t('pane.ownerGoneOpen', { title: 'Acme coupons', status: label }), name)
+        // Never listed or counted as a session (T-59); and no later step than it is at.
+        assert.ok(!json.actors.some(a => a.id === 'local_gone'), name)
+        if (step) assert.ok(JSON.stringify(json.cosmos.wide.bodies).includes(t('progress.at', { pct: 25, step: t(`progress.step.${step}`) })), name)
+        const refused = await close()
+        for (const part of ['Acme coupons', why, t('blocker.goneNext')]) assert.ok(refused.includes(part), `${name}: ${part}\n${refused}`)
+        assert.equal(await saved(), 'open', name)
+      }
+      // The user's word, with force and a note.
+      await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', force: true, note: 'The user confirmed it in chat' })
+      assert.equal(await saved(), 'done')
+      wordOf(null)
+      for (const extra of [{ report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: last }, { lastAnswer: 'Coupon field added.' }, { background: [{ id: 'b1', label: 'acme dev server', at: last }] }] as Partial<Track>[]) {
+        fresh()
+        kept(extra)
+        assert.equal((await boardOf(w.ctx('local_pm'), ref, false)).json.items[0]!.qaShown, 'awaiting')
+        await close()
+        assert.equal(await saved(), 'done', JSON.stringify(extra))
+      }
+      // Asked, then reported done through the core's own tool.
+      fresh()
+      kept({ ask: 'Keep the v1 columns?', report: { status: 'waiting_user', summary: 'Which?' }, reportAt: last })
+      await reported('local_gone', 'Acme coupons', 'waiting_user', 'Which?', last + 60_000)
+      assert.ok((await close()).includes(t('blocker.why.asking')))
+      kept({ report: { status: 'waiting_user', summary: 'Which?' }, reportAt: last })
+      await reported('local_gone', 'Acme coupons', 'done', 'Released', last + 120_000)
+      await close()
+      assert.equal(await saved(), 'done')
     })
 
     test('items an older core closed without closedAt get their last update as it, once, after a backup, with nothing else changed (T-74)', async () => {

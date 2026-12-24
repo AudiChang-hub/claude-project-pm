@@ -6,11 +6,11 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, kpiOf, groupProjects, hasDelivered, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import { progressOf } from './progress'
-import type { Project, Status } from './sessions'
+import type { GoneOwner, Project, Status } from './sessions'
 import { archive, claimOffered, dataDir, dismissBand, getMine, readJson, refresh, startPmSession } from './actions'
 import { t } from './messages'
 import { openWebBoard } from './webboard'
@@ -43,6 +43,7 @@ const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as Agen
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
+const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 
 /** An agent state's look, in the hues of the session statuses that mean the same (hooks/sessions.ts AGENT_STATUS). */
@@ -191,9 +192,10 @@ async function readPaneInputs($: EngineInterface) {
   // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const liveFigures = await read($, liveContext)
+  const gone = await read($, goneOwners)
   const now = await $.clock.now()
 
-  return { self, state, words, all, ci, push, files, myAgents, liveFigures, now }
+  return { self, state, words, all, ci, push, files, myAgents, liveFigures, gone, now }
 }
 type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -202,7 +204,7 @@ type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
  * the project's history, for the view asked (`view`: one project, or all of them).
  */
 function paneModel(d: PaneInputs, view: Scope) {
-  const { self, state, words, all, ci, push, files, myAgents, liveFigures, now } = d
+  const { self, state, words, all, ci, push, files, myAgents, liveFigures, gone, now } = d
   // Every project's ledger: an owner may work from another project's folder.
   const allItems = Object.values(files).flatMap(file => file.ledger)
   const settled = (id: string) => settledAt(id, allItems)
@@ -252,7 +254,9 @@ function paneModel(d: PaneInputs, view: Scope) {
     const owner = sessionOwner(item.owner)
 
     // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
-    return qaShown(item, !owner || (!heldStatusOf(owner, words[owner.id], now) && isDeliveredStatus(statusOfOne(owner))))
+    if (!owner) return qaShown(item, hasGoneDelivered(goneOf(gone, item.owner)))
+
+    return qaShown(item, !heldStatusOf(owner, words[owner.id], now) && isDeliveredStatus(statusOfOne(owner)))
   }
   /** Who checked an item, as people read it (T-43): an agent by its task, a session by its name, else a short id. */
   const whoIs = (id: string) => {
@@ -317,8 +321,10 @@ function paneModel(d: PaneInputs, view: Scope) {
     items: ledgers.map(({ project, item }) => {
       const qa = qaOfItem(item, project)
       const one = sessionOwner(item.owner)
-      const session = one && { ...one, ...all[one.id], status: statusOfOne(one), words: ciWords(all[one.id], words[one.id]) }
-      const progress = progressOf(item, { qa, agent: agentOwner(item.owner), session, ci: one && ci[one.id] }) ?? undefined
+      // An owner no longer listed: at the step it stopped at (T-114).
+      const lost = one ? undefined : goneOf(gone, item.owner)
+      const session = one ? { ...one, ...all[one.id], status: statusOfOne(one), words: ciWords(all[one.id], words[one.id]) } : lost && goneFacts(lost)
+      const progress = progressOf(item, { qa, agent: agentOwner(item.owner), session, ci: one ? ci[one.id] : lost?.ci }) ?? undefined
 
       return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note, progress }
     }),
@@ -334,7 +340,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const { Box, Text, Button } = els
   const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
   const inputs = await readPaneInputs($)
-  const { self, state, words, all, files, myAgents, liveFigures, now } = inputs
+  const { self, state, words, all, files, myAgents, liveFigures, gone, now } = inputs
   const view = await read($, scope)
   const asking = await read($, confirm)
   const working = await read($, busy)
@@ -660,6 +666,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const owner = sessionOwner(item.owner)
     // An agent owner: the PM's agent, by its record (its name without the item code the row already shows).
     const agent = agentOwner(item.owner)
+    // Gone from the list, and last seen unfinished (T-114): by name, with where it stood.
+    const lost = owner || agent ? undefined : goneOf(gone, item.owner)
     const elsewhere = owner && !project.sessions.includes(owner) ? t('pane.elsewhere') : ''
     const ownerText = !item.owner
       ? t('pane.ownerNone')
@@ -667,7 +675,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         ? t('pane.ownerAgent', { name: agentName(agent).replace(/^\s*T-\d+\s*/i, ''), status: agentStateText(agent) })
         : owner
           ? t('pane.owner', { title: sessionName(owner, all[owner.id]), status: labelOf(owner, statusOfOne(owner)), elsewhere })
-          : t('pane.ownerGone')
+          : isGoneOpen(lost)
+            ? t('pane.ownerGoneOpen', { title: sessionName(lost.session, lost.track), status: goneStatusText(lost, 'label') })
+            : t('pane.ownerGone')
     const isKnown = !!owner || !!agent
     const qa = qaOfItem(item, project)
 

@@ -38,6 +38,9 @@ import {
   deliveryText,
   emptyProject,
   errorEndOf,
+  goneBlocker,
+  goneOwnerOf,
+  goneSessionOf,
   groupProjects,
   hasReport,
   heldStatusOf,
@@ -82,7 +85,7 @@ import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
-import type { CiRun, Project, Status } from './sessions'
+import type { CiRun, GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
 import { getThresholds } from './context'
 
@@ -101,6 +104,7 @@ const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
+const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 
 export const MGMT = 'ccd_session_mgmt'
 export const STARTER = 'ccd_session'
@@ -769,8 +773,9 @@ export async function catchUp($: EngineInterface, list: Session[], asked = list,
   // the same write as the words just read, so no board shows what an unread transcript leaves in between.
   const held = heldWords(list, asked, tracked, known, fresh, now)
   if (stale.length === 0 && Object.keys(held).length === 0) return
+  const isWanted = await wantedIds($, list)
   await update($, lastWords, all => {
-    const kept = Object.fromEntries(Object.entries(all).filter(([id]) => list.some(s => s.id === id)))
+    const kept = Object.fromEntries(Object.entries(all).filter(([id]) => isWanted(id)))
 
     return { ...kept, ...fresh, ...held }
   })
@@ -930,8 +935,9 @@ export async function verifyCi($: EngineInterface, list: Session[], candidates =
       await checkCi($, one.id, one.cwd, text, all[one.id]?.turnAt || Date.parse(one.lastActivityAt) || now)
     }
     // Checks for sessions gone from the list go too.
-    if (Object.keys(held).some(id => !list.some(one => one.id === id))) {
-      await update($, ciChecks, c => Object.fromEntries(Object.entries(c).filter(([id]) => list.some(one => one.id === id))))
+    const isWanted = await wantedIds($, list)
+    if (Object.keys(held).some(id => !isWanted(id))) {
+      await update($, ciChecks, c => Object.fromEntries(Object.entries(c).filter(([id]) => isWanted(id))))
     }
   } finally {
     isCheckingCi = false
@@ -975,9 +981,50 @@ export async function verifyPushes($: EngineInterface, list: Session[], asked = 
     if (!one.isRunning) await checkPush($, one.id, one.cwd, ciWords(all[one.id], words[one.id]))
   }
   const held = await read($, pushChecks)
-  if (Object.keys(held).some(id => !list.some(one => one.id === id))) {
-    await update($, pushChecks, c => Object.fromEntries(Object.entries(c).filter(([id]) => list.some(one => one.id === id))))
+  const isWanted = await wantedIds($, list)
+  if (Object.keys(held).some(id => !isWanted(id))) {
+    await update($, pushChecks, c => Object.fromEntries(Object.entries(c).filter(([id]) => isWanted(id))))
   }
+}
+
+// ── Owners the app no longer lists (T-114) ──
+
+/** The sessions that own open work items and are not in the list, but for this session itself, which the list leaves out. */
+async function goneOwnerIds($: EngineInterface, list: Session[]): Promise<string[]> {
+  const self = await read($, me)
+  const owners = Object.values(await read($, projects)).flatMap(file => file.ledger.filter(item => item.status === 'open' && item.owner?.trim() && !isAgentId(item.owner)).map(item => item.owner!.trim()))
+
+  return [...new Set(owners)].filter(id => !isSelf(id, self) && !list.some(one => isSameId(one.id, id)))
+}
+
+/** Whether what is kept of a session (its last word, its CI and push) is still wanted: it is listed, or owns an open work item. */
+async function wantedIds($: EngineInterface, list: Session[]): Promise<(id: string) => boolean> {
+  const gone = await goneOwnerIds($, list)
+
+  return id => list.some(one => one.id === id) || gone.some(one => isSameId(one, id))
+}
+
+/** Where an owner no longer listed last stood: by its record (the mod's and the core's), its last word, git and GitHub. */
+async function readGone($: EngineInterface, id: string): Promise<GoneOwner | null> {
+  const own = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
+  const actor = await readJson<CoreActor>($, `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`)
+  const gone = goneSessionOf(id, trackWithReport(own, actor), (await read($, lastWords))[id])
+  if (!gone) return null
+  const { session, track, word } = gone
+  const said = ciWords(track, word)
+  const ci = isCiPending(said) ? await checkCi($, id, session.cwd, said, track?.turnAt || Date.parse(session.lastActivityAt) || 0) : undefined
+
+  return goneOwnerOf(gone, ci, await checkPush($, id, session.cwd, said))
+}
+
+/** Keeps where each of them stood for the boards to draw. None while the list is empty: that says nothing of who is gone. */
+async function noteGone($: EngineInterface, list: Session[]) {
+  const found: Record<string, GoneOwner> = {}
+  for (const id of list.length ? await goneOwnerIds($, list) : []) {
+    const gone = await readGone($, id)
+    if (gone) found[id] = gone
+  }
+  if (!sameJson(await read($, goneOwners), found)) await update($, goneOwners, () => found)
 }
 
 /** Each project file's mtimes when it was last read, in the mod's folder and the core's (`<mine>:<core>`): an unchanged pair is not read again. */
@@ -1263,6 +1310,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
       () => catchUp($, list, asked, goesOn),
       () => verifyCi($, list, asked),
       () => verifyPushes($, list, asked),
+      () => noteGone($, list),
       async () => (self?.isPm ? checkAgents($) : undefined),
       () => rememberShown($, list, asked),
       () => announce($),
@@ -1983,6 +2031,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
   const now = await $.clock.now()
   const isIncludingDone = input.include_done === true
   const live = await read($, liveContext)
+  const gone = await read($, goneOwners)
   const groups = groupProjects(state.list)
   const chosen: Project[] =
     input.scope === 'all' || !self
@@ -1995,6 +2044,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         project: { name: p.name, path: p.path },
         sessions: p.sessions,
         everyone: state.list,
+        gone,
         tracks: all,
         words,
         ci,
@@ -2039,7 +2089,12 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
   const track = hasReport(kept) ? (one ? liveTracks([one], { [ownerId]: kept }, words)[ownerId] : kept) : undefined
   const title = sessionName({ id: ownerId, title: one?.title }, track)
   if (!one) {
-    // Gone from the list (archived): its last words still count, and GitHub and git still answer for them.
+    // Gone from the list (archived): not finished when it was last seen, nobody is left to finish it (T-114). This
+    // session itself, which the list leaves out, goes by its words below.
+    const gone = isSelf(ownerId, await read($, me)) ? null : await readGone($, ownerId)
+    const refusal = gone && goneBlocker(gone)
+    if (refusal) return refusal
+    // Its last words still count, and GitHub and git still answer for them.
     if (!track) return null
     const said = latestWords(track)
     if (isCiPending(said)) {
