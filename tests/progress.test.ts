@@ -92,6 +92,14 @@ test('a failed QA, a failed CI and an owner that stopped are said, and never at 
   expect(said(work(), { qa: 'pass', session: by('stale', after) })).toBe('85 qaPassed')
 })
 
+test('an agent that left only changes nobody committed has stopped at the step it had reached; one with a commit found waits for QA (T-114)', () => {
+  const left = (extra: object) => ({ ...agent('verify'), commit: undefined, ...extra })
+  expect(said(work({ owner: 'agent:a1' }), { qa: null, agent: left({ uncommitted: 2 }) })).toBe('25 stopped')
+  expect(said(work({ owner: 'agent:a1' }), { qa: null, agent: left({}) })).toBe('25 started')
+  expect(said(work({ owner: 'agent:a1' }), { qa: 'awaiting', agent: left({ commit: '3fa1c2e', isCommitFound: true, uncommitted: 2 }) })).toBe('70 waitingQa')
+  expect(said(work({ owner: 'agent:a1' }), { qa: 'pass', agent: left({ commit: '3fa1c2e', isCommitFound: false, uncommitted: 2 }) })).toBe('85 stopped')
+})
+
 test('no open item reads 100, whatever its facts (T-116)', () => {
   const statuses: Status[] = ['running', 'asking', 'failed', 'limit', 'open', 'unreleased', 'ci', 'waiting', 'done', 'stale']
   for (const qa of [null, 'awaiting', 'pass', 'fail', 'skipped'] as const)

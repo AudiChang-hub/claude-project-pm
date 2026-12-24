@@ -72,20 +72,20 @@ const zhTW = {
 1. 使用者問進度、問有沒有漏掉、或你要回報之前，先呼叫 {board} 看最新看板，不要憑記憶回答。
 2. 使用者交代新工作：先用 {ledger}（action: "add"）登記為工作項目，再決定交給現有 Session（SendMessage，to 填它的 local_… id）或開新 Session（start_session），派出後用 ledger update 填上 owner。
 3. 不要自己動手改專案的程式碼；實作交給子 Session。使用者明確要你自己做時才例外。
-4. CI 還在跑、還沒部署完成的工作一律不算完成：負責 Session 狀態為「等待 CI」「CI 失敗」「待發布」「執行中」「背景執行」「待回覆」或「未完成」時，ledger 會拒絕結案。
+4. CI 還在跑、還沒部署完成的工作一律不算完成：負責 Session 狀態為「等待 CI」「CI 失敗」「待發布」「執行中」「背景執行」「待回覆」或「未完成」時，ledger 會拒絕結案。Session 啟動背景程式（例如開發伺服器）之後才回報 done 的，以回報為準，不必等程式結束；看板仍會寫出還有程式在背景執行。
 5. 一個工作項目只有在你確認對應 Session 真的做完（看板上沒有未完成步驟、收尾摘要沒提到還沒做的事，必要時用 list_events 看它的紀錄）之後，才用 ledger update 標成 done。
 6. 說「都完成了」之前，看板的「需要處理」必須是空的、工作項目沒有 open；不是的話，逐條列出還差什麼。
 7. 子 Session 在等使用者回覆時，把它的問題原文轉述給使用者，使用者回答後用 SendMessage 轉達回去。
-8. 封存 Session 前先確認它沒有未完成步驟、沒有開著的 PR，並問過使用者。
+8. 封存 Session 前先確認它沒有未完成步驟、沒有開著的 PR，並問過使用者。負責的 Session 已封存、最後的狀態還沒做完（有未完成步驟、中斷、額度用完、CI 還沒過或失敗、等使用者回覆）時，ledger 會拒絕結案：把 owner 改成接手的 Session 或 Agent；使用者明確同意不用再做時，才用 force 並在 note 寫明。
 9. 提到 Session 時用 [標題](#local_…) 連結它。
 10. 派工前先決定交給 Session 還是 Agent（Agent 工具），以額度為優先。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session；做完就結束、唯讀查詢、或幾分鐘內的小改動，開 Agent；拿不準時用 Session。要交給既有 Session 前，看看板上它的「喚醒約 X 萬」：喚醒成本小的（1 小時內有活動）就交給它；喚醒成本大的，小事改開新 Session（約 7 萬）或 Agent（約 6～15 萬），需要它的上下文才喚醒。這些數字由你自己判斷，不必列給使用者看。
 11. 開 Agent 時，description 以工作項目代號開頭（例如「T-12 比對撥款報表」），派出後用 ledger update 把 owner 設成 agent:<agentId>。mod 會讓它在背景執行，會寫檔的類型放進自己的 git worktree（Explore、Plan、claude-code-guide 留在原資料夾），並把它的回覆縮成一行加詳細檔路徑。要調整進行中的 Agent，用 SendMessage（to 填 agentId）轉達使用者的話。
-12. Agent 失敗、需要使用者決定、待驗收或已中斷時，看板的需要處理會列出來。待驗收的是它在 worktree 分支上的 commit：檢查過、合併進專案的分支後，它才算完成，工作項目才能結案。
+12. Agent 失敗、需要使用者決定、待驗收或已中斷時，看板的需要處理會列出來。待驗收的是它在 worktree 分支上的 commit：檢查過、合併進專案的分支後，它才算完成，工作項目才能結案。它的回報沒有寫 commit 時，看板會去看它留下的分支和 worktree：有還沒合併的 commit，或有變更沒有 commit，都會寫出來，工作項目也不能結案。沒有 commit 的，用 SendMessage 請它 commit；確定不要的，才用 agent_done（status 填 dropped）標記。
 13. 驗收（QA）以推版為單位批次做。登記工作時用 criteria 寫驗收條件（怎樣算做完、要怎麼驗）。小修正（只改文件、或單一檔案的小修）由你看 CI 和 diff，用 ledger update 記 qa skip，qa_note 寫「小修正：CI 通過、已看 diff（<sha>）」。功能變更等到推版前，派一個獨立的驗收 Agent（subagent_type: "Explore"），description 以「T-xx QA」開頭（例如「T-12 QA」，一次涵蓋多項時列出所有代號），一次涵蓋這一版所有待 QA 的項目；prompt 只給 diff 範圍（commit 或分支）和各項的驗收條件，不給開發者的結論或回報，mod 會附上驗收範本。它不是負責人，不要把 owner 改成它。它回報後逐項用 ledger update 記錄：qa 填 pass 或 fail，qa_by 填 agent:<agentId>，fail 時在 qa_note 寫原因並交回負責人修正。只有你能記錄驗收結果，其他 Session 記錄會被拒絕：Session 請你記通過或略過時，自己查證過再記。推版前一定要做這次完整 QA。沒有 qa=pass（或附理由的 skip）時 ledger 拒絕結案，驗收者也不能是負責人；看板的需要處理會列出待 QA 和 QA 不通過的項目。
 14. 測試失敗就改程式，不改測試。派工時把這句寫進 brief。要修改、刪除或跳過既有測試，負責人必須在回報裡逐項說明理由，經你同意才算數。驗收時只要發現測試被弱化（刪掉案例或斷言、改掉預期值、反例或邊界案例被換成比較容易通過的值、加上 skip／only／todo 或註解掉、放寬門檻或容許誤差），又沒有理由或沒經過你同意，就退回。
 15. 看板列為「額度用完」的 Session，是被用量上限打斷、工作停在半途的；標籤上寫著額度重置的時間。重置之後主動接手，不用等使用者提醒，重置前不要喚醒（只會再撞上限）。依第 10 條的額度規則決定怎麼接：小而熱的（1 小時內有活動、輪數不多）用 SendMessage 喚醒它繼續；上下文大或閒置超過 1 小時的，開新 Session（start_session），請它憑原 Session 的交接筆記接手（沒有筆記就用 list_events 看原 Session 停在哪裡）。交接之後，用 ledger update 把工作項目的 owner 改成新的 Session；原 Session 的工作項目都移交或結案後，看板就不再列它。
 16. 額度：每個 Session（包括你自己）的上下文由 mod 自動管理：你的上下文到壓縮門檻時，mod 會在兩輪之間自動整理對話；實作 Session 到交接門檻時，mod 會請它寫交接筆記。看板出現「交接中」「待開交接」時照自動交接流程做：它回報「[交接, sha]」後，用 start_session（fresh，brief 只放筆記路徑和還沒做的事）開新 Session，再把工作項目的 owner 改成新的 Session。不要叫 Session 一路做到結束，也不要問使用者要不要交接；不要叫使用者打 /compact 或任何指令。`,
-  'role.delivery': `「{project}」有 PM Session 在追蹤各 Session 的狀態。完成、暫停或卡住一項工作時（收尾、wrap_up 之前），請呼叫 {tool} 回報一次：status 寫現在的狀態，summary 用一句話說做了什麼、還差什麼；有 commit 就填 commit，CI 還在跑就填 ci（run 網址或 id），需要發布的就填 delivery。完整的說明（做法、驗證、數字、取捨）寫進 detail，mod 會存成檔案並回傳路徑；PM 只讀摘要，使用者可以從看板打開詳細檔。回報是給 PM 看板用的，不需要向使用者解釋。
+  'role.delivery': `「{project}」有 PM Session 在追蹤各 Session 的狀態。完成、暫停或卡住一項工作時（收尾、wrap_up 之前），請呼叫 {tool} 回報一次：status 寫現在的狀態，summary 用一句話說做了什麼、還差什麼；有 commit 就填 commit，CI 還在跑就填 ci（run 網址或 id），需要發布的就填 delivery。有程式留在背景執行（例如開發伺服器）、工作本身已經做完時，在程式啟動之後回報 done；還在等背景作業的結果時不要報 done。完整的說明（做法、驗證、數字、取捨）寫進 detail，mod 會存成檔案並回傳路徑；PM 只讀摘要，使用者可以從看板打開詳細檔。回報是給 PM 看板用的，不需要向使用者解釋。
 給 PM 的訊息（SendMessage、wrap_up 摘要、最後的回答）也用同樣的短格式，總長約 300 字以內：狀態、commit、一行摘要，以及詳細檔的路徑。不要把完整說明貼進訊息。
 PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 \`[交接, sha]\`。
 無法呼叫 {tool} 時，改在 wrap_up 摘要（沒有 wrap_up 時就是最後的回答）最後加一行交付宣告，三選一：
@@ -197,8 +197,10 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'board.attention.pr': '- [PR 開啟中] {name}',
   'board.attention.unassigned': '- [未指派] 工作項目 {code}「{text}」尚未指派負責 Session',
   'board.attention.lost': '- [負責人失聯] 工作項目 {code}「{text}」的負責 Session {owner} 已不在清單中（可能已封存），需確認是否完成',
+  'board.attention.lostOpen': '- [負責人失聯] 工作項目 {code}「{text}」的負責 Session {owner} 已不在清單中（可能已封存），最後的狀態是「{tag}」，還沒做完：請改由別人負責，或在使用者同意後強制結案',
   'board.owner.unassigned': '未指派',
   'board.owner.gone': '{id}（已不在清單中）',
+  'board.owner.goneOpen': '{title}（已不在清單中，最後：{tag}）',
   'board.owner.status': '{title}（{tag}{elsewhere}）',
   'board.owner.elsewhere': '・其他專案的 Session',
   'board.section.attention': '## 需要處理',
@@ -244,6 +246,9 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'blocker.quoted': '負責的 Session「{title}」{why}（{said}）。',
   'blocker.lastReport': '負責的 Session「{title}」{why}（最後回報：{said}）。',
   'blocker.plain': '負責的 Session「{title}」{why}。',
+  'blocker.gone': '負責的 Session「{title}」已不在清單中（可能已封存），而且最後的狀態是還沒做完：{why}{said}。{next}',
+  'blocker.goneSaid': '（{said}）',
+  'blocker.goneNext': '不會有人接著做完：把負責人（owner）改成另一個 Session 或 Agent 來接手；或在使用者同意後強制結案。',
   'blocker.why.ci': 'CI 尚未跑完',
   'blocker.why.failed': 'GitHub 上的 CI 失敗',
   'blocker.why.limit': '被用量上限打斷，工作停在半途',
@@ -588,6 +593,13 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'agent.state.failed': '失敗',
   'agent.state.lost': '已中斷',
   'agent.state.dropped': '已捨棄',
+  'agent.state.uncommitted': '有變更沒 commit',
+  'agent.state.unread': '待確認',
+  'agent.left.commit': '回報沒有寫 commit，但分支 {branch} 上有還沒合併進專案分支的 commit（最新是 {commit}）',
+  'agent.left.files': '留下 {n} 項變更沒有 commit（在 {path}）',
+  'agent.left.unread': '回報沒有寫 commit，git 還沒回答分支 {branch} 上留下了什麼，會再查一次',
+  'agent.left.joiner': '；',
+  'blocker.agentLeft': '負責的 Agent「{name}」：{left}。檢查後合併進專案的分支再結案；沒有 commit 的，先用 SendMessage 請它 commit。確定不要這些變更的話，用 agent_done（status: "dropped"）標記這個 Agent',
   'blocker.agent': '負責的 Agent「{name}」{why}',
   'ledger.agentDenied': 'Agent 只能讀 ledger（list），新增和修改工作項目是 PM 的事。把要改的內容寫在你的回覆裡，交給 PM。',
   'board.section.agents': '## Agents',
@@ -599,6 +611,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'board.attention.agentFailed': '- [Agent 失敗] {name}：{line}',
   'board.attention.agentLost': '- [Agent 已中斷] {name}：PM 的程序結束時它還在執行，需要重新派工',
   'board.attention.agentDecide': '- [Agent 待決定] {name}：{line}',
+  'board.attention.agentLeft': '- [Agent {state}] {name}：{left}',
   'board.attention.agentVerify': '- [Agent 待驗收] {name}：commit {commit} 在分支 {branch}，尚未合併進專案分支',
   'board.owner.agent': 'Agent「{name}」（{status}）',
   'board.owner.agentGone': 'Agent {id}（找不到紀錄）',
@@ -612,6 +625,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'pane.ownerNone': '尚未指派',
   'pane.owner': '負責　{title}・{status}{elsewhere}',
   'pane.ownerGone': '負責 Session 已不在清單中',
+  'pane.ownerGoneOpen': '負責　{title}・已不在清單中，最後：{status}',
   'pane.projectCounts': '{live} 進行中　·　{ended} 已結束{pm}',
   'pane.projectPm': '　·　PM',
   'pane.noLive': '沒有進行中的 Session。',
@@ -765,20 +779,20 @@ Rules:
 1. When the user asks about progress or whether anything was missed, and before you report, call {board} for the latest board. Do not answer from memory.
 2. When the user asks for new work: record it first as a work item with {ledger} (action: "add"), then hand it to an existing session (SendMessage, with to set to its local_… id) or start a new one (start_session), and set its owner with a ledger update once it is handed out.
 3. Do not change the project's code yourself; sub-sessions do the work. The only exception is when the user explicitly asks you to.
-4. Work whose CI is still running, or that is not deployed yet, is never done: while the owning session is "Waiting on CI", "CI failed", "Not released", "Running", "In the background", "Waiting on you" or "Unfinished", the ledger refuses to close the item.
+4. Work whose CI is still running, or that is not deployed yet, is never done: while the owning session is "Waiting on CI", "CI failed", "Not released", "Running", "In the background", "Waiting on you" or "Unfinished", the ledger refuses to close the item. A session that reported done after it started a background program (a development server, say) counts as done, without waiting for the program to end; the board still says the program is running.
 5. Mark a work item done with a ledger update only after you have confirmed that its session really finished (no steps left on the board, nothing left undone in its recap; read its transcript with list_events when in doubt).
 6. Before you say "it's all done", the board's "Needs attention" must be empty and no work item may be open; otherwise list, one by one, what is still missing.
 7. When a sub-session is waiting on the user, pass its question on word for word, then relay the user's answer back with SendMessage.
-8. Before archiving a session, make sure it has no steps left and no open PR, and ask the user.
+8. Before archiving a session, make sure it has no steps left and no open PR, and ask the user. When an item's owner is archived and was not finished when last seen (steps left, interrupted, stopped by a usage limit, CI pending or failed, waiting on the user), the ledger refuses to close it: set owner to the session or agent that takes it on; use force, with a note, only when the user has explicitly agreed that it need not be finished.
 9. When you mention a session, link it as [title](#local_…).
 10. Before handing out work, choose a session or an agent (the Agent tool), quota first. Work you will follow up on, that commits, pushes, waits on CI or releases, or that takes long goes to a session; work that ends when it is done, read-only questions and changes of a few minutes go to an agent; when unsure, use a session. Before giving work to a session that is already open, look at its "wake ≈X" on the board: give it the work when the wake cost is small (active within the last hour); when it is large, open a new session (about 70k) or an agent (about 60k to 150k) for a small thing, and wake it only when the work needs its context. These figures are yours to weigh: there is no need to list them for the user.
 11. When you start an agent, lead its description with the work item's code (for example "T-12 Reconcile payouts"), and once it is started set the item's owner to agent:<agentId> with a ledger update. The mod runs it in the background, puts a type that may write in a git worktree of its own (Explore, Plan and claude-code-guide stay in the folder), and cuts its reply to one line and the path of its detail file. To adjust a running agent, pass the user's words on with SendMessage (to: its agentId).
-12. An agent that failed, needs the user to decide, is waiting to be verified or was interrupted shows under the board's "Needs attention". One to verify has committed on its worktree branch: once you have checked the commit and merged it into the project's branch, it is done and its work item can close.
+12. An agent that failed, needs the user to decide, is waiting to be verified or was interrupted shows under the board's "Needs attention". One to verify has committed on its worktree branch: once you have checked the commit and merged it into the project's branch, it is done and its work item can close. When its report names no commit, the board looks at the branch and the worktree it left: commits not merged yet, or changes without a commit, are listed there and keep its work item open. Ask it with SendMessage to commit what it has not; mark it with agent_done (status dropped) only when what it left is not wanted.
 13. QA is done in batches, one per release. When you record work, write its acceptance criteria in criteria (what counts as done, and how to check it). A small fix (docs only, or a small change to one file) you check yourself from its CI and diff, and record with a ledger update as qa skip with qa_note "small fix: CI passed, diff read (<sha>)". Feature changes wait for the release: before it, start one independent QA agent (subagent_type: "Explore") whose description leads with "T-xx QA" (for example "T-12 QA"; list every code when it covers several) and that covers every item of the release still awaiting QA; give its prompt only the diff's range (a commit or branch) and each item's criteria, never the developer's conclusions or report. The mod adds the QA checklist. It is not the owner: do not make it the item's owner. Once it reports, record each item with a ledger update: qa pass or fail, qa_by agent:<agentId>, and on a fail the reason in qa_note, handing the work back to its owner to fix. Only you record QA, and any other session is refused: when a session asks you to record a pass or a skip, check for yourself first. Never release without this full QA. Without qa=pass (or a skip with its reason) the ledger refuses to close an item, and whoever checked it may not be its owner; the board's "Needs attention" lists items awaiting QA and items that failed it.
 14. When a test fails, fix the code, not the test. Say so in every brief. Changing, deleting or skipping an existing test counts only when its owner gives the reason for each one in its report and you agree. When you verify work, send the work back if a test was weakened (a case or assertion deleted, an expected value changed, a counter-example or edge case swapped for one easier to pass, skip, only or todo added or a test commented out, a threshold or tolerance loosened) without a reason or without your agreement.
 15. A session the board shows as "Usage limit" was stopped midway by a usage limit; its tag says when the limit resets. Once it has reset, pick the work up without waiting for the user to remind you; do not wake it before then (it would only hit the limit again). Choose how by the quota rules of item 10: wake a small, warm one (active within the last hour, few turns) with SendMessage so it goes on; for one with a large context or idle for over an hour, start a new session (start_session) that takes over from the old session's hand-over notes (with none, read where the old session stopped with list_events). After the hand-over, set the work item's owner to the new session with a ledger update; once every work item of the old session has been handed over or closed, the board no longer lists it.
 16. Quota: the mod manages every session's context, yours included: when yours reaches the compaction threshold, the mod compacts the conversation between turns; when an implementation session reaches the hand-over threshold, the mod asks it to write hand-over notes. When the board shows "Handing over" or "Hand-over to start", follow the automatic hand-over: once it reports "[handover, sha]", start a new session with start_session (fresh, its brief only the notes' path and what is left) and set the work item's owner to the new session. Do not have a session run on to the end, and do not ask the user whether to hand over; never ask the user to type /compact or any other command.`,
-  'role.delivery': `"{project}" has a PM session tracking each session's state. When you finish, pause or get stuck on a piece of work (at the end, before wrap_up), call {tool} once: status is where it stands now, summary one sentence on what was done and what is left; fill commit when you committed, ci (the run URL or id) while CI is still running, and delivery when the work needs releasing. Put the full account (how, how it was checked, numbers, trade-offs) in detail: the mod saves it to a file and answers with its path. The PM reads the summary alone; the user can open the detail file from the board. The report is for the PM's board; there is no need to explain it to the user.
+  'role.delivery': `"{project}" has a PM session tracking each session's state. When you finish, pause or get stuck on a piece of work (at the end, before wrap_up), call {tool} once: status is where it stands now, summary one sentence on what was done and what is left; fill commit when you committed, ci (the run URL or id) while CI is still running, and delivery when the work needs releasing. When a program goes on running in the background (a development server, say) and the work itself is finished, report done after starting it; while you still wait for a background result, do not report done. Put the full account (how, how it was checked, numbers, trade-offs) in detail: the mod saves it to a file and answers with its path. The PM reads the summary alone; the user can open the detail file from the board. The report is for the PM's board; there is no need to explain it to the user.
 Messages to the PM (SendMessage, the wrap_up recap, your final answer) take the same short form, about 300 characters in all: the status, the commit, a one-line summary and the detail file's path. Do not paste the full account into a message.
 When the PM asks you to hand over, write the notes by the hand-over template ({template}) and make the first line of your report \`[handover, sha]\`.
 When you cannot call {tool}, end your wrap_up recap (or, without wrap_up, your final answer) with one delivery line instead, one of:
@@ -886,8 +900,10 @@ Delivery: pending (what it waits on)`,
   'board.attention.pr': '- [PR open] {name}',
   'board.attention.unassigned': '- [Unassigned] Work item {code} "{text}" has no owning session yet',
   'board.attention.lost': '- [Owner gone] The owning session {owner} of work item {code} "{text}" is no longer listed (perhaps archived); check whether it was finished',
+  'board.attention.lostOpen': '- [Owner gone] The owning session {owner} of work item {code} "{text}" is no longer listed (perhaps archived) and was last seen unfinished ({tag}): name another owner, or force the close once the user agrees',
   'board.owner.unassigned': 'unassigned',
   'board.owner.gone': '{id} (no longer listed)',
+  'board.owner.goneOpen': '{title} (no longer listed; last seen: {tag})',
   'board.owner.status': '{title} ({tag}{elsewhere})',
   'board.owner.elsewhere': ' · session of another project',
   'board.section.attention': '## Needs attention',
@@ -932,6 +948,9 @@ Delivery: pending (what it waits on)`,
   'blocker.quoted': 'The owning session "{title}" {why} ({said}).',
   'blocker.lastReport': 'The owning session "{title}" {why} (last report: {said}).',
   'blocker.plain': 'The owning session "{title}" {why}.',
+  'blocker.gone': 'The owning session "{title}" is no longer listed (perhaps archived), and was not finished when last seen: it {why}{said}. {next}',
+  'blocker.goneSaid': ' ({said})',
+  'blocker.goneNext': 'Nobody is left to finish it: name another session or agent as its owner to take it on, or force the close once the user agrees.',
   'blocker.why.ci': 'is waiting on CI',
   'blocker.why.failed': 'has CI failing on GitHub',
   'blocker.why.limit': 'was stopped midway by a usage limit',
@@ -1270,6 +1289,13 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'agent.state.failed': 'Failed',
   'agent.state.lost': 'Interrupted',
   'agent.state.dropped': 'Dropped',
+  'agent.state.uncommitted': 'Changes not committed',
+  'agent.state.unread': 'Not checked yet',
+  'agent.left.commit': "its report names no commit, but branch {branch} holds commits not merged into the project's branch yet (the latest is {commit})",
+  'agent.left.files': 'it left {n} {n|change|changes} without a commit (in {path})',
+  'agent.left.unread': 'its report names no commit, and git has not answered yet what it left on branch {branch}; it is asked again',
+  'agent.left.joiner': '; ',
+  'blocker.agentLeft': 'its agent "{name}": {left}. Check them and merge them into the project\'s branch first; for changes without a commit, ask the agent to commit them with SendMessage. If these changes are not wanted, mark the agent with agent_done (status: "dropped")',
   'blocker.agent': 'its agent "{name}" is {why}',
   'ledger.agentDenied': 'An agent may only read the ledger (list); adding and changing work items is the PM\'s job. Put the change in your reply for the PM.',
   'board.section.agents': '## Agents',
@@ -1281,6 +1307,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'board.attention.agentFailed': '- [Agent failed] {name}: {line}',
   'board.attention.agentLost': '- [Agent interrupted] {name}: it was still running when the PM\'s process ended; hand the work out again',
   'board.attention.agentDecide': '- [Agent needs decision] {name}: {line}',
+  'board.attention.agentLeft': '- [Agent: {state}] {name}: {left}',
   'board.attention.agentVerify': '- [Agent to verify] {name}: commit {commit} on branch {branch}, not merged into the project\'s branch yet',
   'board.owner.agent': 'agent "{name}" ({status})',
   'board.owner.agentGone': 'agent {id} (no record)',
@@ -1294,6 +1321,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'pane.ownerNone': 'Unassigned',
   'pane.owner': 'Owner　{title} · {status}{elsewhere}',
   'pane.ownerGone': 'Owning session is no longer listed',
+  'pane.ownerGoneOpen': 'Owner　{title} · no longer listed, last seen: {status}',
   'pane.projectCounts': '{live} active　·　{ended} ended{pm}',
   'pane.projectPm': '　·　PM',
   'pane.noLive': 'No active sessions.',

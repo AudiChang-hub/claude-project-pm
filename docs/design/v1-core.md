@@ -230,7 +230,7 @@ mod 現在就用相對路徑 import（`./qa`），所以 import `../core/...` �
   actors/<actor id>.json          每個 Session 的回報、任務清單、最後狀態（一個 Session 一檔，只有它自己寫）
   reports/<actor id>/<時間>.md    回報的詳細內容
   reports/agents/<agentId>.md     Agent 的詳細內容
-  server.json                     serve 的 port、pid、token（只有使用者本人可讀）
+  server.json                     serve 的 port、pid、兩把金鑰：網頁的 token、程式的 mcpToken（只有使用者本人可讀）
   install-log.json                init 改過哪些檔、原本內容的備份位置
   bin/project-pm-<版本>[.exe]     init 複製過來的單一執行檔，各工具的設定都指向它（5.4 節）
   （sync/、blocked-terms.txt：原本給多人協作，已取消，不會建立）
@@ -408,7 +408,7 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 | 威脅 | 做法 |
 | --- | --- |
 | 同網路的其他電腦讀到 | 只綁 `127.0.0.1`（和 `::1`）。不提供綁 `0.0.0.0` 的選項 |
-| 本機其他使用者或程式讀到 | `/api/*` 和 `/mcp` 都要 token。token 在 `serve` 第一次啟動時產生（32 bytes 亂數），存在 `~/.project-pm/server.json`，Windows 設成只有本人可讀的 ACL，其他系統 mode 600 |
+| 本機其他使用者或程式讀到 | `/api/*` 和 `/mcp` 各要一把金鑰（T-114）：網頁的 `token` 只能打 `/api/*`，而 `/api/*` 只收 GET；能改資料的 `/mcp` 只收 `mcpToken`，它不會出現在網址、網頁、回應、紀錄或錯誤訊息裡。沒有 `mcpToken` 的 server.json 是舊版伺服器寫的，`open` 不沿用，會另外啟動新版的。兩把都在 `serve` 啟動時產生（各 32 bytes 亂數），存在 `~/.project-pm/server.json`，Windows 設成只有本人可讀的 ACL，其他系統 mode 600 |
 | DNS rebinding（惡意網站把自己的網域解析到 127.0.0.1） | 檢查 `Host` 只能是 `127.0.0.1:<port>`、`localhost:<port>`；`/mcp` 另外檢查 `Origin`，不是本機就拒絕（MCP 規格對 Streamable HTTP 的要求 [M1]） |
 | 網頁被別的網站嵌入或跨站請求 | 回應加 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`；不開 CORS |
 | token 外流到瀏覽紀錄 | 網址用 fragment 帶 token（`/#t=…`），fragment 不會送到伺服器也不進 Referer；頁面讀到後存進 `sessionStorage`，再用 `Authorization` header 送 |

@@ -94,9 +94,26 @@ export function noticesOf(text: string): Notice[] {
   })
 }
 
-/** A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. */
+/**
+ * A line the harness puts before a reply, never its writer's: nothing but one closed tag with a dash in its name, as
+ * `<artifact-content-authored-by-others/>` (some of the reply may be written by others), also with its marks escaped.
+ */
+const MARKER_LINE = /^(?:<|&lt;)[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s[^<>]{0,200})?\/(?:>|&gt;)$/i
+
+/** The marker lines a reply starts with, as they came; none for an ordinary reply, or one that holds nothing else (T-117). */
+export function markersOf(result: string): string[] {
+  const lines = result.split('\n').map(line => line.trim()).filter(Boolean)
+  const real = lines.findIndex(line => !MARKER_LINE.test(line))
+
+  return real > 0 ? lines.slice(0, real) : []
+}
+
+/**
+ * A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. The marker lines the
+ * harness puts before it are not it (markersOf).
+ */
 export function firstLine(result: string): string {
-  return clip(result.split('\n').find(line => line.trim()) ?? '', RESULT_LINE)
+  return clip(result.split('\n').filter(line => line.trim())[markersOf(result).length] ?? '', RESULT_LINE)
 }
 
 /** The commit a first line names: `[done, 3fa1c2e] …`. */
@@ -156,7 +173,8 @@ export function briefOf(detail: string | null, item: number | null, isIsolated: 
 }
 
 /**
- * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in.
+ * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in, under
+ * the marker lines the harness put before it: they tell the PM some of it may be written by others (T-117).
  * Anything else (a background command's notification, an agent the PM did not start) stays as it was.
  */
 export function shortNotices(text: string, known: Readonly<Record<string, AgentRecord>>): string {
@@ -165,7 +183,8 @@ export function shortNotices(text: string, known: Readonly<Record<string, AgentR
     const record = id ? known[id] : undefined
     const result = field(block, 'result')
     if (!record || result === undefined) return whole
-    const line = firstLine(result)
+    // What it left that its report does not say (T-114), under its first line.
+    const line = [...markersOf(result), firstLine(result), leftText(record)].filter(Boolean).join('\n')
     const kept = record.detail ? `${line}\n${t('agent.detailLine', { path: record.detail })}` : line
 
     return whole.replace(/<result>[\s\S]*?<\/result>/, `<result>${kept}</result>`)
@@ -253,6 +272,49 @@ export function withMark(marks: readonly AgentMark[] | undefined, mark: AgentMar
 /** States an agent's work ends in: it needs nothing more, and folds away after a while. */
 export function isSettledAgent(state: AgentState): boolean {
   return state === 'done' || state === 'dropped'
+}
+
+// ── What an agent left that its report does not say (T-114) ──
+
+/** Whether what became of an agent's work is read from the worktree it left: its report named no commit. */
+export function isReadFromWorktree(one: AgentRecord): boolean {
+  return one.isolated && !!one.worktree && (!one.commit || one.isCommitFound !== undefined)
+}
+
+/** Whether changes nobody committed are all that is left of an agent's work: there is nothing to verify or merge yet. */
+export function isLeftUncommitted(one: Pick<AgentRecord, 'state' | 'commit' | 'isCommitFound' | 'uncommitted'>): boolean {
+  return one.state === 'verify' && !!one.uncommitted && (!one.commit || one.isCommitFound === false)
+}
+
+/** An agent's state as people read it; one to verify that has no commit says why there is none. */
+export function agentStateText(one: AgentRecord): string {
+  if (isLeftUncommitted(one)) return t('agent.state.uncommitted')
+
+  return t(one.state === 'verify' && !one.commit ? 'agent.state.unread' : `agent.state.${one.state}`)
+}
+
+/** What an agent to verify left that its report does not say, in words: commits, changes not committed, or not known yet; '' for nothing. */
+export function leftText(one: AgentRecord): string {
+  if (one.state !== 'verify') return ''
+  const { branch = '', path = '' } = one.worktree ?? {}
+  const parts = [
+    one.commit && one.isCommitFound ? t('agent.left.commit', { commit: one.commit, branch }) : '',
+    one.uncommitted ? t('agent.left.files', { n: one.uncommitted, path }) : '',
+  ].filter(Boolean)
+
+  return parts.length || one.commit ? parts.join(t('agent.left.joiner')) : t('agent.left.unread', { branch })
+}
+
+/**
+ * Why an agent that owns a work item keeps it from closing, or null: it is done, or its report named no commit and the
+ * PM said outright that what it left is dropped (agent_done). One rule for the mod's ledger and the core's.
+ */
+export function agentBlocker(one: AgentRecord, marks: readonly AgentMark[] = []): string | null {
+  if (one.state === 'done') return null
+  if (isReadFromWorktree(one) && markOf(one, marks)?.state === 'dropped') return null
+  if (one.state === 'verify' && isReadFromWorktree(one)) return t('blocker.agentLeft', { name: agentName(one), left: leftText(one) })
+
+  return t('blocker.agent', { name: agentName(one), why: t(`agent.state.${one.state}`) })
 }
 
 /** An agent as a short name: its description, else its id. */

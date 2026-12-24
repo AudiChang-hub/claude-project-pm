@@ -164,8 +164,15 @@ export type AgentRecord = {
   result?: string
   /** The file its full account is in: the one it was asked to write, else its final reply saved by the mod. */
   detail?: string
-  /** The commit its first line names. */
+  /** The commit its first line names; else the one found on the branch it left (`isCommitFound`). */
   commit?: string
+  /**
+   * Its report named no commit, so `commit` was looked for in what it left (T-114): true while that holds commits not
+   * merged yet, false once they are. Absent when the report named it.
+   */
+  isCommitFound?: boolean
+  /** How many changes it left in its worktree without a commit (T-114); absent for none, or where git did not say. */
+  uncommitted?: number
   /** The worktree it worked in, from its notification. */
   worktree?: { path: string; branch: string }
   tokens?: number

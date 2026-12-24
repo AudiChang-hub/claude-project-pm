@@ -6,6 +6,7 @@
 // failed CI) or holds it (an owner that stopped, or waits on the person) is said in words and never shows a later step.
 
 import type { AgentRecord, CiCheck, LedgerItem, Report, Session } from '../types'
+import { isLeftUncommitted } from './agents'
 import { t } from './messages'
 import type { MessageKey } from './messages'
 import type { QaShown } from './qa'
@@ -46,7 +47,7 @@ export type ProgressFacts = {
   /** The item's QA as the boards read it (qaShown): `awaiting` is an owner that has delivered. */
   qa: QaShown | null
   /** Its owner, when an agent the PM's records hold. */
-  agent?: Pick<AgentRecord, 'state' | 'commit'>
+  agent?: Pick<AgentRecord, 'state' | 'commit' | 'isCommitFound' | 'uncommitted'>
   /** Its owner, when a session in the list: its status as the boards read it, its report, and what it last said. */
   session?: Pick<Session, 'isRunning' | 'lastActivityAt'> & { status: Status; report?: Report; reportAt?: number; words: string }
   /** GitHub's last answer for that session: it counts only for the words the session still stands by. */
@@ -59,7 +60,7 @@ function holdOf(f: ProgressFacts, isPassed: boolean): ProgressStep | null {
   if (session?.status === 'failed') return 'ciFailed'
   if (session?.status === 'asking' || agent?.state === 'decide') return 'asking'
   if (session?.status === 'limit') return 'limit'
-  if (session?.status === 'open' || agent?.state === 'failed' || agent?.state === 'lost') return 'stopped'
+  if (session?.status === 'open' || agent?.state === 'failed' || agent?.state === 'lost' || (agent && isLeftUncommitted(agent))) return 'stopped'
   if (!isPassed && (session?.status === 'stale' || agent?.state === 'dropped')) return 'stopped'
   if (session?.status === 'ci' && f.qa !== 'awaiting') return 'waitingCi'
 

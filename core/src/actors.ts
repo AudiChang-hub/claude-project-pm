@@ -7,7 +7,8 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { hasReport, projectKey, projectPath } from '../../hooks/sessions'
+import { goneSessionOf, hasReport, projectKey, projectPath } from '../../hooks/sessions'
+import type { GoneSession } from '../../hooks/sessions'
 import type { AgentRecord, CiCheck, LastWord, PushCheck, Session, Track } from '../../types'
 import { legacyHome } from './host'
 import { DESKTOP_ID } from './mod'
@@ -142,6 +143,8 @@ export type ProjectSessions = {
   everyone: Session[]
   /** Desktop sessions the core holds a report of that the app no longer lists (archived, T-59): counted nowhere. */
   archived: Session[]
+  /** The owners asked for that the app no longer lists, as they last stood (T-114): read to judge their open items alone. */
+  gone: GoneSession[]
   tracks: Record<string, Track>
   actors: Actor[]
   errors: string[]
@@ -188,13 +191,21 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
     everyone.push(one)
     if (isOfProject(actor, ref)) mine.push(one)
   }
+  const gone: GoneSession[] = []
   for (const id of wanted) {
-    if (!id || everyone.some(s => s.id === id) || archived.some(s => s.id === id)) continue
+    if (!id || everyone.some(s => s.id === id)) continue
     // A desktop session (local_…) no list holds: its track is in the mod's folder; the desktop app alone knows if it still runs.
-    const track = withReport(await loadLegacyTrack(id, env), actorById.get(id))
+    const actor = actorById.get(id)
+    const track = withReport(await loadLegacyTrack(id, env), actor) ?? (actor ? trackOf(actor) : null)
+    const activeTime = track ? Math.max(track.turnAt, track.planAt, track.reportAt ?? 0) : 0
+    // Not in the app's list, and nothing since it was taken: archived, an owner gone as the pane has it (T-59). What is
+    // kept of it says whether it had finished (T-114).
+    if (archived.some(s => s.id === id) || (round && isUnlisted(id, activeTime, round, pmId))) {
+      const one = goneSessionOf(id, track, round?.words[id])
+      if (one) gone.push(one)
+      continue
+    }
     if (!track || !hasReport(track)) continue
-    // Not in the app's list, and nothing since it was taken: archived, an owner gone as the pane has it (T-59).
-    if (round && isUnlisted(id, Math.max(track.turnAt, track.planAt, track.reportAt ?? 0), round, pmId)) continue
     tracks[id] = track
     everyone.push({ id, title: track.title || id, cwd: track.cwd, isRunning: false, lastActivityAt: new Date(Math.max(track.turnAt, track.planAt, track.reportAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false })
   }
@@ -203,7 +214,7 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
   if (pmId && pmTrack) tracks[pmId] = pmTrack
   const agents = [...(pmTrack?.agents ?? []), ...(pmId ? (actorById.get(pmId)?.agents ?? []) : [])].filter((a, i, all) => all.findIndex(b => b.id === a.id) === i)
 
-  return { sessions: mine, everyone, archived, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents }
+  return { sessions: mine, everyone, archived, gone, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents }
 }
 
 /** How many sessions the mod asks the desktop app for (hooks/actions.ts refresh, list_sessions' limit). */

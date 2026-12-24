@@ -1,6 +1,7 @@
 // The pane's "Open in browser" button (T-45): the core's web board, opened with the right address. The core keeps the
 // address and its key in server.json (core/src/http.ts); the key opens the board, so it is never logged, never put in
-// the pane's words or state, and never shown: it goes only to the browser.
+// the pane's words or state, and never shown: it goes only to the browser. The key read here is the page's, which only
+// reads; the programs' own key beside it (`mcpToken`, T-114) is never read out of the file.
 
 import type { EngineInterface } from 'claude-code'
 import { atom, update } from 'claude-code'
@@ -76,22 +77,37 @@ async function homeOf($: EngineInterface): Promise<string> {
   return ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '.').replace(/\\/g, '/')
 }
 
-/** Which of the three cases holds now: the server answers with its key, the core is installed, or neither. */
+/** Whether server.json is of a version whose page has a key of its own (T-114); an earlier one has one key for everything. */
+function hasPageKey(info: unknown): boolean {
+  return !!info && typeof info === 'object' && typeof (info as { mcpToken?: unknown }).mcpToken === 'string'
+}
+
+/**
+ * Which of the three cases holds now: the server answers with its key, the core is installed, or neither. A server an
+ * earlier version left running counts as stopped where the core can be started, whose own `open` starts this version's
+ * in its place; where it cannot, the running one is opened as before.
+ */
 export async function webBoardOf($: EngineInterface, projectPath: string, projectKey: string | null): Promise<WebBoard> {
+  let info: unknown = null
   try {
     const file = `${await coreHome($)}/server.json`
-    if (await $.fs.exists(file)) {
-      const address = boardAddressOf(JSON.parse(await $.fs.read(file)), projectKey)
-      // server.json outlives a server that stopped: the server itself must answer, with this key.
-      if (address) {
-        const answer = await $.http
-          .fetch(`http://127.0.0.1:${address.port}/api/projects`, { headers: { Authorization: `Bearer ${address.token}` } })
-          .catch(() => null)
-        if (answer?.ok) return { kind: 'running', url: address.url }
-      }
-    }
+    if (await $.fs.exists(file)) info = JSON.parse(await $.fs.read(file))
   } catch {
     // An unreadable server.json is a server that is not there.
+  }
+  const address = boardAddressOf(info, projectKey)
+  // server.json outlives a server that stopped: the server itself must answer, with this key.
+  const running = async (): Promise<WebBoard | null> => {
+    if (!address) return null
+    const answer = await $.http
+      .fetch(`http://127.0.0.1:${address.port}/api/projects`, { headers: { Authorization: `Bearer ${address.token}` } })
+      .catch(() => null)
+
+    return answer?.ok ? { kind: 'running', url: address.url } : null
+  }
+  if (hasPageKey(info)) {
+    const board = await running()
+    if (board) return board
   }
   try {
     const dir = (await $.env.get('CLAUDE_CONFIG_DIR'))?.trim()
@@ -105,7 +121,7 @@ export async function webBoardOf($: EngineInterface, projectPath: string, projec
     // Settings that cannot be read: the core is not found.
   }
 
-  return { kind: 'none' }
+  return (hasPageKey(info) ? null : await running()) ?? { kind: 'none' }
 }
 
 /** The system's own program that opens a URL in the person's browser, by its full path. */

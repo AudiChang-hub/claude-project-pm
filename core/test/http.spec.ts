@@ -48,8 +48,10 @@ for (const lang of LANGS) {
     let token: string
     const host = () => ({ Host: `127.0.0.1:${port}` })
     const auth = () => ({ ...host(), Authorization: `Bearer ${token}` })
+    let projectFile: string
     beforeEach(async () => {
       w = world(lang)
+      projectFile = paths(w.env).project((await resolveProject(w.repo))!)
       served = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
       port = served.info.port
       token = served.info.token
@@ -70,6 +72,54 @@ for (const lang of LANGS) {
       assert.ok(token.length >= 43)
       assert.deepEqual(await runningServer(w.env), kept)
       assert.equal(boardAddress(kept, 'k'), `http://127.0.0.1:${port}/#t=${token}&p=k`)
+    })
+
+    test('the page\'s key only reads: every writing route refuses it, and the programs\' own key is another one the page never gets (T-114 C)', async () => {
+      const json = { ...auth(), 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
+      const hello = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'acme', version: '1' } } })
+      assert.equal((await raw(port, '/mcp', json, 'POST', hello)).status, 401)
+      const kept = JSON.parse(readFileSync(paths(w.env).server, 'utf8')) as { token: string; mcpToken: string }
+      assert.ok(kept.mcpToken.length >= 43)
+      assert.notEqual(kept.mcpToken, token)
+      const before = readFileSync(projectFile, 'utf8')
+      // A session a program opened with its own key does not let the page's key in either.
+      const opened = await raw(port, '/mcp', { ...json, Authorization: `Bearer ${kept.mcpToken}` }, 'POST', hello)
+      assert.equal(opened.status, 200)
+      const session = { 'Mcp-Session-Id': String(opened.headers['mcp-session-id']) }
+      const close = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ledger', arguments: { action: 'update', id: 1, status: 'done', force: true, note: 'x', project: w.repo } } })
+      for (const [method, headers, body] of [['POST', json, hello], ['POST', { ...json, ...session }, close], ['GET', json, undefined], ['DELETE', { ...json, ...session }, undefined]] as const) {
+        const answer = await raw(port, '/mcp', headers, method, body)
+        assert.equal(answer.status, 401, `${method} ${body}`)
+        assert.ok(!answer.body.includes(kept.mcpToken) && !answer.body.includes(token))
+      }
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const path of ['/api/projects', '/api/board', '/api/ledger']) assert.equal((await raw(port, path, json, method, method === 'DELETE' ? undefined : close)).status, 405, `${method} ${path}`)
+      assert.equal(readFileSync(projectFile, 'utf8'), before)
+      // Nothing the page gets, and nothing the tools say, holds the programs' key; and that key does not open the page's API.
+      const got = [...(await Promise.all(['/', '/app.js', '/app.css', '/api/projects', '/api/board', '/nothing'].map(path => raw(port, path, auth())))).map(one => one.body + JSON.stringify(one.headers)), JSON.stringify(await pmTool(w.ctx(), { action: 'status' })), JSON.stringify(await boardOf(w.ctx(), (await resolveProject(w.repo))!, false)), boardAddress(served.info, 'k')]
+      for (const one of got) assert.ok(!one.includes(kept.mcpToken))
+      assert.equal((await raw(port, '/api/board', { ...host(), Authorization: `Bearer ${kept.mcpToken}` })).status, 401)
+      for (const query of [`?token=${kept.mcpToken}`, `?t=${kept.mcpToken}`]) assert.equal((await raw(port, `/mcp${query}`, { ...host(), 'Content-Type': 'application/json' }, 'POST', hello)).status, 401)
+    })
+
+    test('a server an earlier version started (one key for all) is not handed out: open starts this version\'s beside it (T-114 C)', async () => {
+      const file = paths(w.env).server
+      const kept = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      const { mcpToken, ...older } = kept
+      assert.ok(mcpToken)
+      writeFileSync(file, JSON.stringify(older))
+      assert.equal(await runningServer(w.env), null)
+      assert.equal((await boardOf(w.ctx(), (await resolveProject(w.repo))!, false)).json.boardUrl, null)
+      const status = (await pmTool(w.ctx(), { action: 'status' })).text
+      assert.ok(status.includes(ct('pm.noBoardUrl')) && !status.includes(token), status)
+      // The one started now takes server.json; the earlier one, stopping later, leaves it alone.
+      const now = await serve({ port: 0, env: w.env, ctx: { run: hostWith(), cwd: w.repo } })
+      try {
+        await served.close()
+        assert.equal((await runningServer(w.env))?.port, now.info.port)
+        assert.equal((await raw(now.info.port, '/api/projects', { Host: `127.0.0.1:${now.info.port}`, Authorization: `Bearer ${now.info.token}` })).status, 200)
+      } finally {
+        await now.close()
+      }
     })
 
     test('without the token the API and MCP answer 401', async () => {
@@ -112,13 +162,14 @@ for (const lang of LANGS) {
     })
 
     test('GET /mcp is 405; a request without a session is 400', async () => {
-      assert.equal((await raw(port, '/mcp', auth())).status, 405)
-      const res = await raw(port, '/mcp', { ...auth(), 'Content-Type': 'application/json' }, 'POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+      const program = { ...host(), Authorization: `Bearer ${served.info.mcpToken}` }
+      assert.equal((await raw(port, '/mcp', program)).status, 405)
+      const res = await raw(port, '/mcp', { ...program, 'Content-Type': 'application/json' }, 'POST', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
       assert.equal(res.status, 400)
     })
 
     test('MCP over Streamable HTTP, through the official client', { timeout: 30_000 }, async () => {
-      const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } })
+      const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${served.info.mcpToken}` } } })
       const client = new Client({ name: 'codex', version: '1.0' })
       await client.connect(transport)
       try {

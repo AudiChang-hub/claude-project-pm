@@ -7,8 +7,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { t } from '../../hooks/messages'
-import type { MessageKey } from '../../hooks/messages'
-import { agentMarkRefusal, agentName, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
+import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
@@ -20,13 +19,20 @@ import {
   agentTime,
   ago,
   backgroundOf,
+  backgroundText,
   boardText,
   cardSummary,
   caveatOf,
   closeTimeOf,
   closedAt,
   errorEndOf,
+  goneBlocker,
+  goneFacts,
+  goneOf,
+  goneOwnerOf,
+  goneStatusText,
   isActive,
+  isGoneOpen,
   isHandedOff,
   kpiOf,
   ledgerViewsOf,
@@ -54,9 +60,10 @@ import {
   reportOf,
   statusOf,
 } from '../../hooks/sessions'
-import type { BoardInput, Kpi, Status } from '../../hooks/sessions'
+import type { BoardInput, GoneOwner, GoneSession, Kpi, Status } from '../../hooks/sessions'
 import type { AgentRecord, AgentState, CiCheck, LastWord, PushCheck, Session, Step, Track } from '../../types'
 import { activeAt, projectSessions, trackOf } from './actors'
+import type { ProjectSessions } from './actors'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, hasWorkLeft, needsHandoff } from '../../hooks/context'
 import { BODY_CLASS, bodyName, classWord, cosmosScene, galaxyAlt, galaxySvg, phaseOf } from '../../hooks/galaxy'
 import type { BodyClass, BodyType, CosmosCard, CosmosInput } from '../../hooks/galaxy'
@@ -128,10 +135,19 @@ async function factsFor(ctx: Ctx, id: string, cwd: string, track: Track | undefi
   return { ci, push }
 }
 
+/** An owner no longer listed, with its CI and push: what the PM's mod last found (its round), else asked now. */
+async function goneWithFacts(ctx: Ctx, gone: GoneSession, found: { ci: Record<string, CiCheck>; push: Record<string, PushCheck> }): Promise<GoneOwner> {
+  const { id, cwd } = gone.session
+  const { ci, push } = found.ci[id] || found.push[id] ? { ci: found.ci[id], push: found.push[id] } : await factsFor(ctx, id, cwd, gone.track, gone.word)
+
+  return goneOwnerOf(gone, ci, push)
+}
+
 /**
  * Why the owner's work cannot be counted done yet, or null (the mod's ownerBlocker, with the core's actors for the
  * desktop app's session list). An agent holds the close until its record says done; a session until its report,
- * its words and git and GitHub say it delivered; an owner nobody knows of any more holds nothing.
+ * its words and git and GitHub say it delivered; one the app no longer lists, unless it had finished when it was last
+ * seen (T-114); an owner nobody knows of any more holds nothing.
  */
 export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmId: string | null = null): Promise<string | null> {
   const found = await projectSessions(ref, [owner], ctx.env, pmId, ctx.now())
@@ -140,12 +156,15 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
     // As the PM marked them (agent_done, T-74): a mark of done lets the close go on.
     const marks = (await loadProject(ref, ctx.env)).agentMarks
     const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? [])], marks).find(a => isSameId(`agent:${a.id}`, owner))
-    if (!record || record.state === 'done') return null
 
-    return t('blocker.agent', { name: record.description, why: t(`agent.state.${record.state}` as MessageKey) })
+    return record ? agentBlocker(record, marks) : null
   }
   const one = everyone.find(s => isSameId(s.id, owner))
-  if (!one) return null
+  if (!one) {
+    const gone = found.gone.find(g => isSameId(g.session.id, owner))
+
+    return gone ? goneBlocker(await goneWithFacts(ctx, gone, found)) : null
+  }
   const track = hasReport(tracks[one.id]) ? tracks[one.id] : undefined
   // Its transcript is being read again by the PM's mod (T-100): the status held on its last word meanwhile is what the
   // boards last showed, not where it stands, so it is none to close on, whichever it is.
@@ -513,10 +532,13 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
   }
 }
 
-/** The web board's address with its token, while `serve` runs (server.json, and its process still alive). */
+/**
+ * The web board's address with the page's key, while `serve` runs (server.json, and its process still alive). Null for a
+ * server an earlier version started: its one key opens more than the page (T-114), and `open` starts this version's.
+ */
 export async function boardUrl(ctx: Ctx, ref?: ProjectRef): Promise<string | null> {
-  const server = await readJsonFile<{ port: number; token: string; pid: number }>(paths(ctx.env).server).catch(() => null)
-  if (!server?.port || !server.token) return null
+  const server = await readJsonFile<{ port: number; token: string; mcpToken?: string; pid: number }>(paths(ctx.env).server).catch(() => null)
+  if (!server?.port || !server.token || !server.mcpToken) return null
   try {
     process.kill(server.pid, 0)
   } catch (err) {
@@ -590,6 +612,8 @@ export type BoardActor = {
   context: string | null
   /** The PM's last compaction: "Compacted the conversation: 310k → 21k", else null. */
   compacted: string | null
+  /** What it left running in the background, also once it reported done beside it (T-114), else null. */
+  background: string | null
 }
 
 /** A body of the galaxy as the web board's card shows it: `key` names it in the picture; `ref` the session or agent, for programs. */
@@ -679,14 +703,14 @@ function isRunning(pid: number | undefined): boolean {
 export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
   const project = await loadProject(ref, ctx.env)
   const owners = project.ledger.filter(i => i.status === 'open' && i.owner).map(i => i.owner!)
-  let found
+  let found: ProjectSessions
   let sessionsError: string | null = null
   try {
     found = await projectSessions(ref, owners, ctx.env, project.pmId, ctx.now())
     if (found.errors.length) sessionsError = found.errors.join('; ')
   } catch (err) {
     sessionsError = err instanceof Error ? err.message : String(err)
-    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [] }
+    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], gone: [] as GoneSession[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [] }
   }
   // The PM is not one of the sessions it follows (the desktop app's list leaves the asking session out too).
   found = { ...found, sessions: found.sessions.filter(s => s.id !== project.pmId) }
@@ -704,6 +728,9 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       if (facts.ci) ci[s.id] = facts.ci
       if (facts.push) push[s.id] = facts.push
     })
+  // The owners no longer listed, by what is known at once until git and GitHub answer.
+  const gone: Record<string, GoneOwner> = Object.fromEntries(found.gone.map(one => [one.session.id, goneOwnerOf(one, found.ci[one.session.id] ?? heldCi(ctx.facts, one.session.id, ciWords(one.track, one.word)), found.push[one.session.id] ?? ctx.facts.push.get(one.session.id))]))
+  for (const one of found.gone) asks.push(goneWithFacts(ctx, one, found).then(owner => void (gone[one.session.id] = owner)))
   const all = Promise.all(asks).then(() => true)
   const isAnswered = await Promise.race([all, new Promise<boolean>(resolve => setTimeout(() => resolve(false), FACTS_WAIT_MS).unref?.())])
   if (!isAnswered) {
@@ -725,6 +752,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     sessions: found.sessions,
     everyone: found.everyone,
     archived: found.archived,
+    gone,
     tracks: found.tracks,
     words,
     ci,
@@ -761,8 +789,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)
   if (pushed?.commits.length) attend(ct('board.noPush', { branch: pushed.branch, n: pushed.commits.length, sha: pushed.commits[0]!.slice(0, 7) }))
   // The push check init put in, when git no longer runs it, or that cannot be told (T-107).
-  const gone = hook && (await pushCheckGone(ref, ctx.run, hook.file))
-  if (gone) attend(gone.state === 'missing' ? ct('board.pushCheckMissing', { folder: gone.folder }) : ct('board.pushCheckUnsure', { file: gone.file }))
+  const lostCheck = hook && (await pushCheckGone(ref, ctx.run, hook.file))
+  if (lostCheck) attend(lostCheck.state === 'missing' ? ct('board.pushCheckMissing', { folder: lostCheck.folder }) : ct('board.pushCheckUnsure', { file: lostCheck.file }))
   // Pushes the check let through because it could not check them (6.2), for a week.
   const problems = await pushProblems(ref, ctx.env, now)
   for (const problem of problems) attend(ct('board.pushNotChecked', { when: localMinute(problem.at), reason: problem.reason }))
@@ -821,10 +849,11 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
         current: now_ ? `▸ ${now_.content}${left.length > 1 ? t('pane.moreSteps', { n: left.length - 1 }) : ''}` : null,
         caveat: caveat ? clip(caveat, 160) : null,
         summary: clip(cardSummary(kept, words[s.id]), 160),
-        isActive: isActive(status) || !!caveat || s.hasOpenPr || isOwner(s),
+        isActive: isActive(status) || !!caveat || s.hasOpenPr || isOwner(s) || backgroundOf(track, now).length > 0,
         untracked: !kept,
         context: contextLine(s, track, undefined, now),
         compacted: s.id === project.pmId ? compactedLine(track) : null,
+        background: backgroundText(track, now) || null,
       }
     })
     .sort((a, b) => STATUS[a.status].rank - STATUS[b.status].rank || b.at - a.at)
@@ -842,7 +871,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     name: agentName(one),
     state: one.state,
     status: AGENT_STATUS[one.state],
-    label: t(`agent.state.${one.state}` as MessageKey),
+    label: agentStateText(one),
     look: STATUS[AGENT_STATUS[one.state]].color,
     hex: STATUS[AGENT_STATUS[one.state]].hex,
     time: agentTime(one, now),
@@ -863,12 +892,14 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       if (agent) {
         const name = agentName(agent).replace(/^\s*T-\d+\s*/i, '')
 
-        return { ownerLine: t('pane.ownerAgent', { name, status: t(`agent.state.${agent.state}` as MessageKey) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
+        return { ownerLine: t('pane.ownerAgent', { name, status: agentStateText(agent) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
       }
 
       return { ownerLine: t('pane.ownerGone'), ownerLook: 'warning', ...plain }
     }
     const one = found.everyone.find(s => isSameId(s.id, owner))
+    const lost = one ? undefined : goneOf(gone, owner)
+    if (isGoneOpen(lost)) return { ownerLine: t('pane.ownerGoneOpen', { title: sessionName(lost.session, lost.track), status: goneStatusText(lost, 'label') }), ownerLook: 'warning', ...plain }
     if (!one) return { ownerLine: t('pane.ownerGone'), ownerLook: 'warning', ...plain }
     const status = statusById.get(one.id) ?? 'done'
     const elsewhere = found.sessions.some(s => s.id === one.id) ? '' : t('pane.elsewhere')
@@ -914,8 +945,10 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       // How far along its steps it is, from the same facts as the PM's band (hooks/view.tsx, T-116).
       const one = found.everyone.find(s => isSameId(s.id, item.owner))
       const track = one && trackFor(one)
-      const session = one && { ...one, ...track, status: statusById.get(one.id) ?? 'done', words: ciWords(track, words[one.id]) }
-      const progress = progressOf(item, { qa: shown, agent: agents.find(a => isSameId(`agent:${a.id}`, item.owner)), session, ci: one && ci[one.id] }) ?? undefined
+      // An owner no longer listed: at the step it stopped at (T-114).
+      const lost = one ? undefined : goneOf(gone, item.owner)
+      const session = one ? { ...one, ...track, status: statusById.get(one.id) ?? 'done', words: ciWords(track, words[one.id]) } : lost && goneFacts(lost)
+      const progress = progressOf(item, { qa: shown, agent: agents.find(a => isSameId(`agent:${a.id}`, item.owner)), session, ci: one ? ci[one.id] : lost?.ci }) ?? undefined
 
       return { uid: String(item.id), code: itemCode(item.id), title: item.text, kind: openKindOf(item, shown), owner: item.owner, ownerName: galaxyOwner(item.owner), said: shown ? qaText(item, shown, false, who) : item.note, progress }
     }),
