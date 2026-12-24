@@ -1836,6 +1836,7 @@ ol {
 }
 .state p {
   color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .state code {
   display: block;

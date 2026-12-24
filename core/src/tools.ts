@@ -73,7 +73,7 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { StoreError, changeActor, changeProject, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { StoreError, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
@@ -640,19 +640,20 @@ function withoutGalaxy(json: BoardJson): Record<string, unknown> {
   return rest
 }
 
-/** Every project the core keeps, one board after another. */
+/** Every project the core keeps, one board after another; then why, for each whose data cannot be read (T-113). */
 async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boolean): Promise<ToolResult> {
   try {
     const dir = join(paths(ctx.env).home, 'projects')
     const names = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith('.json'))
+    const { kept, unreadable } = await allProjects(ctx.env)
     const boards: { text: string; peopleText: string; json: BoardJson }[] = []
     for (const name of names) {
-      const file = await readJsonFile<CoreProject>(join(dir, name)).catch(() => null)
-      if (!file?.path) continue
-      boards.push(await boardOf(ctx, projectRefOf(file.path), isIncludingDone))
+      const one = kept.find(p => `${projectRefOf(p.path).file}.json` === name)
+      if (one) boards.push(await boardOf(ctx, projectRefOf(one.path), isIncludingDone))
     }
+    const texts = [...boards.map(b => (isForPeople ? b.peopleText : b.text)), ...unreadable.map(one => one.message)]
 
-    return { text: boards.length ? boards.map(b => (isForPeople ? b.peopleText : b.text)).join('\n\n---\n\n') : t('board.none'), structured: { projects: boards.map(b => withoutGalaxy(b.json)) } }
+    return { text: texts.length ? texts.join('\n\n---\n\n') : t('board.none'), structured: { projects: boards.map(b => withoutGalaxy(b.json)), ...(unreadable.length ? { unreadable } : {}) } }
   } catch (err) {
     return failed(err)
   }
@@ -730,6 +731,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     text = withAttention(text, line, t('board.section.attention'), t('board.none'))
     forPeople = withAttention(forPeople, peopleLine, t('board.section.attention'), t('board.none'))
   }
+  // The core's copy of the project was damaged, and the mod's stood in for it (T-113).
+  for (const { file, used, kept } of await damagedFiles(ref, ctx.env, now)) attend(ct('board.dataDamaged', { file, used, kept: kept ? ct('board.dataDamagedKept', { kept }) : ct('board.dataDamagedInPlace') }))
   // This core is older than the one the settings start now (T-74): a session opened before an update keeps the program
   // it started with, /reload-plugins or not, and its board is that old program's.
   const configured = serverCoreVersion(await readJsonFile(paths(ctx.env).installLog).catch(() => null))

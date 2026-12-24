@@ -6,8 +6,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { copyFile, link, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { cosmosAfter } from '../../hooks/galaxy'
 import { emptyProject } from '../../hooks/sessions'
@@ -27,6 +27,9 @@ const LOCK_WAIT_MS = 15_000
 
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
+
+/** A data file that was read but is not JSON, or not what it should hold: a crash while it was written leaves one so. */
+class DamagedError extends StoreError {}
 
 export function paths(env: NodeJS.ProcessEnv = process.env) {
   const home = dataHome(env)
@@ -52,12 +55,13 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 /** Runs `fn` holding `<file>.lock`, made with the exclusive flag; a lock older than STALE_LOCK_MS is cleared. */
 export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`
+  const mine = `${process.pid} ${randomBytes(8).toString('hex')}\n`
   await mkdir(dirname(file), { recursive: true })
   const started = Date.now()
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lock, 'wx')
-      await handle.writeFile(`${process.pid}\n`)
+      await handle.writeFile(mine)
       await handle.close()
       break
     } catch (err) {
@@ -67,7 +71,7 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
       if (!isHeld || Date.now() - started > LOCK_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
       try {
         const age = Date.now() - (await stat(lock)).mtimeMs
-        if (age > STALE_LOCK_MS) await unlink(lock).catch(() => {})
+        if (age > STALE_LOCK_MS) await clearStale(lock)
       } catch {
         // Gone between the open and the stat: try again at once.
       }
@@ -78,27 +82,63 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   try {
     return await fn()
   } finally {
-    await unlink(lock).catch(() => {})
+    // Held longer than STALE_LOCK_MS, another may have taken it since: that one's is left (T-113).
+    const held = await readFile(lock, 'utf8').catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : mine))
+    if (held === mine) await unlink(lock).catch(() => {})
   }
 }
 
-/** Writes `text` to a temporary file beside `file` and renames it over `file`: a reader sees the old file or the new one. */
+/**
+ * Clears a lock found to be older than STALE_LOCK_MS (T-113). Another waiter may have cleared it and taken a new one
+ * since it was looked at, so it is moved aside first, which only one waiter can do, and looked at again: a new one goes
+ * back in its place.
+ */
+async function clearStale(lock: string) {
+  const aside = `${lock}.${process.pid}.${randomBytes(4).toString('hex')}`
+  await rename(lock, aside)
+  const isOld = await stat(aside).then(found => Date.now() - found.mtimeMs > STALE_LOCK_MS, () => false)
+  if (!isOld) await link(aside, lock).catch(() => {})
+  await unlink(aside).catch(() => {})
+}
+
+/** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times. */
+async function renameOver(from: string, to: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to)
+
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (attempt >= 20 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err
+      await sleep(10 + attempt * 5)
+    }
+  }
+}
+
+/** Has the system put a file's bytes on the disk; a file system that has no such call goes without, as before. */
+async function flush(handle: { sync: () => Promise<void> }) {
+  await handle.sync().catch((err: NodeJS.ErrnoException) => {
+    if (!['EINVAL', 'ENOSYS', 'ENOTSUP'].includes(err.code ?? '')) throw err
+  })
+}
+
+/**
+ * Writes `text` to a temporary file beside `file` and renames it over `file`: a reader sees the old file or the new
+ * one. The bytes are on the disk before the rename, so a power cut just after it does not leave an empty file (T-113).
+ */
 export async function writeAtomic(file: string, text: string | Uint8Array) {
   await mkdir(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    await writeFile(temp, text, 'utf8')
-    // Windows refuses a rename over a file another process has open for a moment: try a few times.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await rename(temp, file)
-        break
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        if (attempt >= 20 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err
-        await sleep(10 + attempt * 5)
-      }
+    const handle = await open(temp, 'wx')
+    try {
+      await handle.writeFile(text, 'utf8')
+      await flush(handle)
+    } finally {
+      await handle.close()
     }
+    await renameOver(temp, file)
   } catch (err) {
     await unlink(temp).catch(() => {})
     throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
@@ -107,17 +147,22 @@ export async function writeAtomic(file: string, text: string | Uint8Array) {
 
 /** A JSON file, or null when there is none; a file that is not JSON is a StoreError (it is never overwritten). */
 export async function readJsonFile<T>(file: string): Promise<T | null> {
+  return ((await parsedFile(file)) as { value: T } | null)?.value ?? null
+}
+
+/** What a JSON file holds, or null when there is no such file. */
+async function parsedFile(file: string): Promise<{ value: unknown } | null> {
   let text: string
   try {
     text = await readFile(file, 'utf8')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }))
+    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }), { cause: err })
   }
   try {
-    return JSON.parse(text.replace(/^﻿/, '')) as T
+    return { value: JSON.parse(text.replace(/^﻿/, '')) as unknown }
   } catch (err) {
-    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }))
+    throw new DamagedError(ct('error.corrupt', { file, reason: (err as Error).message }))
   }
 }
 
@@ -138,17 +183,85 @@ function filled(ref: ProjectRef, file: Partial<CoreProject> | null): CoreProject
 
 export { mergeLegacy }
 
-/** The project's file: the core's own, merged with the mod's (E1); the mod's alone while the core has none. */
+/** One copy of a project, or null when there is none. Throws DamagedError when what it holds is not a project. */
+async function readProjectFile(file: string): Promise<CoreProject | null> {
+  const found = await parsedFile(file)
+  if (!found) return null
+  if (!found.value || typeof found.value !== 'object' || Array.isArray(found.value)) throw new DamagedError(ct('error.corrupt', { file, reason: 'not a JSON object' }))
+
+  return found.value as CoreProject
+}
+
+/** The project's file: the core's own, merged with the mod's (E1); the mod's alone while the core has none, or its own is damaged. */
 export async function loadProject(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<CoreProject> {
+  return (await readProject(ref, env)).project
+}
+
+/** loadProject, and whether the core's copy is damaged and the mod's stood in for it (T-113). Nothing is written here. */
+async function readProject(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ project: CoreProject; isDamaged: boolean }> {
   const p = paths(env)
   const coreFile = p.project(ref)
   const legacyFile = p.legacyProject(ref)
-  const core = await readJsonFile<CoreProject>(coreFile)
-  const legacy = await readLegacy(legacyFile)
-  if (!core) return filled(ref, legacy)
-  if (!legacy) return filled(ref, core)
+  let core: CoreProject | null = null
+  let isDamaged = false
+  try {
+    core = await readProjectFile(coreFile)
+  } catch (err) {
+    // One that cannot be opened (another program has it for a moment) may be sound: never passed over for the mod's.
+    if (!(err instanceof DamagedError)) throw new StoreError(ct('error.projectClosed', { project: ref.name, file: coreFile, reason: reasonOf(err) }))
+    isDamaged = true
+  }
+  let legacy: CoreProject | null = null
+  let isLegacyDamaged = false
+  try {
+    legacy = await readProjectFile(legacyFile)
+  } catch {
+    // Beside a sound copy of the core's it is passed over: it is the mod's to write.
+    isLegacyDamaged = true
+  }
+  // Nothing to go on with: said, never taken for an empty project, which the next write would put in its place.
+  if (!core && (isLegacyDamaged || (isDamaged && !Array.isArray(legacy?.ledger)))) {
+    throw new StoreError(unreadableText(ref.name, [...(isDamaged ? [coreFile] : []), ...(isLegacyDamaged ? [legacyFile] : [])]))
+  }
+  if (!core) return { project: filled(ref, legacy), isDamaged }
+  if (!legacy) return { project: filled(ref, core), isDamaged }
 
-  return mergeLegacy(filled(ref, core), filled(ref, legacy), (await mtimeOf(legacyFile)) > (await mtimeOf(coreFile)))
+  return { project: mergeLegacy(filled(ref, core), filled(ref, legacy), (await mtimeOf(legacyFile)) > (await mtimeOf(coreFile))), isDamaged }
+}
+
+const reasonOf = (err: unknown) => (((err as StoreError).cause as Error | undefined) ?? (err as Error)).message
+
+/** Why a project cannot be read, and what the person can do about it. */
+const unreadableText = (name: string, files: string[]) => ct('error.projectUnreadable', { project: name, files: files.join(ct('error.projectUnreadableAnd')) })
+
+/** What comes after a damaged file's name when it is kept, before the time it was put aside. */
+const DAMAGED = '.damaged-'
+
+/** How long the board says that a damaged file was put aside. */
+const DAMAGED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Keeps a damaged file under a name of its own, beside where it was: nothing writes over it or removes it after that. */
+async function putAside(file: string) {
+  try {
+    await renameOver(file, `${file}${DAMAGED}${Date.now()}-${randomBytes(3).toString('hex')}`)
+  } catch (err) {
+    throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
+  }
+}
+
+/**
+ * The damaged files of the core's copy of a project, for the board (T-113): one still in its place (`kept` null: the
+ * next change puts it aside), and those put aside in the last week.
+ */
+export async function damagedFiles(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ file: string; used: string; kept: string | null }[]> {
+  const p = paths(env)
+  const file = p.project(ref)
+  const used = p.legacyProject(ref)
+  const start = `${basename(file)}${DAMAGED}`
+  const names = (await readdir(dirname(file)).catch(() => [] as string[])).filter(name => name.startsWith(start) && now - (Number.parseInt(name.slice(start.length), 10) || 0) < DAMAGED_SHOWN_MS)
+  const isInPlace = await readProjectFile(file).then(() => false, err => err instanceof DamagedError)
+
+  return [...names.sort().map(name => ({ file, used, kept: join(dirname(file), name) })), ...(isInPlace ? [{ file, used, kept: null }] : [])]
 }
 
 /**
@@ -156,12 +269,25 @@ export async function loadProject(ref: ProjectRef, env: NodeJS.ProcessEnv = proc
  * alone, T-47), each read as the board reads it, both merged (loadProject). Read only: nothing is written here.
  */
 export async function keptProjects(env: NodeJS.ProcessEnv = process.env): Promise<CoreProject[]> {
+  return (await allProjects(env)).kept
+}
+
+/** A project whose data cannot be read: `file` as projectRefOf names it, its name as far as it is known, and why, in words. */
+export type UnreadableProject = { file: string; name: string; message: string }
+
+/** Every project the core keeps (keptProjects), and those whose data cannot be read (T-113), so that none is left out without a word. */
+export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise<{ kept: CoreProject[]; unreadable: UnreadableProject[] }> {
   const p = paths(env)
   const found = new Map<string, string>()
+  const damaged = new Map<string, string[]>()
   for (const dir of [join(p.home, 'projects'), join(p.legacy, 'projects')]) {
     const names = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith('.json'))
     for (const name of names) {
-      const one = await readJsonFile<CoreProject>(join(dir, name)).catch(() => null)
+      const one = await readProjectFile(join(dir, name)).catch(() => {
+        damaged.set(name, [...(damaged.get(name) ?? []), join(dir, name)])
+
+        return null
+      })
       // A folder on this computer's own disks only, as everywhere a path is taken in.
       const path = typeof one?.path === 'string' ? plainLocalPath(one.path, one.path) : null
       if (!path || typeof one?.key !== 'string') continue
@@ -170,23 +296,30 @@ export async function keptProjects(env: NodeJS.ProcessEnv = process.env): Promis
     }
   }
   const kept: CoreProject[] = []
-  for (const path of found.values()) kept.push(await loadProject(projectRefOf(path), env).catch(() => null as never))
-
-  return kept.filter(Boolean)
-}
-
-/** The mod's copy of a project; one that cannot be read is passed over (the mod's file is the mod's to fix). */
-async function readLegacy(file: string): Promise<CoreProject | null> {
-  try {
-    return await readJsonFile<CoreProject>(file)
-  } catch {
-    return null
+  const unreadable: UnreadableProject[] = []
+  for (const path of found.values()) {
+    const ref = projectRefOf(path)
+    damaged.delete(`${ref.file}.json`)
+    try {
+      kept.push(await loadProject(ref, env))
+    } catch (err) {
+      unreadable.push({ file: ref.file, name: ref.name, message: (err as Error).message })
+    }
   }
+  // No copy says where the project is: its name is in the file's (keyFile).
+  for (const [name, files] of damaged) {
+    const file = name.replace(/\.json$/, '')
+    const project = file.replace(/-[0-9a-f]+$/, '')
+    unreadable.push({ file, name: project, message: unreadableText(project, files) })
+  }
+
+  return { kept, unreadable }
 }
 
 /**
  * Changes the project under its lock: `change` gets it as it stands now (read again inside the lock) and returns it
- * changed, with what the caller wants back. The project is written to the core's folder with `revision` one higher,
+ * changed, with what the caller wants back. A damaged file of the core's is put aside first, never written over (T-113).
+ * The project is written to the core's folder with `revision` one higher,
  * and to the mod's folder too while the mod keeps one (E1). `change` returning null writes nothing. `isUpkeep` (T-76):
  * a change that is not one of the work, as fillClosedAt's: the revision and the galaxy's phase stay as they were.
  */
@@ -200,9 +333,10 @@ export async function changeProject<R>(
   const coreFile = p.project(ref)
 
   return withLock(coreFile, async () => {
-    const current = await loadProject(ref, env)
+    const { project: current, isDamaged } = await readProject(ref, env)
     const changed = await change(current)
     if (!changed) return null
+    if (isDamaged) await putAside(coreFile)
     // The galaxy's phase follows the ledger (T-73): the write that opens the first item or closes the last begins a new one.
     const next: CoreProject = isUpkeep
       ? { ...changed.project, schema: 2 }

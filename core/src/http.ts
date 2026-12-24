@@ -13,13 +13,14 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { getLang } from '../../hooks/messages'
+import { keyFile } from '../../hooks/sessions'
 import type { Ctx } from './context'
 import { newCtx } from './context'
 import { run as hostRun } from './host'
 import { McpSession, handleText } from './mcp'
 import { isBadPort } from './ports'
 import { projectRefOf } from './project'
-import { keptProjects, paths, readJsonFile, writeAtomic } from './store'
+import { allProjects, paths, readJsonFile, writeAtomic } from './store'
 import { boardOf } from './tools'
 import type { CoreProject } from './types'
 import { VERSION } from './version'
@@ -88,9 +89,14 @@ async function lockDown(file: string) {
   await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)
 }
 
-/** The project the page asks about (its key), or every project the core keeps. */
-async function projectsKept(ctx: Ctx): Promise<CoreProject[]> {
-  return keptProjects(ctx.env)
+/**
+ * Every project the core keeps, and those whose data cannot be read (T-113), each of these under the key asked about
+ * (`key`) when that one's file is it, else under its file's name: which project it is stands in the file itself.
+ */
+async function projectsKept(ctx: Ctx, key: string | null): Promise<{ kept: CoreProject[]; unreadable: { key: string; name: string; message: string }[] }> {
+  const { kept, unreadable } = await allProjects(ctx.env)
+
+  return { kept, unreadable: unreadable.map(({ file, name, message }) => ({ key: key && keyFile(key) === file ? key : file, name, message })) }
 }
 
 export type ServeOptions = { port?: number; env?: NodeJS.ProcessEnv; idleMs?: number; ctx?: Partial<Ctx>; onIdle?: () => void }
@@ -121,14 +127,16 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
     }
     if (path === '/mcp') return mcp(req, res)
     if (path === '/api/projects' && req.method === 'GET') {
-      const kept = await projectsKept(ctx)
+      const { kept, unreadable } = await projectsKept(ctx, url.searchParams.get('p'))
 
-      return json(res, 200, { lang: getLang(), version: VERSION, projects: kept.map(p => ({ key: p.key, name: p.name, path: p.path, revision: p.revision ?? 0, open: p.ledger.filter(i => i.status === 'open').length })) })
+      return json(res, 200, { lang: getLang(), version: VERSION, unreadable: unreadable.map(({ key, name }) => ({ key, name })), projects: kept.map(p => ({ key: p.key, name: p.name, path: p.path, revision: p.revision ?? 0, open: p.ledger.filter(i => i.status === 'open').length })) })
     }
     if (path === '/api/board' && req.method === 'GET') {
-      const kept = await projectsKept(ctx)
       const key = url.searchParams.get('p')
+      const { kept, unreadable } = await projectsKept(ctx, key)
       const chosen = kept.find(p => p.key === key) ?? (key ? undefined : kept[0])
+      const bad = chosen ? undefined : unreadable.find(p => p.key === key) ?? (key ? undefined : unreadable[0])
+      if (bad) return json(res, 500, { error: 'unreadable', message: bad.message, lang: getLang() })
       if (!chosen) return json(res, 404, { error: 'no_project', lang: getLang() })
       const { json: board } = await boardOf(ctx, projectRefOf(chosen.path), url.searchParams.get('done') === '1')
       const body = JSON.stringify({ ...board, lang: getLang() })

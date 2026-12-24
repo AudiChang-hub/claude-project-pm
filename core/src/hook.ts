@@ -25,7 +25,7 @@ import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitPath, resolveProject } from './project'
 import { changeActor, loadActor, loadProject, readJsonFile } from './store'
-import type { Actor } from './types'
+import type { Actor, CoreProject } from './types'
 import { REPORT_TOOL } from './tools'
 import { coreThresholds, transcriptContext } from './quota'
 import { effectiveTokens, hasWorkLeft, needsHandoff, tokensText } from '../../hooks/context'
@@ -104,6 +104,18 @@ export async function runHook(tool: string, event: string, input: HookInput, env
   }
 }
 
+/**
+ * The project, or why its data cannot be read (T-113). Whether it has a PM is not known then, so the guidelines stay
+ * locked and watched as in one that has: a damaged file never switches them off in silence.
+ */
+async function projectOrWhy(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ project: CoreProject; why: null } | { project: null; why: string }> {
+  try {
+    return { project: await loadProject(ref, env), why: null }
+  } catch (err) {
+    return { project: null, why: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: NodeJS.ProcessEnv, now: number, base: (old: Actor | null) => HookActor, run: Run): Promise<HookOutput> {
   const prompt = input.prompt ?? ''
   // A notification or another session's message wakes the turn; it is not the person's instruction.
@@ -139,9 +151,9 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
     },
     env,
   )) as HookActor
-  const project = await loadProject(ref, env)
-  if (!project.pmId) return null
-  const parts: string[] = []
+  const { project, why } = await projectOrWhy(ref, env)
+  if (project && !project.pmId) return null
+  const parts: string[] = why ? [ct('hook.projectUnreadable', { why })] : []
   // The person speaking: the guidelines file as it is now is where this session's turn starts from (guard.ts). A
   // notification waking the turn is not the person: what changed since the session's last look is judged first, as of
   // the person's last word.
@@ -149,10 +161,10 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
     .then(setting => watchGuidelines(ref, id, setting, words !== null, isAskedNow(me, input), env, now))
     .catch(() => null)
   if (alert) parts.push(alertText(alert))
-  const isPm = project.pmId === id
-  if (!isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
+  const isPm = project?.pmId === id
+  if (project && !isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
   // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session.
-  if (!isPm && !project.isDismissed && me.context) {
+  if (project && !isPm && !project.isDismissed && me.context) {
     const { handoff } = await coreThresholds(env)
     const track = trackOf(me)
     if (needsHandoff(me.context, track, handoff, hasWorkLeft(id, track, project.ledger))) {
@@ -236,8 +248,8 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
  */
 async function guardAfter(id: string, ref: ProjectRef, input: HookInput, env: NodeJS.ProcessEnv, now: number, run: Run, isStop = false): Promise<HookOutput> {
   if (!isStop && !GUARDED_TOOLS.has(input.tool_name ?? '')) return null
-  const project = await loadProject(ref, env)
-  if (!project.pmId) return null
+  const { project } = await projectOrWhy(ref, env)
+  if (project && !project.pmId) return null
   const setting = await guidelinesSetting(ref, env, run).catch(() => null)
   if (!setting) return null
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
@@ -282,8 +294,8 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   if (!field) return null
   const target = input.tool_input?.[field]
   if (typeof target !== 'string') return null
-  const project = await loadProject(ref, env)
-  if (!project.pmId) return null
+  const { project, why } = await projectOrWhy(ref, env)
+  if (project && !project.pmId) return null
   // Asked about this turn: the lock stands aside, and nothing about the target need be looked up.
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
   if (isAskedNow(actor, input)) return null
@@ -293,7 +305,7 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   if (which === 'other') return null
   const reason = which === 'unplain' ? t('guidelines.remote', { path: target, file: found.file }) : t('guidelines.locked', { file: found.file })
 
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why ? `${reason}\n\n${ct('hook.projectUnreadable', { why })}` : reason } }
 }
 
 /**

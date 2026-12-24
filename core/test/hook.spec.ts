@@ -15,7 +15,7 @@ import { ct } from '../src/messages'
 import type { HookInput } from '../src/hook'
 import type { Run } from '../src/host'
 import { resolveProject } from '../src/project'
-import { loadActor } from '../src/store'
+import { loadActor, paths } from '../src/store'
 import { boardTool, pmTool, reportTool } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, NOW, PROBE_HOST, git, hostWith, shortPath, watchFs, world } from './helpers'
@@ -366,6 +366,32 @@ for (const lang of LANGS) {
         assert.equal(said(await bash((at += 1000))), await warning('changed', guidelines(), copyOf(held)), wake)
         assert.equal((await attention()).length, i + 1, wake)
       }
+    })
+
+    test('a project file that cannot be read keeps the guidelines locked and watched, and each turn hears why (T-113)', async () => {
+      await lockGuidelines()
+      const ref = (await resolveProject(w.repo))!
+      const data = paths(w.env).project(ref)
+      const file = join(w.repo, 'GUIDELINES.md')
+      const why = lang === 'en' ? /acme-shop.*What to do:/s : /acme-shop.*可以這樣做：/s
+      writeFileSync(data, '')
+      const told = (await hook('UserPromptSubmit', { prompt: 'Add a coupon field' })) as { hookSpecificOutput: { additionalContext: string } } | null
+      assert.ok(told, 'the turn hears nothing')
+      assert.match(told.hookSpecificOutput.additionalContext, why)
+      assert.ok(told.hookSpecificOutput.additionalContext.includes(data))
+      const denied = (await hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: file } })) as Decision
+      assert.equal(denied?.hookSpecificOutput?.permissionDecision, 'deny')
+      assert.ok(denied!.hookSpecificOutput!.permissionDecisionReason.startsWith(tr('guidelines.locked', { file: file.replace(/\\/g, '/') }).slice(0, 6)))
+      assert.match(denied!.hookSpecificOutput!.permissionDecisionReason, why)
+      // Only the guidelines file is held; and a change of it that got past the lock is warned about.
+      assert.equal(await hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: join(w.repo, 'coupon.js') } }), null)
+      writeFileSync(file, '1. Anything goes.\n')
+      const warned = (await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: {} }, NOW + 1000)) as { hookSpecificOutput: { additionalContext: string } } | null
+      assert.ok(warned?.hookSpecificOutput.additionalContext.includes('GUIDELINES.md'), JSON.stringify(warned))
+      // Asked about in this turn, the lock stands aside as it always does.
+      await hook('UserPromptSubmit', { prompt: lang === 'en' ? 'Please update the guidelines: add rule 2' : '請改準則，加一條' }, NOW + 2000)
+      assert.equal(await hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: file } }, NOW + 3000), null)
+      assert.equal(readFileSync(data, 'utf8'), '')
     })
 
     test('what changed the file between the asking turn and a wake-up is warned about (T-107)', async () => {

@@ -40,8 +40,10 @@
         noToken: ['Open the board from Project PM', 'This page needs the link Project PM gives you, with its key: the address alone does not open it. In the desktop app, press “Open in browser” on the board pane, or ask the PM for “the board link”. In a terminal, run this in your project’s folder:', 'git pm open'],
         expired: ['This board link has expired', 'The board server restarted and its key changed. In the desktop app, press “Open in browser” on the board pane again. In a terminal, run this in your project’s folder for a fresh link:', 'git pm open'],
         down: ['The board server does not answer', 'It stops after 30 minutes without use, or it was closed. In the desktop app, press “Open in browser” on the board pane to start it again. In a terminal, run this in your project’s folder:', 'git pm open'],
+        unreadable: ['This project’s data file cannot be read', '', ''],
         noProject: ['No project yet', 'Open your project in Claude Code and tell Claude: "Be the PM for this project." Once there is work to track, it shows up here.', ''],
       },
+      unreadable: name => `${name} (cannot be read)`,
       retry: 'Try again',
       loading: 'Loading the board…',
     },
@@ -80,8 +82,10 @@
         noToken: ['請從 Project PM 打開看板', '這個頁面需要 Project PM 給的連結（含金鑰），只輸入網址打不開。桌面版：按看板面板上的「在瀏覽器開啟」，或問 PM「看板網址」。終端機：在專案資料夾執行：', 'git pm open'],
         expired: ['這個看板連結已過期', '看板伺服器重新啟動過，金鑰換了。桌面版：再按一次看板面板上的「在瀏覽器開啟」。終端機：在專案資料夾執行下面的指令，打開新的連結：', 'git pm open'],
         down: ['看板伺服器沒有回應', '它閒置 30 分鐘會自動停止，或已經被關掉。桌面版：按看板面板上的「在瀏覽器開啟」重新啟動。終端機：在專案資料夾執行：', 'git pm open'],
+        unreadable: ['讀不到這個專案的資料檔', '', ''],
         noProject: ['還沒有專案', '在 Claude Code 打開你的專案，跟 Claude 說：「請當這個專案的 PM」。有了要追蹤的工作，就會出現在這裡。', ''],
       },
+      unreadable: name => `${name}（讀不到）`,
       retry: '再試一次',
       loading: '正在讀取看板…',
     },
@@ -934,10 +938,11 @@
   applyMotion()
 
   // ── States ──
-  function showState(kind, isError) {
+  /** `detail`: the server's own words, in place of the state's (T-113). */
+  function showState(kind, isError, detail) {
     const [title, body, command] = words.states[kind]
     const box = $('state')
-    box.replaceChildren(el('h1', '', title), el('p', '', body))
+    box.replaceChildren(el('h1', '', title), el('p', '', detail || body))
     if (command) box.append(el('code', '', command))
     if (kind === 'down') {
       const retry = el('button', 'retry', words.retry)
@@ -966,7 +971,7 @@
   }
 
   async function loadProjects() {
-    const res = await api('/api/projects')
+    const res = await api(`/api/projects?p=${encodeURIComponent(project)}`)
     if (res.status === 401) return 'expired'
     if (!res.ok) throw new Error(String(res.status))
     const data = await res.json()
@@ -974,17 +979,22 @@
       lang = data.lang
       applyWords()
     }
+    // Those whose data cannot be read are listed too, after the others: chosen, the board says why (T-113).
+    const listed = [
+      ...data.projects.map(p => ({ key: p.key, text: `${p.name}${p.open ? ` (${p.open})` : ''}` })),
+      ...(data.unreadable || []).map(p => ({ key: p.key, text: words.unreadable(p.name) })),
+    ]
     const select = $('project')
     select.replaceChildren(
-      ...data.projects.map(p => {
-        const option = el('option', '', `${p.name}${p.open ? ` (${p.open})` : ''}`)
+      ...listed.map(p => {
+        const option = el('option', '', p.text)
         option.value = p.key
         return option
       }),
     )
-    select.closest('.picker').hidden = data.projects.length < 2
-    if (!data.projects.length) return 'noProject'
-    if (!data.projects.some(p => p.key === project)) project = data.projects[0].key
+    select.closest('.picker').hidden = listed.length < 2
+    if (!listed.length) return 'noProject'
+    if (!listed.some(p => p.key === project)) project = listed[0].key
     select.value = project
     return 'ok'
   }
@@ -1002,7 +1012,15 @@
       if (res.status === 401) return showState('expired', true)
       if (res.status === 404) return showState('noProject')
       if (res.status !== 304) {
-        if (!res.ok) throw new Error(String(res.status))
+        if (!res.ok) {
+          const said = await res.json().catch(() => ({}))
+          if (said.error === 'unreadable') {
+            // Read afresh once the file is back: an unchanged board would answer 304, and the state would stay.
+            etag = ''
+            return showState('unreadable', true, said.message)
+          }
+          throw new Error(String(res.status))
+        }
         etag = res.headers.get('ETag') || ''
         board = await res.json()
         render(board)
