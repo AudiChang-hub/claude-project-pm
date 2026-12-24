@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -586,6 +586,100 @@ for (const lang of LANGS) {
       } finally {
         fs.restore()
       }
+    })
+
+    /** Makes `file` a link to `target`; false where this account may not (Windows without Developer Mode: GitHub's may). */
+    const link = (target: string, file: string) => {
+      mkdirSync(join(file, '..'), { recursive: true })
+      rmSync(file, { force: true })
+      try {
+        symlinkSync(target, file, 'file')
+      } catch (err) {
+        if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') return false
+        throw err
+      }
+
+      return true
+    }
+    const NO_LINKS = 'this Windows account may not make file links'
+
+    test('a CLAUDE.md or settings.json that is a link stays one: init, an update and uninstall change the file it leads to (T-113)', async t => {
+      const settings = join(claude(), 'settings.json')
+      const kept = join(w.root, 'acme-dotfiles', 'settings.json')
+      const agents = join(w.repo, 'docs', 'AGENTS.md')
+      write(kept, readFileSync(settings, 'utf8'))
+      write(agents, '# Acme rules\n')
+      if (!link(kept, settings)) return t.skip(NO_LINKS)
+      link(join('docs', 'AGENTS.md'), join(w.repo, 'CLAUDE.md'))
+      const before = snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles'))
+      const areLinks = () => {
+        assert.equal(readlinkSync(settings), kept)
+        assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), join('docs', 'AGENTS.md'))
+      }
+      const { changes } = await init(ref, ie(), { yes: false, ci: false }, say)
+      assert.ok(changes.some(text => text.includes(settings) && text.endsWith(ct('init.linkOutside', { file: settings, target: kept }))), changes.join('\n'))
+      assert.ok(changes.some(text => text.endsWith(ct('init.link', { file: join(w.repo, 'CLAUDE.md'), target: agents }))), changes.join('\n'))
+      assert.deepEqual(snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles')), before)
+      // Set up, then updated to another program.
+      for (const program of ['/opt/acme/project-pm-1', '/opt/acme/project-pm-2']) {
+        const out = await init(ref, ie({ self: [program] }), { yes: true, ci: false }, say)
+        assert.deepEqual(out.failed, [])
+        areLinks()
+        assert.ok(readFileSync(kept, 'utf8').includes(`${program} hook claude-code Stop`))
+        assert.equal(readFileSync(agents, 'utf8'), `# Acme rules\n\n${claudeSection()}\n`)
+      }
+      // An update that fails is put back through the links too.
+      const run = fakeClaude(w.home, hostWith())
+      const failing: InstallEnv['run'] = async (argv, cwd, timeoutMs) => (argv[1] === 'mcp' && argv[2] === 'list' ? 'nothing' : run(argv, cwd, timeoutMs))
+      assert.notDeepEqual((await init(ref, ie({ self: ['/opt/acme/project-pm-3'], run: failing }), { yes: true, ci: false }, say)).failed, [])
+      areLinks()
+      assert.ok(readFileSync(kept, 'utf8').includes('/opt/acme/project-pm-2 hook claude-code Stop'))
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      areLinks()
+      assert.deepEqual(snapshot(w.home, w.repo, join(w.root, 'acme-dotfiles')), before)
+    })
+
+    test('changed since init, a file behind a link loses only what init put in, and the link stays (T-113)', async t => {
+      const kept = join(w.root, 'acme-notes', 'CLAUDE.md')
+      write(kept, '# Acme rules\n')
+      if (!link(kept, join(w.repo, 'CLAUDE.md'))) return t.skip(NO_LINKS)
+      const { changes } = await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), kept)
+      assert.ok(changes.some(text => text.endsWith(ct('init.linkOutside', { file: join(w.repo, 'CLAUDE.md'), target: kept }))), changes.join('\n'))
+      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\nMore Acme rules\n`)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readlinkSync(join(w.repo, 'CLAUDE.md')), kept)
+      assert.equal(readFileSync(kept, 'utf8'), '# Acme rules\n\nMore Acme rules\n')
+    })
+
+    test('a broken link stops init before anything is changed, and uninstall leaves it and says so (T-113)', async t => {
+      const files = [join(w.repo, 'CLAUDE.md'), join(claude(), 'settings.json')]
+      const own = readFileSync(files[1]!, 'utf8')
+      const gone = join(w.root, 'acme-gone.md')
+      for (const file of files) {
+        if (!link(gone, file)) return t.skip(NO_LINKS)
+        for (const yes of [false, true]) {
+          said = []
+          const out = await init(ref, ie(), { yes, ci: false }, say)
+          const why = ct('init.brokenLink', { reason: ct('link.broken', { file, target: gone }) })
+          assert.deepEqual([out.applied, out.changes, out.failed, said], [[], [], [why], [why]])
+          assert.equal(readlinkSync(file), gone)
+          assert.ok(!existsSync(gone))
+          assert.ok(!existsSync(join(w.repo, '.git', 'hooks', 'pre-push')))
+          assert.deepEqual((await readLog(w.env)).entries, [])
+        }
+        rmSync(file)
+        if (file === files[1]) write(file, own)
+      }
+      write(gone, '# Acme rules\n')
+      link(gone, files[0]!)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(gone)
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.ok(said.some(text => text.includes(ct('link.broken', { file: files[0]!, target: gone }))), said.join('\n'))
+      assert.ok(lstatSync(files[0]!).isSymbolicLink())
+      assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['text'])
     })
 
     test('no .project-pm/ folder in the project: no reminder', async () => {

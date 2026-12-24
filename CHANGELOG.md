@@ -10,6 +10,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ### Fixed
 - A project's data file that a power cut or a crash left empty or cut off no longer stops the ledger and the board. Its new contents are now put on the disk before they take the old file's place. When the core's file is damaged all the same and the desktop app's copy is sound, Project PM goes on with that copy, keeps the damaged file under another name (it is never written over or deleted) and says so under *Needs attention*. When neither can be read, every tool, the web board and the session's next turn say so in plain words, with what to do; the web board no longer shows another project or none instead, and the guidelines file stays locked and watched, where the lock let every edit through without a word (T-113).
 - Two sessions waiting for a data file whose last writer died no longer both take it, and one that finishes late no longer frees it under another that has taken it since (T-113).
+- `init`, an update and `uninstall` no longer turn a `CLAUDE.md` or a `~/.claude/settings.json` that is a link into a plain file: they change the file the link leads to, and the link stays a link. The list `init` shows first names that file, and says when it is outside the project. A link that leads nowhere is said, and nothing is changed. A link an earlier version already replaced does not come back by itself (T-113).
 
 ## [1.6.5] - 2026-12-23
 

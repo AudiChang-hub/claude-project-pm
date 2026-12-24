@@ -171,7 +171,9 @@ async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open
   }
   // init's list as a dry run prints it, but its last line (run init --yes): Enter stands for that here.
   const dryRun = ct('init.dryRun')
-  await init(ref, ie, { yes: false, ci: false }, text => text !== dryRun && console.write(text))
+  const listed = await init(ref, ie, { yes: false, ci: false }, text => text !== dryRun && console.write(text))
+  // A broken link (T-113): init has said so, and there is nothing to press Enter for.
+  if (listed.failed.length) return 1
   console.write(ct('click.ask'))
   if (!(await console.enter())) return null
   // The list is on screen already: of the run, only its last words (done, or what did not work).

@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,14 +35,17 @@ export const SECTION_LIMIT = 2 * 1024
 export type Change =
   | { kind: 'copy'; file: string; from: string }
   | { kind: 'mcp'; command: string[] }
-  | { kind: 'text'; file: string; block: string; atTop?: boolean }
-  | { kind: 'whole'; file: string; text: string }
-  | { kind: 'hooks'; file: string; command: string }
+  | { kind: 'text'; file: string; block: string; atTop?: boolean; link?: Link }
+  | { kind: 'whole'; file: string; text: string; link?: Link }
+  | { kind: 'hooks'; file: string; command: string; link?: Link }
   /** `where` (for init's list alone, not kept): git's hooks folder is in the project's working tree, or outside the project. */
   | { kind: 'prepush'; file: string; command: string; where?: 'tree' | 'outside' }
   | { kind: 'alias'; repo: string; value: string }
   /** v1.0 wrote the section into AGENTS.md: taken out again as uninstall would (from v1.1 on it is in CLAUDE.md). */
-  | { kind: 'retire'; file: string }
+  | { kind: 'retire'; file: string; link?: Link }
+
+/** A file that is a link (T-113), for init's list alone, not kept: the file it leads to, which is the one changed. */
+type Link = { to: string; isOutside: boolean }
 
 /** What one applied change left behind for uninstall. */
 export type Done = Change & {
@@ -133,6 +136,27 @@ async function textOf(file: string): Promise<string | null> {
   }
 }
 
+/** A link that leads to nothing that can be written: init changes nothing then, and uninstall leaves that file as it is. */
+class BrokenLinkError extends Error {}
+
+/**
+ * The file a link leads to, or null when `file` is no link (T-113). What init and uninstall write goes there, so the
+ * link stays a link. Throws BrokenLinkError for one that leads to no file, and, as textOf, NotPlainPathError for one
+ * that leads off this machine's disks, before anything is looked up there.
+ */
+async function linkedFile(file: string): Promise<string | null> {
+  const real = await localRealpath(file)
+  if (!(await lstat(file).catch(() => null))?.isSymbolicLink()) return null
+  if (!real || !(await stat(real).catch(() => null))?.isFile()) throw new BrokenLinkError(ct('link.broken', { file, target: await readlink(file) }))
+
+  return real
+}
+
+/** Writes a file of the project's or the person's; through a link, the file it leads to. */
+async function writeThrough(file: string, text: string) {
+  await writeAtomic((await linkedFile(file)) ?? file, text)
+}
+
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
 export function separatorFor(text: string): string {
   if (!text.length || text.endsWith('\n\n')) return ''
@@ -203,6 +227,13 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
+  const repo = (await localRealpath(ref.path)) ?? ref.path
+  // Asked while nothing is changed yet: a broken link stops init here (T-113).
+  const linkOf = async (file: string): Promise<{ link?: Link }> => {
+    const to = await linkedFile(file)
+
+    return to ? { link: { to, isOutside: !isInside(to, repo) } } : {}
+  }
   const bin = binPath(ie.env)
   const self = ie.exe ? [bin] : ie.self
   if (ie.exe) changes.push({ kind: 'copy', file: bin, from: ie.exe })
@@ -222,7 +253,8 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
       if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
-    changes.push({ kind: 'hooks', file: join(claudeHome, 'settings.json'), command })
+    const settings = join(claudeHome, 'settings.json')
+    changes.push({ kind: 'hooks', file: settings, command, ...(await linkOf(settings)) })
   }
   // 2.1: the PM keeps nothing in the project, but a .project-pm/ folder someone made there must not reach git.
   const kept = await localRealpath(join(ref.path, '.project-pm'))
@@ -231,16 +263,16 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   for (const old of retiredOf(log, ref)) {
     // Read now, as CLAUDE.md below: one that leads off this machine's disks stops init before anything is changed.
     await textOf(old.file)
-    changes.push({ kind: 'retire', file: old.file })
+    changes.push({ kind: 'retire', file: old.file, ...(await linkOf(old.file)) })
   }
   const claudeFile = join(ref.path, 'CLAUDE.md')
   // Read now: a committed CLAUDE.md that leads off this machine's disks stops init before anything is changed (T-39).
   await textOf(claudeFile)
-  changes.push({ kind: 'text', file: claudeFile, block: claudeSection() })
+  changes.push({ kind: 'text', file: claudeFile, block: claudeSection(), ...(await linkOf(claudeFile)) })
   const skill = join(claudeHome, 'skills', 'project-pm', 'SKILL.md')
   const skillNow = await textOf(skill)
   if (skillNow !== null && !skillNow.includes(START)) notes.push(ct('init.skillTaken', { file: skill }))
-  else changes.push({ kind: 'whole', file: skill, text: skillText() })
+  else changes.push({ kind: 'whole', file: skill, text: skillText(), ...(await linkOf(skill)) })
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (hooksDir) changes.push({ kind: 'prepush', file: join(hooksDir, 'pre-push'), command, ...(await hooksWhere(hooksDir, ref, ie)) })
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
@@ -252,7 +284,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     const workflow = join(ref.path, '.github', 'workflows', 'project-pm-qa.yml')
     const now = await textOf(workflow)
     if (now !== null && !now.includes(SH_START)) notes.push(ct('init.ciTaken', { file: workflow }))
-    else changes.push({ kind: 'whole', file: workflow, text: ciTemplate() })
+    else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...(await linkOf(workflow)) })
   }
 
   return { changes, notes }
@@ -276,8 +308,14 @@ export function retiredOf(log: InstallLog, ref: ProjectRef): (Done & { kind: 'te
   return log.entries.filter((e): e is Done & { kind: 'text' } => e.kind === 'text' && e.project === ref.key && basename(e.file) === 'AGENTS.md')
 }
 
-/** How a change reads in init's list: the file and what goes in. */
+/** How a change reads in init's list: the file and what goes in, and for a link the file it leads to. */
 export function describe(change: Change): string {
+  const link = 'link' in change ? change.link : undefined
+
+  return describeOne(change) + (link && 'file' in change ? ct(link.isOutside ? 'init.linkOutside' : 'init.link', { file: change.file, target: link.to }) : '')
+}
+
+function describeOne(change: Change): string {
   switch (change.kind) {
     case 'copy':
       return ct('init.copy', { file: change.file })
@@ -334,8 +372,9 @@ export function withHooks(settings: Settings, ours: string, put: boolean): Setti
 }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before (not logged). */
-export async function apply(change: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null }> {
+export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null }> {
   const at = ie.now
+  const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
     case 'copy': {
       await mkdir(dirname(change.file), { recursive: true })
@@ -358,14 +397,14 @@ export async function apply(change: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const backup = await backupOf(ie, change.file)
       const isReplacing = prior !== null && prior.includes(START)
       const after = withBlock(prior ?? '', change.block, change.atTop)
-      await writeAtomic(change.file, after)
+      await writeThrough(change.file, after)
 
       return { ...change, at, existed: prior !== null, backup, after, sep: change.atTop || isReplacing ? '' : separatorFor(prior ?? ''), root: ref.path, project: ref.key, prior }
     }
     case 'whole': {
       const prior = await textOf(change.file)
       const backup = await backupOf(ie, change.file)
-      await writeAtomic(change.file, change.text)
+      await writeThrough(change.file, change.text)
       const isProject = change.file.startsWith(ref.path)
 
       return { ...change, at, existed: prior !== null, backup, after: change.text, root: isProject ? ref.path : ie.home, ...(isProject ? { project: ref.key } : {}), prior }
@@ -375,7 +414,7 @@ export async function apply(change: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const backup = await backupOf(ie, change.file)
       const settings = prior?.trim() ? (JSON.parse(prior) as Settings) : {}
       const after = `${JSON.stringify(withHooks(settings, change.command, true), null, 2)}\n`
-      await writeAtomic(change.file, after)
+      await writeThrough(change.file, after)
 
       return { ...change, at, existed: prior !== null, backup, after, root: ie.home, prior }
     }
@@ -428,14 +467,16 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     case 'text':
     case 'whole':
     case 'hooks': {
+      const linked = await linkedFile(done.file)
       const now = await textOf(done.file)
       if (now === null) return
-      if (now === done.after) {
+      // A file init made that has become a link since is not removed: it loses what init put in, below.
+      if (now === done.after && (done.existed || !linked)) {
         if (done.existed && done.backup && existsSync(done.backup)) {
-          await copyFile(done.backup, done.file)
+          await copyFile(done.backup, linked ?? done.file)
           // A copy made when init ran again over a file changed since may still hold an older section of ours.
           const back = await textOf(done.file)
-          if (back !== null && done.kind === 'text' && back.includes(START)) await writeAtomic(done.file, withoutBlock(back))
+          if (back !== null && done.kind === 'text' && back.includes(START)) await writeThrough(done.file, withoutBlock(back))
         } else if (!done.existed) await removeMade(done.file, done.root)
 
         return
@@ -454,14 +495,14 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
           return
         }
         const rest = withHooks(settings, done.command, false)
-        if (!done.existed && !Object.keys(rest).length) await removeMade(done.file, done.root)
-        else await writeAtomic(done.file, `${JSON.stringify(rest, null, 2)}\n`)
+        if (!done.existed && !linked && !Object.keys(rest).length) await removeMade(done.file, done.root)
+        else await writeThrough(done.file, `${JSON.stringify(rest, null, 2)}\n`)
 
         return
       }
       const rest = withoutBlock(now, done.sep)
-      if (!done.existed && !rest.trim()) await removeMade(done.file, done.root)
-      else await writeAtomic(done.file, rest)
+      if (!done.existed && !linked && !rest.trim()) await removeMade(done.file, done.root)
+      else await writeThrough(done.file, rest)
 
       return
     }
@@ -556,7 +597,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return async () => {
         if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
         if (prior === null) return unlink(change.file).catch(() => undefined)
-        await writeAtomic(change.file, prior)
+        await (change.kind === 'prepush' ? writeAtomic : writeThrough)(change.file, prior)
         if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
       }
     }
@@ -565,7 +606,18 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
 
 /** init: lists the changes; with `yes`, applies them, records them, and checks Claude Code sees the server. */
 export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: boolean; ci: boolean }, say: (text: string) => void): Promise<InitResult> {
-  const { changes, notes } = await planInstall(ref, ie, { ci: options.ci })
+  let plan: Awaited<ReturnType<typeof planInstall>>
+  try {
+    plan = await planInstall(ref, ie, { ci: options.ci })
+  } catch (err) {
+    if (!(err instanceof BrokenLinkError)) throw err
+    const why = ct('init.brokenLink', { reason: err.message })
+    say(why)
+
+    // A note too: the one-click setup shows a dry run's notes.
+    return { applied: [], notes: [why], failed: [why], changes: [] }
+  }
+  const { changes, notes } = plan
   say(ct('init.heading', { project: ref.name, path: ref.path }))
   for (const change of changes) say(describe(change))
   for (const note of notes) say(`! ${note}`)
@@ -704,7 +756,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
       failed.add(entry)
       const what = describe(entry).split('\n')[0]!
       const reason = err instanceof Error ? err.message : String(err)
-      notes.push('file' in entry ? ct('uninstall.failedFile', { what, reason, file: entry.file }) : ct('uninstall.failed', { what, reason }))
+      notes.push('file' in entry && !(err instanceof BrokenLinkError) ? ct('uninstall.failedFile', { what, reason, file: entry.file }) : ct('uninstall.failed', { what, reason }))
     }
   }
   log.entries = log.entries.filter(e => !chosen.includes(e) || failed.has(e))

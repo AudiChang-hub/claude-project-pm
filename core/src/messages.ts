@@ -159,6 +159,11 @@ const zhTW = {
   // Added to init.prepush when git's hooks folder is not the repository's own .git/hooks (T-107).
   'init.prepushInTree': '\n    這個專案設定了 git 的 core.hooksPath，所以會寫進 {folder}，不是 .git/hooks。這個資料夾在專案的工作目錄裡：git status 會列出這個檔案，commit 時可能一起上傳。',
   'init.prepushOutside': '\n    git 設定了 core.hooksPath，所以會寫進 {folder}，不是 .git/hooks。這個資料夾在專案外面，其他專案可能也在用。',
+  // Added to a file's line when it is a link (T-113).
+  'init.link': '\n    {file} 是連結，實際會改的是它指到的 {target}；連結本身不變。',
+  'init.linkOutside': '\n    {file} 是連結，實際會改的是它指到的 {target}。這個檔案在這個專案外面，其他地方可能也在用；連結本身不變。',
+  'link.broken': '{file} 是連結，但它指到的 {target} 不存在，或不是檔案',
+  'init.brokenLink': '{reason}。這次什麼都沒有改。請先修好或刪掉這個連結，再執行一次 init。',
   'init.alias': '• 這個專案的 git alias pm：{value}（讓 git pm skip 在你自己的任何終端機都能用）',
   'init.noClaude': '找不到 claude 指令，沒有加入 Claude Code 的 MCP 設定。裝好 Claude Code 後再執行一次 init。',
   'init.modInstalled': '這台電腦裝了 1.1 以前的 Project PM 桌面版 mod，它自己提供同名的工具和 hook；為了不重複，init 不加 MCP 設定和 Claude Code 的 hook。把 mod 更新到 1.1 以上再執行一次 init，桌面版和 CLI 就會共用同一份交辦清單和 QA 關卡。',
@@ -373,6 +378,10 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'init.prepush': '• git\'s pre-push hook: {file} (a hook already there becomes pre-push.local, and both run)',
   'init.prepushInTree': '\n    This project sets git\'s core.hooksPath, so it goes into {folder}, not .git/hooks. That folder is in the project\'s working tree: git status lists the file, and a commit may take it along.',
   'init.prepushOutside': '\n    git\'s core.hooksPath is set, so it goes into {folder}, not .git/hooks. That folder is outside the project, and other projects may use it too.',
+  'init.link': '\n    {file} is a link: the file it leads to is the one changed, {target}. The link itself stays as it is.',
+  'init.linkOutside': '\n    {file} is a link: the file it leads to is the one changed, {target}. That file is outside this project, and may be used elsewhere too. The link itself stays as it is.',
+  'link.broken': '{file} is a link, but what it leads to, {target}, is not there or is not a file',
+  'init.brokenLink': '{reason}. Nothing was changed. Fix the link or delete it, then run init again.',
   'init.alias': '• This project\'s git alias pm: {value} (so git pm skip works in any terminal of your own)',
   'init.noClaude': 'The claude command was not found, so Claude Code\'s MCP settings were left alone. Install Claude Code, then run init again.',
   'init.modInstalled': 'A Project PM desktop mod older than 1.1 is installed here and serves the same tools and hooks itself; to avoid running both, init adds neither the MCP server nor Claude Code\'s hooks. Update the mod to 1.1 or later and run init again, and the desktop app and the CLI share one ledger and one QA gate.',
