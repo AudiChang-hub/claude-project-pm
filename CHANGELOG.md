@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- What a session's last message says is left (CI still running, a commit, push or release still to make) is now read wherever the message says it, also when it has no delivery line: a session read from its transcript was judged by the first 140 characters of its last message, and others by the first 800 (2,000 in the CLI), so one that ended a long message with "not pushed yet" showed as ended. A message is kept up to 8,000 characters for this, and a longer one is cut in the middle; the boards show no more of it than before (T-112).
+
 ## [1.6.5] - 2026-12-23
 
 ### Changed

@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { MESSAGES } from '../../hooks/messages'
-import { boardText, cardSummary, declaredOf, keepAnswer, leftOf, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
+import { boardText, cardSummary, declaredOf, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -497,4 +497,66 @@ test('an answer kept long is shown as short as before: the board, the cards, the
     assert.ok(text.includes('The coupon field'), text)
     for (const line of text.split('\n')) assert.ok(line.split('The coupon field').length < 5, `${where}: ${line.length}: ${line}`)
   }
+})
+
+/** A session's last message as list_events gives it. */
+const lastWord = (answer: string, end = 'done (success), 1 turns') => parseLastWord(`[user] go on\n[assistant] ${answer}\n[result] ${end}`, one.lastActivityAt)
+
+test('what a long last message says is left is read from the transcript wherever it stands, with no delivery line; it is shown as short as before (T-112)', () => {
+  const rows: [string, 'en' | 'zh', ReturnType<typeof board>][] = [
+    ["Pushed; CI is still running, I'll deploy once it passes.", 'en', 'ci'],
+    ['Not pushed yet.', 'en', 'unreleased'],
+    ['Committed as 3fa1c2e.', 'en', 'unreleased'],
+    ['2.4.2 is not released yet.', 'en', 'unreleased'],
+    ['已推上 main，CI 還在跑，通過後再部署。', 'zh', 'ci'],
+    ['還沒 push。', 'zh', 'unreleased'],
+    ['commit 是 3fa1c2e。', 'zh', 'unreleased'],
+    ['2.4.2 還沒部署到正式站。', 'zh', 'unreleased'],
+  ]
+  // A track two hours behind its session: the transcript's last word stands for its words (liveTracks).
+  const behind: Track = { id: one.id, title: one.title, cwd: '', plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: 'Started.', turnAt: NOW - 7_200_000, planAt: 0 }
+  for (const [left, lang, want] of rows) {
+    // The last one is longer than what is kept: its end is, as its start is.
+    for (const [before, after] of [[150, 0], [3000, 0], [1500, 1500], [7000, 0], [20_000, 0]] as const) {
+      const answer = `${filler(before, lang)}\n${left}${after ? `\n${filler(after, lang)}` : ''}`
+      const word = lastWord(answer)
+      const push = word.said.includes('3fa1c2e') ? unpushed(word.said) : undefined
+      const label = `${before}+${after}: ${left}`
+      assert.equal(statusOf(one, undefined, word, NOW, undefined, push), want, label)
+      const live = liveTracks([one], { [one.id]: behind }, { [one.id]: word })[one.id]!
+      assert.equal(statusOf(one, live, word, NOW, undefined, push), want, `behind, ${label}`)
+      assert.ok(word.said.length <= 8000, `${word.said.length}: ${label}`)
+      // Shown: the first 140 characters under the card, 120 or 160 of them on the board.
+      const start = answer.replace(/\s+/g, ' ')
+      assert.equal(cardSummary(undefined, word), `${start.slice(0, 139)}…`)
+      for (const track of [undefined, behind]) {
+        const text = boardText({ project: { name: 'Acme Shop', path: '' }, sessions: [one], tracks: track ? { [one.id]: track } : {}, words: { [one.id]: word }, push: push ? { [one.id]: push } : {}, ledger: [], now: NOW } as unknown as Parameters<typeof boardText>[0])
+        assert.ok(text.includes(start.slice(0, 100)), text)
+        assert.ok(!text.includes(start.slice(0, 160)), `shown longer: ${label}`)
+      }
+    }
+  }
+  // A question at its end is still shown from the message's start, no longer than before.
+  const asking = lastWord(`${filler(3000)}\nWhich one do you want?`)
+  assert.equal(liveTracks([one], { [one.id]: behind }, { [one.id]: asking })[one.id]!.ask!.length, 140)
+  // Nothing left, however long: ended, as before.
+  assert.equal(statusOf(one, undefined, lastWord(filler(7000)), NOW), 'done')
+})
+
+test('a very long last message, whatever it repeats, is read at once (T-112)', t => {
+  const N = 100_000
+  const slow: string[] = []
+  for (const [name, unit] of Object.entries({ letters: 'x', spaces: ' ', blanks: '\n', questions: '? ', hex: '3fa1c2e ', 'one hash': '3f', negations: '還沒', 'not': 'not ', 於: '於', quotes: '「', backticks: '`', commas: '，', CI: 'CI ', 等: '等', once: 'once it ', 背景: '背景', 的: 'a 的', push: 'push', 'push or': 'push or ', 之後: '之後', commit: 'commit ', bullets: '- a\n', marks: '**', sentences: 'Not pushed. ' })) {
+    const text = unit.repeat(Math.ceil(N / unit.length))
+    for (const [answer, end] of [[text], [`${text}x`], [`x${text}\nNot pushed yet.`], [`You've hit your weekly limit · ${text}`, 'error']] as const) {
+      const from = performance.now()
+      const word = lastWord(answer, end)
+      const kept = performance.now()
+      statusOf(one, undefined, word, NOW)
+      const read = performance.now()
+      if (read - from >= 200) slow.push(`${name}: kept ${Math.round(kept - from)} ms, read ${Math.round(read - kept)} ms`)
+    }
+  }
+  t.diagnostic(slow.join('; ') || 'all under 200 ms')
+  assert.deepEqual(slow, [])
 })

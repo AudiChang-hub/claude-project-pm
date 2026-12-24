@@ -74,7 +74,7 @@ const USAGE_LIMIT = new RegExp(
 /** A message's first clause, cut at a comma or semicolon too: where a usage limit's message says what happened. */
 const FIRST_CLAUSE = /[.。!！·∙•|\n，,；;]/
 /** When the limit resets, as its words give it: resets 3pm (Asia/Taipei), will reset at 3pm, 將於 15:00 重置. */
-const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)\s*([^，。,；;\n]+?)\s*(?:重置|恢復|重新計算)/i
+const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)\s*([^，。,；;\n]{1,200}?)\s*(?:重置|恢復|重新計算)/i
 
 /** A usage limit that ended a turn: its words, and when it resets (null when they do not say). */
 export type UsageLimit = { said: string; resets: string | null }
@@ -841,8 +841,8 @@ function commitOf(text: string): string | null {
 
   return any?.toLowerCase() ?? null
 }
-/** Quoted words name something (a status, a step, a phrase); backticks hold code and hashes. */
-const QUOTED = /「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"|`[^`\n]*`/g
+/** Quoted words name something (a status, a step, a phrase); backticks hold code and hashes. A closing mark is looked for 400 characters on: many never closed would each be looked for to the end. */
+const QUOTED = /「[^」]{0,400}」|『[^』]{0,400}』|“[^”]{0,400}”|"[^"\n]*"|`[^`\n]*`/g
 
 function deliveryKind(verb: string): DeliveryKind {
   if (/^(commit|committed|提交)$/i.test(verb)) return 'commit'
@@ -878,7 +878,7 @@ export function undeliveredOf(text: string): { kinds: DeliveryKind[]; sha: strin
       const said: { at: number; kind: DeliveryKind; isLeft: boolean }[] = []
       for (const m of sentence.matchAll(NOT_DONE)) {
         // 版本 2.4.2 的未提交修改: undone, but someone else's, unless the owner named is this session.
-        const before = sentence.slice(0, m.index ?? 0)
+        const before = sentence.slice(Math.max(0, (m.index ?? 0) - 200), m.index ?? 0)
         const owner = /([^\s，,。]+(?:\s+[^\s，,。]+)?)\s*的\s*$/.exec(before)?.[1]
         if (owner && !OWN.test(owner)) continue
         // 沒有另開 commit, 沒有新增 commit, 沒有用 force push: how it was done, not that it was not.
@@ -1113,24 +1113,33 @@ export function declaredOf(text: string): Declared | null {
 }
 
 /**
- * An answer with a delivery line is kept up to this many characters: the line must not hide what the rest says is left (a
- * commit, a push, CI), wherever it says it. Kept for the checks to read: what shows an answer clips it.
+ * An answer is kept up to this many characters, wherever it is kept: what it says is left (a commit, a push, CI, a
+ * release) often stands at its end (T-112), and a delivery line must not hide it (T-106). Kept for the checks to read:
+ * what shows an answer clips it.
  */
-const DECLARED_KEPT = 8000
+export const ANSWER_KEPT = 8000
+
+/** `text` cut to `max` characters in the middle: its start is kept, and a quarter of `max` from its end. */
+function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text
+  const end = max >> 2
+
+  return `${text.slice(0, max - end - 2)}…\n${text.slice(-end)}`
+}
 
 /**
- * A session's last answer as it is kept: on one line and cut at `max`. One with a delivery line (T-106) keeps that on a
- * line of its own, where it is read again, and is cut at DECLARED_KEPT instead, in the middle: its start, what stands
- * right before the line, the line, and the end of what follows (a question) are kept.
+ * A session's last answer as it is kept: on one line and cut to `max`, in the middle. One with a delivery line (T-106)
+ * keeps that on a line of its own, where it is read again, and is cut to ANSWER_KEPT: its start, what stands right
+ * before the line, the line, and the end of what follows (a question) are kept.
  */
 export function keepAnswer(text: string, max: number): string {
   // What the whole answer does not declare, a part of it on one line must not seem to.
   const quiet = (part: string) => (declaredOf(part) ? `… ${part}` : part)
   const line = deliveryLine(text)
-  if (!line) return quiet(clip(text, max))
+  if (!line) return quiet(cutMiddle(flat(text), max))
   let before = flat(text.slice(0, line.start))
   let after = flat(text.slice(line.end))
-  const room = DECLARED_KEPT - line.text.length
+  const room = ANSWER_KEPT - line.text.length
   if (before.length + after.length > room) {
     const half = Math.floor(room / 2)
     const forAfter = Math.max(half, room - before.length)
@@ -1512,7 +1521,7 @@ export function parseSessions(text: string): Session[] {
   })
 }
 
-/** This much of a transcript's last word is shown, and kept but for one with a delivery line (keepAnswer). */
+/** This much of a transcript's last word is shown; more of it is kept, for the checks to read (keepAnswer). */
 export const WORD_SHOWN = 140
 
 /** Reads list_events' plaintext into the session's last word. */
@@ -1532,9 +1541,9 @@ export function parseLastWord(text: string, activity: string): LastWord {
   const isError = isLast && end?.role === 'result' && /^error\b/i.test(end.body)
 
   return {
-    said: said ? keepAnswer(said.body, WORD_SHOWN) : '',
+    said: said ? keepAnswer(said.body, ANSWER_KEPT) : '',
     isAsking,
-    isWaiting: isLast && !isAsking && WAITING.test(reportedText(said.body)),
+    isWaiting: isLast && !isAsking && WAITING.test(reportedText(cutMiddle(said.body, ANSWER_KEPT))),
     activity,
     error: null,
     ...(isError ? { isError } : {}),

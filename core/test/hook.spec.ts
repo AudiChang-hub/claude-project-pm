@@ -933,6 +933,18 @@ for (const lang of LANGS) {
       assert.equal(await status(`${body}\n${stuck}\n${lang === 'en' ? 'Which price list?' : '要用哪一份價目表？'}`), 'asking')
     })
 
+    test('what a long answer says is left at its end is read off what Stop keeps, without a delivery line (T-112)', async () => {
+      const long = (lang === 'en' ? 'The coupon field checks its code against the price list before the order is sent. ' : '折扣碼欄位會在送出訂單前先比對價目表。').repeat(lang === 'en' ? 50 : 200)
+      const rows = lang === 'en' ? [['Not pushed yet.', 'unreleased'], ["Pushed; CI is still running, I'll deploy once it passes.", 'ci']] : [['還沒 push。', 'unreleased'], ['已推上 main，CI 還在跑，通過後再部署。', 'ci']]
+      for (const [left, status] of rows) {
+        await hook('Stop', { last_assistant_message: `${long}\n\n${left}` })
+        const board = await boardTool(w.ctx(), {})
+        assert.deepEqual((board.structured.actors as { status: string }[]).map(a => a.status), [status])
+        // The card and the board show no more of it than before.
+        assert.ok(!JSON.stringify(board).includes(long.slice(0, 801)), 'shown longer')
+      }
+    })
+
     test('the PM is not listed among the sessions it follows', async () => {
       await pmTool(w.ctx(ID), { action: 'claim' })
       await hook('UserPromptSubmit', { prompt: 'How is the shop doing?' })

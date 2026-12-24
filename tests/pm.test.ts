@@ -1373,6 +1373,25 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     // An answer without the line is kept as before: on one line, cut at 800.
     expect((await end(long)).kept.lastAnswer).toBe(`${long.replace(/\s+/g, ' ').trim().slice(0, 799)}…`)
   })
+
+  test(`T-112: what a long answer says is left at its end is read off what the turn's end keeps, without a delivery line (${lang})`, opts, async ($, on) => {
+    const files: Files = new Map()
+    mock.clock(on, { now: NOW })
+    world(on, 'local_me', files)
+    on('turn.complete', () => ({ text: '' }))
+    await $.session.start(START)
+    const isZh = lang === 'zh'
+    const idle = { id: 'local_me', title: 'x', cwd: PROJECT, isRunning: false, lastActivityAt: new Date(NOW).toISOString(), isPinned: false, hasOpenPr: false }
+    const text = (isZh ? '匯出的欄位和列表頁一致。' : 'The columns match the list page. ').repeat(isZh ? 300 : 120)
+    const rows = isZh ? [['還沒 push。', 'unreleased'], ['已推上 main，CI 還在跑，通過後再部署。', 'ci']] : [['Not pushed yet.', 'unreleased'], ["Pushed; CI is still running, I'll deploy once it passes.", 'ci']]
+    for (const [left, status] of rows) {
+      await $.turn.complete({ answer: `${text}\n\n${left}`, durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' })
+      const kept = JSON.parse(files.get(`${DIR}/sessions/local_me.json`)!)
+      expect(statusOf(idle, kept, undefined, NOW + 60_000)).toBe(status)
+      // The card shows as much of it as before.
+      expect(cardSummary(kept, undefined)).toBe(`${text.slice(0, 799)}…`)
+    }
+  })
 }
 
 test('a commit kept here until the PM confirms is undelivered until git shows it pushed', ZH, async ($, on) => {
