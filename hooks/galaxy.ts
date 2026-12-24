@@ -14,6 +14,8 @@
 import type { AgentState, Cosmos } from '../types'
 import { t } from './messages'
 import type { MessageKey } from './messages'
+import { stepWord } from './progress'
+import type { Progress } from './progress'
 import { isAgentId, isSameId } from './qa'
 import type { OpenKind } from './qa'
 import type { Status } from './sessions'
@@ -148,8 +150,8 @@ export function itemBody(kind: OpenKind): BodyType {
 export type CosmosSession = { ref: string; name: string; status: Status; isHandoff: boolean; background: number; said: string; next: string; time: string; codes: string[] }
 /** An agent the PM started, listed. */
 export type CosmosAgent = { ref: string; name: string; state: AgentState; said: string; time: string }
-/** An open work item: `uid` names it among every project shown, `owner` its owner's id (a session's, `agent:…`, or null), `ownerName` as people read it. */
-export type CosmosItem = { uid: string; code: string; title: string; kind: OpenKind; owner: string | null; ownerName: string; said: string }
+/** An open work item: `uid` names it among every project shown, `owner` its owner's id (a session's, `agent:…`, or null), `ownerName` as people read it; `progress` how far along its steps it is (T-116), absent where the caller does not say. */
+export type CosmosItem = { uid: string; code: string; title: string; kind: OpenKind; owner: string | null; ownerName: string; said: string; progress?: Progress }
 /** `ratio`: the share of work items done (null with nothing to count); `done`: how many are closed. */
 export type CosmosInput = { sessions: CosmosSession[]; agents: CosmosAgent[]; items: CosmosItem[]; done: number; ratio: number | null }
 
@@ -221,7 +223,7 @@ export function cosmosScene(input: CosmosInput): CosmosScene {
   for (const it of input.items.filter(i => i.kind !== 'unassigned')) {
     const type = itemBody(it.kind)
     const host = it.owner && !isAgentId(it.owner) ? live.find(b => isSameId(b.ref, it.owner)) : undefined
-    const word = t(`galaxy.word.${it.kind}` as MessageKey)
+    const word = it.progress ? t('progress.at', { pct: it.progress.percent, step: stepWord(it.progress.step) }) : t(`galaxy.word.${it.kind}` as MessageKey)
     bodies.push({
       key: bodyKey('i', it.uid),
       ref: null,

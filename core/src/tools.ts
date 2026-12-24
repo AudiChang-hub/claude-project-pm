@@ -11,6 +11,7 @@ import type { MessageKey } from '../../hooks/messages'
 import { agentMarkRefusal, agentName, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
+import { progressOf } from '../../hooks/progress'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
   AGENT_STATUS,
@@ -894,8 +895,13 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     agents: listedAgents.map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
     items: openItems.map(item => {
       const shown = qaShown(item, isDelivered(item.owner))
+      // How far along its steps it is, from the same facts as the PM's band (hooks/view.tsx, T-116).
+      const one = found.everyone.find(s => isSameId(s.id, item.owner))
+      const track = one && trackFor(one)
+      const session = one && { ...one, ...track, status: statusById.get(one.id) ?? 'done', words: ciWords(track, words[one.id]) }
+      const progress = progressOf(item, { qa: shown, agent: agents.find(a => isSameId(`agent:${a.id}`, item.owner)), session, ci: one && ci[one.id] }) ?? undefined
 
-      return { uid: String(item.id), code: itemCode(item.id), title: item.text, kind: openKindOf(item, shown), owner: item.owner, ownerName: galaxyOwner(item.owner), said: shown ? qaText(item, shown, false, who) : item.note }
+      return { uid: String(item.id), code: itemCode(item.id), title: item.text, kind: openKindOf(item, shown), owner: item.owner, ownerName: galaxyOwner(item.owner), said: shown ? qaText(item, shown, false, who) : item.note, progress }
     }),
     done: itemsDone,
     ratio: hasRatio ? ratio : null,

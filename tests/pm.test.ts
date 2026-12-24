@@ -16,6 +16,7 @@ import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithu
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
 import { agentBody, bodyKey } from '../hooks/galaxy'
+import { bandHeight } from '../hooks/organism'
 import { bandWidth } from '../hooks/sky'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -6799,7 +6800,10 @@ test('the PM session draws its creature in the band above the prompt, as wide as
   expect(sky).toBeDefined()
   expect(sky!.props.isInteractive).toBe(true)
   expect(sky!.props.width).toBe(bandWidth(118))
-  expect(Number(sky!.props.height)).toBeLessThanOrEqual(220)
+  // The creature with one row under it for the one open item: 項目 3, nobody's yet (T-116).
+  expect(Number(sky!.props.height)).toBe(bandHeight(1))
+  expect(String(sky!.props.source)).toContain('<g data-item="T-03"><title>T-03 項目 3：0%・未指派。')
+  expect(String(sky!.props.alt)).toContain('工作項目進度：T-03 項目 3：0%・未指派。')
   // Two items done, one release, 30 days (X ≈ 10.1): a spore at K 0.04, a colony next.
   expect(String(sky!.props.source)).toContain('class="og"')
   expect(String(sky!.props.source)).toContain('>K 0.04</text>')
