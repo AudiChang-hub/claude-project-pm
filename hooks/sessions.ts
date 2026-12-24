@@ -1420,6 +1420,21 @@ export function statusOf(
   return minutes > STALE_DAYS * 24 * 60 ? 'stale' : 'done'
 }
 
+/**
+ * What makes statusOf read a session as unfinished (`open`), for a refused close to name (T-112), in the order it
+ * looks: an error that ended its turn, its report, its delivery line, else the steps left on its task list. Each is
+ * the end of a `blocker.why.…` message.
+ */
+export function openWhy(one: Session, track: Track | undefined, word: LastWord | undefined): 'error' | 'inProgress' | 'blocked' | 'saysInProgress' | 'saysStuck' | 'open' {
+  if (errorEndOf(one, track, word)) return 'error'
+  if (track?.report?.status === 'in_progress') return 'inProgress'
+  if (track?.report?.status === 'blocked') return 'blocked'
+  const declared = declaredOf(ciWords(track, word))
+  if (declared === 'in_progress') return 'saysInProgress'
+
+  return declared === 'stuck' ? 'saysStuck' : 'open'
+}
+
 export function ago(iso: string | number, now: number): string {
   const at = typeof iso === 'number' ? iso : Date.parse(iso)
   if (!Number.isFinite(at) || at === 0) return t('time.unknown')

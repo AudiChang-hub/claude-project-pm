@@ -4191,6 +4191,51 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+/** T-112: a refused close names what its unfinished owner is held for, not always steps left on its task list. */
+const OPEN_CLOSE_WORDS = {
+  zh: {
+    error: '「商品列表頁」因錯誤中斷，工作停在半途（API Error: 529 Overloaded）。',
+    inProgress: '「商品列表頁」回報工作還在進行中（最後回報：[in_progress] 先改完第一個檔案）。',
+    blocked: '「商品列表頁」回報工作卡住了（最後回報：[blocked] 缺匯出權限）。',
+    saysInProgress: '「商品列表頁」最後的交付狀態寫著進行中（最後回報：改了一半。 交付狀態：進行中）。',
+    saysStuck: '「商品列表頁」最後的交付狀態寫著卡住（最後回報：缺權限。 交付狀態：卡住）。',
+    steps: '「商品列表頁」任務清單仍有未完成步驟（最後回報：先改完第一個檔案。）。',
+  },
+  en: {
+    error: '"商品列表頁" was stopped midway by an error (API Error: 529 Overloaded).',
+    inProgress: '"商品列表頁" reported its work is still in progress (last report: [in_progress] 先改完第一個檔案).',
+    blocked: '"商品列表頁" reported its work is blocked (last report: [blocked] 缺匯出權限).',
+    saysInProgress: '"商品列表頁" ended with a delivery line that says in progress (last report: Half done. Delivery: in progress).',
+    saysStuck: '"商品列表頁" ended with a delivery line that says stuck (last report: No access. Delivery: stuck).',
+    steps: '"商品列表頁" has steps left on its task list (last report: 先改完第一個檔案。).',
+  },
+} as const
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-112: a refused close says why its owner is unfinished: an error, its report, its delivery line or its steps (${lang})`, opts, async ($, on) => {
+    const words = OPEN_CLOSE_WORDS[lang]
+    const { files, ledger } = await limitBoard($, on, limitTranscript('API Error: 529 Overloaded'), [limitItem(1, 'local_open')])
+    const close = () => ledger({ action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+    expect(await close()).toContain(words.error)
+    const left = [{ content: '改第二個檔案', status: 'pending' }]
+    const says = lang === 'zh' ? ['改了一半。\n交付狀態：進行中', '缺權限。\n交付狀態：卡住'] : ['Half done.\nDelivery: in progress', 'No access.\nDelivery: stuck']
+    const rows: [string, object][] = [
+      // A report or a delivery line that says so is what holds it, steps left or not, as the board's status reads it.
+      [words.inProgress, { plan: left, report: { status: 'in_progress', summary: '先改完第一個檔案' }, reportAt: NOW - 600_000 }],
+      [words.blocked, { report: { status: 'blocked', summary: '缺匯出權限' }, reportAt: NOW - 600_000 }],
+      [words.saysInProgress, { plan: left, lastAnswer: says[0] }],
+      [words.saysStuck, { lastAnswer: says[1] }],
+      [words.steps, { plan: left, lastAnswer: '先改完第一個檔案。' }],
+    ]
+    for (const [i, [want, extra]] of rows.entries()) {
+      // A file's time is its length here: each track longer than the last, to be read again.
+      files.set(`${DIR}/sessions/local_open.json`, JSON.stringify(track('local_open', { plan: [], endedInError: false, ...extra, lastPrompt: 'x'.repeat(500 * (i + 1)) })))
+      expect(await close()).toContain(want)
+      expect(JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+    }
+  })
+}
+
 /**
  * T-96: a session that reported "in progress" and ticked every step stops: met by a usage limit (`limit`), whose
  * transcript the PM's first look at the stop cannot read yet, or ending its turn as it meant to (`reported`). The

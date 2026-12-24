@@ -24,12 +24,14 @@ import {
   caveatOf,
   closeTimeOf,
   closedAt,
+  errorEndOf,
   isActive,
   isHandedOff,
   kpiOf,
   ledgerViewsOf,
   limitOf,
   openSteps,
+  openWhy,
   settledAt,
   shownAgents,
   statusText,
@@ -153,9 +155,12 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   const status = statusOf(one, track, words[one.id], ctx.now(), ci, push)
   if (!BLOCKING[status]) return null
   const said = quoteOf(track, words[one.id])
+  // Stopped midway by an error (T-112): the error's own words, where the transcript gave them.
+  const error = status === 'open' ? errorEndOf(one, track, words[one.id])?.said : null
+  if (error) return t('blocker.quoted', { title: one.title, why: t('blocker.why.error'), said: clip(error, 120) })
   // Stopped midway by a usage limit (T-106): with when the limit resets, as its own words give it.
   const resets = status === 'limit' ? limitOf(one, track, words[one.id])?.resets : null
-  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
+  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status === 'open' ? openWhy(one, track, words[one.id]) : (status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking')}`)
 
   return said ? t('blocker.lastReport', { title: one.title, why, said: clip(said, 120) }) : t('blocker.plain', { title: one.title, why })
 }

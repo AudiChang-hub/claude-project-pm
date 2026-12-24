@@ -62,6 +62,7 @@ import {
   closeTimeOf,
   closedAt,
   openSteps,
+  openWhy,
   ownCommitOf,
   parseLastWord,
   parseSessions,
@@ -1764,9 +1765,12 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
   const said = quoteOf(track, words[ownerId])
   const blocking: Partial<Record<Status, true>> = { ci: true, failed: true, limit: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
   if (!blocking[status]) return null
+  // Stopped midway by an error (T-112): the error's own words, where the transcript gave them.
+  const error = status === 'open' ? errorEndOf(one, track, words[ownerId])?.said : null
+  if (error) return t('blocker.quoted', { title, why: t('blocker.why.error'), said: clip(error, 120) })
   // Stopped midway by a usage limit (T-106): with when the limit resets, as its own words give it.
   const resets = status === 'limit' ? limitOf(one, track, words[ownerId])?.resets : null
-  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking' | 'open'}`)
+  const why = resets ? t('blocker.why.limitResumes', { time: resets }) : t(`blocker.why.${status === 'open' ? openWhy(one, track, words[ownerId]) : (status as 'ci' | 'failed' | 'limit' | 'unreleased' | 'running' | 'waiting' | 'asking')}`)
 
   return said ? t('blocker.lastReport', { title, why, said: clip(said, 120) }) : t('blocker.plain', { title, why })
 }
