@@ -560,3 +560,42 @@ test('a very long last message, whatever it repeats, is read at once (T-112)', t
   t.diagnostic(slow.join('; ') || 'all under 200 ms')
   assert.deepEqual(slow, [])
 })
+
+test('a release said to be made well, formally or checked is one; product text and what is pending are not (T-112)', () => {
+  for (const line of [
+    '交付：已部署並驗證',
+    '交付：已部署並已驗證，正式站正常',
+    '交付：已上線並測試通過',
+    '交付：已成功部署到正式站',
+    '交付：已經成功上線',
+    '交付：已部署成功',
+    '交付：已正式發布 1.6.5',
+    '交付：已正式上線',
+    'Delivery: deployed and verified',
+    'Delivery: deployed and verified on production',
+    'Delivery: released and tested (v1.6.5)',
+    'Delivery: deployed successfully',
+    'Delivery: deployed successfully to production',
+    'Delivery: successfully deployed 1.6.5',
+  ]) {
+    assert.deepEqual([declaredOf(line), board(line)], ['done', 'done'], line)
+    // A commit git knows is not pushed is never hidden.
+    const said = `${COMMITTED}\n${line}`
+    assert.deepEqual([leftOf(said, unpushed(said)), board(said, unpushed(said))], [['push'], 'unreleased'], line)
+  }
+  for (const line of [
+    '交付：已部署版本的下載連結已修正',
+    '交付：已正式發布版本的下載連結已修正',
+    '交付：已成功部署的訂單加上標籤',
+    '交付：已部署成功的訂單加上標籤',
+    '交付：已發布並驗證的商品加上標籤',
+    '交付：已發布並下架的商品不再顯示',
+    '交付：已部署並驗證失敗',
+    'Delivery: deployed and verified orders show a badge',
+    'Delivery: released and archived orders show a badge',
+    'Delivery: successfully shipped orders show a badge',
+    'Delivery: live and upcoming events are sorted',
+  ]) assert.equal(declaredOf(line), null, line)
+  // What is still to come is looked at first.
+  for (const line of ['交付：已成功部署到測試站，正式站待部署', '交付：已部署並驗證測試站，尚未發布', 'Delivery: deployed and verified on staging, production pending', 'Delivery: deployed successfully to staging, not yet released']) assert.deepEqual([declaredOf(line), board(line)], ['pending', 'unreleased'], line)
+})

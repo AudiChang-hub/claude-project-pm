@@ -984,8 +984,12 @@ const IN_PROGRESS = new RegExp(
 const SHARE = /^(?:已?經?完成度?|done)[\s:：（(]*(\d+)\s*(?:[%％]|of\b\s*(\d+))|^(\d+)\s*[%％]\s*(?:done|completed?|完成)/i
 const DONE_WORK = new RegExp(String.raw`^已?經?(?:全部|都)?完成(?![的後時度率])|^(?:all\s+)?done${ENDS_EN}`, 'iu')
 
-/** A release made: the line opens with the taught form, and goes on with an end, a mark, a version or a place, not with what the product calls so. */
-const RELEASED = /^已經?(?:部署|發布|發佈|上線)(?=$|[^\p{L}]|v\d|了|完成|到|至|於|在|正式|測試)|^(?:deployed|released|shipped|live)(?=$| ?[^\p{L} ]| (?:v\d|(?:as|to|in|on|at)\b))/iu
+/**
+ * A release made: the line opens with the taught form, said to be made well or formally and checked or not (T-112:
+ * 已成功部署, 已部署並驗證, deployed and verified), and goes on with an end, a mark, a version or a place, not with what
+ * the product calls so.
+ */
+const RELEASED = /^已經?(?:成功|正式|順利)?(?:部署|發布|發佈|上線)(?:成功)?(?:並已?(?:完成|通過)?(?:驗證|測試|確認|檢查)(?:完成|通過|過)?)?(?=$|[^\p{L}]|v\d|了|完成|到|至|於|在|正式|測試)|^(?:successfully )?(?:deployed|released|shipped|live)(?: successfully| and (?:verified|tested|checked|confirmed))?(?=$| ?[^\p{L} ]| (?:v\d|(?:as|to|in|on|at)\b))/iu
 /** What may stand before a state: an emoji, a bracket, an item's code (🔴 stuck, （卡住）, T-12 卡住). Not a struck-out word. */
 const BEFORE_STATE = /^(?:(?:T-|#)\d+|[^\p{L}\p{N}~])+/iu
 
