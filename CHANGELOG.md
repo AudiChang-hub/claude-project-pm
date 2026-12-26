@@ -28,6 +28,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - A `web-fetch` agent of the PM's, which can only read web pages, stays in the project's folder and gives its whole account in its reply, as the other types that only read. It got a git worktree of its own, was asked to write its report to a file it cannot write, and was refused in a project outside git (T-135).
 - A desktop session's record that names its session but has no list of steps (`{"id": "local_x"}`, say) no longer stops the PM's rounds and the board, nor lets a work item close whose unfinished steps, or whose agent, it may have held. It is treated as damaged, as one that names no session, in the desktop app and in the core (T-135).
 - A session whose damaged record in the core began anew, and that has written its whole list with TodoWrite since, is no longer held again for steps lost when it then adds a task with TaskCreate (T-135).
+- Set up, Update and Remove setup on the card give the core's program 10 minutes, as the automatic update does. After 3 it was stopped, which could be while it was putting a failed update back (T-135).
 
 ## [1.7.3] - 2026-12-27
 

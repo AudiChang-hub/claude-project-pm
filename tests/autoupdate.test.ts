@@ -55,10 +55,14 @@ type World = {
   toasts: string[]
   saved: { key: string; value: unknown }[]
   isConfigShut: boolean
+  /** Answers for the core's program in place of `answers` (T-135): its arguments, and how long it may take. */
+  core?: (argv: readonly string[], limit: number) => { exitCode: number; stdout: string } | Promise<{ exitCode: number; stdout: string }>
+  /** When a file last changed, where that matters (T-135). */
+  mtimes: Map<string, number>
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, mtimes: new Map(), ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -121,7 +125,7 @@ function world(on: On, given: Partial<World> = {}): World {
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
 
-    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 1, isLink: false } }
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: w.mtimes.get(norm(e.path)) ?? 1, isLink: false } }
   })
   on('fs.list', ($, e) => {
     const dir = `${norm(e.path)}/`
@@ -135,7 +139,7 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     const answer = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv[0] === CURL) {
       const out = norm(e.argv[e.argv.indexOf('--output') + 1]!)
@@ -148,6 +152,11 @@ function world(on: On, given: Partial<World> = {}): World {
       // Only what the release's SHA256SUMS lists is ever started.
       expect(files.get(norm(e.argv[0]!))).toBe(PROGRAM)
       w.runs.push([...e.argv])
+      if (w.core) {
+        const { exitCode, stdout } = await w.core(e.argv.slice(1), e.init?.timeoutMs ?? 0)
+
+        return answer(exitCode, stdout)
+      }
       const said = w.answers.length > 1 ? w.answers.shift()! : w.answers[0]!
       if (!said) return answer(1, '')
       if (said.state === 'updated') files.set(LOG, JSON.stringify(newerLog))
@@ -491,3 +500,31 @@ kitTest('T-125: anything but true is off', () => {
   expect(isAutoUpdateOn()).toBe(true)
   setAutoUpdate(false)
 })
+
+// ── T-135: an update that takes long, and one the mod was loaded anew in the middle of ──
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  for (const how of ['press', 'auto'] as const) {
+    kitTest(`T-135 (${lang}): init has the time to put everything back, however it was started (${how})`, { timeoutMs: 30_000, options: { language: lang, autoUpdate: how === 'auto' } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const limits: number[] = []
+      const putBack = 'Every change of this run was put back'
+      world(on, {
+        core: (_argv, limit) => {
+          limits.push(limit)
+          // Each command init asks Claude Code for runs into its own limit: some five minutes, the way back included.
+          if (limit < 5 * MINUTE) throw new Error('timed out')
+
+          return { exitCode: 1, stdout: JSON.stringify({ state: 'failed', lines: [putBack], failed: [putBack], notes: [] }) }
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, how === 'auto' ? 6 * MINUTE : MINUTE)
+      if (how === 'press') await ui.press({ key: 'setup:apply' })
+      expect(limits).toEqual([10 * MINUTE])
+      expect(await ui.find({ type: 'Text', text: putBack })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+}

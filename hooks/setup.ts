@@ -34,8 +34,12 @@ export const GITHUB_HOSTS = ['github.com', 'objects.githubusercontent.com', 'rel
 const MAX_HOPS = 4
 /** How long one download may take: the program is about 100 MB. */
 const DOWNLOAD_MS = 9 * 60_000
-/** How long `init` may take (it asks Claude Code for its MCP list) and `uninstall`. */
-const INIT_MS = 3 * 60_000
+/**
+ * How long the core's program may take at `init`, `update` or `uninstall`, pressed for or not: each command it asks
+ * Claude Code for has a limit of its own, and putting all of it back takes as many again (T-135). The most
+ * `$.process.run` gives.
+ */
+export const INSTALL_MS = 10 * 60_000
 /** How much of the program one read takes: `$.fs.read`'s most. */
 const CHUNK = 4 * 1024 * 1024
 /** The most a download may bring: the program (about 100 MB today), and SHA256SUMS (a few hundred bytes). */
@@ -320,8 +324,8 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
 }
 
 /** Runs the core with `args`, in the project's folder and the mod's language. */
-export async function runCore($: EngineInterface, program: string, args: string[], projectPath: string, timeoutMs = INIT_MS) {
-  return $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs }).catch(() => null)
+export async function runCore($: EngineInterface, program: string, args: string[], projectPath: string) {
+  return $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INSTALL_MS }).catch(() => null)
 }
 
 export const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'removing'])
