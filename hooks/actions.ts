@@ -249,13 +249,14 @@ export async function openProject($: EngineInterface, key: string, name: string,
   return { project: mergedProject(base, own, theirs, isLegacyNewer), blocked: null }
 }
 
-/** The name the damaged text of each file was last put aside under, or tried to be. */
+/** The name each file's damaged text is being put aside under, until its copy is confirmed. */
 const asides = new Map<string, { text: string; aside: string }>()
 
 /**
  * Keeps a damaged file's text under a name of its own beside it, and says which: only then may the file be written
  * over. The engine has no rename, so it is copied and read back; it throws when that does not hold the same, and the
- * next try for the same text goes to the same name: tries that fail leave one file, not one each.
+ * next try for the same text goes to the same name: tries that fail leave one file, not one each. Once it holds, the
+ * name is let go: the same text damaged again later (an empty file, say) is another time's, with a notice of its own.
  */
 async function keepAside($: EngineInterface, file: string, text: string): Promise<string> {
   const now = await $.clock.now()
@@ -264,6 +265,7 @@ async function keepAside($: EngineInterface, file: string, text: string): Promis
   asides.set(file, { text, aside })
   await $.fs.write(aside, text)
   if ((await $.fs.read(aside)) !== text) throw new Error(aside)
+  asides.delete(file)
 
   return aside
 }

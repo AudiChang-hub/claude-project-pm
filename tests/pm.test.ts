@@ -8164,6 +8164,27 @@ for (const lang of ['zh', 'en'] as const) {
 }
 
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-118 (${lang}): the same damage again later is kept under a new name with its own time, and the board says that one`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, ''], [CORE_PROJECT_FILE, SOUND.replace('local_ask', 'local_pm')]])
+    const { clock, start, tool, kept } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    await tool('ledger', { action: 'add', text: 'Acme order emails' })
+    expect(kept().length).toBe(1)
+    const first = kept()[0]!
+    await clock.advance(60_000)
+    files.set(PROJECT_FILE, '')
+    await clock.advance(31_000)
+    await tool('ledger', { action: 'add', text: 'Acme invoices' })
+    expect(kept().length).toBe(2)
+    const second = kept().find(path => path !== first)!
+    expect(files.get(first)).toBe('')
+    expect(files.get(second)).toBe('')
+    const at = (path: string) => Number(/damaged-(\d+)-/.exec(path)![1])
+    expect(at(second) - at(first) >= 60_000).toBe(true)
+    expect(await tool('board')).toContain(second.split('/').pop()!)
+  })
+
   const MINE = `${DIR}/sessions/local_pm.json`
   const own = JSON.stringify(track('local_pm', { agents: [{ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, state: 'done', startedAt: NOW - 600_000 }] }))
   for (const [name, bytes] of [['empty', ''], ['cut off', own.slice(0, 150)], ['no record', '[]']] as const) {
