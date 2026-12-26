@@ -35,6 +35,10 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Set up, Update and Remove setup on the card give the core's program 10 minutes, as the automatic update does. After 3 it was stopped, which could be while it was putting a failed update back (T-135).
 - The setup card no longer stays at "Updating…" for good where the mod was loaded anew while Update (or Set up) was under way. Once init can no longer be running, the card shows what is really set up, and offers Update again if that is still the older core (T-135).
 - The same for the card's first download and for Remove setup: where the mod was loaded anew meanwhile, the card no longer stays at "Downloading…" or "Removing…" for good (T-135).
+- A project whose git hooks folder moved after setup (to husky's, say) is no longer offered Update for good, however often it is pressed. What was written in the old folder stays in the install log, so `uninstall` still takes it out (T-125).
+- An update that failed says that every change was put back only where that is so. The card's title said it also where the lines below named something that was not (T-125).
+- On macOS and Linux, `init`'s pre-push may be executed from the moment it has its name. A push in the instant before went unchecked (T-125).
+- `uninstall` no longer takes the `project-pm` MCP server for removed where Claude Code does not answer in time: it says that the server is still there, and gives the command that removes it (T-125).
 
 ## [1.7.3] - 2026-12-27
 

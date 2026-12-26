@@ -1,8 +1,8 @@
 ## project-pm {{VERSION}}
 
-**New: automatic updates of the core.** They are off until you turn them on: press **Turn on automatic updates** on the setup card above the board once, and every project already set up on this computer gets the core of the mod's version by itself, while nothing is at work there. An update that would replace a setting you changed asks first, and one that fails is put back. Update the mod from the marketplace as before. Everything that changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
+**New: automatic updates of the core.** They are off until you turn them on: press **Turn on automatic updates** on the setup card above the board once, and every project already set up on this computer gets the core of the mod's version by itself, while nothing is at work there. That takes the project's PM session, or one with the board open, in the desktop app; a project with neither is updated once you open one. An update that would replace a setting you changed asks first, and one that fails is put back. Update the mod from the marketplace as before. Everything that changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
 
-**新增：核心自動更新。** 預設關閉：在看板上方的設定卡片按一次**開啟自動更新**，這台電腦上已設定的專案就會在沒有工作進行時，自己換成和 mod 同一版的核心。要換掉你改過的設定時會先問，更新失敗會還原。mod 照原本的方式從 marketplace 更新。
+**新增：核心自動更新。** 預設關閉：在看板上方的設定卡片按一次**開啟自動更新**，這台電腦上已設定的專案就會在沒有工作進行時，自己換成和 mod 同一版的核心。桌面版裡要開著那個專案的 PM Session，或有 Session 開著看板；兩者都沒有的專案，等你開啟其中一個才會更新。要換掉你改過的設定時會先問，更新失敗會還原。mod 照原本的方式從 marketplace 更新。
 
 You only need the files below to set the core up by hand (the CLI without the desktop app). 只有要自己手動安裝核心時（只用 CLI、沒有桌面版），才需要下面的檔案。
 
