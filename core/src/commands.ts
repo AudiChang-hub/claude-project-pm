@@ -232,10 +232,11 @@ COMMANDS.uninstall = async args => {
   }
   if (!isJson) return 0
   // --json: what is still in the log for this project could not be undone; nor, once no other project is set up, what
-  // is there for the whole computer (T-126).
+  // is there for the whole computer (T-126). With --hooks only the git hook and the alias were to go.
   const { entries } = ref ? await readLog(ie.env) : { entries: [] }
+  const isAsked = (e: (typeof entries)[number]) => !args.includes('--hooks') || e.kind === 'prepush' || e.kind === 'alias'
   const isForAll = (args.includes('--yes') || args.includes('-y')) && !args.includes('--hooks') && !entries.some(e => e.project && e.project !== ref?.key)
-  const left = entries.filter(e => (e.project ? e.project === ref?.key : isForAll)).map(e => describe(e).split('\n')[0]!)
+  const left = entries.filter(e => isAsked(e) && (e.project ? e.project === ref?.key : isForAll)).map(e => describe(e).split('\n')[0]!)
   sayJson({ undone, notes, failed: left })
 
   return left.length ? 1 : 0

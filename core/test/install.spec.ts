@@ -1155,6 +1155,24 @@ for (const lang of LANGS) {
       assert.equal(ran.status, 1)
     })
 
+    test('uninstall --hooks --json counts the git hook and the alias alone, as nothing else was asked for (T-126)', { timeout: 60_000 }, async () => {
+      const uninstallHooks = () => {
+        const { command, args } = serverCommand('uninstall', '--hooks', '--yes', '--json')
+        const ran = spawnSync(command, args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+
+        return { code: ran.status, out: JSON.parse(ran.stdout) as { undone: number; notes: string[]; failed: string[] } }
+      }
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      // A hook whose check cannot be told is left: that is one that was asked for.
+      const ours = readFileSync(hookFile(), 'utf8')
+      writeFileSync(hookFile(), ours.replace(/^printf.*$/m, 'acme-wrap check pre-push "$@" <<< "$input"'))
+      const left = uninstallHooks()
+      assert.deepEqual([left.code, left.out.undone, left.out.failed], [1, 1, [ct('init.prepush', { file: hookFile() })]])
+      writeFileSync(hookFile(), ours)
+      assert.deepEqual(uninstallHooks(), { code: 0, out: { undone: 1, notes: [], failed: [] } })
+      assert.ok(!existsSync(hookFile()) && existsSync(join(w.repo, 'CLAUDE.md')))
+    })
+
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
     const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
     const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])
