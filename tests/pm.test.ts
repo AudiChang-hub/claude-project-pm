@@ -8022,3 +8022,33 @@ for (const lang of ['zh', 'en'] as const) {
     expect(w.status()).toBe('open')
   })
 }
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  for (const [whose, file] of [["the mod's", PROJECT_FILE], ["the core's", CORE_PROJECT_FILE]] as const) {
+    test(`T-118 (${lang}): a damaged file put aside this week is said on the pane and the board, also where a prompt came before the first round (${whose})`, opts, async ($, on) => {
+      const whole = SOUND.replace('local_ask', 'local_pm')
+      const name = `${file}.damaged-${NOW - 86_400_000}-ab12cd`
+      const old = `${file}.damaged-${NOW - 8 * 86_400_000}-ab12ce`
+      const files: Files = new Map([[PROJECT_FILE, whole], [CORE_PROJECT_FILE, whole], [name, ''], [old, '']])
+      const { clock, start, tool, pane } = damagedWorld($, on, files)
+      on('prompt.submit', (_$, e) => ({ text: e.text }) as never)
+      on('fs.stat', (_$, e) => {
+        const text = files.get(norm(e.path))
+        if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+
+        return { value: { kind: 'file', size: text.length, mtimeMs: text.length, isLink: false } } as never
+      })
+      await start()
+      await $.prompt.submit({ text: 'Go on' } as never)
+      await clock.advance(2_000)
+      const open = await pane()
+      const said = JSON.stringify(await open.findAll({ type: 'Text' }))
+      await open.unmount()
+      for (const text of [said, await tool('board')]) {
+        expect(text).toContain(lang === 'zh' ? '壞掉的檔案沒有刪除，保留在 ' : 'The damaged file was not deleted: it is kept at ')
+        expect(text).toContain(name.split('/').pop()!)
+        expect(text).not.toContain(old.split('/').pop()!)
+      }
+    })
+  }
+}

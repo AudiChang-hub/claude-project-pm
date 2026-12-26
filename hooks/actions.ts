@@ -1133,6 +1133,17 @@ async function noteGone($: EngineInterface, list: Session[]) {
 /** Each project file's mtimes when it was last read, in the mod's folder and the core's (`<mine>:<core>`): an unchanged pair is not read again. */
 const projectSeen = new Map<string, string>()
 
+/** The damaged files of project file `name` put aside in the last week (T-113), by the core or by this mod, among those the two folders hold. */
+async function putAsideOf($: EngineInterface, name: string, mine: Map<string, number>, cores: Map<string, number>): Promise<ProjectTrouble['damaged']> {
+  const now = await $.clock.now()
+  const [modsDir, coreDir] = [`${await dataDir($)}/projects`, `${await coreHome($)}/projects`]
+
+  return [
+    ...keptNames(cores.keys(), name, now).map(one => ({ file: `${coreDir}/${name}`, used: `${modsDir}/${name}`, kept: `${coreDir}/${one}`, isMods: false })),
+    ...keptNames(mine.keys(), name, now).map(one => ({ file: `${modsDir}/${name}`, used: `${coreDir}/${name}`, kept: `${modsDir}/${one}`, isMods: true })),
+  ]
+}
+
 export async function readProjects($: EngineInterface, list: Session[]) {
   const seen = new Map<string, { name: string; path: string }>()
   for (const one of list) seen.set(projectKey(one.cwd), { name: projectName(one.cwd), path: projectPath(one.cwd) })
@@ -1143,8 +1154,6 @@ export async function readProjects($: EngineInterface, list: Session[]) {
   const cores = await mtimesIn($, `${await coreHome($)}/projects`)
   const held = await read($, projects)
   const loaded: Record<string, ProjectFile> = {}
-  const now = await $.clock.now()
-  const [modsDir, coreDir] = [`${await dataDir($)}/projects`, `${await coreHome($)}/projects`]
   for (const [key, at] of seen) {
     const name = `${keyFile(key)}.json`
     const isListed = mine.has(name) || cores.has(name)
@@ -1154,12 +1163,7 @@ export async function readProjects($: EngineInterface, list: Session[]) {
     // No file yet: a project nobody has claimed. One that could not be read a moment ago is looked at, not assumed gone.
     else if (mine.size + cores.size > 0 && mtime === undefined && !(await read($, troubles))[key]) loaded[key] = emptyProject(key, at.name, at.path)
     else {
-      // The damaged files put aside in the last week (T-113), by the core or by this mod.
-      const damaged = [
-        ...keptNames(cores.keys(), name, now).map(one => ({ file: `${coreDir}/${name}`, used: `${modsDir}/${name}`, kept: `${coreDir}/${one}`, isMods: false })),
-        ...keptNames(mine.keys(), name, now).map(one => ({ file: `${modsDir}/${name}`, used: `${coreDir}/${name}`, kept: `${modsDir}/${one}`, isMods: true })),
-      ]
-      const { project, blocked } = await openProject($, key, at.name, at.path, damaged)
+      const { project, blocked } = await openProject($, key, at.name, at.path, await putAsideOf($, name, mine, cores))
       loaded[key] = project
       // One that cannot be read is asked again every round: what keeps it shut may leave no trace on the file.
       if (blocked) projectSeen.delete(name)
@@ -1174,8 +1178,8 @@ export async function readProjects($: EngineInterface, list: Session[]) {
 }
 
 /** Reads this session's project again into the state: its PM, and whether that is this session. */
-async function takeProject($: EngineInterface, self: Me): Promise<{ project: ProjectFile; blocked: string | null }> {
-  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+async function takeProject($: EngineInterface, self: Me, kept?: ProjectTrouble['damaged']): Promise<{ project: ProjectFile; blocked: string | null }> {
+  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath, kept)
   if (!sameJson((await read($, projects))[self.projectKey], project)) await update($, projects, all => ({ ...all, [self.projectKey]: project }))
   const isPm = !!self.id && isSelf(project.pmId, self)
   if (isPm !== self.isPm) await update($, me, m => (m ? { ...m, isPm } : m))
@@ -1200,7 +1204,9 @@ export async function noticeProject($: EngineInterface, isPoll = false) {
   const mtime = `${(await mtimeOf($, `${await dataDir($)}/projects/${name}`)) || ''}:${(await mtimeOf($, `${await coreHome($)}/projects/${name}`)) || ''}`
   // Neither file is there: a project nobody has claimed.
   if (!isBlocked && (mtime === ':' || projectSeen.get(name) === mtime)) return
-  const { blocked } = await takeProject($, self)
+  // The rounds do not read it again until it changes: what was put aside is looked for here too (T-118).
+  const kept = await putAsideOf($, name, await mtimesIn($, `${await dataDir($)}/projects`), await mtimesIn($, `${await coreHome($)}/projects`))
+  const { blocked } = await takeProject($, self, kept)
   if (blocked) projectSeen.delete(name)
   else projectSeen.set(name, mtime)
 }

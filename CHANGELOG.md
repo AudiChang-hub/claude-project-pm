@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - A work item whose owner was archived after it had finished now closes when Project PM had missed that session's last turns. Background work or a task list from an older turn went on holding it, although the session's later words said it was done. An owner that had not finished still holds it: one those words say waits on that work, one last seen in the middle of a turn, one an error stopped (T-118).
+- The pane now says that a damaged data file was kept under another name for the whole week it promises, also when a prompt came before the session's first look at its project. It then said nothing until the project's file next changed (T-118).
 
 ## [1.7.0] - 2026-12-24
 
