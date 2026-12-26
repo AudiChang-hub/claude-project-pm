@@ -178,15 +178,16 @@ const foundDamaged = new Map<string, string>()
 /**
  * One copy of a project (T-113). One that does not read, or holds no project, is looked at again a few times before it
  * is called so: this mod's writes are not made in one step (saveProject), so another session may be in the middle of one.
+ * `isIts` says whether what it holds is what the file is for.
  */
-export async function readCopy($: EngineInterface, path: string): Promise<Copy> {
+export async function readCopy($: EngineInterface, path: string, isIts: (file: object) => boolean = () => true): Promise<Copy> {
   for (let look = 0; ; look++) {
     const isLast = look === LOOK_AGAIN_MS.length
     try {
       if (!(await $.fs.exists(path))) return { state: 'none' }
       const text = await $.fs.read(path)
       const found = projectIn(text)
-      if ('value' in found) {
+      if ('value' in found && isIts(found.value)) {
         foundDamaged.delete(path)
 
         return { state: 'sound', file: found.value }
@@ -388,16 +389,20 @@ export async function changeMine($: EngineInterface, change: (track: Track) => T
 
 // ── Who this session is ──
 
+/** Whether a session's record, the mod's or the core's, is one: it names its session. */
+const isRecord = (file: object) => typeof (file as { id?: unknown }).id === 'string'
+
 /**
  * Loads this session's track into the module. `me` is the host's and outlives a
  * reload of the module; `mine` does not, so each reload loads it again. A damaged record is never taken for none
- * (T-118): the session goes on with an empty one, written once the damaged one is kept (saveMine). One that cannot be
- * opened right now may be sound: nothing is taken or written until it can be, and changeMine asks again.
+ * (T-118), nor is one that names no session, `{}` say (T-127): the session goes on with an empty one, written once the
+ * damaged one is kept (saveMine). One that cannot be opened right now may be sound: nothing is taken or written until
+ * it can be, and changeMine asks again.
  */
 async function loadMine($: EngineInterface, id: string, title: string, cwd: string) {
   if (mine?.id === id) return
   const file = `${await dataDir($)}/sessions/${id}.json`
-  const copy = await readCopy($, file)
+  const copy = await readCopy($, file, isRecord)
   // Another call may have loaded it while this one looked again.
   if (getMine()?.id === id) return
   if (copy.state === 'closed') {
@@ -2346,7 +2351,7 @@ async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ ag
   const file = `${dir}/${name}`
   const copy = await readCopy($, file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  if (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file))) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = isDesktop ? allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null }

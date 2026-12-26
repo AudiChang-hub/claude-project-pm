@@ -8759,6 +8759,29 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  // Sound JSON that names no session holds nothing of the PM's either: what it held is lost.
+  for (const bytes of ['{}', '{"title":"Acme PM"}']) {
+    for (const pmId of ['local_pm', 'local_boss'] as const) {
+      test(`T-127 (${lang}): an agent's item is not closed where the record of a desktop PM holds nothing of it, ${bytes}, and it says which file (PM: ${pmId})`, opts, async ($, on) => {
+        const file = `${DIR}/sessions/${pmId}.json`
+        const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [file, bytes]])
+        const { clock, start, tool, toasts, kept } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(2_000)
+        const said = await tool('ledger', CLOSE)
+        expect(said).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：.*壞掉過/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: .*was damaged/)
+        expect(said).toContain(file)
+        expect(statusNow(files)).toBe('open')
+        // Its own session keeps it under another name, says so and begins a new one; another's only reads it.
+        expect(kept().map(path => files.get(path))).toEqual(pmId === 'local_pm' ? [bytes] : [])
+        expect(toasts.filter(text => text.includes(file)).length).toBe(pmId === 'local_pm' ? 1 : 0)
+        if (pmId === 'local_pm') expect(JSON.parse(files.get(file)!).id).toBe('local_pm')
+        else expect(files.get(file)).toBe(bytes)
+        expect([...files.keys()].filter(path => path.endsWith('/undefined.json'))).toEqual([])
+      })
+    }
+  }
+
   for (const pmId of ['local_boss', 'claude-code:acme', null]) {
     test(`T-122 (${lang}): an agent nobody has a record of holds nothing, whoever closes its item (PM: ${pmId})`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [HELD, heldBy(agent({ id: 'a2', state: 'running' }))]])

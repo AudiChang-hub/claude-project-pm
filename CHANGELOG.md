@@ -13,6 +13,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - An update that failed no longer asks you to rename your pre-push hook yourself when it did get its name back in the end, and where it did not, says where it is and what to do once instead of twice (T-127).
 - A push that could not be checked, and a guidelines file that changed, are put on the board's list also where the file of that list holds none (`{"problems": {}}`, say): it is kept under another name and a new list begins. The push was then only said in the terminal (T-127).
 - When a session's damaged record in the core begins anew, the steps it had left are no longer lost in silence: its work item is not closed until the session reports where it stands or writes its whole task list again, and once it has only reported, the board says that steps may be missing and where the damaged file is kept (T-127).
+- In the desktop app, a PM's own record that is sound JSON but names no session (`{}`, say) is treated as damaged: it is kept under another name and a new one begins, and an agent it may have held keeps its work item open. The record was then written to `undefined.json` instead, and the item could be closed (T-127).
 
 ## [1.7.3] - 2026-12-27
 
