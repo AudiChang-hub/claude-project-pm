@@ -238,6 +238,29 @@ async function writeThrough(file: string, text: string) {
   await writeAtomic((await linkedFile(file)) ?? file, text, { isPrivate: false })
 }
 
+/** Whether anything has this name, a link that leads to nothing too; where the system will not say, something may (T-126). */
+async function isThere(file: string): Promise<boolean> {
+  return lstat(file).then(
+    () => true,
+    (err: NodeJS.ErrnoException) => !['ENOENT', 'ENOTDIR'].includes(err.code ?? ''),
+  )
+}
+
+/** The name a person's own pre-push hook is moved to for init's, which runs it from there. */
+const asideOf = (hook: string) => join(dirname(hook), 'pre-push.local')
+
+/**
+ * Why init may not put its hook where a person's is, or null (T-126): the name theirs would be moved to is taken, and
+ * what has it would be written over; or theirs runs a hook of that name, and would call itself. `text` is the hook's.
+ */
+async function hookTaken(file: string, text: string | null): Promise<string | null> {
+  if (text?.includes(SH_START) || !(await isThere(file))) return null
+  if (await isThere(asideOf(file))) return ct('init.hookTaken', { file, aside: asideOf(file) })
+  const isRunningIt = text?.split('\n').some(line => !/^\s*#/.test(line) && line.includes('pre-push.local'))
+
+  return isRunningIt ? ct('init.hookRunsLocal', { file }) : null
+}
+
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
 export function separatorFor(text: string): string {
   if (!text.length || text.endsWith('\n\n')) return ''
@@ -303,8 +326,8 @@ export function binPath(env: NodeJS.ProcessEnv): string {
   return join(paths(env).bin, `project-pm-${VERSION}${process.platform === 'win32' ? '.exe' : ''}`)
 }
 
-/** Every change init would make for this project, and why some it would not. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[] }> {
+/** Every change init would make for this project, why some it would not, and how the settings start this program. */
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -363,8 +386,9 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (hooksDir) {
     const hook = join(hooksDir, 'pre-push')
-    await checkReadable(hook, lookedInto)
-    changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
+    const taken = await hookTaken(hook, await checkReadable(hook, lookedInto))
+    if (taken) notes.push(taken)
+    else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
@@ -379,7 +403,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...link })
   }
 
-  return { changes, notes }
+  return { changes, notes, command }
 }
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
@@ -528,8 +552,8 @@ export function withHooks(settings: Settings, ours: string, put: boolean): Setti
   return next
 }
 
-/** Applies one change and says what it left for uninstall; `prior` is the file's text just before (not logged). */
-export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null }> {
+/** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now (neither is logged). */
+export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null; isMoved?: boolean }> {
   const at = ie.now
   const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
@@ -578,17 +602,20 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
     }
     case 'prepush': {
       const prior = await lookedInto(change.file)
+      const taken = await hookTaken(change.file, prior)
+      if (taken) throw new Error(taken)
       const isOursAlready = prior !== null && prior.includes(SH_START)
+      const isMoved = !isOursAlready && (await isThere(change.file))
       // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
       // stands beside it was moved aside for it, and goes back at uninstall.
-      const hasAside = isOursAlready && existsSync(join(dirname(change.file), 'pre-push.local'))
-      if (prior !== null && !isOursAlready) await rename(change.file, join(dirname(change.file), 'pre-push.local'))
+      const hasAside = isOursAlready && (await isThere(asideOf(change.file)))
+      if (isMoved) await rename(change.file, asideOf(change.file))
       await writeAtomic(change.file, prePushScript(change.command), { isPrivate: false })
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       const { where: _where, ...kept } = change
 
-      return { ...kept, at, existed: (prior !== null && !isOursAlready) || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key }
+      return { ...kept, at, existed: isMoved || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key, isMoved }
     }
     case 'alias': {
       const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
@@ -671,8 +698,8 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     case 'prepush': {
       const now = await lookedInto(done.file)
       if (now !== null && now.includes(SH_START)) await unlink(done.file)
-      const local = join(dirname(done.file), 'pre-push.local')
-      if (done.existed && existsSync(local) && !existsSync(done.file)) await rename(local, done.file)
+      const local = asideOf(done.file)
+      if (done.existed && (await isThere(local)) && !(await isThere(done.file))) await rename(local, done.file)
 
       return
     }
@@ -764,12 +791,13 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       const prior = await (change.kind === 'prepush' ? lookedInto : textOf)(change.file)
       // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
       const mode = prior === null ? null : (await stat(change.file)).mode & 0o7777
-      const aside = join(dirname(change.file), 'pre-push.local')
-      const wasAside = change.kind === 'prepush' && existsSync(aside)
+      const aside = asideOf(change.file)
+      const wasAside = change.kind === 'prepush' && (await isThere(aside))
+      const wasThere = await isThere(change.file)
 
       return async () => {
-        if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
-        if (prior === null) return unlink(change.file).catch(() => undefined)
+        if (change.kind === 'prepush' && !wasAside && (await isThere(aside))) return rename(aside, change.file)
+        if (prior === null) return wasThere ? undefined : unlink(change.file).catch(() => undefined)
         // A person's own hook is only ever moved aside: it is still there, as it was.
         if (change.kind === 'prepush' && !prior.includes(SH_START)) return
         await (change.kind === 'prepush' ? writeAtomic(change.file, prior, { isPrivate: false }) : writeThrough(change.file, prior))
@@ -838,7 +866,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           retired += 1
           continue
         }
-        const { prior, ...done } = await apply(change, ie, ref)
+        const { prior, isMoved, ...done } = await apply(change, ie, ref)
         applied.push(done)
         const older = log.entries.findIndex(e => sameTarget(e, done))
         if (older < 0) log.entries.push(done)
@@ -846,12 +874,15 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           // Made again: what was there before the first time still stands, unless the file was changed in between.
           const first = log.entries[older]!
           const isUntouched = first.after === undefined || prior === first.after
-          log.entries[older] = isUntouched ? { ...done, existed: first.existed, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
+          // A hook moved aside only now goes back at uninstall too (T-126).
+          log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
         }
       } catch (err) {
         failed.push(`${describe(change).split('\n')[0]}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    // A hook of a person's that stands where init's was is left there: none of init's is left to update (T-126).
+    if (!changes.some(change => change.kind === 'prepush')) for (const e of log.entries) if (e.kind === 'prepush' && e.project === ref.key) e.command = plan.command
     await writeLog(ie.env, log)
     // Claude Code must now list the server (no model, no cost).
     if (applied.some(d => d.kind === 'mcp')) {

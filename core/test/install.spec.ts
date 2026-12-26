@@ -11,6 +11,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { installedCoreVersion } from '../../hooks/coreversion'
 import { installSelf, isNpxCache } from '../src/commands'
 import type { InstallEnv } from '../src/install'
 import type { Done } from '../src/install'
@@ -538,6 +539,84 @@ for (const lang of LANGS) {
         }
       }
       assert.match(ct('link.unread', { file: 'X', target: 'Y', reason: 'Z' }), lang === 'en' ? /^X is a link, but what it leads to, Y, cannot be looked at \(Z\).*It stops here.*your account/ : /^X 是連結，但是它指到的 Y 現在看不到（Z）.*先停在這裡.*你的帳號/)
+    })
+
+    const localHook = () => `${hookFile()}.local`
+    const secondHook = '#!/bin/sh\nnpm run acme-check\n'
+
+    test('init moves no hook over a pre-push.local that is there: both stay, the rest is set up, and it is said (T-126)', async () => {
+      write(hookFile(), ownHook)
+      write(localHook(), secondHook)
+      const before = snapshot(w.home, w.repo)
+      const why = ct('init.hookTaken', { file: hookFile(), aside: localHook() })
+      for (const yes of [false, true]) {
+        const out = await init(ref, ie(), { yes, ci: false }, say)
+        assert.deepEqual(out.failed, [])
+        assert.ok(out.notes.includes(why), out.notes.join('\n'))
+        assert.ok(!out.changes.some(text => text.includes('pre-push')), out.changes.join('\n'))
+        assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [ownHook, secondHook])
+      }
+      assert.ok(existsSync(join(w.repo, 'CLAUDE.md')))
+      assert.match(why, lang === 'en' ? /neither was touched.*was not put in.*run init again/ : /兩個都沒有動.*沒有裝上.*再執行一次 init/)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    test('a pre-push.local that comes between init\'s look and its change is not written over either (T-126)', async () => {
+      write(hookFile(), ownHook)
+      const run = fakeClaude(w.home, hostWith())
+      const late: InstallEnv['run'] = async (argv, cwd, ms) => {
+        if (argv[1] === 'mcp' && argv[2] === 'add') write(localHook(), secondHook)
+
+        return run(argv, cwd, ms)
+      }
+      const out = await init(ref, ie({ run: late }), { yes: true, ci: false }, say)
+      assert.equal(out.failed.length, 1)
+      assert.ok(out.failed[0]!.includes(ct('init.hookTaken', { file: hookFile(), aside: localHook() })), out.failed[0])
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [ownHook, secondHook])
+    })
+
+    test('a hook moved aside only by a second init goes back at uninstall (T-126)', async () => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      // The person puts a hook of their own in the place of init's.
+      write(hookFile(), ownHook)
+      chmodSync(hookFile(), 0o755)
+      const before = snapshot(join(w.repo, '.git', 'hooks'))
+      for (let i = 1; i <= 2; i++) {
+        assert.deepEqual((await init(ref, ie({ now: Date.now() + i * 1000 }), { yes: true, ci: false }, say)).failed, [])
+        assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+      }
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), before)
+    })
+
+    test('a hook put in the place of init\'s where it had moved one aside: neither is lost, and the update does not come back for it (T-126)', async () => {
+      write(hookFile(), ownHook)
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+      write(hookFile(), secondHook)
+      const out = await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      assert.ok(out.notes.includes(ct('init.hookTaken', { file: hookFile(), aside: localHook() })))
+      assert.equal(installedCoreVersion(await readLog(w.env), ref.key), VERSION)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+    })
+
+    test('a pre-push.local a person had without a pre-push stays where it is, however often init runs (T-126)', async () => {
+      write(localHook(), ownHook)
+      const before = snapshot(w.home, w.repo)
+      for (let i = 1; i <= 2; i++) await init(ref, ie({ now: Date.now() + i * 1000 }), { yes: true, ci: false }, say)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    test('a hook that runs pre-push.local itself is not moved to that name, where it would call itself (T-126)', async () => {
+      const own = '#!/bin/sh\n[ -x "$(dirname "$0")/pre-push.local" ] && "$(dirname "$0")/pre-push.local" "$@"\n'
+      write(hookFile(), own)
+      const out = await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.ok(out.notes.includes(ct('init.hookRunsLocal', { file: hookFile() })), out.notes.join('\n'))
+      assert.equal(readFileSync(hookFile(), 'utf8'), own)
+      assert.ok(!existsSync(localHook()))
     })
 
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
