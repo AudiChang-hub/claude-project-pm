@@ -214,6 +214,7 @@ DOUBLE_CLICK.run = async () => {
 
 COMMANDS.uninstall = async args => {
   const isJson = args.includes('--json')
+  const isYes = args.includes('--yes') || args.includes('-y')
   const ref = await resolveProject(process.cwd())
   const ie = installEnv()
   const notes: string[] = []
@@ -222,7 +223,7 @@ COMMANDS.uninstall = async args => {
   }
   let undone: number
   try {
-    undone = await uninstall(ref, ie, { yes: args.includes('--yes') || args.includes('-y'), hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
+    undone = await uninstall(ref, ie, { yes: isYes, hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
   } catch (err) {
     // Without --json, the program's entry says it (main.ts).
     if (!isJson || !(err instanceof UnreadFileError)) throw err
@@ -233,9 +234,10 @@ COMMANDS.uninstall = async args => {
   if (!isJson) return 0
   // --json: what is still in the log for this project could not be undone; nor, once no other project is set up, what
   // is there for the whole computer (T-126). With --hooks only the git hook and the alias were to go.
-  const { entries } = ref ? await readLog(ie.env) : { entries: [] }
+  // Without --yes nothing was to go: it only showed what would, and nothing of that failed.
+  const { entries } = ref && isYes ? await readLog(ie.env) : { entries: [] }
   const isAsked = (e: (typeof entries)[number]) => !args.includes('--hooks') || e.kind === 'prepush' || e.kind === 'alias'
-  const isForAll = (args.includes('--yes') || args.includes('-y')) && !args.includes('--hooks') && !entries.some(e => e.project && e.project !== ref?.key)
+  const isForAll = !args.includes('--hooks') && !entries.some(e => e.project && e.project !== ref?.key)
   const left = entries.filter(e => isAsked(e) && (e.project ? e.project === ref?.key : isForAll)).map(e => describe(e).split('\n')[0]!)
   sayJson({ undone, notes, failed: left })
 

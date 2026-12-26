@@ -1173,6 +1173,28 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(hookFile()) && existsSync(join(w.repo, 'CLAUDE.md')))
     })
 
+    test('uninstall --json without --yes only shows what it would undo: nothing of it counts as failed (T-126)', { timeout: 60_000 }, async () => {
+      const preview = (...more: string[]) => {
+        const { command, args } = serverCommand('uninstall', '--json', ...more)
+        const ran = spawnSync(command, args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+
+        return { code: ran.status, out: JSON.parse(ran.stdout) as { undone: number; notes: string[]; failed: string[] } }
+      }
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const log = readFileSync(paths(w.env).installLog, 'utf8')
+      for (const more of [[], ['--hooks']]) {
+        const { code, out } = preview(...more)
+        assert.deepEqual([code, out.failed, Object.keys(out)], [0, [], ['undone', 'notes', 'failed']], more.join(' '))
+      }
+      assert.equal(readFileSync(paths(w.env).installLog, 'utf8'), log)
+      assert.ok(existsSync(hookFile()) && existsSync(join(w.repo, 'CLAUDE.md')))
+      // A record that cannot be read is no preview: still failed.
+      writeFileSync(paths(w.env).installLog, log.slice(0, 60))
+      const unread = preview()
+      assert.equal(unread.code, 1)
+      assert.ok(unread.out.failed[0]!.includes(paths(w.env).installLog), JSON.stringify(unread.out))
+    })
+
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
     const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
     const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])
