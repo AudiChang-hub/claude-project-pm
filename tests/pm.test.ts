@@ -8854,3 +8854,50 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     expect(statusNow(files)).toBe('done')
   })
 }
+
+// ── The compaction button where this session's own record is not loaded (T-126) ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-126 (${lang}): the compaction button changes nothing while this session's own record cannot be opened, for it could not be undone, and can be pressed again`, opts, async ($, on) => {
+    const MINE = `${DIR}/sessions/local_pm.json`
+    const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
+    const before = '{\n  "model": "opus"\n}\n'
+    const failed = { at: NOW - 120_000, tokens: 320_000, failedAt: NOW - 60_000 }
+    const files: Files = new Map([[SETTINGS, before], [MINE, JSON.stringify(track('local_pm', { report: { status: 'done', summary: 'Acme' }, reportAt: NOW - 60_000, selfHandoff: failed }))]])
+    // Which reads of the record another program lets through.
+    let isOpen = (_look: number) => false
+    let looks = 0
+    const counts: Counts = {
+      reads: 0,
+      calls: [],
+      sessions: WITH_PM,
+      read: e => {
+        if (norm(e.path) === MINE && !isOpen(++looks)) throw new Error('EBUSY: resource busy')
+
+        return undefined
+      },
+    }
+    const { clock, mine } = quotaWorld($, on, 'local_pm', files, { counts })
+    on('ui.log', () => ({ value: undefined }))
+    // As for the undo (T-122): the session's own look at it is refused, the round the pane is drawn from reads it.
+    await during(clock, $.session.start(START))
+    looks = 0
+    isOpen = look => look === 5
+    await clock.advance(31_000)
+    await clock.advance(2_000)
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } } as never)
+    isOpen = () => false
+    await during(clock, ui.press({ key: 'autocompact:set' }))
+    expect(files.get(SETTINGS)).toBe(before)
+    const said = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+    expect(said).toMatch(lang === 'zh' ? /沒有設定成功：.*才能復原.*local_pm\.json.*打不開（.*fs\.read.*什麼都沒有改.*再按一次/ : /That did not work: .*to undo it later.*local_pm\.json, which cannot be opened right now \(.*fs\.read.*nothing was changed.*press the button again/)
+    expect((await ui.find({ key: 'notice' }))!.props).toMatchObject({ borderColor: 'error' })
+    isOpen = () => true
+    await during(clock, ui.press({ key: 'autocompact:set' }))
+    expect(files.get(SETTINGS)).toBe(withAutoCompact(before, 300_000)!)
+    expect(mine().autoCompactSet).toMatchObject({ path: SETTINGS, before })
+    await during(clock, ui.press({ key: 'autocompact:undo' }))
+    expect(files.get(SETTINGS)).toBe(before)
+    await ui.unmount()
+  })
+}

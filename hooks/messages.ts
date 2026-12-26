@@ -708,6 +708,9 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   // The session's own record holds what was there before the button (T-122).
   'context.buttonRecordShut': '按之前的設定記在這個 Session 的紀錄檔 {file}，現在打不開（{reason}），所以什麼都沒有改。請看是不是別的程式（例如備份或防毒軟體）正在使用它，以及你的帳號能不能讀取它，然後再按一次。',
   'context.buttonNoRecord': '按之前的設定記在這個 Session 的紀錄裡，現在還沒讀到，所以什麼都沒有改。請過一會兒再按一次。',
+  // The same for the button itself: what it keeps for the undo has nowhere to go (T-126).
+  'context.buttonRecordShutYet': '要先記下現在的設定，之後才能復原，但這個 Session 的紀錄檔 {file} 現在打不開（{reason}），所以什麼都沒有改。請看是不是別的程式（例如備份或防毒軟體）正在使用它，以及你的帳號能不能讀取它，然後再按一次。',
+  'context.buttonNoRecordYet': '要先記下現在的設定，之後才能復原，但這個 Session 的紀錄現在還沒讀到，所以什麼都沒有改。請過一會兒再按一次。',
   'context.buttonShut': '現在打不開 {path}（{reason}），所以沒有改它。請看是不是別的程式（例如備份或防毒軟體）正在使用它，以及你的帳號能不能讀取它，然後再按一次。',
   'context.buttonUndo': '復原這個設定',
   'context.buttonNotUndone': '沒有復原：{reason}',
@@ -1436,6 +1439,8 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'context.buttonUnreadable': '{path} cannot be understood (it is cut off, is not JSON, or holds an odd value for autoCompactWindow), so it was left as it is. Open it and correct it, or put a backup back in its place; with neither, rename it to keep it, then press the button again.',
   'context.buttonRecordShut': 'what was there before the button is in this session\'s record, {file}, which cannot be opened right now ({reason}), so nothing was changed. Check whether another program (a backup or an antivirus, say) is using it, and whether your account may read it, then press the button again.',
   'context.buttonNoRecord': 'what was there before the button is in this session\'s record, which has not been read yet, so nothing was changed. Press the button again in a moment.',
+  'context.buttonRecordShutYet': 'to undo it later, what is there now is first kept in this session\'s record, {file}, which cannot be opened right now ({reason}), so nothing was changed. Check whether another program (a backup or an antivirus, say) is using it, and whether your account may read it, then press the button again.',
+  'context.buttonNoRecordYet': 'to undo it later, what is there now is first kept in this session\'s record, which has not been read yet, so nothing was changed. Press the button again in a moment.',
   'context.buttonShut': '{path} cannot be opened right now ({reason}), so it was left as it is. Check whether another program (a backup or an antivirus, say) is using it, and whether your account may read it, then press the button again.',
   'context.buttonUndo': 'Undo this setting',
   'context.buttonNotUndone': 'It was not undone: {reason}',

@@ -461,10 +461,15 @@ export function needsButton(track: Track | null | undefined): boolean {
   return !!track?.selfHandoff?.failedAt && !track.selfHandoff.to && !track.autoCompactSet
 }
 
-/** The button: `autoCompactWindow` in the project's settings.local.json, every other byte as it was; the text before kept for the undo. */
+/**
+ * The button: `autoCompactWindow` in the project's settings.local.json, every other byte as it was; the text before kept
+ * for the undo, in this session's own record: nothing is set while that has not been loaded (T-126).
+ */
 export async function setAutoCompact($: EngineInterface): Promise<string> {
   const self = await read($, me)
   if (!self) return t('context.buttonFailed', { reason: 'no project' })
+  const own = await askMine($, 'set')
+  if ('unread' in own) return t('context.buttonFailed', { reason: own.unread })
   const path = buttonSettingsPath(self.projectPath)
   let before: string | null = null
   try {
@@ -493,7 +498,7 @@ export async function setAutoCompact($: EngineInterface): Promise<string> {
  */
 export async function undoAutoCompact($: EngineInterface): Promise<string> {
   const failed = (why: string) => t('context.buttonNotUndone', { reason: why })
-  const own = await askMine($)
+  const own = await askMine($, 'undo')
   if ('unread' in own) return failed(own.unread)
   const set = own.track.autoCompactSet
   if (!set) return t('context.buttonUndone')

@@ -321,13 +321,15 @@ export function getMine(): Track | null {
   return mine
 }
 
-/** This session's record, loaded now where it was not yet; else why there is none, in words for what it was wanted for (T-122). */
-export async function askMine($: EngineInterface): Promise<{ track: Track } | { unread: string }> {
+/** This session's record, loaded now where it was not yet; else why there is none, in words for what it was wanted for (T-122): what the compaction button keeps in it (`set`), or has kept (`undo`). */
+export async function askMine($: EngineInterface, use: 'set' | 'undo'): Promise<{ track: Track } | { unread: string }> {
   const self = mine ? null : await identify($).catch(() => null)
   const track = getMine()
   if (track) return { track }
 
-  return { unread: shutMine === null || !self?.id ? t('context.buttonNoRecord') : t('context.buttonRecordShut', { file: `${await dataDir($)}/sessions/${self.id}.json`, reason: shutMine }) }
+  if (shutMine === null || !self?.id) return { unread: t(use === 'set' ? 'context.buttonNoRecordYet' : 'context.buttonNoRecord') }
+
+  return { unread: t(use === 'set' ? 'context.buttonRecordShutYet' : 'context.buttonRecordShut', { file: `${await dataDir($)}/sessions/${self.id}.json`, reason: shutMine }) }
 }
 
 export async function saveMine($: EngineInterface) {
