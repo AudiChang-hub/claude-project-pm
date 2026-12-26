@@ -7,7 +7,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
-## [1.7.3] - 2026-12-26
+## [1.7.3] - 2026-12-27
 
 ### Fixed
 
