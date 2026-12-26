@@ -22,6 +22,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - A guidelines file that changed is put on the board's list also where that list holds an empty entry (`null`). It was told in the conversation alone, each time as a list that could not be written right now (T-134).
 - In a terminal session that used the task tools and then wrote its whole list with TodoWrite, a task's later change no longer marks or removes another step of the new list. A step left could then count as done (T-134).
 - A `web-fetch` agent of the PM's, which can only read web pages, stays in the project's folder and gives its whole account in its reply, as the other types that only read. It got a git worktree of its own, was asked to write its report to a file it cannot write, and was refused in a project outside git (T-135).
+- A desktop session's record that names its session but has no list of steps (`{"id": "local_x"}`, say) no longer stops the PM's rounds and the board, nor lets a work item close whose unfinished steps, or whose agent, it may have held. It is treated as damaged, as one that names no session, in the desktop app and in the core (T-135).
 
 ## [1.7.3] - 2026-12-27
 

@@ -75,6 +75,16 @@ export function keptNames(names: Iterable<string>, base: string, now: number): s
 }
 
 /**
+ * Whether what a desktop session's file of the mod's holds is its record: it names its session, and has its list of steps
+ * (T-135), which the mod always wrote, an empty one too. Without the list, what it had left to do is not known.
+ */
+export function isTrack(file: object): boolean {
+  const { id, plan } = file as { id?: unknown; plan?: unknown }
+
+  return typeof id === 'string' && Array.isArray(plan)
+}
+
+/**
  * What went with a session's record of the core's, the file `base`, that was damaged and began anew as `record` (T-127):
  * the steps it had left are in the damaged one alone, `kept`. Null where none was, or the session has written its whole
  * task list since (TodoWrite; the task tools add to a list by its ids). `hasReported`: it has said since where it stands.

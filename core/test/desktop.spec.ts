@@ -747,6 +747,38 @@ for (const lang of LANGS) {
       })
     }
 
+    for (const [where, hasReport] of [['listed', false], ['listed', true], ['no longer listed', false], ['no longer listed', true]] as const) {
+      test(`a work item is not closed, nor awaiting QA, where the record of the desktop session that owns it holds ${hasReport ? 'a report but no list of steps' : 'an id alone'} (${where}, T-135)`, async () => {
+        const file = paths(w.env).legacySession('local_word')
+        write(join(legacy, 'rounds', 'local_pm.json'), { sessions: { list: list.filter(s => where === 'listed' || s.id !== 'local_word'), fetchedAt: NOW, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
+        const cannotTell = lang === 'en' ? /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/ : /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/
+        const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+        const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 1)!.status === 'done'
+        const done = track('local_word', w.repo, { title: 'Fix the typo in order emails', report: { status: 'done', summary: 'Fixed the typo in 3 templates.' }, reportAt: NOW - 20 * 60_000 })
+        write(file, hasReport ? { ...done, plan: undefined } : { id: 'local_word' })
+        const { text, json } = await boardOf(w.ctx('local_pm'), ref, false)
+        assert.equal(json.items.find(i => i.id === 1)!.qaShown, null)
+        assert.match(text.split('\n').filter(line => line.startsWith(lang === 'en' ? '- [Owner to check] ' : '- [負責人待確認] ')).join('\n'), cannotTell)
+        const refused = await close()
+        assert.match(refused, cannotTell)
+        assert.ok(refused.includes(file), refused)
+        assert.equal(await isDone(), false)
+        write(file, done)
+        await close()
+        assert.equal(await isDone(), true)
+      })
+    }
+
+    test('an agent\'s item is not closed where the desktop PM\'s record holds an id alone, and it is said which file (T-135)', async () => {
+      const file = paths(w.env).legacySession('local_pm')
+      writeFileSync(file, '{"id":"local_pm"}')
+      const refused = (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      assert.match(refused, lang === 'en' ? /whether its agent \(a1b2c3\) has delivered cannot be told: .*was damaged/ : /無法確認負責的 Agent（a1b2c3）交付了沒有：.*壞掉過/)
+      assert.ok(refused.includes(file), refused)
+      assert.equal((await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status, 'open')
+      await boardOf(w.ctx('local_pm'), ref, false)
+    })
+
     for (const where of ['listed', 'no longer listed'] as const) {
       test(`the steps lost with the mod's damaged record of a desktop session hold its item until it reports, and are named on the board after (${where}, T-134)`, async () => {
         const file = paths(w.env).legacySession('local_word')

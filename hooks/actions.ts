@@ -88,7 +88,7 @@ import {
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
-import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, modStepsLost, projectIn, stepsLost } from './projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, isTrack, keptNames, modStepsLost, projectIn, stepsLost } from './projectfile'
 import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
@@ -391,27 +391,24 @@ export async function changeMine($: EngineInterface, change: (track: Track) => T
 
 // ── Who this session is ──
 
-/** Whether a session's record, the mod's or the core's, is one: it names its session. */
-const isRecord = (file: object) => typeof (file as { id?: unknown }).id === 'string'
-
 /** A session's record of the mod's; null where there is none, or what is there cannot be read or is no record (T-134): unreadOwner says which. */
 async function readRecord($: EngineInterface, id: string): Promise<Track | null> {
   const found = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
 
-  return found && isRecord(found) ? found : null
+  return found && isTrack(found) ? found : null
 }
 
 /**
  * Loads this session's track into the module. `me` is the host's and outlives a
  * reload of the module; `mine` does not, so each reload loads it again. A damaged record is never taken for none
- * (T-118), nor is one that names no session, `{}` say (T-127): the session goes on with an empty one, written once the
+ * (T-118), nor is one that names no session or has no list of steps (isTrack, T-127): the session goes on with an empty one, written once the
  * damaged one is kept (saveMine). One that cannot be opened right now may be sound: nothing is taken or written until
  * it can be, and changeMine asks again.
  */
 async function loadMine($: EngineInterface, id: string, title: string, cwd: string) {
   if (mine?.id === id) return
   const file = `${await dataDir($)}/sessions/${id}.json`
-  const copy = await readCopy($, file, isRecord)
+  const copy = await readCopy($, file, isTrack)
   // Another call may have loaded it while this one looked again.
   if (getMine()?.id === id) return
   if (copy.state === 'closed') {
@@ -2380,7 +2377,9 @@ async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ ag
   const file = `${dir}/${name}`
   const copy = await readCopy($, file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  if (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file))) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  // The core's record of a session that has made no list of steps holds none.
+  const isIts = isDesktop ? isTrack : (one: object) => typeof (one as CoreActor).id === 'string'
+  if (copy.state === 'damaged' || (copy.state === 'sound' && !isIts(copy.file))) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = isDesktop ? allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null }
@@ -2429,7 +2428,7 @@ async function unreadOwner($: EngineInterface, id: string): Promise<((title: str
   for (const file of getMine()?.id === id ? [] : SESSION_ID.test(id) ? [mods, cores] : [cores]) {
     const copy = await readCopy($, file)
     if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
-    if (file === mods && (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file)))) return title => t('blocker.sessionDamaged', { title, file })
+    if (file === mods && (copy.state === 'damaged' || (copy.state === 'sound' && !isTrack(copy.file)))) return title => t('blocker.sessionDamaged', { title, file })
     if (file === cores && (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string'))) return title => t('blocker.reportDamaged', { title, file })
   }
   const lost = await stepsLostOf($, id)

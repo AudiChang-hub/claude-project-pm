@@ -8935,6 +8935,21 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     }
   }
 
+  // One of a desktop PM's with an id but no list of steps is no whole record: the agents it held are not known (T-135).
+  for (const pmId of ['local_pm', 'local_boss'] as const) {
+    test(`T-135 (${lang}): an agent's item is not closed where the record of a desktop PM holds an id alone, and it says which file (PM: ${pmId})`, opts, async ($, on) => {
+      const file = `${DIR}/sessions/${pmId}.json`
+      const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [file, JSON.stringify({ id: pmId })]])
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      const said = await tool('ledger', CLOSE)
+      expect(said).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：.*壞掉過/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: .*was damaged/)
+      expect(said).toContain(file)
+      expect(statusNow(files)).toBe('open')
+    })
+  }
+
   for (const pmId of ['local_boss', 'claude-code:acme', null]) {
     test(`T-122 (${lang}): an agent nobody has a record of holds nothing, whoever closes its item (PM: ${pmId})`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [HELD, heldBy(agent({ id: 'a2', state: 'running' }))]])
@@ -9199,6 +9214,48 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       })
     }
   }
+
+  // One with an id but no list of steps (T-135): what was left to do is not known, whatever else it says.
+  for (const owner of ['local_open', 'local_gone'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    const said = { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000, turnAt: NOW - 60_000 }
+    for (const [name, record] of [['an id alone', { id: owner }], ['no list of steps beside its report', { ...track(owner, said), plan: undefined }], ['a list of steps that is none', { ...track(owner, said), plan: null }]] as const) {
+      test(`T-135 (${lang}): the round and the board go on, and an item is not closed, where the mod's record of the session that owns it holds ${name} (${owner})`, opts, async ($, on) => {
+        const bytes = JSON.stringify(record)
+        const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, bytes]])
+        // Another session's work, which the same round reads.
+        files.set(`${DIR}/sessions/local_ask.json`, JSON.stringify(track('local_ask', { ask: 'Which Acme banner goes first?', turnAt: NOW - 60_000 })))
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const words = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/ : /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/
+        const refused = await tool('ledger', CLOSE)
+        expect(refused).toMatch(words)
+        expect(refused).toContain(OWNERS)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(words)
+        expect(board).toContain('Which Acme banner goes first?')
+        expect(files.get(OWNERS)).toBe(bytes)
+        files.set(OWNERS, JSON.stringify(track(owner, { ...said, planAt: 0 })))
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
+  test(`T-135 (${lang}): a session whose own record holds no list of steps keeps it aside and goes on, and its item is held until it reports`, opts, async ($, on) => {
+    const bytes = '{"id":"local_pm","title":"Acme PM"}'
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_pm', { qa })], [MINE, bytes]])
+    const { clock, start, tool, kept, toasts } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(33_000)
+    expect(kept().map(path => files.get(path))).toEqual([bytes])
+    expect(toasts.filter(text => text.includes(MINE)).length).toBe(1)
+    expect(JSON.parse(files.get(MINE)!)).toMatchObject({ id: 'local_pm', plan: [] })
+    expect(await tool('ledger', CLOSE)).toContain(kept()[0]!)
+    expect(statusNow(files)).toBe('open')
+  })
 
   // What it reported through the core's report tool is in the core's own record of it: a session in a terminal, one of the
   // desktop app's, and one the app no longer lists, whose record of the mod's is older and says done.
