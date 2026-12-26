@@ -57,6 +57,8 @@ type World = {
   isConfigShut: boolean
   /** Answers for the core's program in place of `answers` (T-135): its arguments, and how long it may take. */
   core?: (argv: readonly string[], limit: number) => { exitCode: number; stdout: string } | Promise<{ exitCode: number; stdout: string }>
+  /** Says what curl prints for one hop, in place of `200 ` (T-135). */
+  curl?: (url: string) => Promise<string>
   /** When a file last changed, where that matters (T-135). */
   mtimes: Map<string, number>
 }
@@ -146,7 +148,7 @@ function world(on: On, given: Partial<World> = {}): World {
       w.curls.push(out)
       files.set(out, w.net === 'tampered' ? `${PROGRAM}!` : PROGRAM)
 
-      return answer(0, '200 ')
+      return answer(0, w.curl ? await w.curl(e.argv.at(-1)!) : '200 ')
     }
     if (/project-pm-1\.2\.0\.exe$/.test(e.argv[0]!)) {
       // Only what the release's SHA256SUMS lists is ever started.
@@ -645,6 +647,190 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(isGivenUp).toBe(true)
     expect(w.runs).toEqual([])
     expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
+    await ui.unmount()
+  })
+
+  // The same for a first download and for Remove setup, which the card also only shows under way.
+  const removing = lang === 'en' ? 'Removing…' : '移除中…'
+  const NOTHING_SET_UP = { ...olderLog, entries: [] }
+  const under = (phase: 'fetching' | 'removing', run?: object) => ({ phase, project: KEY, changes: [], notes: [], error: null, failed: [], ...(run ? { run } : {}) })
+  const stateOf = async (ui: Ui) => ({
+    isFetching: !!(await ui.find({ type: 'Text', text: /100 MB/ })),
+    isRemoving: !!(await ui.find({ type: 'Text', text: removing })),
+    canSetUp: !!(await ui.find({ key: 'setup:apply' })),
+    canRemove: !!(await ui.find({ key: 'setup:remove' })),
+  })
+  const [FETCHING, REMOVING, SET_UP, NOT_SET_UP] = [{ isFetching: true }, { isRemoving: true }, { canRemove: true }, { canSetUp: true }].map(one => ({ isFetching: false, isRemoving: false, canSetUp: false, canRemove: false, ...one }))
+  const listed = { exitCode: 0, stdout: JSON.stringify({ changes: ['SKILL.md'], notes: [] }) }
+
+  for (const [name, run] of [['', { id: NOW, at: NOW }], [' (begun by an older copy of the mod)', undefined]] as const) {
+    for (const isSetUpSince of [false, true]) {
+      kitTest(`T-135 (${lang}): a first download the mod was loaded anew in the middle of ends by itself, ${isSetUpSince ? 'and is not made again where the project was set up since' : 'and is made again only once the first can no longer run'}${name}`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        reloaded(on, under('fetching', run))
+        const w = world(on, { files: new Map([[LOG, JSON.stringify(isSetUpSince ? newerLog : NOTHING_SET_UP)]]), core: () => listed })
+        await $.session.start(START)
+        const ui = await paneOf($)
+        await pass(clock, 10 * MINUTE - POLL)
+        expect([await stateOf(ui), w.curls, w.runs]).toEqual([FETCHING, [], []])
+        await pass(clock, 3 * POLL)
+        expect(await stateOf(ui)).toEqual(isSetUpSince ? SET_UP : NOT_SET_UP)
+        expect([w.curls.length, w.runs.map(argv => argv.slice(1))]).toEqual(isSetUpSince ? [0, []] : [1, [['init', '--json']]])
+        await ui.unmount()
+      })
+    }
+  }
+
+  for (const isGone of [true, false]) {
+    kitTest(`T-135 (${lang}): while uninstall still runs after the mod was loaded anew, the card says so and starts nothing; it then shows what is on disk (${isGone ? 'removed' : 'still set up'})`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, under('removing', { id: NOW, at: NOW, isInit: true }))
+      const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)], [LOCK, '4242 0a1b2c']]), core: () => listed })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      for (let gone = 0; gone < 8 * MINUTE; gone += POLL) {
+        w.mtimes.set(LOCK, NOW + gone + POLL - 2_000)
+        await clock.advance(POLL)
+        expect([await stateOf(ui), w.curls, w.runs]).toEqual([REMOVING, [], []])
+      }
+      if (isGone) w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+      w.files.delete(LOCK)
+      await pass(clock, MINUTE)
+      expect(await stateOf(ui)).toEqual(isGone ? NOT_SET_UP : SET_UP)
+      expect(w.runs.map(argv => argv.slice(1))).toEqual(isGone ? [['init', '--json']] : [])
+      // Nobody set anything up just now.
+      expect(!!(await ui.find({ type: 'Text', text: lang === 'en' ? 'Project PM is set up.' : 'Project PM 已經設定好。' }))).toBe(!isGone)
+      await ui.unmount()
+    })
+  }
+
+  for (const [name, run] of [['', { id: NOW, at: NOW }], [' (begun by an older copy of the mod)', undefined]] as const) {
+    kitTest(`T-135 (${lang}): Remove setup that was still getting its program as the mod was loaded anew ends by itself, still set up${name}`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, under('removing', run))
+      const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 10 * MINUTE - POLL)
+      expect(await stateOf(ui)).toEqual(REMOVING)
+      await pass(clock, 3 * POLL)
+      expect([await stateOf(ui), w.curls, w.runs]).toEqual([SET_UP, [], []])
+      await ui.unmount()
+    })
+  }
+
+  kitTest(`T-135 (${lang}): Remove setup under way in this copy of the mod is left to it, however long`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let finish = () => {}
+    const w = world(on, {
+      files: new Map([[LOG, JSON.stringify(newerLog)]]),
+      core: async argv => {
+        if (argv[0] !== 'uninstall') return listed
+        await new Promise<void>(resolve => (finish = resolve))
+        w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+
+        return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: [], failed: [] }) }
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:remove' })
+    const press = ui.press({ key: 'setup:remove-yes' })
+    await pass(clock, 9 * MINUTE)
+    expect(await stateOf(ui)).toEqual(REMOVING)
+    expect(w.runs.map(argv => argv.slice(1))).toEqual([['uninstall', '--yes', '--json']])
+    finish()
+    await press
+    expect(await stateOf(ui)).toEqual(NOT_SET_UP)
+    await ui.unmount()
+  })
+
+  // What a copy of the mod still does once one loaded since has given its work up, the card then being that one's.
+  const givenUp = (on: On, held: object) => {
+    const now = { isSo: false }
+    on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (now.isSo ? { ...got, value: { ...got.value, value: held } } : got) as never
+    })
+
+    return now
+  }
+
+  kitTest(`T-135 (${lang}): Remove setup that a copy of the mod loaded since has given up starts no uninstall`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const now = givenUp(on, { ...under('fetching'), phase: 'set' })
+    const w = world(on, {
+      files: new Map([[LOG, JSON.stringify(newerLog)]]),
+      curl: async () => {
+        now.isSo = true
+
+        return '200 '
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    expect([w.curls.length, w.runs]).toEqual([1, []])
+    expect(await stateOf(ui)).toEqual(SET_UP)
+    await ui.unmount()
+  })
+
+  const CDN = 'https://release-assets.githubusercontent.com/acme/demo.exe'
+  kitTest(`T-135 (${lang}): a download that a copy of the mod loaded since has given up goes no further, and leaves the file to that copy's own`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const now = givenUp(on, under('fetching', { id: NOW + 1, at: NOW + 1 }))
+    const w = world(on, {
+      files: new Map([[LOG, JSON.stringify(NOTHING_SET_UP)]]),
+      core: () => listed,
+      curl: async () => {
+        now.isSo = true
+        w.files.set(w.curls[0]!, 'the other copy is at it')
+
+        return `302 ${CDN}`
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    expect([w.curls.length, w.runs]).toEqual([1, []])
+    expect(w.files.get(w.curls[0]!)).toBe('the other copy is at it')
+    await ui.unmount()
+  })
+
+  kitTest(`T-135 (${lang}): each hop of a download counts anew, so that none is still running when the card is given up`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let card: { phase?: string; run?: { at: number } } = {}
+    on('state.set', { plugin: 'project-pm', key: 'setup' }, ($, e, next) => {
+      card = e.value as typeof card
+
+      return next(e)
+    })
+    let hopOn = () => {}
+    const begun: (number | undefined)[] = []
+    const w = world(on, {
+      files: new Map([[LOG, JSON.stringify(NOTHING_SET_UP)]]),
+      core: () => listed,
+      curl: async url => {
+        begun.push(card.run?.at)
+        if (url === CDN) return '200 '
+        await new Promise<void>(resolve => (hopOn = resolve))
+
+        return `302 ${CDN}`
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 9 * MINUTE)
+    hopOn()
+    await pass(clock, MINUTE)
+    expect(begun.length).toBe(2)
+    expect(begun[1]! - begun[0]!).toBeGreaterThanOrEqual(8 * MINUTE)
+    expect(w.curls.length).toBe(2)
+    expect(await stateOf(ui)).toEqual(NOT_SET_UP)
     await ui.unmount()
   })
 }

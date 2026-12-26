@@ -359,7 +359,7 @@ export type Setup = {
   checked?: { version: string; bytes: number | null }
   /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
   upgrade?: { from: string; to: string }
-  /** The press under way while `applying` (T-135): `id` names it, `at` is when its last step began, `isInit` whether that is init itself. */
+  /** What is under way while `fetching`, `applying` or `removing` (T-135): `id` names it, `at` is when its last step began, `isInit` whether that is init (or uninstall) itself. */
   run?: { id: number; at: number; isInit?: boolean }
   /** `upgrade` was made by the automatic update (T-125), not by a press. */
   isAuto?: boolean

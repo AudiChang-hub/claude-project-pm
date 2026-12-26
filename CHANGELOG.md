@@ -30,6 +30,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - A session whose damaged record in the core began anew, and that has written its whole list with TodoWrite since, is no longer held again for steps lost when it then adds a task with TaskCreate (T-135).
 - Set up, Update and Remove setup on the card give the core's program 10 minutes, as the automatic update does. After 3 it was stopped, which could be while it was putting a failed update back (T-135).
 - The setup card no longer stays at "Updating…" for good where the mod was loaded anew while Update (or Set up) was under way. Once init can no longer be running, the card shows what is really set up, and offers Update again if that is still the older core (T-135).
+- The same for the card's first download and for Remove setup: where the mod was loaded anew meanwhile, the card no longer stays at "Downloading…" or "Removing…" for good (T-135).
 
 ## [1.7.3] - 2026-12-27
 

@@ -141,10 +141,10 @@ async function machineOf($: EngineInterface, platform: string | undefined): Prom
  * 200 answer is kept, of at most `maxBytes` (curl stops past it, and what arrived is measured again). `--globoff`: an
  * address's [] and {} are taken as they are, never as a set of addresses. Null when it arrived; else what went wrong.
  */
-export async function download($: EngineInterface, curl: string, url: string, file: string, maxBytes: number): Promise<SetupError | null> {
+export async function download($: EngineInterface, curl: string, url: string, file: string, maxBytes: number, onHop: () => Promise<boolean> = async () => true): Promise<SetupError | null> {
   let at = url
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
-    if (!isGithubUrl(at)) return 'download'
+    if (!isGithubUrl(at) || !(await onHop())) return 'download'
     const argv = [curl, '--proto', '=https', '--tlsv1.2', '--silent', '--show-error', '--max-redirs', '0', '--connect-timeout', '20', '--max-time', String(DOWNLOAD_MS / 1000), '--max-filesize', String(maxBytes), '--create-dirs', '--output', file, '--write-out', '%{http_code} %{redirect_url}', '--globoff', at]
     const ran = await $.process.run(argv, { timeoutMs: DOWNLOAD_MS + 30_000 }).catch(() => null)
     if (!ran) return 'download'
@@ -280,9 +280,10 @@ export async function placesOf($: EngineInterface): Promise<Places | SetupError>
 
 /**
  * The program to run, checked: the installed one when it is there, else the downloaded one, downloaded now when it is
- * not there yet. Each is run only once its SHA-256 matches the release's SHA256SUMS.
+ * not there yet. Each is run only once its SHA-256 matches the release's SHA256SUMS. `onDownload` is told as each hop
+ * of the download begins; once it answers false, none does, and the file is left as it is (T-135).
  */
-export async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<void> = async () => undefined): Promise<string | SetupError> {
+export async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<boolean | void> = async () => undefined): Promise<string | SetupError> {
   for (const file of [places.installed, places.downloaded]) if (await isStillChecked($, file)) return file
   if (!places.curl) return 'download'
   const base = `https://github.com/${REPO}/releases/download/v${places.version}`
@@ -298,10 +299,11 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
     return places.installed
   }
   // Said at once ("about 100 MB"), then with the size the release lists, once GitHub has said it.
-  await onDownload(null)
-  const size = await releaseSizeOf($, places.version, places.asset)
-  if (size) await onDownload(size)
-  const got = await download($, places.curl, `${base}/${places.asset}`, places.downloaded, MAX_PROGRAM_BYTES)
+  let isWanted = (await onDownload(null)) !== false
+  const size = isWanted ? await releaseSizeOf($, places.version, places.asset) : null
+  const onHop = async () => (isWanted &&= (await onDownload(size)) !== false)
+  const got = await download($, places.curl, `${base}/${places.asset}`, places.downloaded, MAX_PROGRAM_BYTES, onHop)
+  if (!isWanted) return 'download'
   if (got) {
     // Whatever part of it came is never run (it is not checked), and is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
@@ -336,22 +338,23 @@ export const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'remo
  */
 let isChecking = false
 
-/** Whether this copy of the module is at a press of 設定 or 更新: a copy loaded since does not hold it, and goes by the card's `run`. */
-let isApplyingHere = false
-/** How long the core's install lock may go without a sign, one every 2 s, before init is taken to have ended (or not to have begun). */
+/** Whether this copy of the module is at a press of 設定, 更新 or 移除設定: a copy loaded since does not hold it, and goes by the card's `run`. */
+let isPressedHere = false
+/** How long the core's install lock may go without a sign, one every 2 s, before init or uninstall is taken to have ended (or not to have begun). */
 const SIGN_MS = 60_000
 
 /**
- * Whether the press the card shows under way is over though the card does not say so (T-135): the mod was loaded anew
- * meanwhile, and the copy that waited for it is gone. Never while init may still run: not while it (or another one) holds
- * the core's install lock, nor, where that says nothing, before the time the engine gives a step has passed.
+ * Whether what the card shows under way is over though the card does not say so (T-135): the mod was loaded anew
+ * meanwhile, and the copy that waited for it is gone. Never while it may still run: not while init or uninstall (this or
+ * another one) holds the core's install lock, nor, where that says nothing, before the time the engine gives a step has
+ * passed. Asked by checkSetup alone, one at a time: a `fetching` of this copy's own is a check's, or a press's.
  */
 async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
-  if (card.phase !== 'applying' || isApplyingHere) return false
+  if (!busyPhases.has(card.phase) || isPressedHere) return false
   const now = await $.clock.now()
   if (!card.run) {
     // Begun by an older copy of the mod, which did not say when: it counts from now.
-    await update($, setup, (s): Setup => (s.phase === 'applying' && !s.run ? { ...s, run: { id: now, at: now } } : s))
+    await update($, setup, (s): Setup => (s.phase === card.phase && !s.run ? { ...s, run: { id: now, at: now } } : s))
 
     return false
   }
@@ -360,6 +363,29 @@ async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
   const sign = (await $.fs.exists(lock)) ? await $.fs.stat(lock).catch(() => null) : null
 
   return !sign || now - sign.mtimeMs >= SIGN_MS
+}
+
+/**
+ * Puts on the card what this copy of the mod now begins (T-135). It is this one's until a copy loaded since has given it
+ * up (isLeftOver): from then on `mine` and `stop` change nothing, and `step`, said as each step begins, answers false:
+ * nothing more is begun.
+ */
+async function begin($: EngineInterface, projectKey: string, start: (s: Setup) => Setup) {
+  const id = await $.clock.now()
+  await update($, setup, (s): Setup => ({ ...start(s), run: { id, at: id } }))
+  const isMine = async () => (await read($, setup)).run?.id === id
+  const mine = async (change: (s: Setup) => Setup) => {
+    await update($, setup, (s): Setup => (s.run?.id === id ? change(s) : s))
+  }
+  const stop = (error: SetupError, failed: string[] = []) => mine(s => ({ ...s, phase: 'failed', project: projectKey, error, failed }))
+  const step = async (more: Partial<Setup> = {}, isInit = false) => {
+    const at = await $.clock.now()
+    await mine(s => ({ ...s, ...more, run: { id, at, ...(isInit ? { isInit } : {}) } }))
+
+    return isMine()
+  }
+
+  return { isMine, mine, stop, step }
 }
 
 /**
@@ -386,13 +412,13 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
   isChecking = true
   try {
     let now = await read($, setup)
-    /** The press that was left over, once this copy has taken its card: what is on disk says how it ended. */
+    /** What was left over, once this copy has taken its card: what is on disk says how it ended. */
     let left: Setup | null = null
     if (await isLeftOver($, now)) {
       left = now
       const { run } = now
       // Only as it was looked at: a copy that is still at it has said so meanwhile, and goes on.
-      await update($, setup, (s): Setup => (s.phase === 'applying' && s.run?.id === run?.id && s.run?.at === run?.at ? NO_SETUP : s))
+      await update($, setup, (s): Setup => (s.phase === left?.phase && s.run?.id === run?.id && s.run?.at === run?.at ? NO_SETUP : s))
       forgetCore()
       now = await read($, setup)
     }
@@ -415,7 +441,7 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
 
         return
       }
-      const isDone = left?.project === projectKey
+      const isDone = left?.phase === 'applying' && left.project === projectKey
       await update($, setup, (): Setup => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && left?.upgrade ? { upgrade: left.upgrade } : {}) }))
 
       return
@@ -426,63 +452,46 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
   }
 }
 
-async function fail($: EngineInterface, projectKey: string, error: SetupError, failed: string[] = []) {
-  await update($, setup, (s): Setup => ({ ...s, phase: 'failed', project: projectKey, error, failed }))
-}
-
 /** Gets the program and reads what init would change (`init --json`, which changes nothing). */
 async function preview($: EngineInterface, projectPath: string, projectKey: string) {
-  await update($, setup, (): Setup => ({ phase: 'fetching', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
+  const { mine, stop, step } = await begin($, projectKey, () => ({ phase: 'fetching', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
   const places = await placesOf($)
-  if (typeof places === 'string') return fail($, projectKey, places)
+  if (typeof places === 'string') return stop(places)
   // While curl downloads, the card says so: from where, about how big, and with what.
-  const onDownload = async (bytes: number | null) => {
-    await update($, setup, (s): Setup => ({ ...s, download: { version: places.version, bytes } }))
-  }
-  const program = await programOf($, places, onDownload)
-  if (program !== places.installed && program !== places.downloaded) return fail($, projectKey, program as SetupError)
+  const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
+  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
+  if (!(await step())) return
   const ran = await runCore($, program, ['init', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
-  if (!out) return fail($, projectKey, 'init')
-  if (out.error === 'notGit') return fail($, projectKey, 'notGit')
+  if (!out) return stop('init')
+  if (out.error === 'notGit') return stop('notGit')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
-  await update($, setup, (): Setup => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked }))
+  await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked }))
 }
 
 /** 設定: runs `init --yes`. The core's MCP server joins sessions started after it; this one keeps the mod's own tools. */
 export async function applySetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   const now = await read($, setup)
-  if (now.phase !== 'ready' || now.project !== projectKey || isApplyingHere) return
-  isApplyingHere = true
+  if (now.phase !== 'ready' || now.project !== projectKey || isPressedHere) return
+  isPressedHere = true
   try {
     await applyRun($, projectPath, projectKey)
   } finally {
-    isApplyingHere = false
+    isPressedHere = false
   }
 }
 
 async function applyRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
-  const id = await $.clock.now()
-  await update($, setup, (s): Setup => ({ ...s, phase: 'applying', error: null, failed: [], run: { id, at: id } }))
-  // The card is this press's until a copy of the mod loaded since has given it up (isLeftOver): nothing is changed then.
-  const mine = async (change: (s: Setup) => Setup) => {
-    await update($, setup, (s): Setup => (s.run?.id === id ? change(s) : s))
-  }
-  const stop = (error: SetupError, failed: string[] = []) => mine(s => ({ ...s, phase: 'failed', project: projectKey, error, failed }))
+  const { mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'applying', error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // An update (T-74) gets the program only now: the card says so while curl downloads.
-  const program = await programOf($, places, async bytes => {
-    const at = await $.clock.now()
-    await mine(s => ({ ...s, download: { version: places.version, bytes }, run: { id, at } }))
-  })
+  const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   // Checked once more right before it changes anything: a file changed since its check is never run.
   if (!(await isStillTheSame($, program, places))) return stop('checksum')
-  const at = await $.clock.now()
-  await mine(s => ({ ...s, run: { id, at, isInit: true } }))
-  if ((await read($, setup)).run?.id !== id) return
+  if (!(await step({}, true))) return
   markSetUpHere()
   // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
   const ran = await runCore($, program, ['init', '--yes', '--json'], projectPath)
@@ -498,22 +507,33 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
 /** 移除設定: runs `uninstall --yes` with the installed program, which undoes everything init recorded for this project. */
 export async function removeSetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   const now = await read($, setup)
-  if (busyPhases.has(now.phase)) return
-  await update($, setup, (s): Setup => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
+  if (busyPhases.has(now.phase) || isPressedHere) return
+  isPressedHere = true
+  try {
+    await removeRun($, projectPath, projectKey)
+  } finally {
+    isPressedHere = false
+  }
+}
+
+async function removeRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
+  const { isMine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
   const places = await placesOf($)
-  if (typeof places === 'string') return fail($, projectKey, places)
+  if (typeof places === 'string') return stop(places)
   // The downloaded copy when it is checked (Windows does not let a running program delete itself), else as setup gets one.
-  const program = (await isStillChecked($, places.downloaded)) ? places.downloaded : await programOf($, places)
-  if (program !== places.installed && program !== places.downloaded) return fail($, projectKey, program as SetupError)
+  const program = (await isStillChecked($, places.downloaded)) ? places.downloaded : await programOf($, places, () => step())
+  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
-  if (!(await isStillTheSame($, program, places))) return fail($, projectKey, 'checksum')
+  if (!(await isStillTheSame($, program, places))) return stop('checksum')
+  if (!(await step({}, true))) return
   const ran = await runCore($, program, ['uninstall', '--yes', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const left = texts(out?.failed)
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)
-  if (!out || left.length) return fail($, projectKey, 'remove', notes.length ? notes : left)
+  if (!out || left.length) return stop('remove', notes.length ? notes : left)
+  if (!(await isMine())) return
   await update($, notice, () => ({ tone: 'good', text: notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed') }))
   // Not set up any more: what 設定 would change is shown again.
   await preview($, projectPath, projectKey)
