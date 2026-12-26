@@ -609,8 +609,8 @@ async function placeProgram(from: string, to: string) {
   }
 }
 
-type HookGroup = { matcher?: string; hooks?: { type?: string; command?: string }[] }
-type Settings = { hooks?: Record<string, HookGroup[]>; enabledPlugins?: Record<string, unknown> } & Record<string, unknown>
+/** Claude Code's settings. A person writes them by hand: `hooks`, and whatever is in it, may be of any shape (T-126). */
+type Settings = { hooks?: unknown; enabledPlugins?: Record<string, unknown> } & Record<string, unknown>
 
 /**
  * The settings a text of Claude Code's holds, none for an empty one. Throws UnreadFileError for one that is no JSON
@@ -623,27 +623,59 @@ function settingsIn(file: string, text: string | null): Settings {
   throw new UnreadFileError(ct('install.settingsDamaged', { file, reason: found.reason }))
 }
 
-/** Whether a hook command is one of ours (this program or an older copy of it, on a Claude Code event). */
-const isOurHook = (command: string | undefined, ours: string) => !!command && (command.startsWith(`${ours} hook claude-code `) || /project-pm[^ ]* hook claude-code /.test(command))
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
-/** Settings with our hook entries put in (replacing older ones of ours) or only taken out. */
+/** The hooks of one group of an event's list; none where it is no group, or holds no list of them. */
+const hooksIn = (group: unknown): unknown[] => (isRecord(group) && Array.isArray(group.hooks) ? group.hooks : [])
+
+/** Whether a hook of a group's is one of ours: its command is this program or an older copy of it, on a Claude Code event. */
+function isOurHook(hook: unknown, ours: string): boolean {
+  const command = isRecord(hook) ? hook.command : undefined
+
+  return typeof command === 'string' && (command.startsWith(`${ours} hook claude-code `) || /project-pm[^ ]* hook claude-code /.test(command))
+}
+
+/** Whether any event of the settings has a hook of ours. */
+const hasOurHook = (settings: Settings, ours: string) => isRecord(settings.hooks) && Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group => hooksIn(group).some(h => isOurHook(h, ours))))
+
+/**
+ * Settings with our hook entries put in (replacing older ones of ours) or only taken out. What is no hook of ours stays
+ * as it is, whatever its shape (T-126); a value that is no list where our entries go makes way for them.
+ */
 export function withHooks(settings: Settings, ours: string, put: boolean): Settings {
-  const next: Settings = { ...settings, hooks: { ...(settings.hooks ?? {}) } }
-  for (const event of Object.keys(next.hooks!)) {
-    const groups = (next.hooks![event] ?? [])
-      .map(group => ({ ...group, hooks: (group.hooks ?? []).filter(h => !isOurHook(h.command, ours)) }))
-      .filter(group => group.hooks.length > 0)
-    if (groups.length) next.hooks![event] = groups
-    else delete next.hooks![event]
+  if (!put && !isRecord(settings.hooks)) return { ...settings }
+  const events: Record<string, unknown> = isRecord(settings.hooks) ? { ...settings.hooks } : {}
+  for (const [event, groups] of Object.entries(events)) {
+    if (!Array.isArray(groups)) continue
+    const left = groups.flatMap((group: unknown) => {
+      const kept = hooksIn(group).filter(h => !isOurHook(h, ours))
+      if (kept.length === hooksIn(group).length) return [group]
+
+      return kept.length ? [{ ...(group as object), hooks: kept }] : []
+    })
+    if (left.length || !groups.length) events[event] = left
+    else delete events[event]
   }
   if (put) {
     for (const [event, matcher] of Object.entries(HOOK_EVENTS)) {
-      next.hooks![event] = [...(next.hooks![event] ?? []), { matcher, hooks: [{ type: 'command', command: `${ours} hook claude-code ${event}` }] }]
+      const groups = events[event]
+      events[event] = [...(Array.isArray(groups) ? groups : []), { matcher, hooks: [{ type: 'command', command: `${ours} hook claude-code ${event}` }] }]
     }
   }
-  if (!Object.keys(next.hooks!).length) delete next.hooks
+  const next: Settings = { ...settings, hooks: events }
+  if (!Object.keys(events).length) delete next.hooks
 
   return next
+}
+
+/** Settings our entries were taken out of, with what they took the place of put back: a value of a person's that was no list, as init's copy (`was`) has it (T-126). */
+function withOddHooks(rest: Settings, was: Settings): Settings {
+  if (!isRecord(was.hooks)) return rest.hooks === undefined && was.hooks !== undefined ? { ...rest, hooks: was.hooks } : rest
+  const hooks = rest.hooks ?? {}
+  if (!isRecord(hooks)) return rest
+  const odd = Object.entries(was.hooks).filter(([event, value]) => event in HOOK_EVENTS && !Array.isArray(value) && !(event in hooks))
+
+  return odd.length ? { ...rest, hooks: { ...hooks, ...Object.fromEntries(odd) } } : rest
 }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
@@ -752,8 +784,7 @@ function theirsIn(done: Done & { kind: 'text' | 'whole' | 'hooks' }, text: strin
   }
   if (done.kind === 'hooks') {
     const settings = settingsIn(done.backup ?? done.file, text)
-    const isWithOurs = Object.values(settings.hooks ?? {}).some(groups => groups.some(group => group.hooks?.some(h => isOurHook(h.command, done.command))))
-    if (!isWithOurs) return text
+    if (!hasOurHook(settings, done.command)) return text
     const rest = withHooks(settings, done.command, false)
 
     return Object.keys(rest).length ? `${JSON.stringify(rest, null, 2)}\n` : null
@@ -837,7 +868,9 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         return ct('uninstall.backupGone', { file: done.file, backup: done.backup ?? '' })
       }
       if (done.kind === 'hooks') {
-        const rest = withHooks(settingsIn(done.file, now), done.command, false)
+        const settings = settingsIn(done.file, now)
+        const taken = withHooks(settings, done.command, false)
+        const rest = copied !== null && hasOurHook(settings, done.command) ? withOddHooks(taken, settingsIn(done.backup!, copied)) : taken
         if (isMadeByInit && !linked && !Object.keys(rest).length) await removeMade(done.file, done.root)
         else await writeThrough(done.file, `${JSON.stringify(rest, null, 2)}\n`)
 

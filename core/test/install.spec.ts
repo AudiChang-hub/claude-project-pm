@@ -1265,6 +1265,44 @@ for (const lang of LANGS) {
       })
     }
 
+    const notify = { matcher: '', hooks: [{ type: 'command', command: 'acme-notify' }] }
+    for (const [name, hooks] of [
+      ['no list for an event', { Stop: null, Notification: null, SessionStart: [], PostToolUse: {}, PreToolUse: 'acme', SubagentStop: 7 }],
+      ['no group in an event\'s list', { Stop: [null, 'acme', 7, notify], Notification: [null] }],
+      ['no list, or no hook, in a group', { Stop: [{ matcher: 'a', hooks: null }, { matcher: 'b' }, { hooks: 'acme' }, { hooks: [null, 7, { type: 'command', command: 7 }, ...notify.hooks] }], Notification: [{ matcher: 'c', hooks: {} }] }],
+      ['null', null],
+      ['a list', ['acme']],
+      ['a word', 'acme'],
+    ] as const) {
+      test(`settings of Claude Code's whose hooks are of no known shape are set up and come back, with every odd value as it was (${name}, T-126)`, async () => {
+        const settings = join(claude(), 'settings.json')
+        const own = { model: 'opus', hooks, enabledPlugins: null }
+        const now = () => JSON.parse(readFileSync(settings, 'utf8')) as Record<string, unknown>
+        const isSetUp = () => assert.equal(JSON.stringify(now().hooks).split(' hook claude-code Stop"').length, 2)
+        write(settings, JSON.stringify(own))
+        await roundTrip()
+        // An update, then a change of the person's since: only what init put in is taken out.
+        for (let i = 1; i <= 2; i++) assert.deepEqual((await init(ref, ie({ now: Date.now() + i * 1000 }), { yes: true, ci: false }, say)).failed, [])
+        isSetUp()
+        write(settings, JSON.stringify({ ...now(), model: 'sonnet' }))
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual((await readLog(w.env)).entries, [], said.join('\n'))
+        assert.deepEqual(now(), { ...own, model: 'sonnet' })
+        // Init's record lost, and init run again over its own.
+        write(settings, JSON.stringify(own))
+        await init(ref, ie(), { yes: true, ci: false }, say)
+        rmSync(paths(w.env).installLog)
+        assert.deepEqual((await init(ref, ie({ now: Date.now() + 3000 }), { yes: true, ci: false }, say)).failed, [])
+        isSetUp()
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual((await readLog(w.env)).entries, [], said.join('\n'))
+        assert.ok(!readFileSync(settings, 'utf8').includes('claude-code Stop'))
+        assert.equal(now().model, 'opus')
+      })
+    }
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
