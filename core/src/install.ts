@@ -511,13 +511,16 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
     case 'prepush': {
       const prior = await textOf(change.file)
       const isOursAlready = prior !== null && prior.includes(SH_START)
+      // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
+      // stands beside it was moved aside for it, and goes back at uninstall.
+      const hasAside = isOursAlready && existsSync(join(dirname(change.file), 'pre-push.local'))
       if (prior !== null && !isOursAlready) await rename(change.file, join(dirname(change.file), 'pre-push.local'))
       await writeAtomic(change.file, prePushScript(change.command), { isPrivate: false })
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       const { where: _where, ...kept } = change
 
-      return { ...kept, at, existed: prior !== null && !isOursAlready, baseline: await remoteTips(ref.path, ie.run), project: ref.key }
+      return { ...kept, at, existed: (prior !== null && !isOursAlready) || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key }
     }
     case 'alias': {
       const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
@@ -637,13 +640,14 @@ async function removeEmptyDirs(dir: string, stop: string) {
 /** The log of what init changed is there and cannot be read: nothing is set up or undone, for it alone says what was changed (T-120). */
 export class UnreadLogError extends UnreadFileError {}
 
-/** The log of what init changed; an empty one where there is none. Throws UnreadLogError for one that cannot be read. */
+/** The log of what init changed; an empty one where there is none. Throws UnreadLogError for one that cannot be read, or holds no list of changes (T-122). */
 export async function readLog(env: NodeJS.ProcessEnv): Promise<InstallLog> {
   const file = paths(env).installLog
   const log = await readJsonFile<InstallLog>(file).catch((err: Error) => {
     const reason = err.cause instanceof Error ? err.cause.message : ct('install.logDamaged')
     throw new UnreadLogError(ct('install.logUnread', { file, reason }), { cause: err })
   })
+  if (log && !(Array.isArray(log.entries) && log.entries.every(e => !!e && typeof e === 'object'))) throw new UnreadLogError(ct('install.logUnread', { file, reason: ct('install.logDamaged') }))
 
   return log ?? { version: VERSION, entries: [] }
 }
@@ -827,6 +831,24 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
 }
 
 /**
+ * This project's pre-push hook where init's record of it is gone and a hook stands moved aside for it (T-122), as init
+ * would have recorded it; else null. Only one that is init's to the letter: a hook a person wrote, or added to, is not
+ * told from it by its marker alone. Nor one in a folder outside the project, which others may use too.
+ */
+async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<Done | null> {
+  const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
+  if (!hooksDir || (await hooksWhere(hooksDir, ref, ie)).where === 'outside') return null
+  const file = join(hooksDir, 'pre-push')
+  const isRecorded = log.entries.some(e => e.kind === 'prepush' && relative(e.file, file) === '')
+  // A folder that leads off this machine's disks is not looked into.
+  if (isRecorded || !(await localRealpath(file).catch(() => null)) || !existsSync(join(hooksDir, 'pre-push.local'))) return null
+  const text = await textOf(file)
+  const command = text === null ? undefined : /^printf '%s\\n' "\$input" \| (.+) check pre-push "\$@"$/m.exec(text)?.[1]
+
+  return command && text === prePushScript(command) ? { kind: 'prepush', file, command, at: ie.now, existed: true, project: ref.key } : null
+}
+
+/**
  * uninstall: undoes what init recorded for this project, the newest first, and the machine-wide changes (the program,
  * the MCP server, Claude Code's hooks, the skill) once no other project still uses them. `hooksOnly` takes out the
  * git hook and the alias alone (6.3). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
@@ -834,6 +856,8 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
  */
 export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options: { yes: boolean; hooksOnly: boolean }, say: (text: string) => void): Promise<number> {
   const log = await readLog(ie.env)
+  const lost = ref && (await unrecordedHook(ref, ie, log))
+  if (lost) log.entries.push(lost)
   const ofProject = (e: Done) => !!e.project && e.project === ref?.key
   const isHook = (e: Done) => e.kind === 'prepush' || e.kind === 'alias'
   const mine = log.entries.filter(e => ofProject(e) && (!options.hooksOnly || isHook(e)))

@@ -363,6 +363,88 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w.home, w.repo), setUp)
     })
 
+    test('a log that is JSON but holds no list of changes stops init and uninstall, and is left as it is (T-122)', async () => {
+      const logFile = paths(w.env).installLog
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const before = snapshot(w.home, w.repo)
+      for (const text of ['{}', '[]', `{ "version": "${VERSION}" }`, '{ "entries": {} }', '{ "entries": [null] }']) {
+        writeFileSync(logFile, text)
+        const why = logWords(ct('install.logDamaged'))
+        for (const yes of [false, true]) {
+          assert.deepEqual(await init(ref, ie(), { yes, ci: false }, say), { applied: [], notes: [why], failed: [why], changes: [] }, text)
+          await assert.rejects(uninstall(ref, ie(), { yes, hooksOnly: false }, say), { message: why }, text)
+        }
+        assert.equal(readFileSync(logFile, 'utf8'), text)
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+      }
+    })
+
+    const hookFile = () => join(w.repo, '.git', 'hooks', 'pre-push')
+    const ownHook = '#!/bin/sh\nnpm run lint\n'
+    /** A person's own pre-push hook, init over it, and init's record lost. */
+    const loseRecord = async () => {
+      write(hookFile(), ownHook)
+      chmodSync(hookFile(), 0o755)
+      const before = snapshot(join(w.repo, '.git', 'hooks'))
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(paths(w.env).installLog)
+
+      return before
+    }
+
+    for (const hooksOnly of [false, true]) {
+      test(`with the log gone, uninstall${hooksOnly ? ' --hooks' : ''} still puts back the pre-push hook init moved aside (T-122)`, async () => {
+        const before = await loseRecord()
+        const setUp = snapshot(w.home, w.repo)
+        said = []
+        assert.equal(await uninstall(ref, ie(), { yes: false, hooksOnly }, say), 0)
+        assert.deepEqual(said, [ct('uninstall.item', { what: ct('init.prepush', { file: hookFile() }) }), ct('uninstall.dryRun')])
+        assert.deepEqual(snapshot(w.home, w.repo), setUp)
+        assert.equal(await uninstall(ref, ie(), { yes: true, hooksOnly }, say), 1)
+        assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), before)
+        assert.ok(!existsSync(paths(w.env).installLog))
+        assert.equal(await uninstall(ref, ie(), { yes: true, hooksOnly }, say), 0)
+        assert.equal(readFileSync(hookFile(), 'utf8'), ownHook)
+      })
+    }
+
+    test('with the log gone and init run again, uninstall puts the hook moved aside back too (T-122)', async () => {
+      const before = await loseRecord()
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.equal(readFileSync(`${hookFile()}.local`, 'utf8'), ownHook)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), before)
+    })
+
+    test('with the log gone, a pre-push hook that is not init\'s to the letter is left as it is, and so is the one beside it (T-122)', async () => {
+      await loseRecord()
+      const ours = readFileSync(hookFile(), 'utf8')
+      const left = async (hook: string | null) => {
+        if (hook === null) rmSync(hookFile())
+        else writeFileSync(hookFile(), hook)
+        const setUp = snapshot(w.home, w.repo)
+        said = []
+        assert.equal(await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say), 0)
+        assert.deepEqual(said, [ct('uninstall.nothing')])
+        assert.deepEqual(snapshot(w.home, w.repo), setUp)
+      }
+      for (const hook of [`${ours}npm run acme-check\n`, ours.replace('input=$(cat)', 'input=$(cat)\necho Acme'), '#!/bin/sh\nnpm test\n', null]) await left(hook)
+      // Nothing was moved aside for it: there is nothing to put back.
+      rmSync(`${hookFile()}.local`)
+      await left(ours)
+    })
+
+    test('with the log gone, a hook in a folder outside the project is left: other projects may use it too (T-122)', async () => {
+      const folder = join(w.root, 'acme-hooks')
+      git(w.repo, 'config', 'core.hooksPath', '../acme-hooks')
+      write(join(folder, 'pre-push'), ownHook)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(paths(w.env).installLog)
+      const setUp = snapshot(folder)
+      assert.equal(await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say), 0)
+      assert.deepEqual(snapshot(folder), setUp)
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
