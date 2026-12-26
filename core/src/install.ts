@@ -12,6 +12,7 @@ import { createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
+import { LOOK_AGAIN_MS } from '../../hooks/projectfile'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
 import { localRealpath } from './localpath'
@@ -19,7 +20,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, writeAtomic } from './store'
+import { StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -125,18 +126,37 @@ export function prePushScript(command: string): string {
   ].join('\n')
 }
 
+/** A file that is there and cannot be read: it is never written over or taken for one that is not there (T-122). */
+export class UnreadFileError extends StoreError {}
+
 /**
  * A file's text, or null when there is none. A repository's CLAUDE.md (or v1.0's AGENTS.md) may be a committed link that leads
  * off this machine's disks: that is an error (NotPlainPathError) before anything is read, never "no file" (init would
- * then write one through it).
+ * then write one through it). So is one that is there and cannot be read (UnreadFileError, T-122), looked at once more
+ * a moment later: another program may only have had it open.
  */
 async function textOf(file: string): Promise<string | null> {
   const real = await localRealpath(file)
-  try {
-    return await readFile(real ?? file, 'utf8')
-  } catch {
-    return null
+  for (let look = 0; ; look++) {
+    try {
+      return await readFile(real ?? file, 'utf8')
+    } catch (err) {
+      // No file there: nothing, a folder on the way that is none, or a folder of that name.
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null
+      if (look) throw new UnreadFileError(ct('install.fileUnread', { file, reason: (err as Error).message }), { cause: err })
+      await sleep(LOOK_AGAIN_MS[0]!)
+    }
   }
+}
+
+/** Throws UnreadFileError for a file that cannot be read, before anything is changed; a link gone wrong is said where it is changed. */
+async function checkReadable(file: string) {
+  try {
+    await linkedFile(file)
+  } catch {
+    return
+  }
+  await textOf(file)
 }
 
 /** A link that leads to nothing that can be written: init changes nothing then, and uninstall leaves that file as it is. */
@@ -257,27 +277,37 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
     const settings = join(claudeHome, 'settings.json')
-    changes.push({ kind: 'hooks', file: settings, command, ...(await linkOf(settings)) })
+    const link = await linkOf(settings)
+    await textOf(settings)
+    changes.push({ kind: 'hooks', file: settings, command, ...link })
   }
   // 2.1: the PM keeps nothing in the project, but a .project-pm/ folder someone made there must not reach git.
   const kept = await localRealpath(join(ref.path, '.project-pm'))
   if (kept && existsSync(kept) && (await ie.run(['git', 'check-ignore', '-q', '.project-pm/'], ref.path)) === null) notes.push(ct('init.gitignoreHint'))
   // v1.0's section in AGENTS.md goes; CLAUDE.md gets the section itself, in place of v1.0's @AGENTS.md line when it has one.
   for (const old of retiredOf(log, ref)) {
-    // Read now, as CLAUDE.md below: one that leads off this machine's disks stops init before anything is changed.
+    // Read now, as CLAUDE.md below: one that leads off this machine's disks, or cannot be read, stops init before anything is changed.
+    const link = await linkOf(old.file)
     await textOf(old.file)
-    changes.push({ kind: 'retire', file: old.file, ...(await linkOf(old.file)) })
+    changes.push({ kind: 'retire', file: old.file, ...link })
   }
   const claudeFile = join(ref.path, 'CLAUDE.md')
-  // Read now: a committed CLAUDE.md that leads off this machine's disks stops init before anything is changed (T-39).
+  // Read now: a committed CLAUDE.md that leads off this machine's disks (T-39), or one that cannot be read (T-122), stops
+  // init before anything is changed. So does each file below.
+  const claudeLink = await linkOf(claudeFile)
   await textOf(claudeFile)
-  changes.push({ kind: 'text', file: claudeFile, block: claudeSection(), ...(await linkOf(claudeFile)) })
+  changes.push({ kind: 'text', file: claudeFile, block: claudeSection(), ...claudeLink })
   const skill = join(claudeHome, 'skills', 'project-pm', 'SKILL.md')
+  const skillLink = await linkOf(skill)
   const skillNow = await textOf(skill)
   if (skillNow !== null && !skillNow.includes(START)) notes.push(ct('init.skillTaken', { file: skill }))
-  else changes.push({ kind: 'whole', file: skill, text: skillText(), ...(await linkOf(skill)) })
+  else changes.push({ kind: 'whole', file: skill, text: skillText(), ...skillLink })
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
-  if (hooksDir) changes.push({ kind: 'prepush', file: join(hooksDir, 'pre-push'), command, ...(await hooksWhere(hooksDir, ref, ie)) })
+  if (hooksDir) {
+    const hook = join(hooksDir, 'pre-push')
+    await checkReadable(hook)
+    changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
+  }
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
@@ -285,9 +315,10 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   else changes.push({ kind: 'alias', repo: ref.path, value: aliasValue })
   if (options.ci) {
     const workflow = join(ref.path, '.github', 'workflows', 'project-pm-qa.yml')
+    const link = await linkOf(workflow)
     const now = await textOf(workflow)
     if (now !== null && !now.includes(SH_START)) notes.push(ct('init.ciTaken', { file: workflow }))
-    else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...(await linkOf(workflow)) })
+    else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...link })
   }
 
   return { changes, notes }
@@ -604,7 +635,7 @@ async function removeEmptyDirs(dir: string, stop: string) {
 }
 
 /** The log of what init changed is there and cannot be read: nothing is set up or undone, for it alone says what was changed (T-120). */
-export class UnreadLogError extends StoreError {}
+export class UnreadLogError extends UnreadFileError {}
 
 /** The log of what init changed; an empty one where there is none. Throws UnreadLogError for one that cannot be read. */
 export async function readLog(env: NodeJS.ProcessEnv): Promise<InstallLog> {
@@ -689,7 +720,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     plan = await planInstall(ref, ie, { ci: options.ci })
     log = await readLog(ie.env)
   } catch (err) {
-    if (err instanceof UnreadLogError) return refuse(err.message)
+    if (err instanceof UnreadFileError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
 
     return refuse(ct('init.brokenLink', { reason: err.message }))
@@ -798,7 +829,8 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
 /**
  * uninstall: undoes what init recorded for this project, the newest first, and the machine-wide changes (the program,
  * the MCP server, Claude Code's hooks, the skill) once no other project still uses them. `hooksOnly` takes out the
- * git hook and the alias alone (6.3). Throws UnreadLogError, with nothing undone, while that record cannot be read.
+ * git hook and the alias alone (6.3). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
+ * UnreadFileError while a file it would change cannot be (T-122): the program would go, and that file still start it.
  */
 export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options: { yes: boolean; hooksOnly: boolean }, say: (text: string) => void): Promise<number> {
   const log = await readLog(ie.env)
@@ -813,6 +845,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
 
     return 0
   }
+  for (const entry of chosen) if ('file' in entry && entry.kind !== 'copy') await checkReadable(entry.file)
   for (const entry of chosen) say(ct('uninstall.item', { what: describe(entry).split('\n')[0]! }))
   if (!options.yes) {
     say(ct('uninstall.dryRun'))

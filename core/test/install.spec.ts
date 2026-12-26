@@ -238,6 +238,131 @@ for (const lang of LANGS) {
       assert.equal(readFileSync(paths(w.env).installLog, 'utf8'), '{ "entries": [')
     })
 
+    // ── T-122: a file init changes, where it cannot be read ──
+
+    /** Every file of `shut` cannot be opened, until restored. */
+    const shutFiles = (isShut: (file: string) => boolean) =>
+      patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (isShut(String(args[0])) ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+      })
+    const unreadWords = (file: string) => ct('install.fileUnread', { file, reason: 'EBUSY: resource busy' })
+    /** The files init writes to, and what a person may have in each. */
+    const targets = (): [string, string][] => [
+      [join(w.repo, 'CLAUDE.md'), '# Acme rules\n'],
+      [join(claude(), 'settings.json'), '{ "model": "opus" }\n'],
+      [join(claude(), 'skills', 'project-pm', 'SKILL.md'), '# An Acme skill\n'],
+      [join(w.repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nnpm run lint\n'],
+      [join(w.repo, '.github', 'workflows', 'project-pm-qa.yml'), 'name: Acme checks\n'],
+    ]
+
+    test('a file that cannot be read stops init before anything is changed, and is named with why (T-122)', async () => {
+      for (const [file, text] of targets()) write(file, text)
+      const before = snapshot(w.home, w.repo)
+      for (const [file] of targets()) {
+        const restore = shutFiles(one => one === file)
+        try {
+          for (const yes of [false, true]) {
+            said = []
+            const out = await init(ref, ie(), { yes, ci: true }, say)
+            assert.deepEqual(out, { applied: [], notes: [unreadWords(file)], failed: [unreadWords(file)], changes: [] })
+            assert.deepEqual(said, [unreadWords(file)])
+          }
+        } finally {
+          restore()
+        }
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+        assert.ok(!existsSync(paths(w.env).installLog))
+      }
+      assert.match(unreadWords('X'), lang === 'en' ? /^X is there but cannot be read \(EBUSY: resource busy\)\. .*it stops here/ : /^X 在，但是讀不到內容（EBUSY: resource busy）。.*先停在這裡/)
+    })
+
+    test('a file that cannot be read stops an update too, and uninstall, with the setup as it was (T-122)', async () => {
+      const [ours] = [targets().filter(([file]) => !file.endsWith('SKILL.md') && !file.endsWith('.yml'))]
+      for (const [file, text] of ours) write(file, text)
+      const before = snapshot(w.home, w.repo)
+      await init(ref, ie(), { yes: true, ci: true }, say)
+      const setUp = snapshot(w.home, w.repo)
+      const log = readFileSync(paths(w.env).installLog, 'utf8')
+      for (const [file] of targets()) {
+        const restore = shutFiles(one => one === file)
+        try {
+          for (const yes of [false, true]) {
+            assert.deepEqual((await init(ref, ie({ self: [newer()] }), { yes, ci: true }, say)).failed, [unreadWords(file)])
+            said = []
+            await assert.rejects(uninstall(ref, ie(), { yes, hooksOnly: false }, say), { message: unreadWords(file) })
+            assert.deepEqual(said, [])
+          }
+        } finally {
+          restore()
+        }
+        assert.deepEqual(snapshot(w.home, w.repo), setUp)
+        assert.equal(readFileSync(paths(w.env).installLog, 'utf8'), log)
+      }
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    test('a file that cannot be read any more once init has begun is not written over either (T-122)', async () => {
+      const [file, text] = targets()[0]!
+      write(file, text)
+      let reads = 0
+      const restore = shutFiles(one => one === file && ++reads > 1)
+      let out: Awaited<ReturnType<typeof init>>
+      try {
+        out = await init(ref, ie(), { yes: true, ci: false }, say)
+      } finally {
+        restore()
+      }
+      assert.equal(out.failed.length, 1)
+      assert.ok(out.failed[0]!.includes(unreadWords(file)), out.failed[0])
+      assert.equal(readFileSync(file, 'utf8'), text)
+      assert.ok(!(await readLog(w.env)).entries.some(e => e.kind === 'text'))
+    })
+
+    test('a file another program had open for a moment only does not stop init (T-122)', async () => {
+      write(...targets()[0]!)
+      let reads = 0
+      const restore = shutFiles(one => one === targets()[0]![0] && ++reads === 1)
+      try {
+        assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, say)).failed, [])
+      } finally {
+        restore()
+      }
+      assert.equal(readFileSync(targets()[0]![0], 'utf8'), `# Acme rules\n\n${claudeSection()}\n`)
+    })
+
+    test('where none of the files is there, init sets up and uninstall takes everything out, as before (T-122)', async () => {
+      rmSync(claude(), { recursive: true })
+      await roundTrip()
+      // A folder where the skill's folder would be is none of ours: said as before, with the rest set up.
+      write(join(claude(), 'skills'), 'an Acme file of that name\n')
+      const out = await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed.map(text => text.includes('SKILL.md')), [true])
+      assert.ok(existsSync(join(w.repo, 'CLAUDE.md')))
+    })
+
+    test('init --json and uninstall --json name the file that cannot be read, for the desktop mod to show (T-122)', { timeout: 120_000 }, async t => {
+      if (process.env.PROJECT_PM_BIN) return t.skip('a file is made unreadable for the source only')
+      const [file, text] = targets()[0]!
+      write(file, text)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const setUp = snapshot(w.home, w.repo)
+      const shut = `import { syncBuiltinESMExports } from 'node:module'
+        const fsp = process.getBuiltinModule('node:fs/promises')
+        const read = fsp.readFile
+        fsp.readFile = async (...args) => { if (args[0] === ${JSON.stringify(file)}) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }); return read(...args) }
+        syncBuiltinESMExports()`
+      for (const words of [['init'], ['init', '--yes'], ['uninstall', '--yes']]) {
+        const { command, args } = serverCommand(...words, '--json')
+        const ran = spawnSync(command, ['--import', `data:text/javascript,${encodeURIComponent(shut)}`, ...args], { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+        assert.equal(ran.status, 1, ran.stderr)
+        const out = JSON.parse(ran.stdout) as { notes: string[]; failed: string[] }
+        assert.deepEqual([out.notes, out.failed], [[unreadWords(file)], [unreadWords(file)]])
+      }
+      assert.deepEqual(snapshot(w.home, w.repo), setUp)
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
