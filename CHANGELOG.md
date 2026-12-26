@@ -25,6 +25,11 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - When a desktop session's own damaged record begins anew, its work item is no longer closed with the steps it had left lost in silence: it is held until the session reports where it stands or writes its whole task list again, and once it has only reported, the board says that steps may be missing and where the damaged file is kept. The same in the desktop app and in the core, as for the core's record since T-127 (T-134).
 - A guidelines file that changed is put on the board's list also where that list holds an empty entry (`null`). It was told in the conversation alone, each time as a list that could not be written right now (T-134).
 - In a terminal session that used the task tools and then wrote its whole list with TodoWrite, a task's later change no longer marks or removes another step of the new list. A step left could then count as done (T-134).
+- A `web-fetch` agent of the PM's, which can only read web pages, stays in the project's folder and gives its whole account in its reply, as the other types that only read. It got a git worktree of its own, was asked to write its report to a file it cannot write, and was refused in a project outside git (T-135).
+- A desktop session's record that names its session but has no list of steps (`{"id": "local_x"}`, say) no longer stops the PM's rounds and the board, nor lets a work item close whose unfinished steps, or whose agent, it may have held. It is treated as damaged, as one that names no session, in the desktop app and in the core (T-135).
+- A session whose damaged record in the core began anew, and that has written its whole list with TodoWrite since, is no longer held again for steps lost when it then adds a task with TaskCreate (T-135).
+- Set up, Update and Remove setup on the card give the core's program 10 minutes, as the automatic update does. After 3 it was stopped, which could be while it was putting a failed update back (T-135).
+- The setup card no longer stays at "Updating…" for good where the mod was loaded anew while Update (or Set up) was under way. Once init can no longer be running, the card shows what is really set up, and offers Update again if that is still the older core (T-135).
 
 ## [1.7.3] - 2026-12-27
 

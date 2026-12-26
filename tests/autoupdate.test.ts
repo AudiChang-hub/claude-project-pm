@@ -55,10 +55,14 @@ type World = {
   toasts: string[]
   saved: { key: string; value: unknown }[]
   isConfigShut: boolean
+  /** Answers for the core's program in place of `answers` (T-135): its arguments, and how long it may take. */
+  core?: (argv: readonly string[], limit: number) => { exitCode: number; stdout: string } | Promise<{ exitCode: number; stdout: string }>
+  /** When a file last changed, where that matters (T-135). */
+  mtimes: Map<string, number>
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, mtimes: new Map(), ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -121,7 +125,7 @@ function world(on: On, given: Partial<World> = {}): World {
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
 
-    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 1, isLink: false } }
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: w.mtimes.get(norm(e.path)) ?? 1, isLink: false } }
   })
   on('fs.list', ($, e) => {
     const dir = `${norm(e.path)}/`
@@ -135,7 +139,7 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     const answer = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv[0] === CURL) {
       const out = norm(e.argv[e.argv.indexOf('--output') + 1]!)
@@ -148,6 +152,11 @@ function world(on: On, given: Partial<World> = {}): World {
       // Only what the release's SHA256SUMS lists is ever started.
       expect(files.get(norm(e.argv[0]!))).toBe(PROGRAM)
       w.runs.push([...e.argv])
+      if (w.core) {
+        const { exitCode, stdout } = await w.core(e.argv.slice(1), e.init?.timeoutMs ?? 0)
+
+        return answer(exitCode, stdout)
+      }
       const said = w.answers.length > 1 ? w.answers.shift()! : w.answers[0]!
       if (!said) return answer(1, '')
       if (said.state === 'updated') files.set(LOG, JSON.stringify(newerLog))
@@ -491,3 +500,151 @@ kitTest('T-125: anything but true is off', () => {
   expect(isAutoUpdateOn()).toBe(true)
   setAutoUpdate(false)
 })
+
+// ── T-135: an update that takes long, and one the mod was loaded anew in the middle of ──
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  for (const how of ['press', 'auto'] as const) {
+    kitTest(`T-135 (${lang}): init has the time to put everything back, however it was started (${how})`, { timeoutMs: 30_000, options: { language: lang, autoUpdate: how === 'auto' } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const limits: number[] = []
+      const putBack = 'Every change of this run was put back'
+      world(on, {
+        core: (_argv, limit) => {
+          limits.push(limit)
+          // Each command init asks Claude Code for runs into its own limit: some five minutes, the way back included.
+          if (limit < 5 * MINUTE) throw new Error('timed out')
+
+          return { exitCode: 1, stdout: JSON.stringify({ state: 'failed', lines: [putBack], failed: [putBack], notes: [] }) }
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, how === 'auto' ? 6 * MINUTE : MINUTE)
+      if (how === 'press') await ui.press({ key: 'setup:apply' })
+      expect(limits).toEqual([10 * MINUTE])
+      expect(await ui.find({ type: 'Text', text: putBack })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  /**
+   * The mod loaded anew while a press of 更新 was under way, whose own copy of the module is gone: the card's value
+   * outlives that, and is `held` until this copy writes it.
+   */
+  const reloaded = (on: On, held: object) => {
+    let isWritten = false
+    on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (isWritten ? got : { ...got, value: { ...got.value, value: held } }) as never
+    })
+    on('state.set', { plugin: 'project-pm', key: 'setup' }, ($, e, next) => {
+      isWritten = true
+
+      return next(e)
+    })
+  }
+  const LOCK = `${LOG}.lock`
+  const [updating, offered, upgraded] = lang === 'en' ? ['Updating…', 'Update', /^Updated to v1\.2\.0\./] : ['更新中…', '更新', /^已更新到 v1\.2\.0。/]
+  const applying = (run?: object) => ({ phase: 'applying', project: KEY, changes: [], notes: [], error: null, failed: [], upgrade: { from: '1.1.0', to: '1.2.0' }, ...(run ? { run } : {}) })
+  type Ui = Awaited<ReturnType<typeof paneOf>>
+  const cardOf = async (ui: Ui) => ({ isUpdating: !!(await ui.find({ type: 'Text', text: updating })), button: (await ui.find({ key: 'setup:apply' }))?.props.label })
+  const AT_WORK = { isUpdating: true, button: undefined }
+
+  for (const [name, run, waits] of [
+    ['init had begun and gives no sign of itself', { id: NOW, at: NOW, isInit: true }, MINUTE],
+    ['the program was still on its way', { id: NOW, at: NOW }, 10 * MINUTE],
+    ['an older copy of the mod began it, and did not say when', undefined, 10 * MINUTE],
+  ] as const) {
+    kitTest(`T-135 (${lang}): an update the mod was loaded anew in the middle of ends by itself, and is offered again: ${name}`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, applying(run))
+      const w = world(on)
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, waits - POLL)
+      expect(await cardOf(ui)).toEqual(AT_WORK)
+      await pass(clock, 3 * POLL)
+      expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
+      expect(w.runs).toEqual([])
+      await ui.press({ key: 'setup:apply' })
+      expect(w.runs.map(argv => argv.slice(1))).toEqual([['init', '--yes', '--json']])
+      expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  for (const [name, end] of [['put back', olderLog], ['done', newerLog]] as const) {
+    kitTest(`T-135 (${lang}): while init still runs after the mod was loaded anew, the card says so and starts no other; it then shows what is on disk (${name})`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, applying({ id: NOW, at: NOW, isInit: true }))
+      const w = world(on)
+      w.files.set(LOCK, '4242 0a1b2c')
+      await $.session.start(START)
+      const ui = await paneOf($)
+      for (let gone = 0; gone < 8 * MINUTE; gone += POLL) {
+        // init gives a sign every 2 s, and writes its log before it has looked whether all of it works.
+        w.mtimes.set(LOCK, NOW + gone + POLL - 2_000)
+        if (gone === 4 * MINUTE) w.files.set(LOG, JSON.stringify(newerLog))
+        await clock.advance(POLL)
+        expect(await cardOf(ui)).toEqual(AT_WORK)
+      }
+      w.files.set(LOG, JSON.stringify(end))
+      w.files.delete(LOCK)
+      await pass(clock, MINUTE)
+      expect(await cardOf(ui)).toEqual({ isUpdating: false, button: name === 'done' ? undefined : offered })
+      expect(!!(await ui.find({ type: 'Text', text: upgraded }))).toBe(name === 'done')
+      expect(w.runs).toEqual([])
+      await ui.unmount()
+    })
+  }
+
+  kitTest(`T-135 (${lang}): an update under way in this copy of the mod is left to it, however long`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let finish = () => {}
+    const begun: string[] = []
+    const w = world(on, {
+      core: async argv => {
+        begun.push(argv.join(' '))
+        await new Promise<void>(resolve => (finish = resolve))
+        w.files.set(LOG, JSON.stringify(newerLog))
+
+        return { exitCode: 0, stdout: JSON.stringify({ changes: [], notes: [], applied: 6, failed: [] }) }
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const press = ui.press({ key: 'setup:apply' })
+    await pass(clock, 9 * MINUTE)
+    expect(await cardOf(ui)).toEqual(AT_WORK)
+    expect(begun).toEqual(['init --yes --json'])
+    finish()
+    await press
+    expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
+    await ui.unmount()
+  })
+
+  kitTest(`T-135 (${lang}): an update that a copy of the mod loaded since has given up starts no init, and leaves the card alone`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    // From the download on, the card is as that other copy left it: offered again.
+    const { phase: _, ...card } = applying()
+    let isGivenUp = false
+    on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (isGivenUp ? { ...got, value: { ...got.value, value: { ...card, phase: 'ready' } } } : got) as never
+    })
+    const curls = Object.defineProperty([] as string[], 'push', { value: () => (isGivenUp = true) })
+    const w = world(on, { curls })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect(isGivenUp).toBe(true)
+    expect(w.runs).toEqual([])
+    expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
+    await ui.unmount()
+  })
+}

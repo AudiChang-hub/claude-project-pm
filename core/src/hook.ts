@@ -14,6 +14,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, ownWords } from '../../hooks/guidelines'
 import { t } from '../../hooks/messages'
 import { ANSWER_KEPT, clip, finishedTasks, keepAnswer, planFromTodos } from '../../hooks/sessions'
+import { hasWholeList } from '../../hooks/projectfile'
 import type { BackgroundTask, Step } from '../../types'
 import type { Run } from './host'
 import type { GuidelinesSetting } from './guard'
@@ -231,8 +232,10 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
         const next = base(old) as HookActor
         const before = next.plan ?? []
         next.plan = [...before, { content: subject, status: 'pending' }]
-        // Each id at its step's place; a step TodoWrite wrote has none.
-        next.taskIds = [...before.map((_, i) => next.taskIds?.[i] ?? ''), String(task.id ?? next.plan.length)]
+        // Each id at its step's place; a step TodoWrite wrote has none (''). Where the list it wrote was empty, one after
+        // the ids says that it wrote it (stepsLost, T-135).
+        const ids = [...before.map((_, i) => next.taskIds?.[i] ?? ''), String(task.id ?? next.plan.length)]
+        next.taskIds = hasWholeList(next) && !ids.includes('') ? [...ids, ''] : ids
         next.planAt = now
 
         return next

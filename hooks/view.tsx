@@ -15,7 +15,7 @@ import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJso
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
-import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
@@ -914,7 +914,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const upgrade = setupNow.upgrade
     // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
     const own = isAuto && upgrade && autoNow?.project === key && autoNow.to === upgrade.to ? autoNow : null
-    const isApplying = own?.state === 'applying' && now - own.at < 10 * 60_000
+    const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
     const autoLines = (): { text: string; isBad?: boolean }[] => {
       if (!isAuto || !upgrade || phase !== 'ready') return []
       if (!own) return [{ text: t('auto.soon') }]

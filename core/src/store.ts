@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path'
 import { cosmosAfter } from '../../hooks/galaxy'
 import { t } from '../../hooks/messages'
 import { isSameId } from '../../hooks/qa'
-import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn } from '../../hooks/projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, isTrack, keptNames, projectIn } from '../../hooks/projectfile'
 import type { Copy } from '../../hooks/projectfile'
 import { emptyProject } from '../../hooks/sessions'
 import type { AgentRecord, DamagedFile, Track } from '../../types'
@@ -623,15 +623,15 @@ export async function loadActors(env: NodeJS.ProcessEnv = process.env, owners: s
 
 /**
  * A desktop session's track (the mod's sessions/<id>.json), read only: an owner the core's actors do not hold. `unread`
- * where there is one that cannot be opened, is damaged or names no session: that is not a session without one (T-122,
- * T-134).
+ * where there is one that cannot be opened, is damaged or is no such record (isTrack): that is not a session without one
+ * (T-122, T-134).
  */
 export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = process.env): Promise<{ track: Track | null; unread?: UnreadTrack }> {
   if (!/^local_[\w-]+$/.test(id)) return { track: null }
   const file = paths(env).legacySession(id)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { track: null, unread: title => t('blocker.sessionShut', { title, file, reason: copy.reason }) }
-  if (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as Partial<Track>).id !== 'string')) return { track: null, unread: title => t('blocker.sessionDamaged', { title, file }) }
+  if (copy.state === 'damaged' || (copy.state === 'sound' && !isTrack(copy.file))) return { track: null, unread: title => t('blocker.sessionDamaged', { title, file }) }
 
   return { track: copy.state === 'sound' ? (copy.file as Track) : null }
 }
@@ -682,8 +682,9 @@ export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = p
   const file = isDesktop ? paths(env).legacySession(pmId) : paths(env).actor(pmId)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  // One without its id is no record either, as loadActors has it, and the mod (T-134).
-  if (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  // One without its id is no record either, as loadActors has it, and the mod (T-134); nor a desktop PM's with no list of steps (T-135).
+  const isIts = isDesktop ? isTrack : (one: object) => typeof (one as Partial<Actor>).id === 'string'
+  if (copy.state === 'damaged' || (copy.state === 'sound' && !isIts(copy.file))) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = isDesktop ? allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }

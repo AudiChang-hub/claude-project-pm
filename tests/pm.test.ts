@@ -7,7 +7,7 @@ import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
-import { agentToMark, commitOfLine, firstLine, isSettledAgent, itemOf, markedAgents, markersOf, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
+import { READ_ONLY_TYPES, agentToMark, commitOfLine, firstLine, isSettledAgent, itemOf, markedAgents, markersOf, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
@@ -3083,6 +3083,48 @@ test("the PM's agents in English: the brief, the notice and the board", { option
   expect(text).toMatch(/- \[Agent needs decision\] T-15 Check old date format: \[waiting_user\] 312 old orders/)
   expect(text).toMatch(/## Agents\n- ◆ \[To verify\] T-12 Fix CSV column order \(a1\) · took 2 m 20 s: /)
 })
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-135 (${lang}): an agent that can only read web pages stays in the folder and is asked for no file; one of an unknown type is taken for one that writes`, opts, async ($, on) => {
+    const files: Files = new Map()
+    mock.clock(on, { now: NOW })
+    const w = agentWorld(on, files, argv => (argv[1] === 'rev-parse' ? { exitCode: 0, stdout: 'true' } : null))
+    await $.session.start(START)
+    const start = async (type: string) => {
+      const [id, description] = [`call-${type}`, 'T-12 Read the Acme terms']
+      await $.agent.spawn({ tool_use_id: id, prompt: 'x', description, subagentType: type, provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-5', background: true, fork: false } as never)
+      await $.tool.call({ tool: 'Agent', tool_use_id: id, description, prompt: 'x', subagent_type: type } as never)
+
+      return { brief: w.spawned.at(-1)!.prompt, isolation: w.calls.at(-1)!.isolation, record: JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents.at(-1) }
+    }
+    const inReply = lang === 'zh' ? '你不能寫檔：' : 'You cannot write files:'
+    const web = await start('web-fetch')
+    expect([web.isolation, web.record.isolated, web.record.detail]).toEqual([undefined, false, undefined])
+    expect(web.brief).toContain(inReply)
+    expect(web.brief).not.toContain('/reports/agents/')
+    expect(web.brief).not.toContain('git worktree')
+    for (const type of ['acme-web-fetch', 'general-purpose']) {
+      const other = await start(type)
+      expect([other.isolation, other.record.isolated]).toEqual(['worktree', true])
+      expect(other.brief).toContain(other.record.detail)
+      expect(other.brief).toContain('git worktree')
+      expect(other.brief).not.toContain(inReply)
+    }
+  })
+
+  test(`T-135 (${lang}): an agent that can only read web pages goes ahead outside git`, opts, async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const w = agentWorld(on, new Map(), () => null)
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'c1', description: 'Read the Acme terms', prompt: 'x', subagent_type: 'web-fetch' } as never)
+    expect(w.calls.length).toBe(1)
+  })
+
+  test(`T-135 (${lang}): the PM's rules name the types that stay in the folder as the mod sorts them`, () => {
+    const said = lang === 'zh' ? /（([^（）]+) 留在原資料夾）/ : /\(([^()]+) stay in the folder\)/
+    expect(said.exec(MESSAGES[lang === 'zh' ? 'zh-TW' : 'en']['role.text'])?.[1]?.split(/、|, | and /)).toEqual([...READ_ONLY_TYPES])
+  })
+}
 
 test('a notice and a first line read as the agent wrote them', () => {
   const [one] = noticesOf(notice('a7', '[blocked] needs a login\nmore', worktreeOf('a7')))
@@ -8893,6 +8935,21 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     }
   }
 
+  // One of a desktop PM's with an id but no list of steps is no whole record: the agents it held are not known (T-135).
+  for (const pmId of ['local_pm', 'local_boss'] as const) {
+    test(`T-135 (${lang}): an agent's item is not closed where the record of a desktop PM holds an id alone, and it says which file (PM: ${pmId})`, opts, async ($, on) => {
+      const file = `${DIR}/sessions/${pmId}.json`
+      const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [file, JSON.stringify({ id: pmId })]])
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      const said = await tool('ledger', CLOSE)
+      expect(said).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：.*壞掉過/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: .*was damaged/)
+      expect(said).toContain(file)
+      expect(statusNow(files)).toBe('open')
+    })
+  }
+
   for (const pmId of ['local_boss', 'claude-code:acme', null]) {
     test(`T-122 (${lang}): an agent nobody has a record of holds nothing, whoever closes its item (PM: ${pmId})`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [HELD, heldBy(agent({ id: 'a2', state: 'running' }))]])
@@ -9158,6 +9215,48 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     }
   }
 
+  // One with an id but no list of steps (T-135): what was left to do is not known, whatever else it says.
+  for (const owner of ['local_open', 'local_gone'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    const said = { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000, turnAt: NOW - 60_000 }
+    for (const [name, record] of [['an id alone', { id: owner }], ['no list of steps beside its report', { ...track(owner, said), plan: undefined }], ['a list of steps that is none', { ...track(owner, said), plan: null }]] as const) {
+      test(`T-135 (${lang}): the round and the board go on, and an item is not closed, where the mod's record of the session that owns it holds ${name} (${owner})`, opts, async ($, on) => {
+        const bytes = JSON.stringify(record)
+        const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, bytes]])
+        // Another session's work, which the same round reads.
+        files.set(`${DIR}/sessions/local_ask.json`, JSON.stringify(track('local_ask', { ask: 'Which Acme banner goes first?', turnAt: NOW - 60_000 })))
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const words = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/ : /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/
+        const refused = await tool('ledger', CLOSE)
+        expect(refused).toMatch(words)
+        expect(refused).toContain(OWNERS)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(words)
+        expect(board).toContain('Which Acme banner goes first?')
+        expect(files.get(OWNERS)).toBe(bytes)
+        files.set(OWNERS, JSON.stringify(track(owner, { ...said, planAt: 0 })))
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
+  test(`T-135 (${lang}): a session whose own record holds no list of steps keeps it aside and goes on, and its item is held until it reports`, opts, async ($, on) => {
+    const bytes = '{"id":"local_pm","title":"Acme PM"}'
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_pm', { qa })], [MINE, bytes]])
+    const { clock, start, tool, kept, toasts } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(33_000)
+    expect(kept().map(path => files.get(path))).toEqual([bytes])
+    expect(toasts.filter(text => text.includes(MINE)).length).toBe(1)
+    expect(JSON.parse(files.get(MINE)!)).toMatchObject({ id: 'local_pm', plan: [] })
+    expect(await tool('ledger', CLOSE)).toContain(kept()[0]!)
+    expect(statusNow(files)).toBe('open')
+  })
+
   // What it reported through the core's report tool is in the core's own record of it: a session in a terminal, one of the
   // desktop app's, and one the app no longer lists, whose record of the mod's is older and says done.
   for (const owner of ['claude-code:abc', 'local_open', 'local_gone'] as const) {
@@ -9328,6 +9427,21 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
         await tool('ledger', CLOSE)
         expect(statusNow(files)).toBe('done')
         expect(files.get(KEPT)).toBe('{"id": "')
+      })
+    }
+
+    // The core's hooks: each id at its step's place, and '' for what TodoWrite wrote (after the ids where that list was empty).
+    for (const taskIds of [['', '7'], ['7', '']]) {
+      test(`T-135 (${lang}): a session's damaged record holds nothing once it wrote its whole list, also after a task was added to that (${taskIds.join()}, ${owner})`, opts, async ($, on) => {
+        const plan = taskIds[0] ? [{ content: 'Say so', status: 'completed' }] : [{ content: 'Wire the field', status: 'completed' }, { content: 'Say so', status: 'completed' }]
+        const files = filesOf(actorOf({ plan, planAt: NOW - 60_000, taskIds }), { qa })
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const board = await tool('board', {})
+        expect([board.includes(tag), board.includes(mayMiss)]).toEqual([false, false])
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
       })
     }
 

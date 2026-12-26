@@ -45,8 +45,6 @@ const OFFLINE_MS = HOUR
 export const MAX_TRIES = 3
 /** How long one window's download keeps the others from starting theirs: longer than curl's own limit. */
 const LEASE_MS = 15 * MINUTE
-/** How long `project-pm update` may take: init's own steps, and putting all of them back. */
-const UPDATE_MS = 10 * MINUTE
 
 let isOn = false
 
@@ -232,7 +230,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   await $.store.set(recordKey(project), applying)
   await show($, applying)
   markSetUpHere()
-  const ran = await runCore($, program, ['update'], self.projectPath, UPDATE_MS)
+  const ran = await runCore($, program, ['update'], self.projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const lines = texts(out?.lines)

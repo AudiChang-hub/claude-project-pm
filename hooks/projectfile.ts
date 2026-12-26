@@ -75,13 +75,33 @@ export function keptNames(names: Iterable<string>, base: string, now: number): s
 }
 
 /**
+ * Whether what a desktop session's file of the mod's holds is its record: it names its session, and has its list of steps
+ * (T-135), which the mod always wrote, an empty one too. Without the list, what it had left to do is not known.
+ */
+export function isTrack(file: object): boolean {
+  const { id, plan } = file as { id?: unknown; plan?: unknown }
+
+  return typeof id === 'string' && Array.isArray(plan)
+}
+
+/**
+ * Whether a session's record of the core's has had the whole task list written (TodoWrite), and not only tasks added one
+ * by one: these leave their ids, and '' stands among them for what TodoWrite wrote before (T-135).
+ */
+export function hasWholeList(record: { planAt?: unknown; taskIds?: unknown } | null): boolean {
+  const ids = record?.taskIds
+
+  return !!record?.planAt && (!ids || (Array.isArray(ids) && ids.includes('')))
+}
+
+/**
  * What went with a session's record of the core's, the file `base`, that was damaged and began anew as `record` (T-127):
  * the steps it had left are in the damaged one alone, `kept`. Null where none was, or the session has written its whole
- * task list since (TodoWrite; the task tools add to a list by its ids). `hasReported`: it has said since where it stands.
+ * task list since (hasWholeList). `hasReported`: it has said since where it stands.
  */
 export function stepsLost(names: Iterable<string>, base: string, record: { planAt?: unknown; taskIds?: unknown; report?: unknown } | null): { kept: string; hasReported: boolean } | null {
   const kept = allKeptNames(names, base).at(-1)
-  if (!kept || (record?.planAt && !record.taskIds)) return null
+  if (!kept || hasWholeList(record)) return null
 
   return { kept, hasReported: !!record?.report }
 }
