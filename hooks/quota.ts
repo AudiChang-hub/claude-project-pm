@@ -460,9 +460,10 @@ export async function setAutoCompact($: EngineInterface): Promise<string> {
   const path = buttonSettingsPath(self.projectPath)
   let before: string | null = null
   try {
-    before = await $.fs.read(path)
-  } catch {
-    before = null
+    // None is there yet: the button makes one. One that is there and does not open is no such thing (T-118).
+    before = (await $.fs.exists(path)) ? await $.fs.read(path) : null
+  } catch (err) {
+    return t('context.buttonFailed', { reason: t('context.buttonShut', { path, reason: reason(err) }) })
   }
   const text = withAutoCompact(before, BUTTON_WINDOW)
   if (text === null) return t('context.buttonFailed', { reason: t('context.buttonUnreadable', { path }) })

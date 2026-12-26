@@ -8162,3 +8162,56 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     expect(kept()).toEqual([])
   })
 }
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
+  const whole = '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n'
+  for (const [name, bytes, isShut, words] of [
+    ['cannot be opened', whole, true, lang === 'zh' ? /沒有設定成功：現在打不開 (.+?)（.+?）.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be opened right now \(.+?\).*left as it is.*press the button again/],
+    ['is cut off', whole.slice(0, 40), false, lang === 'zh' ? /沒有設定成功：讀不懂 (.+?) 的內容（.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be understood \(.*left as it is.*press the button again/],
+  ] as const) {
+    test(`T-118 (${lang}): the compaction button writes nothing over a settings.local.json that ${name}, and says which file and what to do`, opts, async ($, on) => {
+      const files: Files = new Map([[SETTINGS, bytes]])
+      files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { selfHandoff: { tokens: 320_000, askedAt: NOW - 60_000, failedAt: NOW - 30_000 } })))
+      let isHeld: boolean = isShut
+      const counts: Counts = {
+        reads: 0,
+        calls: [],
+        writes: [],
+        read: e => {
+          if (isHeld && norm(e.path) === SETTINGS) throw new Error('EBUSY: resource busy')
+
+          return undefined
+        },
+      }
+      const { clock, mine } = quotaWorld($, on, 'local_pm', files, { counts })
+      await $.session.start(START)
+      await clock.advance(400)
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } } as never)
+      await ui.press({ key: 'autocompact:set' })
+      const said = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      expect(said).toMatch(words)
+      expect(norm(words.exec(said)![1]!)).toBe(SETTINGS)
+      expect(files.get(SETTINGS)).toBe(bytes)
+      expect(counts.writes!.map(norm)).not.toContain(SETTINGS)
+      expect(mine().autoCompactSet).toBeUndefined()
+      // It can be read again: the button does what it says, every other byte as it was.
+      isHeld = false
+      files.set(SETTINGS, whole)
+      await clock.advance(400)
+      await ui.press({ key: 'autocompact:set' })
+      expect(JSON.parse(files.get(SETTINGS)!)).toEqual({ ...JSON.parse(whole), autoCompactWindow: 300_000 })
+      await ui.unmount()
+    })
+  }
+  test(`T-118 (${lang}): the compaction button still makes a settings.local.json where there is none`, opts, async ($, on) => {
+    const files: Files = new Map([[`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { selfHandoff: { tokens: 320_000, askedAt: NOW - 60_000, failedAt: NOW - 30_000 } }))]])
+    const { clock } = quotaWorld($, on, 'local_pm', files)
+    await $.session.start(START)
+    await clock.advance(400)
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } } as never)
+    await ui.press({ key: 'autocompact:set' })
+    expect(JSON.parse(files.get(SETTINGS)!)).toEqual({ autoCompactWindow: 300_000 })
+    await ui.unmount()
+  })
+}
