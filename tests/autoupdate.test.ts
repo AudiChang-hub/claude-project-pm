@@ -1,0 +1,493 @@
+// Automatic updates of the core (T-125, hooks/autoupdate.ts): off by default and then nothing runs; on, an older core's
+// project is updated in the background while it is idle, once, and the person is told or asked. The desktop app, the
+// disk, GitHub and the core's program are stood in for from memory; what the program itself does is core/test/update.spec.ts.
+import { expect, mock, test as kitTest } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { isAutoUpdateOn, setAutoUpdate } from '../hooks/autoupdate'
+import { keyFile, projectKey } from '../hooks/sessions'
+import { Sha256 } from '../hooks/sha256'
+
+const NOW = Date.parse('2026-10-17T12:00:00.000Z')
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const POLL = 30_000
+const PROJECT = 'C:\\Users\\dev\\Projects\\Acme Shop'
+const KEY = projectKey(PROJECT)
+const DIR = 'C:/home/.claude/project-pm'
+const LOG = 'C:/home/.project-pm/install-log.json'
+const CURL = 'C:\\Windows\\System32\\curl.exe'
+const OWN = 'C:/home/.claude/plugins/data/project-pm/core/auto-local_pm-project-pm-1.2.0.exe'
+const SUMS_URL = 'https://github.com/AudiChang-hub/claude-project-pm/releases/download/v1.2.0/SHA256SUMS'
+const PROGRAM = 'MZ acme demo program, not a real one'
+const START = { cwd: PROJECT, surface: 'desktop', isInteractive: true } as const
+const PANE_PROPS = { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } }
+
+const olderLog = {
+  version: '1.1.0',
+  entries: [
+    { kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] },
+    { kind: 'prepush', project: KEY, command: '"C:/home/.project-pm/bin/project-pm-1.1.0.exe"' },
+  ],
+}
+const newerLog = JSON.parse(JSON.stringify(olderLog).replaceAll('1.1.0', '1.2.0'))
+
+type Row = { sessionId: string; title: string; cwd: string; isArchived: boolean; isRunning: boolean; lastActivityAt: string }
+const row = (id: string, extra: Partial<Row> = {}): Row => ({ sessionId: id, title: 'Checkout page', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW - HOUR).toISOString(), ...extra })
+const track = (id: string, extra: object = {}) => JSON.stringify({ id, title: id, cwd: PROJECT, plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: '', turnAt: NOW - HOUR, planAt: 0, ...extra })
+const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*\/\.claude\/project-pm/, DIR).replace(/^.+\/(?=[a-z]:\/)/i, '')
+const asBytes = (text: string) => new Uint8Array([...text].map(c => c.charCodeAt(0)))
+
+type Answer = { state: string; lines?: string[] } | null
+/** What a test sets and reads: `answers` are what `project-pm update` says, in turn, the last one again and again. */
+type World = {
+  files: Map<string, string>
+  store: Map<string, unknown>
+  sessions: Row[]
+  isAppAway: boolean
+  isPaneAway: boolean
+  net: 'fine' | 'offline' | 'notOut' | 'tampered'
+  answers: Answer[]
+  curls: string[]
+  fetched: string[]
+  runs: string[][]
+  toasts: string[]
+  saved: { key: string; value: unknown }[]
+  isConfigShut: boolean
+}
+
+function world(on: On, given: Partial<World> = {}): World {
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, ...given }
+  const { files, store } = w
+  files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+  files.set('C:/Windows/System32/curl.exe', 'MZ')
+  if (!files.has(LOG)) files.set(LOG, JSON.stringify(olderLog))
+  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows' })
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('turn.start', ($, e) => ({ text: e.text, turnId: e.turnId }) as never)
+  on('session.cwd', () => ({ value: PROJECT }))
+  on('session.id', () => ({ value: 'transcript-local_pm' }))
+  on('session.info', () => ({ value: { platform: 'windows' as const, isHosted: false, transcriptPath: '' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: 'C:\\home\\.claude\\plugins\\data\\project-pm' } }))
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('tool.register', ($, e) => ({ value: { tool: `mcp__project-pm__${e.name}` } }))
+  on('tool.list', () => ({ value: [] }))
+  on('ui.toast', ($, e) => {
+    w.toasts.push(String((e as { text?: unknown }).text ?? JSON.stringify(e)))
+
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  let isPane = false
+  on('ui.open', () => {
+    isPane = !w.isPaneAway
+
+    return { value: { isPlaced: true } }
+  })
+  on('ui.panes', () => ({ value: isPane ? [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }] : [] }))
+  on('config.set', ($, e) => {
+    if (w.isConfigShut) return { deny: 'the settings file is read only' }
+    w.saved.push({ key: e.key, value: e.value })
+
+    return { value: e.value } as never
+  })
+  on('store.get', ($, e) => ({ value: store.get(e.key) }))
+  on('store.set', ($, e) => {
+    store.set(e.key, JSON.parse(JSON.stringify(e.value)))
+
+    return { value: undefined }
+  })
+  on('store.delete', ($, e) => {
+    store.delete(e.key)
+
+    return { value: undefined }
+  })
+  on('fs.exists', ($, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  on('fs.read', ($, e) => {
+    if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
+    const text = files.get(norm(e.path))
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    const { as, offset = 0, length = text.length } = e as { as?: string; offset?: number; length?: number }
+
+    return { value: (as === 'bytes' ? { base64: btoa(text.slice(offset, offset + length)) } : text) as string }
+  })
+  on('fs.write', ($, e) => {
+    files.set(norm(e.path), e.text)
+
+    return { value: undefined }
+  })
+  on('fs.stat', ($, e) => {
+    const text = files.get(norm(e.path))
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 1, isLink: false } }
+  })
+  on('fs.list', ($, e) => {
+    const dir = `${norm(e.path)}/`
+
+    return { value: [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const, size: 1, mtimeMs: files.get(k)!.length, isLink: false })) }
+  })
+  on('http.fetch', ($, e) => {
+    w.fetched.push(e.url)
+    if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
+    const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
+
+    return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
+  })
+  on('process.run', ($, e) => {
+    const answer = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[0] === CURL) {
+      const out = norm(e.argv[e.argv.indexOf('--output') + 1]!)
+      w.curls.push(out)
+      files.set(out, w.net === 'tampered' ? `${PROGRAM}!` : PROGRAM)
+
+      return answer(0, '200 ')
+    }
+    if (/project-pm-1\.2\.0\.exe$/.test(e.argv[0]!)) {
+      // Only what the release's SHA256SUMS lists is ever started.
+      expect(files.get(norm(e.argv[0]!))).toBe(PROGRAM)
+      w.runs.push([...e.argv])
+      const said = w.answers.length > 1 ? w.answers.shift()! : w.answers[0]!
+      if (!said) return answer(1, '')
+      if (said.state === 'updated') files.set(LOG, JSON.stringify(newerLog))
+
+      return answer(said.state === 'failed' ? 1 : 0, JSON.stringify({ from: '1.1.0', version: '1.2.0', lines: [], notes: [], failed: [], ...said }))
+    }
+    throw new Error(`${e.argv[0]}: command not found`)
+  })
+  on('mcp.connect', () => ({ value: { isConnected: false as const, reason: 'failed' as never, message: 'not listed' } }))
+  on('mcp.call', ($, e) => {
+    const text = (said: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: said }], isError } })
+    if (e.server === 'project-pm') return text('not connected', true)
+    if (e.tool === 'get_session') return text(JSON.stringify({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT }))
+    if (e.tool === 'list_sessions') return w.isAppAway ? text('not connected', true) : text(JSON.stringify(w.sessions))
+    if (e.tool === 'list_events') return text('[assistant] Done.\n[result] done (success), 1 turns')
+
+    return text('unknown', true)
+  })
+
+  return w
+}
+
+type Clock = ReturnType<typeof mock.clock>
+/** Lets `ms` go by, a poll at a time. */
+const pass = async (clock: Clock, ms: number) => {
+  for (let gone = 0; gone < ms; gone += POLL) await clock.advance(POLL)
+}
+/** The next try is due in `ms`, as the record kept for every window has it: that time is over at once, without its thousands of polls. */
+const afterWait = async (w: World, clock: Clock, ms: number) => {
+  const record = w.store.get(`autoUpdate:${KEY}`) as { nextAt: number; at: number }
+  // Once given up on, no try writes it any more.
+  if (record.nextAt) expect(record.nextAt - record.at).toBe(ms)
+  w.store.set(`autoUpdate:${KEY}`, { ...record, nextAt: 0 })
+  await pass(clock, 6 * MINUTE)
+}
+const paneOf = ($: Parameters<TestBody>[0]) => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+const updates = (w: World) => w.runs.filter(argv => argv[1] === 'update').length
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  const isEn = lang === 'en'
+  const test = (name: string, isOn: boolean | undefined, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
+  const words = isEn
+    ? {
+        upgraded: 'Updated by itself: this is v1.2.0 now. Sessions already open (this one too) use it once you reopen them, which /reload-plugins does not do; sessions you start from now on have it.',
+        done: 'Project PM in Acme Shop updated itself to v1.2.0. Sessions already open use it once you reopen them.',
+        failed: 'The automatic update to v1.2.0 didn’t work, for the reason below.',
+        checksum: /^The downloaded file doesn’t match the published one/,
+        offline: /^Can’t reach GitHub/,
+        download: /^The download didn’t finish/,
+        waiting: /^The new version is downloaded and checked\. It is applied once this project is idle/,
+        atWork: '“Checkout page” is still at work, or has only just finished',
+        self: 'This session is still at work, or has only just finished',
+        unsure: /^There is no telling whether anyone is at work \(.+\)$/,
+        ask: /^This update stopped to ask you first/,
+        stopped: 'This version is not tried again by itself. Press Update to try once more.',
+        again: /^It is tried again in about \d+ h/,
+        toastAsk: /needs your OK to update to v1\.2\.0/,
+        on: 'Turn on automatic updates',
+        off: 'Turn off automatic updates',
+        what: /every project already set up on this computer.+about 100 MB.+SHA256.+never set up are not touched.+asked first/,
+        usage: /^Automatic updates: off\./,
+        set: 'Project PM is set up. The core is v1.2.0, and automatic updates are on.',
+      }
+    : {
+        upgraded: '已自動更新，現在是 v1.2.0。已經開著的 Session（包括這一個）要重新開啟才會用新版，/reload-plugins 不會換掉它們；之後開的 Session 直接就是新版。',
+        done: 'Acme Shop 的 Project PM 已自動更新到 v1.2.0。已經開著的 Session 要重新開啟才會用新版。',
+        failed: '自動更新到 v1.2.0 沒有成功，原因如下。',
+        checksum: /^下載的檔案和發布時的不一樣/,
+        offline: /^連不上 GitHub/,
+        download: /^下載沒有完成/,
+        waiting: /^新版已下載並核對好，等這個專案閒置就會自動更新/,
+        atWork: '「Checkout page」還在工作，或剛剛才結束',
+        self: '這個 Session 還在工作，或剛剛才結束',
+        unsure: /^看不出有沒有人在工作（.+）$/,
+        ask: /^這次更新先停下來問你/,
+        stopped: '這一版不會再自動嘗試。要再試的話，請按「更新」。',
+        again: /^大約 \d+ 小時後會自動再試/,
+        toastAsk: /要更新到 v1\.2\.0，需要你先同意/,
+        on: '開啟自動更新',
+        off: '關閉自動更新',
+        what: /每個已經設定好的專案.+約 100 MB.+SHA256.+沒有設定過的專案不會動到.+先問你/,
+        usage: /^自動更新：關閉。/,
+        set: 'Project PM 已經設定好，核心是 v1.2.0，自動更新已開啟。',
+      }
+
+  for (const isOn of [undefined, false]) {
+    test(`off (${isOn === undefined ? 'by default' : 'as set'}), nothing is downloaded or run: the card offers Update, as before`, isOn, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on)
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 12 * MINUTE)
+      expect([w.curls, w.fetched, w.runs, w.toasts]).toEqual([[], [], [], []])
+      expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+      expect(await ui.find({ key: 'setup-auto:0' })).toBeUndefined()
+      expect((await ui.find({ key: 'setup:auto' }))?.props.label).toBe(words.on)
+      await ui.unmount()
+    })
+  }
+
+  test('on, an idle project is updated once: downloaded, checked, applied, and the card says the version and to reopen what is open', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect(w.fetched[0]).toBe(SUMS_URL)
+    expect(w.curls).toEqual([OWN])
+    expect(w.runs).toEqual([[OWN, 'update']])
+    expect(w.toasts).toEqual([words.done])
+    expect(await ui.find({ type: 'Text', text: words.upgraded })).toBeDefined()
+    // The download is let go of, and nothing is left to try again.
+    expect(w.files.get(OWN)).toBe('')
+    expect([...w.store.keys()].filter(key => key.startsWith('autoUpdate'))).toEqual([])
+    await ui.unmount()
+  })
+
+  test('on, a project already on this version says so and does nothing', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls, w.runs, w.toasts]).toEqual([[], [], []])
+    expect(await ui.find({ type: 'Text', text: words.set })).toBeDefined()
+    expect((await ui.find({ key: 'setup:auto' }))?.props.label).toBe(words.off)
+    await ui.unmount()
+  })
+
+  test('on, a file that does not match SHA256SUMS is never run; it is said once, tried again a day later, and given up after three', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { net: 'tampered' })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls.length, w.runs.length, w.toasts.length]).toEqual([1, 0, 1])
+    expect(w.files.get(OWN)).toBe('')
+    for (const text of [words.failed, words.checksum, words.again]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
+    await pass(clock, 12 * MINUTE)
+    expect(w.curls.length).toBe(1)
+    for (let day = 0; day < 4; day++) await afterWait(w, clock, 24 * HOUR)
+    expect([w.curls.length, w.runs.length, w.toasts.length]).toEqual([3, 0, 1])
+    expect(await ui.find({ type: 'Text', text: words.stopped })).toBeDefined()
+    expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  for (const net of ['offline', 'notOut'] as const) test(`on, ${net === 'offline' ? 'offline' : 'before the release is out'} it stays quiet and tries again an hour later`, true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { net })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.fetched.length, w.curls.length, w.toasts.length]).toEqual([1, 0, 0])
+    expect(await ui.find({ type: 'Text', text: net === 'offline' ? words.offline : words.download })).toBeDefined()
+    expect((w.store.get(`autoUpdate:${KEY}`) as { tries: number }).tries).toBe(0)
+    w.net = 'fine'
+    await pass(clock, 6 * MINUTE)
+    expect(updates(w)).toBe(0)
+    await afterWait(w, clock, HOUR)
+    expect(updates(w)).toBe(1)
+    await ui.unmount()
+  })
+
+  test('on, it waits while a session of the project is at work, says which, and applies once it is idle', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: [row('local_a', { isRunning: true }), row('local_b', { title: 'Blog', cwd: 'C:\\Users\\dev\\Projects\\Acme Blog', isRunning: true })] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    // Downloaded meanwhile, once.
+    expect([w.curls.length, w.runs.length]).toEqual([1, 0])
+    expect(await ui.find({ type: 'Text', text: words.waiting })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: words.atWork })).toBeDefined()
+    // Just finished: the next turn may be about to start.
+    w.sessions = [row('local_a', { lastActivityAt: new Date(NOW + 6 * MINUTE).toISOString() })]
+    await pass(clock, MINUTE)
+    expect(w.runs.length).toBe(0)
+    await pass(clock, 3 * MINUTE)
+    expect([w.curls.length, updates(w)]).toEqual([1, 1])
+    await ui.unmount()
+  })
+
+  const stands: [string, (w: World) => void, string | RegExp][] = [
+    ['another session has a background command going', w => w.files.set(`${DIR}/sessions/local_a.json`, track('local_a', { background: [{ id: 'b1', label: 'Acme tests', at: NOW }] })), words.atWork],
+    ['another session has an agent going', w => w.files.set(`${DIR}/sessions/local_a.json`, track('local_a', { agents: [{ id: 'a1', description: 'Acme', item: null, type: 'x', isolated: false, state: 'running', startedAt: NOW }] })), words.atWork],
+    ['a session\'s record cannot be read', w => w.files.set(`${DIR}/sessions/local_a.json`, '{"id":"local_a","ba'), words.unsure],
+    ['the app does not say who is at work', w => void (w.isAppAway = true), words.unsure],
+    ['a session\'s last activity is not known', w => void (w.sessions = [row('local_a', { lastActivityAt: '' })]), words.atWork],
+  ]
+  for (const [what, make, line] of stands) {
+    test(`on, it does not apply where ${what}`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on)
+      await $.session.start(START)
+      // Once the board has its list: a list that never came draws no card.
+      const ui = await paneOf($)
+      await clock.advance(400)
+      make(w)
+      await pass(clock, 6 * MINUTE)
+      expect(w.runs).toEqual([])
+      expect(await ui.find({ type: 'Text', text: line })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test('on, this session\'s own turn counts as work', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await $.turn.start({ turnId: 'turn-1' } as never)
+    await pass(clock, 6 * MINUTE)
+    expect(w.runs).toEqual([])
+    expect(await ui.find({ type: 'Text', text: words.self })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('on, a project that was never set up is not set up, nor anything downloaded for it', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    // Without the pane, whose setup card gets the program to list what 設定 would change, as before.
+    const w = world(on, { files: new Map([[LOG, JSON.stringify({ version: '1.1.0', entries: [olderLog.entries[0], { ...olderLog.entries[1], project: 'c:/users/dev/projects/acme blog' }] })]]), isPaneAway: true })
+    await $.session.start(START)
+    await pass(clock, 12 * MINUTE)
+    expect([w.curls, w.runs, w.toasts]).toEqual([[], [], []])
+  })
+
+  test('on, an update that fails says why once, leaves the older version, and is tried three times in all, a day apart', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'failed', lines: ['claude mcp list does not show project-pm', 'Every change of this run was put back'] }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([updates(w), w.toasts.length]).toEqual([1, 1])
+    for (const text of [words.failed, 'claude mcp list does not show project-pm', 'Every change of this run was put back', words.again]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
+    expect(JSON.parse(w.files.get(LOG)!)).toEqual(olderLog)
+    for (let day = 0; day < 5; day++) await afterWait(w, clock, 24 * HOUR)
+    expect([updates(w), w.toasts.length, w.curls.length]).toEqual([3, 1, 1])
+    expect(await ui.find({ type: 'Text', text: words.stopped })).toBeDefined()
+    // The person's own press still works.
+    expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('on, one cut off midway is not started again right after', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const record = { project: KEY, from: '1.1.0', to: '1.2.0', state: 'applying', at: NOW - 20 * MINUTE, error: null, lines: [], tries: 1, nextAt: NOW + 23 * HOUR, bytes: null }
+    const w = world(on, { store: new Map([[`autoUpdate:${KEY}`, record]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([w.curls, w.runs]).toEqual([[], []])
+    expect(await ui.find({ type: 'Text', text: words.failed })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('on, where the person has to agree first it asks on the card, by name, and changes nothing until Update is pressed', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'ask', lines: ['Add hooks to settings.json (not agreed to)'] }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([updates(w), w.toasts.length]).toEqual([1, 1])
+    expect(w.toasts[0]).toMatch(words.toastAsk)
+    expect(await ui.find({ type: 'Text', text: words.ask })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Add hooks to settings.json (not agreed to)' })).toBeDefined()
+    // The same answer a day later is no news.
+    await afterWait(w, clock, 24 * HOUR)
+    expect([updates(w), w.toasts.length]).toEqual([2, 1])
+    w.answers = [{ state: 'updated' }]
+    await ui.press({ key: 'setup:apply' })
+    expect(w.runs.at(-1)!.slice(1)).toEqual(['init', '--yes', '--json'])
+    await ui.unmount()
+  })
+
+  test('on, a terminal session the core sees at work holds it up without counting as a try', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'busy', lines: ['Acme terminal is at work'] }, { state: 'busy', lines: ['Acme terminal is at work'] }, { state: 'updated' }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    expect(await ui.find({ type: 'Text', text: 'Acme terminal is at work' })).toBeDefined()
+    expect(w.store.has(`autoUpdate:${KEY}`)).toBe(false)
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), w.toasts]).toEqual([3, [words.done]])
+    await ui.unmount()
+  })
+
+  test('on, another window that did it, or is at it, leaves nothing to do here: the card follows', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { store: new Map([['autoUpdateLease', { by: 'local_other', until: NOW + 10 * MINUTE }]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls, w.runs]).toEqual([[], []])
+    expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+    w.files.set(LOG, JSON.stringify(newerLog))
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls, w.runs, w.toasts]).toEqual([[], [], []])
+    expect(await ui.find({ type: 'Text', text: words.upgraded })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('the card turns it on after saying what it does, and off again with one press; /pm auto-update does the same', undefined, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await clock.advance(1000)
+    await ui.press({ key: 'setup:auto' })
+    expect(w.saved).toEqual([])
+    expect(await ui.find({ type: 'Text', text: words.what })).toBeDefined()
+    await ui.press({ key: 'setup:auto-no' })
+    expect(w.saved).toEqual([])
+    await ui.press({ key: 'setup:auto' })
+    await ui.press({ key: 'setup:auto-yes' })
+    expect(w.saved).toEqual([{ key: 'project-pm.autoUpdate', value: true }])
+    expect((await ui.find({ key: 'setup:auto' }))?.props.label).toBe(words.off)
+    await ui.press({ key: 'setup:auto' })
+    expect(w.saved.at(-1)).toEqual({ key: 'project-pm.autoUpdate', value: false })
+    const pm = async (args: string) => String(((await $.command.run({ command: 'pm', args } as never)) as { text?: unknown }).text)
+    expect(await pm('auto-update')).toMatch(words.usage)
+    await pm('auto-update on')
+    expect(w.saved.at(-1)).toEqual({ key: 'project-pm.autoUpdate', value: true })
+    await pm('auto-update off')
+    expect(w.saved.at(-1)).toEqual({ key: 'project-pm.autoUpdate', value: false })
+    w.isConfigShut = true
+    expect(await pm('auto-update on')).toMatch(/the settings file is read only/)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls, w.runs]).toEqual([[], []])
+    await ui.unmount()
+  })
+}
+
+kitTest('T-125: anything but true is off', () => {
+  for (const value of [undefined, null, 'true', 1, false]) {
+    setAutoUpdate(value)
+    expect(isAutoUpdateOn()).toBe(false)
+  }
+  setAutoUpdate(true)
+  expect(isAutoUpdateOn()).toBe(true)
+  setAutoUpdate(false)
+})

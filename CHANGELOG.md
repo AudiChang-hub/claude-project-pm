@@ -7,6 +7,10 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Added
+- Automatic updates of the core, off until you turn them on (**Turn on automatic updates** on the setup card, `/pm auto-update on`, or `/config`). Every project already set up on this computer then gets the core of the mod's version by itself: downloaded in the background, checked against `SHA256SUMS`, and applied while no session or agent is at work in the project. One that fails is put back and says why; one that would change a setting you have not agreed to for the project asks first; and no new project is ever set up (T-125).
+- `project-pm update`, which the desktop app runs for that. `init --yes`, `update` and `uninstall --yes` now take turns on one computer, so that several windows never change the settings at the same time (T-125).
+
 ### Fixed
 - Where many sessions write to one project at once, none is refused any more for having waited 15 seconds: one that wrote again and again took the file back within a millisecond each time and kept the others out. It now leaves it to them for a moment after its turn; a few writes in a row still wait for nothing (T-130).
 - `init` writes over no `pre-push` or `pre-push.local` that another program puts there while it moves yours aside and puts its own in, and an update that fails deletes or overwrites none either. You are told where each one is and what to do (T-127).

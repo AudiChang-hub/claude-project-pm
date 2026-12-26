@@ -25,6 +25,12 @@
       "title": "Context thresholds",
       "description": "When a session hands over and when the PM compacts itself, in tokens: hand-over then compaction, for example 200k 300k (100k to 1000k each). Empty: the defaults, 200k and 300k. /pm context sets it too.",
       "default": ""
+    },
+    "autoUpdate": {
+      "type": "boolean",
+      "title": "Automatic updates of the core",
+      "description": "On: a project already set up by an older core gets this mod's version by itself. It is downloaded from GitHub in the background, checked by SHA256 and applied while the project is idle; anything you have not agreed to before is asked first. Off (the default): nothing is downloaded or applied until you press Update. /pm auto-update on|off sets it too.",
+      "default": false
     }
   }
 }

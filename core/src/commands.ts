@@ -1,5 +1,6 @@
 /** The commands beyond the MCP server, the board and the hooks: serve and open (the web board), init and uninstall, and the git checks. */
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -8,12 +9,14 @@ import { COMMANDS, DOUBLE_CLICK } from './cli'
 import { run, systemProgram } from './host'
 import { boardAddress, runningServer, serve } from './http'
 import { isSessionShell } from './identity'
-import type { InstallEnv } from './install'
-import { UnreadFileError, describe, init, readLog, uninstall } from './install'
+import type { InitResult, InstallEnv } from './install'
+import { BusyInstallError, UnreadFileError, describe, init, readLog, underInstallLock, uninstall } from './install'
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
+import type { ProjectRef } from './project'
 import { resolveProject } from './project'
-import { loadProject } from './store'
+import { loadProject, paths } from './store'
+import { update } from './update'
 
 /** How this program starts itself again: the single executable alone, or Node with its loader and the script. */
 export function selfCommand(...args: string[]): { command: string; args: string[] } {
@@ -104,6 +107,18 @@ function installEnv(): InstallEnv {
 
 const say = (text: string) => process.stdout.write(`${text}\n`)
 
+/** init --yes, alone on this computer while it runs (T-125): refused in words when another init, update or uninstall goes on too long. */
+async function initAlone(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }, tell: (text: string) => void): Promise<InitResult> {
+  try {
+    return await underInstallLock(ie.env, () => init(ref, ie, { yes: true, ...options }, tell))
+  } catch (err) {
+    if (!(err instanceof BusyInstallError)) throw err
+    tell(err.message)
+
+    return { applied: [], notes: [err.message], failed: [err.message], changes: [] }
+  }
+}
+
 /** One JSON line, for a program that runs init or uninstall for the person (the desktop mod's one-click setup, T-51). */
 const sayJson = (value: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(value)}\n`)
 
@@ -116,11 +131,28 @@ COMMANDS.init = async args => {
 
     return 1
   }
-  const out = await init(ref, installEnv(), { yes: args.includes('--yes') || args.includes('-y'), ci: args.includes('--ci') }, isJson ? () => undefined : say)
+  const isYes = args.includes('--yes') || args.includes('-y')
+  const ci = args.includes('--ci')
+  const tell = isJson ? () => undefined : say
+  const out = isYes ? await initAlone(ref, installEnv(), { ci }, tell) : await init(ref, installEnv(), { yes: false, ci }, tell)
   // --json: the list of changes (each as init words it), its notes, and what failed, in one line; else the words.
   if (isJson) sayJson({ project: ref.path, changes: out.changes, notes: out.notes, applied: out.applied.length, failed: out.failed })
 
   return out.failed.length ? 1 : 0
+}
+
+/** The desktop mod's automatic update (T-125): one JSON line, UpdateResult. Exit code 1 only for one that failed. */
+COMMANDS.update = async () => {
+  const ref = await resolveProject(process.cwd())
+  if (!ref) {
+    sayJson({ error: 'notGit' })
+
+    return 1
+  }
+  const out = await update(ref, installEnv())
+  sayJson(out)
+
+  return out.state === 'failed' ? 1 : 0
 }
 
 /** Whether two paths name the same file (Windows: in any case). */
@@ -182,7 +214,7 @@ async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open
   if (!(await console.enter())) return null
   // The list is on screen already: of the run, only its last words (done, or what did not work).
   const said: string[] = []
-  const out = await init(ref, ie, { yes: true, ci: false }, text => said.push(text))
+  const out = await initAlone(ref, ie, { ci: false }, text => said.push(text))
   console.write(said.at(-1) ?? '')
   const code = out.failed.length ? 1 : 0
   // The copy in ~/.project-pm/bin is the one that runs from now on: the downloaded file can go, and is not committed.
@@ -223,10 +255,12 @@ COMMANDS.uninstall = async args => {
   }
   let undone: number
   try {
-    undone = await uninstall(ref, ie, { yes: isYes, hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
+    const undo = () => uninstall(ref, ie, { yes: isYes, hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
+    // Alone while it changes anything (T-125); with nothing set up there is nothing to keep apart, and no file is made.
+    undone = isYes && existsSync(paths(ie.env).installLog) ? await underInstallLock(ie.env, undo) : await undo()
   } catch (err) {
     // Without --json, the program's entry says it (main.ts).
-    if (!isJson || !(err instanceof UnreadFileError)) throw err
+    if (!isJson || !(err instanceof UnreadFileError || err instanceof BusyInstallError)) throw err
     sayJson({ undone: 0, notes: [err.message], failed: [err.message] })
 
     return 1
