@@ -51,6 +51,7 @@ import {
   isCiPending,
   ownerTextOf,
   sessionName,
+  shortId,
   whoOf,
   itemCode,
   latestWords,
@@ -84,7 +85,7 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { RecordShutError, StoreError, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
@@ -148,7 +149,8 @@ async function goneWithFacts(ctx: Ctx, gone: GoneSession, found: { ci: Record<st
  * Why the owner's work cannot be counted done yet, or null (the mod's ownerBlocker, with the core's actors for the
  * desktop app's session list). An agent holds the close until its record says done; a session until its report,
  * its words and git and GitHub say it delivered; one the app no longer lists, unless it had finished when it was last
- * seen (T-114); an owner nobody knows of any more holds nothing.
+ * seen (T-114); an owner nobody knows of any more holds nothing. An agent without a record holds it where the PM's
+ * record cannot be read, or was damaged: it may be running still (T-120).
  */
 export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmId: string | null = null): Promise<string | null> {
   const found = await projectSessions(ref, [owner], ctx.env, pmId, ctx.now())
@@ -156,9 +158,12 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   if (isAgentId(owner)) {
     // As the PM marked them (agent_done, T-74): a mark of done lets the close go on.
     const marks = (await loadProject(ref, ctx.env)).agentMarks
-    const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? [])], marks).find(a => isSameId(`agent:${a.id}`, owner))
+    // The PM's own record is read here too: `found` has its agents only where its round can be read.
+    const { agents, unread } = await agentsKept(pmId, ctx.env)
+    const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? []), ...agents], marks).find(a => isSameId(`agent:${a.id}`, owner))
+    if (record) return agentBlocker(record, marks)
 
-    return record ? agentBlocker(record, marks) : null
+    return unread && t('blocker.agentUnknown', { id: shortId(owner), why: unread })
   }
   const one = everyone.find(s => isSameId(s.id, owner))
   if (!one) {

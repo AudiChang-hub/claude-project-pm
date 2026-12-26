@@ -83,7 +83,7 @@ import {
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
-import { LOOK_AGAIN_MS, blockedBy, blockedText, damagedName, keptNames, projectIn } from './projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn } from './projectfile'
 import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
@@ -310,8 +310,8 @@ let mine: Track | null = null
 let damagedMine: string | null = null
 /** The keeping of it under way: writes that come together share one. */
 let keepingMine: Promise<void> | null = null
-/** A session record that cannot be opened is logged once. */
-let isShutLogged = false
+/** Why this session's record could not be opened, when it last could not be: that is logged once. */
+let shutMine: string | null = null
 
 export function getMine(): Track | null {
   return mine
@@ -386,8 +386,8 @@ async function loadMine($: EngineInterface, id: string, title: string, cwd: stri
   // Another call may have loaded it while this one looked again.
   if (getMine()?.id === id) return
   if (copy.state === 'closed') {
-    if (!isShutLogged) $.ui.log(t('log.recordShut', { file, reason: copy.reason }))
-    isShutLogged = true
+    if (shutMine === null) $.ui.log(t('log.recordShut', { file, reason: copy.reason }))
+    shutMine = copy.reason
     return
   }
   damagedMine = copy.state === 'damaged' ? copy.text : null
@@ -2287,6 +2287,21 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
     .join('\n\n---\n\n')
 }
 
+/**
+ * Why the PM's own record may not hold every agent it started, or null when it does: it cannot be opened, or was damaged
+ * and began anew, however long ago (T-120). An agent it does not hold may be running still.
+ */
+async function agentsUnread($: EngineInterface): Promise<string | null> {
+  const self = await read($, me)
+  if (!self?.id || !self.isPm) return null
+  const dir = `${await dataDir($)}/sessions`
+  const name = `${self.id}.json`
+  if (!getMine() && shutMine !== null) return t('blocker.recordShut', { file: `${dir}/${name}`, reason: shutMine })
+  const kept = allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1) ?? (damagedMine === null ? undefined : name)
+
+  return kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null
+}
+
 /** Why the owner's work cannot be counted done yet, or null when nothing stands in the way. */
 async function ownerBlocker($: EngineInterface, written: string): Promise<string | null> {
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
@@ -2294,8 +2309,12 @@ async function ownerBlocker($: EngineInterface, written: string): Promise<string
   if (isAgentId(written)) {
     await checkAgents($)
     const one = agentRecords().find(a => isSameId(`${AGENT_OWNER}${a.id}`, written))
-    // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
-    if (!one) return null
+    if (!one) {
+      const why = await agentsUnread($)
+
+      // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
+      return why && t('blocker.agentUnknown', { id: shortId(written), why })
+    }
 
     const key = (await read($, me))?.projectKey
 

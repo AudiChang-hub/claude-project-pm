@@ -8494,3 +8494,84 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await ui.unmount()
   })
 }
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const MINE = `${DIR}/sessions/local_pm.json`
+  const agent = (state: string) => ({ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, state, startedAt: NOW - 600_000 })
+  const own = JSON.stringify(track('local_pm', { agents: [agent('running')] }))
+  const PROJECT_WITH = JSON.stringify({ ...JSON.parse(SOUND), pmId: 'local_pm', nextId: 2, ledger: [{ ...A_ITEM, status: 'open' }] })
+  const CLOSE = { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' }
+  const statusNow = (files: Files) => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status
+
+  test(`T-120 (${lang}): an agent's item is not closed while the PM's own record cannot be opened, and why is said`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, JSON.stringify(track('local_pm', { agents: [agent('done')] }))]])
+    let isShut = true
+    const { clock, start, tool } = damagedWorld($, on, files, {
+      read: e => {
+        if (isShut && norm(e.path) === MINE) throw new Error('EBUSY: resource busy')
+
+        return undefined
+      },
+    })
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：.*local_pm\.json 現在打不開（.*fs\.read）.*再試/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: .*local_pm\.json, cannot be opened right now \(.*fs\.read\).*Try again/)
+    expect(statusNow(files)).toBe('open')
+    // It opens again: the agent is found done, and the close goes through.
+    isShut = false
+    await tool('ledger', CLOSE)
+    expect(statusNow(files)).toBe('done')
+  })
+
+  for (const [name, bytes] of [['empty', ''], ['cut off', own.slice(0, 150)]] as const) {
+    test(`T-120 (${lang}): an agent's item is not closed where the PM's own record was damaged (${name}), unless the person has it forced`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, bytes]])
+      const { clock, start, tool, kept } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      expect(kept().length).toBe(1)
+      const words = lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：.*壞掉過.*local_pm\.json\.damaged-/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: .*was damaged.*local_pm\.json\.damaged-/
+      expect(await tool('ledger', CLOSE)).toMatch(words)
+      expect(statusNow(files)).toBe('open')
+      await tool('ledger', { ...CLOSE, force: true, note: 'Acme said it is merged' })
+      expect(statusNow(files)).toBe('done')
+    })
+  }
+
+  test(`T-120 (${lang}): an agent's item is not closed while the damaged record cannot be kept either`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, own.slice(0, 150)]])
+    const set = files.set.bind(files)
+    Object.defineProperty(files, 'set', {
+      value: (path: string, text: string) => {
+        if (path.includes('.damaged-')) throw new Error('ENOSPC: no space left')
+
+        return set(path, text)
+      },
+    })
+    const { clock, start, tool, kept } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toMatch(lang === 'zh' ? /壞掉過.*local_pm\.json/ : /was damaged.*local_pm\.json/)
+    expect(kept()).toEqual([])
+    expect(statusNow(files)).toBe('open')
+  })
+
+  test(`T-120 (${lang}): an agent's item is not closed where the PM's own record was damaged a month ago`, opts, async ($, on) => {
+    const aside = `${MINE}.damaged-${NOW - 30 * 24 * HOUR}-0a1b2c`
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, JSON.stringify(track('local_pm', {}))], [aside, own.slice(0, 150)]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toContain(aside)
+    expect(statusNow(files)).toBe('open')
+  })
+
+  test(`T-120 (${lang}): an agent let go of a sound record still does not hold the close`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, JSON.stringify(track('local_pm', {}))]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    await tool('ledger', CLOSE)
+    expect(statusNow(files)).toBe('done')
+  })
+}

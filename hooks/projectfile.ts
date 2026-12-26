@@ -71,5 +71,10 @@ export function damagedName(file: string, now: number, hex: string): string {
 export function keptNames(names: Iterable<string>, base: string, now: number): string[] {
   const start = `${base}${DAMAGED}`
 
-  return [...names].filter(name => name.startsWith(start) && now - (Number.parseInt(name.slice(start.length), 10) || 0) < DAMAGED_SHOWN_MS).sort()
+  return allKeptNames(names, base).filter(name => now - (Number.parseInt(name.slice(start.length), 10) || 0) < DAMAGED_SHOWN_MS)
+}
+
+/** Of a folder's names, those the file `base` was ever put aside under, the oldest first (T-120). */
+export function allKeptNames(names: Iterable<string>, base: string): string[] {
+  return [...names].filter(name => name.startsWith(`${base}${DAMAGED}`)).sort()
 }

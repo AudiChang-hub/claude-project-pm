@@ -24,7 +24,7 @@ import { changeActor, closedAtMissing, fillClosedAt, loadProject, paths } from '
 import { boardOf, ledgerTool, reportTool } from '../src/tools'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, NOW, hostWith, world } from './helpers'
+import { LANGS, NOW, hostWith, patchFs, world } from './helpers'
 
 const write = (file: string, data: unknown) => {
   mkdirSync(join(file, '..'), { recursive: true })
@@ -545,6 +545,50 @@ for (const lang of LANGS) {
       write(paths(w.env).legacyProject(ref), { ...legacyCopy, agentMarks: [{ id: 'd15', state: 'done', at: NOW + 1 }] })
       assert.deepEqual((await loadProject(ref, w.env)).agentMarks, [{ id: 'd15', state: 'done', at: NOW + 1 }])
       assert.equal((await shown()).state, 'done')
+    })
+
+    test('an agent\'s item is not closed while the PM\'s record cannot be read or was damaged, and why is said (T-120)', async () => {
+      const file = paths(w.env).legacySession('local_pm')
+      const whole = readFileSync(file, 'utf8')
+      const close = async (more: object = {}) => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...more })).text
+      const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status === 'done'
+      const cannotTell = lang === 'en' ? /whether its agent \(a1b2c3\) has delivered cannot be told: / : /無法確認負責的 Agent（a1b2c3）交付了沒有：/
+      const restore = patchFs(fsp => {
+        const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+      })
+      const shut = await close().finally(restore)
+      assert.match(shut, cannotTell)
+      assert.ok(shut.includes(file) && shut.includes('EBUSY: resource busy'), shut)
+      assert.equal(await isDone(), false)
+      // Damaged where it is.
+      writeFileSync(file, whole.slice(0, 60))
+      const damaged = await close()
+      assert.match(damaged, cannotTell)
+      assert.ok(damaged.includes(file), damaged)
+      assert.equal(await isDone(), false)
+      // Put aside by the PM's mod, a new one in its place, however long ago.
+      const aside = `${file}.damaged-${NOW - 30 * 24 * 3_600_000}-0a1b2c`
+      writeFileSync(aside, whole.slice(0, 60))
+      write(file, track('local_pm', w.repo, { title: 'acme-shop · PM' }))
+      const kept = await close()
+      assert.match(kept, cannotTell)
+      assert.ok(kept.includes(aside), kept)
+      assert.equal(await isDone(), false)
+      await close({ force: true, note: 'Acme said it is merged' })
+      assert.equal(await isDone(), true)
+    })
+
+    test('an agent still running holds the close where the PM\'s round cannot be read, and one a sound record let go does not (T-120)', async () => {
+      const file = paths(w.env).legacySession('local_pm')
+      const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status === 'done'
+      writeFileSync(join(legacy, 'rounds', 'local_pm.json'), '{ "sessions": {')
+      assert.ok((await close()).includes(t('blocker.agent', { name: 'T-02 Add alt text to product images', why: t('agent.state.running') })))
+      assert.equal(await isDone(), false)
+      write(file, track('local_pm', w.repo, { title: 'acme-shop · PM' }))
+      await close()
+      assert.equal(await isDone(), true)
     })
 
     test('what an agent left that its report does not name holds the close until it is merged or the PM drops it, and only a commit is a delivery (T-114 A)', async () => {

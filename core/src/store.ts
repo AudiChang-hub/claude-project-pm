@@ -10,10 +10,11 @@ import { chmod, copyFile, link, mkdir, open, readFile, readdir, rename, stat, un
 import { basename, dirname, join } from 'node:path'
 
 import { cosmosAfter } from '../../hooks/galaxy'
-import { LOOK_AGAIN_MS, blockedBy, blockedText, damagedName, keptNames, projectIn } from '../../hooks/projectfile'
+import { t } from '../../hooks/messages'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn } from '../../hooks/projectfile'
 import type { Copy } from '../../hooks/projectfile'
 import { emptyProject } from '../../hooks/sessions'
-import type { DamagedFile, Track } from '../../types'
+import type { AgentRecord, DamagedFile, Track } from '../../types'
 import { actorFile, dataHome, legacyHome } from './host'
 import { plainLocalPath } from './localpath'
 import { mergeLegacy } from './merge'
@@ -536,4 +537,20 @@ export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = proce
   } catch {
     return null
   }
+}
+
+/**
+ * The agents a desktop PM keeps in its own record, and why that record may not hold them all, in words, or null: it
+ * cannot be opened, is damaged, or was damaged once and began anew (the damaged one is kept beside it, T-118), however
+ * long ago (T-120).
+ */
+export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = process.env): Promise<{ agents: AgentRecord[]; unread: string | null }> {
+  if (!pmId || !/^local_[\w-]+$/.test(pmId)) return { agents: [], unread: null }
+  const file = paths(env).legacySession(pmId)
+  const copy = await readCopy(file)
+  if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
+  if (copy.state === 'damaged') return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  const kept = allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1)
+
+  return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }
 }
