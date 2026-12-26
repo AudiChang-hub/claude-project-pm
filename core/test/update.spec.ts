@@ -458,7 +458,7 @@ for (const lang of LANGS) {
       const file = join(managed, 'pre-push')
       const was = readFileSync(file, 'utf8')
       assert.ok(was.includes(`project-pm-${OLD}.exe`) && readFileSync(`${file}.local`, 'utf8').includes('acme-tests'))
-      writeFileSync(file, was.replace('| ', '| timeout 60 '))
+      writeFileSync(file, was.replace(/\| (.* check pre-push)/, '| timeout 60 $1'))
       const lines = await holds('ask')
       assert.ok(lines.length === 1 && lines[0]!.includes(checkAsked()), lines.join('\n'))
       writeFileSync(file, was)
