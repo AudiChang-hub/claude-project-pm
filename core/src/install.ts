@@ -20,7 +20,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, writeAtomic } from './store'
+import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, withLock, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -186,7 +186,7 @@ function utf8In(bytes: Uint8Array): string | null {
  * then write one through it). So is one that is there and cannot be read (UnreadFileError, T-122), or is not UTF-8
  * (T-126), looked at once more a moment later: another program may only have had it open.
  */
-async function textOf(file: string): Promise<string | null> {
+export async function textOf(file: string): Promise<string | null> {
   const real = await localRealpath(file)
   for (let look = 0; ; look++) {
     let why: UnreadFileError
@@ -209,7 +209,7 @@ async function textOf(file: string): Promise<string | null> {
  * textOf for a file that is only changed where it holds what init put in: one without, a person's own hook in Big5 say,
  * need not be UTF-8, and its bytes stand for its text then (T-126). That text is never written back.
  */
-async function lookedInto(file: string): Promise<string | null> {
+export async function lookedInto(file: string): Promise<string | null> {
   try {
     return await textOf(file)
   } catch (err) {
@@ -503,6 +503,13 @@ function blockIn(text: string, [startMark, endMark] = [START, END]): { at: numbe
   return end < 0 ? null : { at: text.lastIndexOf(startMark, end), end }
 }
 
+/** Our section as a text has it, marks and all, with \n line ends; null where there is none. */
+export function blockText(text: string): string | null {
+  const ours = blockIn(text)
+
+  return ours && withLf(text.slice(ours.at, ours.end + END.length))
+}
+
 /** A text with our section put in: an older one of ours replaced in place, else added at the top or after a blank line. */
 export function withBlock(text: string, block: string, atTop = false): string {
   const ours = blockIn(text)
@@ -593,7 +600,7 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hasServer: boolean }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -617,12 +624,14 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   // Read first: settings that cannot be read, or understood, do not say that no mod is installed (T-126).
   const settings = settingsIn(settingsFile, await checkReadable(settingsFile))
   const isOldMod = isModInstalled(ie, settings) && !isModOnCore(ie, settings)
+  let hasServer = false
   if (!hasClaude) notes.push(ct('init.noClaude'))
   if (isOldMod) notes.push(ct('init.modInstalled'))
   else {
     if (isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
     if (claude) {
       const existing = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
+      hasServer = existing !== null
       if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
@@ -681,7 +690,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     }
   }
 
-  return { changes, notes, command }
+  return { changes, notes, command, hasServer }
 }
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
@@ -828,6 +837,13 @@ function isOurHook(hook: unknown, ours: string): boolean {
 
 /** Whether any event of the settings has a hook of ours. */
 const hasOurHook = (settings: Settings, ours: string) => isRecord(settings.hooks) && Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group => hooksIn(group).some(h => isOurHook(h, ours))))
+
+/** The events a settings file's text has a hook of ours on. */
+export function hookEventsIn(file: string, text: string | null, ours: string): string[] {
+  const { hooks } = settingsIn(file, text)
+
+  return isRecord(hooks) ? Object.keys(hooks).filter(event => hasOurHook({ hooks: { [event]: hooks[event] } }, ours)) : []
+}
 
 /**
  * Settings with our hook entries put in (replacing older ones of ours) or only taken out. What is no hook of ours stays
@@ -1164,6 +1180,34 @@ export async function writeLog(env: NodeJS.ProcessEnv, log: InstallLog) {
     return
   }
   await writeAtomic(paths(env).installLog, `${JSON.stringify(log, null, 2)}\n`)
+}
+
+/** Another init, update or uninstall is changing this computer's settings: this one did not start (T-125). */
+export class BusyInstallError extends StoreError {}
+
+/**
+ * Runs `fn`, which changes the settings and the log of it, while no other init, update or uninstall on this computer
+ * does (T-125): the MCP server, Claude Code's hooks and the log belong to every project. It can take minutes, so the
+ * lock is kept fresh meanwhile. Throws BusyInstallError when another holds it for longer than a wait is worth.
+ */
+export async function underInstallLock<T>(env: NodeJS.ProcessEnv, fn: () => Promise<T>): Promise<T> {
+  const file = paths(env).installLog
+  const lock = `${file}.lock`
+  let hasStarted = false
+  try {
+    return await withLock(file, async () => {
+      hasStarted = true
+      const beat = setInterval(() => void utimes(lock, new Date(), new Date()).catch(() => {}), STALE_LOCK_MS / 5)
+      try {
+        return await fn()
+      } finally {
+        clearInterval(beat)
+      }
+    })
+  } catch (err) {
+    if (hasStarted || !existsSync(lock)) throw err
+    throw new BusyInstallError(ct('install.busy'), { cause: err })
+  }
 }
 
 export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[] }

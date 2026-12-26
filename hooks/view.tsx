@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, CiCheck, HeldOwner, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
@@ -16,6 +16,7 @@ import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
 import { NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
+import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
@@ -48,6 +49,7 @@ const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
+const autoUpdate = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
 
 /** An agent state's look, in the hues of the session statuses that mean the same (hooks/sessions.ts AGENT_STATUS). */
 const AGENT_LOOK = Object.fromEntries(
@@ -377,6 +379,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const isWebOpening = await read($, webOpening)
   const isWebHelp = await read($, webHelp)
   const setupNow = await read($, setup)
+  const autoNow = await read($, autoUpdate)
 
   if (state.fetchedAt === 0 && !state.error) {
     return (
@@ -872,13 +875,36 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
       ) : (
         <Button key="setup:remove" plain dimColor label={t('setup.remove')} onPress={() => update($, confirm, () => 'setup:remove')} />
       )
+    // Automatic updates (T-125): turning them on is asked once more, with what it does; off again takes one press.
+    const isAuto = isAutoUpdateOn()
+    const isAskingAuto = asking === 'setup:auto'
+    const turnAuto = async (value: boolean) => {
+      const failure = await saveAutoUpdate($, value)
+      if (failure !== null) await update($, notice, () => ({ tone: 'bad' as const, text: t('auto.notSaved', { reason: failure }) }))
+      await update($, confirm, () => null)
+    }
+    const autoControls = () =>
+      isAskingAuto ? (
+        <Box key="setup-auto-ask" flexDirection="column" rowGap="xs">
+          <Text size="caption" wrap="wrap">
+            {t('auto.ask')}
+          </Text>
+          <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+            <Button key="setup:auto-yes" variant="secondary" label={t('auto.yes')} onPress={() => turnAuto(true)} />
+            <Button key="setup:auto-no" plain label={t('setup.removeNo')} onPress={() => update($, confirm, () => null)} />
+          </Box>
+        </Box>
+      ) : (
+        <Button key="setup:auto" plain dimColor label={t(isAuto ? 'auto.off' : 'auto.on')} onPress={() => (isAuto ? turnAuto(false) : update($, confirm, () => 'setup:auto'))} />
+      )
     if (phase === 'set' || phase === 'removing') {
       return (
         <Box key="setup" flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center" marginTop="sm">
           <Text size="caption" dimColor wrap="wrap">
-            {isAskingRemove ? t('setup.removeAsk') : t('setup.set')}
+            {isAskingRemove ? t('setup.removeAsk') : isAuto && setupNow.version ? t('auto.set', { version: setupNow.version }) : t('setup.set')}
           </Text>
-          {removeControls()}
+          {!isAskingAuto && removeControls()}
+          {phase === 'set' && !isAskingRemove && autoControls()}
         </Box>
       )
     }
@@ -886,6 +912,22 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const canRetry = isFailed && setupNow.error !== 'platform'
     // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
     const upgrade = setupNow.upgrade
+    // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
+    const own = isAuto && upgrade && autoNow?.project === key && autoNow.to === upgrade.to ? autoNow : null
+    const isApplying = own?.state === 'applying' && now - own.at < 10 * 60_000
+    const autoLines = (): { text: string; isBad?: boolean }[] => {
+      if (!isAuto || !upgrade || phase !== 'ready') return []
+      if (!own) return [{ text: t('auto.soon') }]
+      const more = own.lines.map(text => ({ text }))
+      if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }]
+      if (own.state === 'waiting') return [{ text: t('auto.waiting') }, ...more]
+      if (isApplying) return [{ text: t('setup.upgrading') }]
+      if (own.state === 'ask') return [{ text: t('auto.askFirst'), isBad: true }, ...more]
+      const why = own.state === 'applying' ? t('auto.noAnswer') : own.error === 'init' ? null : t(`setup.error.${own.error ?? 'download'}`)
+      const next = own.tries >= MAX_TRIES ? t('auto.stopped') : t('auto.again', { hours: Math.max(1, Math.ceil((own.nextAt - now) / 3_600_000)) })
+
+      return [{ text: t('auto.failed', { version: own.to }), isBad: true }, ...(why ? [{ text: why }] : []), ...more, { text: next }]
+    }
     const readyText = () => {
       if (!upgrade) return t('setup.intro')
       if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
@@ -900,7 +942,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         </Text>
         {phase === 'done' ? (
           <Text size="footnote" wrap="wrap">
-            {isAskingRemove ? t('setup.removeAsk') : upgrade ? t('setup.upgraded', { version: upgrade.to }) : t('setup.done')}
+            {isAskingRemove ? t('setup.removeAsk') : upgrade ? t(setupNow.isAuto ? 'auto.upgraded' : 'setup.upgraded', { version: upgrade.to }) : t('setup.done')}
           </Text>
         ) : isFailed ? (
           <Text size="footnote" color="error" wrap="wrap">
@@ -915,6 +957,11 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
             {readyText()}
           </Text>
         )}
+        {autoLines().map((line, i) => (
+          <Text key={`setup-auto:${i}`} size="caption" color={line.isBad ? 'error' : undefined} wrap="wrap">
+            {line.text}
+          </Text>
+        ))}
         {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
           <Text key="setup-checked" size="caption" dimColor wrap="wrap">
             {t('setup.checked', { version: setupNow.checked.version, mb: megabytes(setupNow.checked.bytes) })}
@@ -944,7 +991,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           ))}
         {(phase === 'ready' || phase === 'applying' || canRetry) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-            {phase === 'ready' && <Button key="setup:apply" variant="primary" label={upgrade ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key)} />}
+            {phase === 'ready' && !isApplying && <Button key="setup:apply" variant="primary" label={upgrade ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key)} />}
             {phase === 'applying' && (
               <Text size="footnote" dimColor>
                 {upgrade ? t('setup.upgrading') : t('setup.applying')}
@@ -954,7 +1001,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
             {phase === 'ready' && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => ({ ...v, isHidden: true }))} />}
           </Box>
         )}
-        {phase === 'done' && removeControls()}
+        {phase === 'done' && !isAskingAuto && removeControls()}
+        {(phase === 'done' || (phase === 'ready' && upgrade)) && !isAskingRemove && autoControls()}
       </Box>
     )
   }

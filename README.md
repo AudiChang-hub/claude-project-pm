@@ -48,7 +48,7 @@ Or **+** next to the prompt box → **Plugins** → **Add marketplace** → `Aud
 
 Then open a new session in your project and make it the PM (the button above the prompt box, or `/pm`). At the top of the board, press **Set up** (設定). That's all: the board lists what will change first, and **Remove setup** (移除設定) undoes it. If you're offline, or the download fails, the board says so and offers **Try again**. Opening the board in a project that isn't set up starts the core's download (about 100 MB) on its own; nothing changes until you press **Set up**.
 
-To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**. The core does not update with it: when the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. Afterwards, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
+To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**. When the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. To skip that press, choose **Turn on automatic updates** (開啟自動更新) on the same card: from then on, every project already set up on this computer gets the new core by itself. It is downloaded in the background, checked by SHA256 and applied while the project is idle; one that fails is put back, and you are asked first before a setting you never agreed to is changed. It is off by default. After any update, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
 
 **Claude Code CLI** (no desktop app): download the file for your computer from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) and run it with `init` in your project's folder. It changes nothing until you add `--yes`. Or put the file in your project's folder and double-click it: it lists what will change, sets up when you press Enter, and opens the board once set up. Setup copies the program to `~/.project-pm/bin`, so you can then delete the file from your project's folder. An npm version (`npx`) comes in a later release.
 
@@ -106,6 +106,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 | `/pm off` | Steps down. The ledger stays for the next PM. |
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `zh-TW` · `auto` | Board and PM language; `auto` follows your system. |
+| `/pm auto-update on` · `off` | Automatic updates of the core, for every project set up on this computer. |
 | `/pm guidelines <file>` · `off` | Gives the PM and its sessions your development rules. |
 
 **Two boards.** Claude Code desktop: the board is the pane on the right (the image at the top). The web board shows the same work in your browser, for the CLI or a second screen:
