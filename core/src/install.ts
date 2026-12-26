@@ -113,17 +113,45 @@ export function skillText(): string {
  * may be executed (its own #! picks sh, node, python…), then the check, both with git's input.
  */
 export function prePushScript(command: string): string {
-  return [
-    '#!/bin/sh',
-    `${SH_START} (Project PM: docs/design/v1-core.md 6.2; undo with project-pm uninstall --hooks)`,
-    'input=$(cat)',
-    'here=$(dirname "$0")',
-    'if [ -x "$here/pre-push.local" ]; then',
-    '  printf \'%s\\n\' "$input" | "$here/pre-push.local" "$@" || exit $?',
-    'fi',
-    `printf '%s\\n' "$input" | ${command} check pre-push "$@"`,
-    '',
-  ].join('\n')
+  return ['#!/bin/sh', `${SH_START} (Project PM: docs/design/v1-core.md 6.2; undo with project-pm uninstall --hooks)`, 'input=$(cat)', 'here=$(dirname "$0")', RUN_LOCAL, runCheck(command), ''].join('\n')
+}
+
+/** The lines of init's hook that run the one moved aside. */
+const RUN_LOCAL = ['if [ -x "$here/pre-push.local" ]; then', '  printf \'%s\\n\' "$input" | "$here/pre-push.local" "$@" || exit $?', 'fi'].join('\n')
+
+/** The line of init's hook that runs the check: `command` starts this program (shCommand). */
+const runCheck = (command: string) => `printf '%s\\n' "$input" | ${command} check pre-push "$@"`
+
+/** runCheck's line as it stands in a hook, whichever program it starts (the first group), also with something after it. */
+const CHECK_LINE = (() => {
+  const word = String.raw`(?:[\w./:@=+-]+|"(?:[^"\\]|\\.)*")`
+
+  return new RegExp(String.raw`printf '%s\\n' "\$input" \| (${word}(?: ${word})*) check pre-push "\$@"`)
+})()
+const CHECK_LINES = new RegExp(CHECK_LINE, 'g')
+
+/** init's hook as its text stands, with the check started by `command`: what a person added stays (T-126). Null where that line cannot be told any more. */
+function hookWith(text: string, command: string): string | null {
+  return CHECK_LINE.test(text) ? text.replace(CHECK_LINES, () => runCheck(command)) : null
+}
+
+/** The command init's hook starts, where a hook is init's to the letter: one a person wrote, or added to, is not told from it by its marker alone. */
+function commandOfOwn(text: string): string | null {
+  const command = CHECK_LINE.exec(text)?.[1]
+
+  return command && text.replace(/\r\n/g, '\n') === prePushScript(command) ? command : null
+}
+
+/**
+ * init's hook with only init's part taken out, for one a person added to (T-126); null where the check cannot be told.
+ * In its place stands a command that does nothing, so that what is before and after it goes on as it did. The lines that
+ * run a hook moved aside go too, unless there is one.
+ */
+function hookWithout(text: string, hasAside: boolean): string | null {
+  if (!CHECK_LINE.test(text)) return null
+  const rest = text.replace(CHECK_LINES, 'true').replace(new RegExp(`^${SH_START}.*\\n`, 'm'), '')
+
+  return hasAside ? rest : rest.replace(`${RUN_LOCAL}\n`, '')
 }
 
 /** A file that is there and cannot be read: it is never written over or taken for one that is not there (T-122). */
@@ -209,6 +237,9 @@ const NOT_THERE = ['ENOENT', 'ENOTDIR', 'ELOOP']
 /** A link that leads to nothing that can be written: init changes nothing then, and uninstall leaves that file as it is. */
 class BrokenLinkError extends Error {}
 
+/** What a person has to undo by hand, and how (T-126): nothing that is let go of, or tried again, changes it. */
+class ByHandError extends Error {}
+
 /**
  * The file a link leads to, or null when `file` is no link (T-113). What init and uninstall write goes there, so the
  * link stays a link. Throws BrokenLinkError for one that leads to no file, UnreadFileError for one whose target may not
@@ -250,11 +281,13 @@ async function isThere(file: string): Promise<boolean> {
 const asideOf = (hook: string) => join(dirname(hook), 'pre-push.local')
 
 /**
- * Why init may not put its hook where a person's is, or null (T-126): the name theirs would be moved to is taken, and
- * what has it would be written over; or theirs runs a hook of that name, and would call itself. `text` is the hook's.
+ * Why init may not put its hook where one is, or null (T-126): the name a person's would be moved to is taken, and what
+ * has it would be written over; theirs runs a hook of that name, and would call itself; or it is init's, changed so that
+ * the line to update cannot be told. `text` is the hook's.
  */
-async function hookTaken(file: string, text: string | null): Promise<string | null> {
-  if (text?.includes(SH_START) || !(await isThere(file))) return null
+async function hookTaken(file: string, text: string | null, command: string): Promise<string | null> {
+  if (text?.includes(SH_START)) return hookWith(text, command) === null ? ct('init.hookChanged', { file, line: runCheck(command) }) : null
+  if (!(await isThere(file))) return null
   if (await isThere(asideOf(file))) return ct('init.hookTaken', { file, aside: asideOf(file) })
   const isRunningIt = text?.split('\n').some(line => !/^\s*#/.test(line) && line.includes('pre-push.local'))
 
@@ -386,7 +419,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (hooksDir) {
     const hook = join(hooksDir, 'pre-push')
-    const taken = await hookTaken(hook, await checkReadable(hook, lookedInto))
+    const taken = await hookTaken(hook, await checkReadable(hook, lookedInto), command)
     if (taken) notes.push(taken)
     else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
@@ -602,7 +635,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
     }
     case 'prepush': {
       const prior = await lookedInto(change.file)
-      const taken = await hookTaken(change.file, prior)
+      const taken = await hookTaken(change.file, prior, change.command)
       if (taken) throw new Error(taken)
       const isOursAlready = prior !== null && prior.includes(SH_START)
       const isMoved = !isOursAlready && (await isThere(change.file))
@@ -610,7 +643,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       // stands beside it was moved aside for it, and goes back at uninstall.
       const hasAside = isOursAlready && (await isThere(asideOf(change.file)))
       if (isMoved) await rename(change.file, asideOf(change.file))
-      await writeAtomic(change.file, prePushScript(change.command), { isPrivate: false })
+      await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       const { where: _where, ...kept } = change
@@ -697,8 +730,19 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     }
     case 'prepush': {
       const now = await lookedInto(done.file)
-      if (now !== null && now.includes(SH_START)) await unlink(done.file)
       const local = asideOf(done.file)
+      if (now !== null && now.includes(SH_START)) {
+        if (commandOfOwn(now) === null) {
+          const rest = hookWithout(now, await isThere(local))
+          if (rest === null) throw new ByHandError(ct('uninstall.hookChanged'))
+          const { mode } = await stat(done.file)
+          await writeThrough(done.file, rest)
+          if (process.platform !== 'win32') await chmod(done.file, mode & 0o7777)
+
+          return ct('uninstall.hookKept', { file: done.file })
+        }
+        await unlink(done.file)
+      }
       if (done.existed && (await isThere(local)) && !(await isThere(done.file))) await rename(local, done.file)
 
       return
@@ -800,7 +844,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         if (prior === null) return wasThere ? undefined : unlink(change.file).catch(() => undefined)
         // A person's own hook is only ever moved aside: it is still there, as it was.
         if (change.kind === 'prepush' && !prior.includes(SH_START)) return
-        await (change.kind === 'prepush' ? writeAtomic(change.file, prior, { isPrivate: false }) : writeThrough(change.file, prior))
+        await writeThrough(change.file, prior)
         if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
       }
     }
@@ -933,8 +977,8 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
 
 /**
  * This project's pre-push hook where init's record of it is gone and a hook stands moved aside for it (T-122), as init
- * would have recorded it; else null. Only one that is init's to the letter: a hook a person wrote, or added to, is not
- * told from it by its marker alone. Nor one in a folder outside the project, which others may use too.
+ * would have recorded it; else null. Only one that is init's to the letter (commandOfOwn). Nor one in a folder outside
+ * the project, which others may use too.
  */
 async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<Done | null> {
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
@@ -944,9 +988,9 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   // A folder that leads off this machine's disks is not looked into.
   if (isRecorded || !(await localRealpath(file).catch(() => null)) || !existsSync(join(hooksDir, 'pre-push.local'))) return null
   const text = await textOf(file)
-  const command = text === null ? undefined : /^printf '%s\\n' "\$input" \| (.+) check pre-push "\$@"$/m.exec(text)?.[1]
+  const command = text === null ? null : commandOfOwn(text)
 
-  return command && text === prePushScript(command) ? { kind: 'prepush', file, command, at: ie.now, existed: true, project: ref.key } : null
+  return command ? { kind: 'prepush', file, command, at: ie.now, existed: true, project: ref.key } : null
 }
 
 /**
@@ -990,7 +1034,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
       failed.add(entry)
       const what = describe(entry).split('\n')[0]!
       const reason = err instanceof Error ? err.message : String(err)
-      notes.push('file' in entry && !(err instanceof BrokenLinkError) ? ct('uninstall.failedFile', { what, reason, file: entry.file }) : ct('uninstall.failed', { what, reason }))
+      notes.push('file' in entry && !(err instanceof BrokenLinkError || err instanceof ByHandError) ? ct('uninstall.failedFile', { what, reason, file: entry.file }) : ct('uninstall.failed', { what, reason }))
     }
   }
   log.entries = log.entries.filter(e => !chosen.includes(e) || failed.has(e))

@@ -619,6 +619,79 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(localHook()))
     })
 
+    /** init's hook with lines of a person's before the check and after it. */
+    const addTo = (text: string) => `${text.replace(/^printf/m, 'echo Acme lint >> "$ACME_LOG"\nprintf').replace(/check pre-push "\$@"/, 'check pre-push "$@" || exit 1')}echo Acme after >> "$ACME_LOG"\n`
+
+    for (const hadOwn of [false, true]) {
+      test(`what a person added to init's hook stays: init changes only the program in it, uninstall takes out only the check (${hadOwn ? 'with' : 'without'} a hook moved aside, T-126)`, async () => {
+        if (hadOwn) {
+          write(hookFile(), '#!/bin/sh\necho Acme own >> "$ACME_LOG"\n')
+          chmodSync(hookFile(), 0o755)
+        }
+        await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+        const mine = addTo(readFileSync(hookFile(), 'utf8'))
+        writeFileSync(hookFile(), mine)
+        const mode = statSync(hookFile()).mode
+        const out = await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+        assert.deepEqual(out.failed, [])
+        assert.equal(readFileSync(hookFile(), 'utf8'), mine.replace(shCommand([older()]), shCommand([newer()])))
+        assert.equal(statSync(hookFile()).mode, mode)
+        // An update that fails puts it back.
+        const setUp = snapshot(w.home, w.repo)
+        const run = fakeClaude(w.home, hostWith())
+        const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[1] === 'mcp' && argv[2] === 'list' ? 'nothing' : run(argv, cwd, ms))
+        assert.notDeepEqual((await init(ref, ie({ self: [older()], run: unlisted }), { yes: true, ci: false }, say)).failed, [])
+        assert.deepEqual(snapshot(w.home, w.repo), setUp)
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.ok(said.includes(`! ${ct('uninstall.hookKept', { file: hookFile() })}`), said.join('\n'))
+        assert.deepEqual((await readLog(w.env)).entries, [])
+        const left = readFileSync(hookFile(), 'utf8')
+        assert.ok(!left.includes('project-pm') && !left.includes('check pre-push'), left)
+        assert.equal(statSync(hookFile()).mode, mode)
+        // It runs, with the hook moved aside, and lets the push go.
+        const log = join(w.root, 'acme.log')
+        const shop = join(w.root, 'acme-shop.git')
+        git(w.root, 'init', '-q', '--bare', shop)
+        const ran = spawnSync('git', ['push', '-q', shop, 'HEAD:refs/heads/main'], { cwd: w.repo, env: { ...w.env, ACME_LOG: log.replace(/\\/g, '/') }, encoding: 'utf8', windowsHide: true })
+        assert.equal(ran.status, 0, ran.stderr)
+        assert.equal(readFileSync(log, 'utf8'), `${hadOwn ? 'Acme own\n' : ''}Acme lint\nAcme after\n`)
+        // init again: nothing of theirs is lost, and no hook calls itself.
+        const kept = snapshot(join(w.repo, '.git', 'hooks'))
+        const again = await init(ref, ie(), { yes: true, ci: false }, say)
+        assert.deepEqual(again.failed, [])
+        if (hadOwn) assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), kept)
+        else assert.equal(readFileSync(localHook(), 'utf8'), left)
+        assert.ok(!left.includes('pre-push.local') || hadOwn, left)
+      })
+    }
+
+    test('init\'s hook whose check was changed past telling is left as it is, and it is said what to do (T-126)', async () => {
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+      const mine = readFileSync(hookFile(), 'utf8').replace(/^printf.*$/m, 'acme-wrap check pre-push "$@" <<< "$input"')
+      writeFileSync(hookFile(), mine)
+      const out = await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      assert.ok(out.notes.some(note => note.includes(hookFile()) && note.includes(`| ${shCommand([newer()])} check pre-push "$@"`)), out.notes.join('\n'))
+      assert.equal(readFileSync(hookFile(), 'utf8'), mine)
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readFileSync(hookFile(), 'utf8'), mine)
+      assert.ok(said.some(text => text.includes(ct('uninstall.hookChanged'))), said.join('\n'))
+      assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['prepush'])
+      // Done by hand: the next one has nothing left to undo.
+      rmSync(hookFile())
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual((await readLog(w.env)).entries, [])
+    })
+
+    test('init\'s own hook with Windows line ends, as git may check it out, is still init\'s and goes at uninstall (T-126)', async () => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      writeFileSync(hookFile(), readFileSync(hookFile(), 'utf8').replace(/\n/g, '\r\n'))
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.ok(!existsSync(hookFile()))
+    })
+
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
     const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
     const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])
