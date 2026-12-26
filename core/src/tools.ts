@@ -1044,7 +1044,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
 }
 
 /** A moment as the person's clock shows it, to the minute: 2026-11-19 20:05. */
-function localMinute(at: number): string {
+export function localMinute(at: number): string {
   const d = new Date(at)
   const two = (n: number) => String(n).padStart(2, '0')
 

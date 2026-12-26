@@ -252,11 +252,12 @@ async function sweep(env: NodeJS.ProcessEnv, now: number): Promise<void> {
  * given up for the person's own, one that cannot be read) is a change of its own, and the new file is not compared
  * with the old one; the same file is compared with how it looked. A change the person did not agree to this turn
  * (`isAsked` false) becomes a warning on the project's board, and is returned. No baseline yet: nothing to judge.
- * Nothing here writes, renames or deletes the guidelines file.
+ * Nothing here writes, renames or deletes the guidelines file. `isUnlisted`: the board's list could not take the
+ * warning in, so the baseline stays where it was: the next look finds the change again, and lists it then (T-120).
  */
-export async function watchGuidelines(ref: ProjectRef, session: string, setting: GuidelinesSetting, isStart: boolean, isAsked: boolean, env: NodeJS.ProcessEnv, now: number): Promise<GuidelinesAlert | null> {
+export async function watchGuidelines(ref: ProjectRef, session: string, setting: GuidelinesSetting, isStart: boolean, isAsked: boolean, env: NodeJS.ProcessEnv, now: number): Promise<(GuidelinesAlert & { isUnlisted?: true }) | null> {
   const file = baselineFile(session, env)
-  const alert = await withLock(file, async (): Promise<GuidelinesAlert | null> => {
+  const alert = await withLock(file, async (): Promise<(GuidelinesAlert & { isUnlisted?: true }) | null> => {
     const kept = isStart ? null : await readJsonFile<Baseline>(file).catch((err: Error) => (err.cause ? 'shut' : null))
     // One that cannot be opened now may be sound: left as it is, with the last prompt's time in it, for the next look.
     if (kept === 'shut') return null
@@ -280,29 +281,53 @@ export async function watchGuidelines(ref: ProjectRef, session: string, setting:
       copies[fileKey(setting.file)] = { copy: await copyOf(setting, seen, ref, env, now), since: isStart || isAsked ? 'start' : 'later' }
     }
     const next: Baseline = { session, setting, at: now, promptAt: isStart ? now : kept?.promptAt, look, copies }
-    await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
-    if (!was || isAsked) return null
-    if (!isSame) {
-      const old = isFileSetting(was.setting) ? copies[fileKey(was.setting.file)] : undefined
+    const warning = (): GuidelinesAlert | null => {
+      if (!was || isAsked) return null
+      if (!isSame) {
+        const old = isFileSetting(was.setting) ? copies[fileKey(was.setting.file)] : undefined
 
-      return { at: now, by: session, repo: ref.path, change: 'setting', was: was.setting, now: setting, copy: old?.copy ?? null, since: old?.since }
+        return { at: now, by: session, repo: ref.path, change: 'setting', was: was.setting, now: setting, copy: old?.copy ?? null, since: old?.since }
+      }
+      if (!change || !isFileSetting(setting)) return null
+      const mine = copies[fileKey(setting.file)]
+
+      return { at: now, by: session, repo: ref.path, change, file: setting.file, from: setting.from, copy: mine?.copy ?? null, since: mine?.since }
     }
-    if (!change || !isFileSetting(setting)) return null
-    const mine = copies[fileKey(setting.file)]
+    const found = warning()
+    if (found) {
+      try {
+        await listAlert(ref, found, was!.at, env)
+      } catch {
+        return { ...found, isUnlisted: true }
+      }
+    }
+    await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`).catch((err: unknown) => {
+      // Listed already: it is told too, and the next look finds the change again.
+      if (!found) throw err
+    })
 
-    return { at: now, by: session, repo: ref.path, change, file: setting.file, from: setting.from, copy: mine?.copy ?? null, since: mine?.since }
+    return found
   })
   if (isStart) await sweep(env, now).catch(() => {})
   if (!alert) return null
   // The copy a warning names is in use for as long as the board shows it: touched, so the sweep keeps it.
   if (alert.copy) await utimes(alert.copy, now / 1000, now / 1000).catch(() => {})
-  const list = alertsFile(ref, env)
-  await withLock(list, async () => {
-    const kept = (await readJsonFile<{ alerts?: GuidelinesAlert[] }>(list).catch(() => null)) ?? {}
-    await writeAtomic(list, `${JSON.stringify({ alerts: [...(kept.alerts ?? []), alert].slice(-10) }, null, 2)}\n`)
-  })
 
   return alert
+}
+
+/**
+ * Adds a warning to the project's list, for its board. The same one from this session since its baseline was taken
+ * (`since`) makes way for it: the baseline could not move on after that one was listed (T-120).
+ */
+async function listAlert(ref: ProjectRef, alert: GuidelinesAlert, since: number, env: NodeJS.ProcessEnv): Promise<void> {
+  const list = alertsFile(ref, env)
+  const words = (one: GuidelinesAlert) => JSON.stringify({ ...one, at: 0 })
+  await withLock(list, async () => {
+    const kept = (await readJsonFile<{ alerts?: GuidelinesAlert[] }>(list).catch(() => null)) ?? {}
+    const others = (kept.alerts ?? []).filter(one => !(one.at > since && words(one) === words(alert)))
+    await writeAtomic(list, `${JSON.stringify({ alerts: [...others, alert].slice(-10) }, null, 2)}\n`)
+  })
 }
 
 /** Notes that a prompt came to `session` at `now`, whoever sent it, for one its own record could not take in (T-118). */

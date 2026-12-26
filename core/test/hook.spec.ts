@@ -1141,6 +1141,68 @@ for (const lang of LANGS) {
       assert.ok(said(await bash(NOW + 5000)).includes(ct('guidelines.what.changed')))
     })
 
+    /** The project's list of warnings for the board, and the warnings in it. */
+    const listFile = async () => join(w.env.PROJECT_PM_HOME!, 'guidelines', `${(await resolveProject(w.repo))!.file}.json`)
+    const listed = async () => (existsSync(await listFile()) ? (JSON.parse(readFileSync(await listFile(), 'utf8')) as { alerts: { at: number; change: string }[] }).alerts : []).map(a => `${a.change} ${a.at - NOW}`)
+
+    /** Has `call` refuse a path the way a full disk does, while `isFull`. */
+    const fullFor = (call: 'open' | 'rename', refused: (path: string) => boolean) => {
+      const full = { isFull: true }
+      restore()
+      restore = patchFs(fsp => {
+        const real = fsp[call] as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { [call]: async (...args: unknown[]) => (full.isFull && refused(String(args[call === 'open' ? 0 : 1])) ? Promise.reject(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })) : real(...args)) })
+      })
+
+      return full
+    }
+
+    test('a warning whose list cannot be written is told all the same, and is listed once the list can be (T-120)', async () => {
+      const list = await listFile()
+      const full = fullFor('open', path => path.startsWith(list))
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      for (const at of [1000, 2000]) {
+        const text = said(await bash(NOW + at))
+        assert.ok(text.includes(ct('guidelines.what.changed')), text)
+        assert.ok(text.endsWith(ct('guidelines.unlisted')), text)
+      }
+      assert.deepEqual(await listed(), [])
+      full.isFull = false
+      const text = said(await bash(NOW + 3000))
+      assert.ok(text.includes(ct('guidelines.what.changed')) && !text.includes(ct('guidelines.unlisted')), text)
+      assert.deepEqual(await listed(), ['changed 3000'])
+      assert.equal(await bash(NOW + 4000), null)
+      assert.deepEqual(await listed(), ['changed 3000'])
+    })
+
+    test('a warning first seen at the end of a turn is shown to the person where its list cannot be written (T-120)', async () => {
+      const list = await listFile()
+      const full = fullFor('open', path => path.startsWith(list))
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      const out = (await hook('Stop', { last_assistant_message: 'Done.' }, NOW + 1000)) as { systemMessage?: string; hookSpecificOutput?: unknown }
+      assert.deepEqual(Object.keys(out), ['systemMessage'])
+      assert.match(out.systemMessage!, lang === 'en' ? /^\[guidelines file changed, not agreed\] .*cannot be added to the board's list right now/s : /^\[準則檔被改了，你沒有同意\] .*現在寫不進看板的清單/s)
+      assert.ok(out.systemMessage!.includes(rules()), out.systemMessage)
+      full.isFull = false
+      assert.equal(await hook('Stop', { last_assistant_message: 'Done.' }, NOW + 2000), null)
+      assert.deepEqual(await listed(), ['changed 2000'])
+    })
+
+    test('a warning is listed once, not at every look, while the session\'s guard file cannot be written (T-120)', async () => {
+      const guard = guardFile()
+      const full = fullFor('rename', path => path === guard)
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      for (const at of [1000, 2000, 3000]) assert.ok(said(await bash(NOW + at)).includes(ct('guidelines.what.changed')))
+      assert.deepEqual(await listed(), ['changed 3000'])
+      full.isFull = false
+      await bash(NOW + 4000)
+      assert.deepEqual(await listed(), ['changed 4000'])
+      // Another change later is another warning.
+      writeFileSync(rules(), '1. No tests.\n')
+      await bash(NOW + 5000)
+      assert.deepEqual(await listed(), ['changed 4000', 'changed 5000'])
+    })
+
     test('where the whole data folder refuses new files, every hook answers well within the 30 seconds it is given', async () => {
       restore()
       const home = w.env.PROJECT_PM_HOME!

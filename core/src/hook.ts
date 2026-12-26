@@ -26,7 +26,7 @@ import type { ProjectRef } from './project'
 import { gitPath, resolveProject } from './project'
 import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile } from './store'
 import type { Actor, CoreProject } from './types'
-import { REPORT_TOOL } from './tools'
+import { REPORT_TOOL, localMinute } from './tools'
 import { coreThresholds, transcriptContext } from './quota'
 import { effectiveTokens, hasWorkLeft, needsHandoff, tokensText } from '../../hooks/context'
 import { trackOf } from './actors'
@@ -107,9 +107,7 @@ export async function runHook(tool: string, event: string, input: HookInput, env
     case 'SubagentStop':
       if (event === 'Stop') await stop(id, input, env, now, base)
       // A change made after the turn's last tool (a background command, say) is caught before the person speaks again.
-      await guardAfter(id, ref, input, env, now, run, true)
-
-      return null
+      return guardAfter(id, ref, input, env, now, run, true)
     default:
       return null
   }
@@ -191,7 +189,7 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   const alert = await guidelinesSetting(ref, env, run)
     .then(setting => watchGuidelines(ref, id, setting, words !== null, isAskedNow(me, input), env, now))
     .catch(() => null)
-  if (alert) parts.push(alertText(alert))
+  if (alert) parts.push(warningText(alert))
   const isPm = project?.pmId === id
   if (project && !isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
   // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session. Not
@@ -277,7 +275,8 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
  * After a tool that can write, or when a turn stops (T-39 2): the guidelines setting and file now compared with what
  * this session's turn started from. Changed without the person agreeing to a guidelines change this turn (the file,
  * or the setting: turned off, another file, git no longer tracking it): the model is told and the board lists it.
- * Nothing is put back; a new setting's file is not compared with the old one.
+ * Nothing is put back; a new setting's file is not compared with the old one. When a turn stops nothing is told to the
+ * model: the board lists it, or the person is shown it where the board's list cannot be written.
  */
 async function guardAfter(id: string, ref: ProjectRef, input: HookInput, env: NodeJS.ProcessEnv, now: number, run: Run, isStop = false): Promise<HookOutput> {
   if (!isStop && !GUARDED_TOOLS.has(input.tool_name ?? '')) return null
@@ -287,10 +286,16 @@ async function guardAfter(id: string, ref: ProjectRef, input: HookInput, env: No
   if (!setting) return null
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
   const alert = await watchGuidelines(ref, id, setting, false, await isAgreedNow(id, actor, input, env), env, now).catch(() => null)
-  if (!alert || isStop) return null
+  if (!alert) return null
+  // At a turn's end the board says it. Where its list could not take it in, the person is told at once: their next
+  // message starts a new turn from the file as it is, and nothing would say it then (T-120).
+  if (isStop) return alert.isUnlisted ? { systemMessage: alertText(alert, localMinute(now), who => actor?.title || who) + ct('board.guidelinesUnlisted') } : null
 
-  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: alertText(alert) } }
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: warningText(alert) } }
 }
+
+/** A guidelines warning as the model is told it, with a word where the board does not list it (T-120). */
+const warningText = (alert: NonNullable<Awaited<ReturnType<typeof watchGuidelines>>>) => alertText(alert) + (alert.isUnlisted ? ct('guidelines.unlisted') : '')
 
 async function stop(id: string, input: HookInput, env: NodeJS.ProcessEnv, now: number, base: (old: Actor | null) => HookActor) {
   const said = input.last_assistant_message ?? ''
