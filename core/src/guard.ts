@@ -98,9 +98,10 @@ type Kept = { copy: string | null; since: 'start' | 'later' }
 /**
  * `look` is null when the setting names no file. `copies` holds, for every file this turn has watched (by fileKey),
  * its copy; it is set afresh only when the person speaks or agrees to a change, and never moves with a change nobody
- * agreed to. `at` is when the last prompt known here came (lastPromptAt), and does not move with a change either.
+ * agreed to. `promptAt` is when the last prompt known here came (lastPromptAt): only a prompt writes it, and one from
+ * before 1.7.1, or made by a tool, has none.
  */
-type Baseline = { session: string; setting: GuidelinesSetting; at: number; look: Look | null; copies: Record<string, Kept> }
+type Baseline = { session: string; setting: GuidelinesSetting; at: number; promptAt?: number; look: Look | null; copies: Record<string, Kept> }
 
 /** What happened to the file, in the words the board uses; `setting` when the setting itself changed. */
 export type Change = 'changed' | 'emptied' | 'deleted' | 'linked' | 'unplain' | 'unreadable'
@@ -276,7 +277,7 @@ export async function watchGuidelines(ref: ProjectRef, session: string, setting:
     if (isFileSetting(setting) && !copies[fileKey(setting.file)]) {
       copies[fileKey(setting.file)] = { copy: await copyOf(setting, seen, ref, env, now), since: isStart || isAsked ? 'start' : 'later' }
     }
-    const next: Baseline = { session, setting, at: isStart ? now : (kept?.at ?? now), look, copies }
+    const next: Baseline = { session, setting, at: now, promptAt: isStart ? now : kept?.promptAt, look, copies }
     await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
     if (!was || isAsked) return null
     if (!isSame) {
@@ -307,13 +308,13 @@ export async function markPrompt(session: string, env: NodeJS.ProcessEnv, now: n
   const file = baselineFile(session, env)
   await withLock(file, async () => {
     const kept = await readJsonFile<Baseline>(file).catch(() => null)
-    await writeAtomic(file, `${JSON.stringify({ ...kept, session, at: now }, null, 2)}\n`)
+    await writeAtomic(file, `${JSON.stringify({ ...kept, session, promptAt: now }, null, 2)}\n`)
   })
 }
 
-/** When the last prompt known here came to `session`: 0 when none is, and past any time when that cannot be read. */
+/** When the last prompt known here came to `session`: 0 when none is known, or that cannot be read. */
 export async function lastPromptAt(session: string, env: NodeJS.ProcessEnv): Promise<number> {
-  return readJsonFile<Baseline>(baselineFile(session, env)).then(kept => (kept ? (kept.at ?? Infinity) : 0), () => Infinity)
+  return readJsonFile<Baseline>(baselineFile(session, env)).then(kept => kept?.promptAt ?? 0, () => 0)
 }
 
 /** The warnings of the last week, for the board's attention section. */

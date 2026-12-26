@@ -1091,6 +1091,37 @@ for (const lang of LANGS) {
       })
     }
 
+    /** The guard's own file for the session. */
+    const guardFile = () => {
+      const dir = join(w.env.PROJECT_PM_HOME!, 'guidelines', 'sessions')
+
+      return join(dir, readdirSync(dir).find(name => name.endsWith('.json'))!)
+    }
+    const bash = (at: number) => hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: {} }, at)
+
+    for (const [name, change] of [
+      ['written by 1.7.0, after an edit in that turn', () => {
+        const { promptAt: _, ...kept } = JSON.parse(readFileSync(guardFile(), 'utf8'))
+        writeFileSync(guardFile(), JSON.stringify({ ...kept, at: NOW + 1500 }))
+      }],
+      ['made by a tool in that turn, as where the PM was claimed in it', () => rmSync(guardFile())],
+      ['that cannot be read', () => writeFileSync(guardFile(), '{')],
+    ] as const) {
+      test(`an agreement stands through its turn, with no prompt id, beside a guard file ${name}`, async () => {
+        isShut = false
+        await hook('UserPromptSubmit', { prompt: asks }, NOW + 1000)
+        change()
+        assert.equal(await locked(NOW + 2000), false)
+        await bash(NOW + 3000)
+        assert.equal(await locked(NOW + 4000), false)
+        // The next prompt still ends it, also one that comes while the record is shut.
+        isShut = true
+        await hook('UserPromptSubmit', { prompt: 'Go on' }, NOW + 5000)
+        isShut = false
+        assert.equal(await locked(NOW + 6000), true)
+      })
+    }
+
     test('an agreement still lasts for its whole turn: several edits, and a notice its prompt id ties to it', async () => {
       isShut = false
       for (const [i, id] of [{}, { prompt_id: 'p1' }].entries()) {
