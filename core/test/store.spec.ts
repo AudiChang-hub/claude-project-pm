@@ -721,6 +721,95 @@ describe('a lock left by a process that died (T-113)', () => {
     })
   }
 
+  type Handle = Record<string, (...args: unknown[]) => Promise<unknown>>
+  const noSpace = () => Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+
+  for (const [step, written] of [['writeFile', ''], ['writeFile', '12'], ['close', '']] as const) {
+    test(`a lock that could not be written leaves the one another has taken since (${step}${written && ', half written'}, T-120)`, async () => {
+      const lock = `${file}.lock`
+      let holders = 0
+      let most = 0
+      const others: Promise<unknown>[] = []
+      let letGo = () => {}
+      const held = new Promise<void>(resolve => (letGo = resolve))
+      const hold = async (wait?: Promise<void>) => {
+        most = Math.max(most, (holders += 1))
+        await wait
+        holders -= 1
+      }
+      let isFirst = true
+      const restore = patchFs(fsp => {
+        const real = fsp.open as unknown as (...args: unknown[]) => Promise<Handle>
+        Object.assign(fsp, {
+          open: async (...args: unknown[]) => {
+            const handle = await real(...args)
+            if (!isFirst || args[0] !== lock) return handle
+            isFirst = false
+            const whole = handle[step]!.bind(handle)
+            const write = handle.writeFile!.bind(handle)
+            handle[step] = async () => {
+              if (step === 'close') await whole()
+              else if (written) await write(written)
+              // It took longer than a lock may stand: another clears it, and holds its own.
+              const old = Date.now() / 1000 - 60
+              utimesSync(lock, old, old)
+              await new Promise<void>(resolve => others.push(withLock(file, () => (resolve(), hold(held)))))
+              throw noSpace()
+            }
+
+            return handle
+          },
+        })
+      })
+      try {
+        await assert.rejects(withLock(file, async () => hold()), /ENOSPC/)
+        const now = existsSync(lock) ? readFileSync(lock, 'utf8') : null
+        const next = withLock(file, () => hold())
+        await new Promise(resolve => setTimeout(resolve, 200))
+        letGo()
+        await Promise.all([...others, next])
+        assert.ok(now, 'the lock of the one that holds it is gone')
+        assert.equal(most, 1)
+        assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')), [])
+      } finally {
+        letGo()
+        restore()
+      }
+    })
+  }
+
+  test('a lock that could not be written, taken by another just as it is put away, goes back to that one (T-120)', async () => {
+    const lock = `${file}.lock`
+    let isTaken = false
+    const restore = patchFs(fsp => {
+      const [open, rename, unlink] = [fsp.open, fsp.rename, fsp.unlink] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+      const take = async () => {
+        if (isTaken) return
+        isTaken = true
+        await rename!(lock, `${lock}.gone`)
+        writeFileSync(lock, 'another holder\n')
+      }
+      Object.assign(fsp, {
+        open: async (...args: unknown[]) => {
+          const handle = (await open!(...args)) as Handle
+          if (args[0] === lock) handle.writeFile = async () => Promise.reject(noSpace())
+
+          return handle
+        },
+        rename: async (...args: unknown[]) => (args[0] === lock && (await take()), rename!(...args)),
+        unlink: async (...args: unknown[]) => (args[0] === lock && (await take()), unlink!(...args)),
+      })
+    })
+    try {
+      await assert.rejects(withLock(file, async () => 'taken'), /ENOSPC/)
+    } finally {
+      restore()
+    }
+    assert.equal(isTaken, true)
+    assert.equal(existsSync(lock) && readFileSync(lock, 'utf8'), 'another holder\n')
+    assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')).sort(), ['acme.json.lock', 'acme.json.lock.gone'])
+  })
+
   test('a holder that finishes late leaves the lock another has taken since', async () => {
     const lock = `${file}.lock`
     await withLock(file, async () => {
