@@ -1240,6 +1240,31 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w.home, w.repo), before)
     })
 
+    for (const hooksOnly of [false, true]) {
+      test(`a person's own hook that is not UTF-8, with a pre-push.local beside it, does not keep uninstall${hooksOnly ? ' --hooks' : ''} from undoing the rest (T-126)`, async () => {
+        const local = join(w.repo, '.git', 'hooks', 'pre-push.local')
+        for (const [name, bytes] of encodings) {
+          writeFileSync(hookFile(), Buffer.concat([Buffer.from('#!/bin/sh\n'), bytes]))
+          writeFileSync(local, ownHook)
+          const before = snapshot(w.home, w.repo)
+          await init(ref, ie(), { yes: true, ci: false }, say)
+          const [hooks, setUp] = [snapshot(join(w.repo, '.git', 'hooks')), snapshot(w.home, w.repo)]
+          // Whose it is cannot be told while it does not open: nothing is undone then (T-122).
+          const restore = patchFs(fsp => {
+            const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+            Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === hookFile() ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+          })
+          await assert.rejects(uninstall(ref, ie(), { yes: true, hooksOnly }, say), /EBUSY: resource busy/).finally(restore)
+          assert.deepEqual(snapshot(w.home, w.repo), setUp, name)
+          assert.ok((await uninstall(ref, ie(), { yes: true, hooksOnly }, say)) > 0, name)
+          assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), hooks, name)
+          assert.equal(spawnSync('git', ['config', '--local', '--get', 'alias.pm'], { cwd: w.repo, windowsHide: true }).status, 1)
+          await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+          assert.deepEqual(snapshot(w.home, w.repo), before, name)
+        }
+      })
+    }
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')

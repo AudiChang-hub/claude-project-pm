@@ -1173,7 +1173,11 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   const isRecorded = log.entries.some(e => e.kind === 'prepush' && relative(e.file, file) === '')
   // A folder that leads off this machine's disks is not looked into.
   if (isRecorded || !(await localRealpath(file).catch(() => null)) || !existsSync(join(hooksDir, 'pre-push.local'))) return null
-  const text = await textOf(file)
+  // One that is not UTF-8 is not init's to the letter either: it is no reason to stop (T-126), as one that does not open is.
+  const text = await textOf(file).catch(err => {
+    if (err instanceof NotUtf8Error) return null
+    throw err
+  })
   const command = text === null ? null : commandOfOwn(text)
 
   return command ? { kind: 'prepush', file, command, at: ie.now, existed: true, project: ref.key } : null
