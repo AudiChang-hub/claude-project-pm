@@ -93,7 +93,9 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
         isSeen = true
         if (age > STALE_LOCK_MS) await clearStale(lock)
       } catch {
-        // Gone between the open and the stat: try again at once.
+        // Gone between the open and the stat: try again at once. Or on its way out, held up by a program that still has
+        // it open, and not to be looked at: its folder names it until it is gone (T-120).
+        if (code === 'EPERM' || code === 'EACCES') isSeen = await isListed(lock)
       }
       // A lock being deleted is refused for a moment only; one refusal after another with no lock to see is the folder's.
       if (isSeen || (code !== 'EPERM' && code !== 'EACCES')) refusedSince = null
@@ -109,6 +111,11 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
     const held = await readFile(lock, 'utf8').catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : mine))
     if (held === mine) await unlink(lock).catch(() => {})
   }
+}
+
+/** Whether a file's folder names it; false for a folder that does not say. */
+async function isListed(file: string): Promise<boolean> {
+  return (await readdir(dirname(file)).catch(() => [] as string[])).includes(basename(file))
 }
 
 /**

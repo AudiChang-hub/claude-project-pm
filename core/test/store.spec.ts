@@ -646,6 +646,46 @@ describe('a lock left by a process that died (T-113)', () => {
     assert.ok(often.ms >= 9_000 && often.ms < 10_000, `${often.ms} ms`)
   })
 
+  // Windows refuses a lock whose deletion another program holds up, and may not say how old it is; its folder still names it.
+  const lingering = (fsp: Record<string, (...args: never[]) => unknown>, isThere: () => boolean, code: string) => {
+    const [stat, readdir] = [fsp.stat, fsp.readdir] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+    Object.assign(fsp, {
+      stat: async (...args: unknown[]) => (args[0] === `${file}.lock` && isThere() ? Promise.reject(Object.assign(new Error(`${code}: refused`), { code })) : stat!(...args)),
+      readdir: async (...args: unknown[]) => [...((await readdir!(...args)) as string[]), ...(args[0] === w.root && isThere() ? ['acme.json.lock'] : [])],
+    })
+  }
+
+  for (const code of ['EPERM', 'ENOENT']) {
+    test(`a lock that takes 7 seconds to be deleted is waited for and then taken, also where nothing but its folder tells it is there (${code}, T-120)`, async () => {
+      let isThere = true
+      const restore = patchFs(fsp => lingering(fsp, () => isThere, code))
+      try {
+        const { got, ms } = await take(
+          now => (now < 7_000 ? 'EPERM' : null),
+          now => (isThere = now < 7_000),
+        )
+        assert.equal(got, 'taken')
+        assert.ok(ms >= 7_000 && ms < 8_000, `${ms} ms`)
+      } finally {
+        restore()
+      }
+    })
+  }
+
+  test('a folder this account may neither write nor look into is still given up after about two seconds (T-120)', async () => {
+    const restore = patchFs(fsp => {
+      const refuse = (real: (...args: unknown[]) => Promise<unknown>, path: string) => async (...args: unknown[]) => (args[0] === path ? Promise.reject(Object.assign(new Error('EACCES: refused'), { code: 'EACCES' })) : real(...args))
+      Object.assign(fsp, { stat: refuse(fsp.stat as never, `${file}.lock`), readdir: refuse(fsp.readdir as never, w.root) })
+    })
+    try {
+      const { got, ms } = await take(() => 'EACCES')
+      assert.match(got, /EACCES: refused/)
+      assert.ok(ms > 2_000 && ms < 3_000, `${ms} ms`)
+    } finally {
+      restore()
+    }
+  })
+
   test('a holder that finishes late leaves the lock another has taken since', async () => {
     const lock = `${file}.lock`
     await withLock(file, async () => {
