@@ -5869,6 +5869,21 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   }
 }
 
+test('a mark in a transcript is read right after any line end, CR, U+2028 and U+2029 too, and nowhere else (T-127)', () => {
+  for (const said of ['Coupon field added.', '折扣碼欄位加好了。']) {
+    for (const end of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+      const word = parseLastWord(`[user] go on${end}[assistant] An older answer.${end}[user] and the rest?${end}[assistant] ${said}${end}[result] error (success), 2 turns`, '')
+      expect([JSON.stringify(end), word.said, word.isError]).toEqual([JSON.stringify(end), said, true])
+    }
+    // Not at the start of a line, it is part of what was said.
+    for (const mid of [' ', '\t', '\u0085', '\u00a0', '\u3000', 'x']) {
+      const word = parseLastWord(`[assistant] ${said}${mid}[assistant] is how a line begins.`, '')
+      expect(word.said).toContain('[assistant] is how a line begins.')
+      expect(word.said.startsWith(said)).toBe(true)
+    }
+  }
+})
+
 test('a turn that ran out of turns is no usage limit, whatever its last words (T-38)', () => {
   const at = new Date(NOW).toISOString()
   const word = parseLastWord(`[user] 繼續\n[assistant] ${HIT_LIMIT}\n[result] error_max_turns (success), 30 turns`, at)
