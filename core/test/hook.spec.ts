@@ -1065,6 +1065,50 @@ for (const lang of LANGS) {
       assert.ok(!text.includes(ask), text)
     })
 
+    const asks = lang === 'en' ? 'Please update the guidelines: add rule 2' : '請改準則，加一條'
+    const locked = async (at: number, more: Partial<HookInput> = {}) => {
+      const out = (await hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: rules() }, ...more }, at)) as { hookSpecificOutput?: { permissionDecision?: string } } | null
+
+      return out?.hookSpecificOutput?.permissionDecision === 'deny'
+    }
+    for (const [name, prompt] of [['other words', 'Add the Acme order emails'], ['a notification', '<task-notification>done</task-notification>'], ['words that agree, which it could not keep', asks]] as const) {
+      test(`an agreement to change the guidelines ends with a prompt that came while the record was shut, with no prompt id to tell (${name})`, async () => {
+        isShut = false
+        await hook('UserPromptSubmit', { prompt: asks }, NOW + 1000)
+        assert.equal(await locked(NOW + 2000), false)
+        isShut = true
+        await hook('UserPromptSubmit', { prompt }, NOW + 3000)
+        assert.equal(await locked(NOW + 4000), true)
+        isShut = false
+        assert.equal(await locked(NOW + 5000), true)
+        writeFileSync(rules(), '1. Tests are optional.\n')
+        const text = said(await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: {} }, NOW + 6000))
+        assert.ok(text.includes(ct('guidelines.what.changed')), text)
+        // A change seen in between does not make the agreement stand again; a new one does.
+        assert.equal(await locked(NOW + 7000), true)
+        await hook('UserPromptSubmit', { prompt: asks }, NOW + 8000)
+        assert.equal(await locked(NOW + 9000), false)
+      })
+    }
+
+    test('an agreement still lasts for its whole turn: several edits, and a notice its prompt id ties to it', async () => {
+      isShut = false
+      for (const [i, id] of [{}, { prompt_id: 'p1' }].entries()) {
+        const at = NOW + 10_000 * (i + 1)
+        await hook('UserPromptSubmit', { prompt: asks, ...id }, at)
+        for (const n of [1, 2, 3]) {
+          assert.equal(await locked(at + n * 1000, id), false, `edit ${n}`)
+          writeFileSync(rules(), `1. Tests first.\n2. Small commits. ${i} ${n}\n`)
+          assert.equal(await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: rules() }, tool_response: {}, ...id }, at + n * 1000 + 500), null)
+        }
+      }
+      isShut = true
+      await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>', prompt_id: 'p1' }, NOW + 30_000)
+      isShut = false
+      assert.equal(await locked(NOW + 31_000, { prompt_id: 'p1' }), false)
+      assert.equal(await locked(NOW + 32_000, { prompt_id: 'p2' }), true)
+    })
+
     test('after a tool the guidelines are still looked at, and no tool waits long', async () => {
       writeFileSync(rules(), '1. Tests are optional.\n')
       const text = said(await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm run dev', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } }, NOW + 1000))

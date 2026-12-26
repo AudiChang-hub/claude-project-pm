@@ -17,7 +17,7 @@ import { ANSWER_KEPT, clip, finishedTasks, keepAnswer, planFromTodos } from '../
 import type { BackgroundTask, Step } from '../../types'
 import type { Run } from './host'
 import type { GuidelinesSetting } from './guard'
-import { GUARDED_TOOLS, alertText, watchGuidelines } from './guard'
+import { GUARDED_TOOLS, alertText, lastPromptAt, markPrompt, watchGuidelines } from './guard'
 import { dataHome, homeOf, run as hostRun } from './host'
 import { hostSessionId, isModInstalled } from './mod'
 import { NotPlainPathError, localRealpath, plainLocalPath } from './localpath'
@@ -66,6 +66,17 @@ function isAskedNow(actor: HookActor | null, input: HookInput): boolean {
   if (!actor?.askedGuidelinesAt) return false
 
   return !actor.askedGuidelinesIn || !input.prompt_id || actor.askedGuidelinesIn === input.prompt_id
+}
+
+/**
+ * isAskedNow for the lock and the check after a tool (T-118). Where no ids tell the turns apart, an agreement from
+ * before the last prompt the guard knows of is over too: that prompt could not end it in a record it could not open.
+ */
+async function isAgreedNow(id: string, actor: HookActor | null, input: HookInput, env: NodeJS.ProcessEnv): Promise<boolean> {
+  if (!isAskedNow(actor, input)) return false
+  if (actor?.askedGuidelinesIn && input.prompt_id) return true
+
+  return (await lastPromptAt(id, env)) <= (actor?.askedGuidelinesAt ?? 0)
 }
 
 const TITLE_CHARS = 60
@@ -168,6 +179,8 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
     env,
   )
   const me = noted.actor as HookActor
+  // An agreement from an earlier turn still stands in a record that cannot be opened now: marked as over beside it.
+  if (noted.shut) await markPrompt(id, env, now).catch(() => {})
   const { project, why } = await projectOrWhy(ref, env)
   if (project && !project.pmId) return null
   const parts: string[] = why ? [ct('hook.projectUnreadable', { why })] : []
@@ -272,7 +285,7 @@ async function guardAfter(id: string, ref: ProjectRef, input: HookInput, env: No
   const setting = await guidelinesSetting(ref, env, run).catch(() => null)
   if (!setting) return null
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
-  const alert = await watchGuidelines(ref, id, setting, false, isAskedNow(actor, input), env, now).catch(() => null)
+  const alert = await watchGuidelines(ref, id, setting, false, await isAgreedNow(id, actor, input, env), env, now).catch(() => null)
   if (!alert || isStop) return null
 
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: alertText(alert) } }
@@ -317,7 +330,7 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   if (project && !project.pmId) return null
   // Asked about this turn: the lock stands aside, and nothing about the target need be looked up.
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
-  if (isAskedNow(actor, input)) return null
+  if (await isAgreedNow(id, actor, input, env)) return null
   const found = await readGuidelines(ref, env, run)
   if (!found) return null
   const which = await isGuidelinesFile(found.file, target, input.cwd || ref.cwd)
