@@ -57,6 +57,7 @@ export type Actor = {
   background?: BackgroundTask[]
   agents?: AgentRecord[]
   report?: Report
+  /** When it last reported: stays once a later turn has dropped `report` (T-134). */
   reportAt?: number
   /** The context its last main-loop request read (the Stop hook, from the transcript's tail: T-48), and when. */
   context?: { tokens: number; at: number }

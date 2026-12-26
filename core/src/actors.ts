@@ -68,7 +68,8 @@ export function trackOf(actor: Actor): Track {
 export function withReport(track: Track | null, actor: Actor | undefined): Track | null {
   if (!actor?.report) return track
   if (!track) return trackOf(actor)
-  if ((actor.reportAt ?? 0) <= (track.reportAt ?? 0)) return track
+  // The mod's time stays when its report is dropped (T-134): it outdoes the core's only while the report is there.
+  if ((actor.reportAt ?? 0) <= (track.report ? (track.reportAt ?? 0) : 0)) return track
 
   return { ...track, report: actor.report, reportAt: actor.reportAt ?? actor.lastSeenAt }
 }

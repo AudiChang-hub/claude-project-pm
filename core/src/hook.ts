@@ -316,11 +316,9 @@ async function stop(id: string, input: HookInput, env: NodeJS.ProcessEnv, now: n
       next.lastAnswer = keepAnswer(said, ANSWER_KEPT)
       next.ask = null
       if (tokens !== null) next.context = { tokens, at: now }
-      // A report from before this turn began spoke of the work as it stood then (the mod drops it the same way).
-      if (next.report && (next.reportAt ?? 0) < (next.promptAt ?? 0)) {
-        delete next.report
-        delete next.reportAt
-      }
+      // A report from before this turn began spoke of the work as it stood then (the mod drops it the same way). When it
+      // was made stays: steps lost before it hold nothing any more (stepsLost, T-134).
+      if (next.report && (next.reportAt ?? 0) < (next.promptAt ?? 0)) delete next.report
       // Claude Code says which background commands still run; an empty list settles every one it had.
       if (Array.isArray(input.background_tasks)) {
         const running = new Set(input.background_tasks.map(task => String((task as { id?: unknown })?.id ?? task)))

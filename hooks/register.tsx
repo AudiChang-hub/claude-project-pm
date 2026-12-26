@@ -436,8 +436,9 @@ export const register: Register = (on, options) => {
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).
         endedInError: e.reason === 'error',
         ...((t.recapAt ?? 0) > t.turnAt ? {} : { recap: null, ask: null }),
-        // Likewise a report: one made in an earlier turn no longer says where this turn left the work.
-        ...((t.reportAt ?? 0) > t.turnAt ? {} : { report: undefined, reportAt: undefined }),
+        // Likewise a report: one made in an earlier turn no longer says where this turn left the work. When it was made
+        // stays: steps lost before it hold nothing any more (modStepsLost, T-134).
+        ...((t.reportAt ?? 0) > t.turnAt ? {} : { report: undefined }),
       }))
       // The title is often given after the first turn.
       if (getMine() && !getMine()?.title) {

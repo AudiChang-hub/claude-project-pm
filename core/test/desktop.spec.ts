@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { t } from '../../hooks/messages'
 import { STATUS, ago, boardText, keyFile, kpiOf, projectKey, statusText } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
-import { ROUND_FRESH_MS, projectSessions, trackOf } from '../src/actors'
+import { ROUND_FRESH_MS, projectSessions, trackOf, withReport } from '../src/actors'
 import { boardCommand } from '../src/cli'
 import { runHook } from '../src/hook'
 import { actorFile } from '../src/host'
@@ -821,11 +821,36 @@ for (const lang of LANGS) {
       })
     }
 
+    for (const [name, record, reportedAt, isHeld, isNamed] of [
+      ['reported through the mod, then had a turn without a report', { reportAt: NOW - 60 * 60_000 }, null, false, true],
+      ['reported through the core, then had a turn without a report', {}, NOW - 60 * 60_000, false, true],
+      ['reported through the core before the damage alone', {}, NOW - 5 * 3_600_000, true, false],
+    ] as [string, Partial<Track>, number | null, boolean, boolean][]) {
+      test(`the mod's damaged record of a desktop session ${isHeld ? 'holds' : 'does not hold'} its item where it ${name} (T-134)`, async () => {
+        const file = paths(w.env).legacySession('local_word')
+        write(join(legacy, 'rounds', 'local_pm.json'), { sessions: { list, fetchedAt: NOW, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
+        writeFileSync(`${file}.damaged-${NOW - 3 * 3_600_000}-0a1b2c`, '{"id": "local_')
+        write(file, track('local_word', w.repo, { title: 'Fix the typo in order emails', turnAt: NOW - 20 * 60_000, planAt: 0, ...record }))
+        if (reportedAt !== null) write(paths(w.env).actor('local_word'), { id: 'local_word', tool: 'claude-code', title: 'Fix the typo in order emails', cwd: w.repo, state: 'idle', lastSeenAt: reportedAt, reportAt: reportedAt })
+        const { text } = await boardOf(w.ctx('local_pm'), ref, false)
+        const isOn = (key: 'ownerHeld' | 'stepsLost') => text.includes(t(`board.attention.${key}`, { code: 'T-01', text: 'Fix the typo in order emails' }).split(/\{(?:why|title)\}/)[0]!)
+        assert.deepEqual([isOn('ownerHeld'), isOn('stepsLost')], [isHeld, isNamed])
+        await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+        assert.equal((await loadProject(ref, w.env)).ledger.find(i => i.id === 1)!.status === 'done', !isHeld)
+      })
+    }
+
     test('the board says how to go on where the record of the desktop session that owns an item names no session (T-134)', async () => {
       writeFileSync(paths(w.env).legacySession('local_word'), '{}')
       const { text } = await boardOf(w.ctx('local_pm'), ref, false)
       const line = text.split('\n').find(one => one.startsWith(lang === 'en' ? '- [Owner to check] ' : '- [負責人待確認] '))
       assert.match(line ?? '', lang === 'en' ? /name another session or agent as its owner, or force the close once the user agrees/ : /把負責人（owner）改成另一個 Session 或 Agent，或在使用者同意後強制結案/)
+    })
+
+    test("a report the core holds counts as before beside a later one of the mod's that was dropped (T-134)", () => {
+      const report = { status: 'done', summary: 'Fixed the typo in 3 templates.' } as const
+      const reported = { id: 'local_word', tool: 'claude-code', title: '', cwd: w.repo, lastSeenAt: NOW, report, reportAt: NOW - 2_000 }
+      assert.deepEqual(withReport(track('local_word', w.repo, { reportAt: NOW - 1_000 }), reported)?.report, report)
     })
 
     for (const owner of ['claude-code:abc', 'local_word'] as const) {

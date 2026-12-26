@@ -9388,6 +9388,76 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     }
   }
 
+  // Once it has reported after the damage, that damage holds its items no more, a turn without a report later either.
+  for (const owner of ['local_open', 'local_gone', 'claude-code:abc'] as const) {
+    const ACTOR = `${CORE_DIR}/actors/${encodeURIComponent(owner)}.json`
+    const OWNERS = owner === 'claude-code:abc' ? ACTOR : `${DIR}/sessions/${owner}.json`
+    const KEPT = `${OWNERS}.damaged-${NOW - 3 * HOUR}-0a1b2c`
+    const mayMiss = lang === 'zh' ? '- [步驟可能有漏] 工作項目 T-01「Acme coupon field」：' : '- [Steps may be missing] Work item T-01 "Acme coupon field": '
+    const own = (more: object) => JSON.stringify(track(owner, { turnAt: NOW - 60_000, planAt: 0, ...more }))
+    const actor = (at: number) => JSON.stringify({ id: owner, tool: 'claude-code', title: 'Acme coupons', cwd: PROJECT, lastSeenAt: NOW - 60_000, turnAt: NOW - 60_000, state: 'idle', reportAt: at })
+    const cases: [string, [string, string][], boolean, boolean][] =
+      owner === 'claude-code:abc'
+        ? [['reported, then had a turn without a report', [[ACTOR, actor(NOW - HOUR)]], false, true]]
+        : [
+            ['reported through the mod, then had a turn without a report', [[OWNERS, own({ reportAt: NOW - HOUR })]], false, true],
+            ['reported through the core, then had a turn without a report', [[OWNERS, own({})], [ACTOR, actor(NOW - HOUR)]], false, true],
+            ['reported through the core before the damage alone', [[OWNERS, own({})], [ACTOR, actor(NOW - 5 * HOUR)]], true, false],
+          ]
+    for (const [name, records, isHeld, isNamed] of cases) {
+      test(`T-134 (${lang}): a session's damaged record ${isHeld ? 'holds' : 'does not hold'} its item where it ${name} (${owner})`, opts, async ($, on) => {
+        const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [KEPT, '{"id": "'], ...records])
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const board = await tool('board', {})
+        expect([board.includes(tag), board.includes(mayMiss)]).toEqual([isHeld, isNamed])
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe(isHeld ? 'open' : 'done')
+      })
+    }
+  }
+
+  // The same, by what the session does, one that works for a PM: its own record is found cut off at its start.
+  for (const [name, isHeld, isNamed] of [
+    ['reports, then has a turn without a report', false, true],
+    ['goes on with a plan its record does not hold, and wraps up', true, false],
+  ] as const) {
+    test(`T-134 (${lang}): the steps lost with a session's own damaged record ${isHeld ? 'hold' : 'do not hold'} its item where it ${name}`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, projectOf('local_boss', 'local_pm', { qa })], [MINE, JSON.stringify(track('local_pm', { plan: [{ content: 'Wire the Acme field', status: 'pending' }] })).slice(0, 90)]])
+      on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, () => ({ result: 'ok' }))
+      on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, () => ({ result: 'ok' }))
+      on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+      on('turn.complete', () => ({ text: '' }))
+      const { clock, start, tool, kept } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(33_000)
+      expect(await tool('ledger', CLOSE)).toContain(kept()[0]!)
+      let n = 0
+      const turn = async (work?: () => Promise<unknown>) => {
+        const turnId = `t${++n}`
+        await during(clock, $.turn.start({ text: '', turnId } as never))
+        await work?.()
+        await clock.advance(1_000)
+        await during(clock, $.turn.complete({ answer: 'You are welcome.', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as never))
+      }
+      await turn(async () => {
+        if (name.startsWith('reports')) await tool('report', { status: 'done', summary: 'Acme coupons are in.' })
+        else {
+          await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true } as never))
+          await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'The Acme tests are in.' } as never))
+        }
+      })
+      await turn()
+      await turn()
+      expect(JSON.parse(files.get(MINE)!).report).toBeUndefined()
+      const board = await tool('board', {})
+      expect([board.includes(tag), board.includes(lang === 'zh' ? '- [步驟可能有漏] 工作項目 T-01' : '- [Steps may be missing] Work item T-01')]).toEqual([isHeld, isNamed])
+      await tool('ledger', CLOSE)
+      expect(statusNow(files)).toBe(isHeld ? 'open' : 'done')
+    })
+  }
+
   test(`T-134 (${lang}): the board says how to go on where the record of the session that owns an item names no session`, opts, async ($, on) => {
     const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_open', { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [`${DIR}/sessions/local_open.json`, '{}']])
     const { clock, start, tool } = damagedWorld($, on, files)

@@ -1061,6 +1061,59 @@ for (const lang of LANGS) {
       assert.equal(await isDone(), true)
     })
 
+    test('once a session has reported after its record was damaged, a later turn without a report is not held for that damage again (T-134)', async () => {
+      const pm = () => w.ctx('claude-code:pm1')
+      await pmTool(pm(), { action: 'claim' })
+      await ledgerTool(pm(), { action: 'add', text: 'Acme coupon field', owner: ID })
+      const close = async () => (await ledgerTool(pm(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const isDone = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).ledger[0]!.status === 'done'
+      const linesOf = async (key: 'ownerHeld' | 'stepsLost') => (await boardTool(pm(), {})).text.split('\n').filter(line => line.startsWith(tr(`board.attention.${key}`, { code: 'T-01', text: 'Acme coupon field' }).split(/\{(?:why|title)\}/)[0]!))
+      const kept = () => readdirSync(paths(w.env).actors).filter(name => name.includes('.damaged-')).map(name => join(paths(w.env).actors, name))
+      const lost = lang === 'en' ? /its record was damaged and began anew/ : /它的紀錄壞掉過/
+      let at = NOW
+      const turn = async () => {
+        await hook('UserPromptSubmit', { prompt: 'Thanks' }, (at += 60_000))
+        await hook('Stop', { last_assistant_message: 'You are welcome.' }, (at += 1_000))
+      }
+      const report = (status: string) => {
+        w.advance(at + 1_000 - w.ctx(ID).now())
+        at += 1_000
+
+        return reportTool(w.ctx(ID), { status, summary: 'The coupon field' })
+      }
+      const damage = () => writeFileSync(paths(w.env).actor(ID), '{"id": "claude-')
+      await turn()
+      damage()
+      await turn()
+      assert.match(await close(), lost)
+      await report('done')
+      // The report is dropped with the next turn, as ever: two of them, for the second finds none to drop.
+      await turn()
+      await turn()
+      assert.equal((await actor()).report, undefined)
+      assert.deepEqual(await linesOf('ownerHeld'), [])
+      const lines = await linesOf('stepsLost')
+      assert.equal(lines.length, 1)
+      assert.ok(lines[0]!.includes(kept()[0]!), lines[0])
+      await close()
+      assert.equal(await isDone(), true)
+      // What it says or lists itself holds the item as ever.
+      await ledgerTool(pm(), { action: 'update', id: 1, status: 'open' })
+      await report('blocked')
+      assert.doesNotMatch(await close(), lost)
+      assert.equal(await isDone(), false)
+      await turn()
+      await hook('PostToolUse', { tool_name: 'TaskCreate', tool_input: { subject: 'Say so' }, tool_response: { task: { id: '7', subject: 'Say so' } } }, at)
+      assert.doesNotMatch(await close(), lost)
+      assert.equal(await isDone(), false)
+      // A damage after the report is another matter.
+      damage()
+      await turn()
+      assert.equal(kept().length, 2)
+      assert.match(await close(), lost)
+      assert.equal(await isDone(), false)
+    })
+
     for (const [name, listed] of [['a list with a step', ['Wire the field']], ['an empty list', []]] as const) {
       test(`the steps lost with a damaged record hold nothing once the whole list was written, ${name}, also after a task was added to it (T-135)`, async () => {
         const pm = () => w.ctx('claude-code:pm1')

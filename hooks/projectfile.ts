@@ -97,26 +97,27 @@ export function hasWholeList(record: { planAt?: unknown; taskIds?: unknown } | n
 /**
  * What went with a session's record of the core's, the file `base`, that was damaged and began anew as `record` (T-127):
  * the steps it had left are in the damaged one alone, `kept`. Null where none was, or the session has written its whole
- * task list since (hasWholeList). `hasReported`: it has said since where it stands.
+ * task list since (hasWholeList). `hasReported`: it has said since where it stands, in this turn or an earlier one: a
+ * later turn drops the report and leaves when it was made (T-134).
  */
-export function stepsLost(names: Iterable<string>, base: string, record: { planAt?: unknown; taskIds?: unknown; report?: unknown } | null): { kept: string; hasReported: boolean } | null {
+export function stepsLost(names: Iterable<string>, base: string, record: { planAt?: unknown; taskIds?: unknown; report?: unknown; reportAt?: unknown } | null): { kept: string; hasReported: boolean } | null {
   const kept = allKeptNames(names, base).at(-1)
   if (!kept || hasWholeList(record)) return null
 
-  return { kept, hasReported: !!record?.report }
+  return { kept, hasReported: !!record?.report || !!record?.reportAt }
 }
 
 /**
  * The same of a desktop session's record of the mod's (T-134). That one holds a step only once the session has written
  * its whole list since: to a list it does not hold, a plan's progress and wrap_up add none. `actor`: the core's record
- * of the session, with what it reported through the core's tool, which counts where it came after the damage.
+ * of the session, with when it reported through the core's tool, which counts where that came after the damage.
  */
-export function modStepsLost(names: Iterable<string>, base: string, record: { plan?: unknown; report?: unknown } | null, actor: { report?: unknown; reportAt?: number } | null): { kept: string; hasReported: boolean } | null {
+export function modStepsLost(names: Iterable<string>, base: string, record: { plan?: unknown; report?: unknown; reportAt?: unknown } | null, actor: { reportAt?: number } | null): { kept: string; hasReported: boolean } | null {
   const kept = allKeptNames(names, base).at(-1)
   if (!kept || (Array.isArray(record?.plan) && record.plan.length > 0)) return null
   const at = Number.parseInt(kept.slice(`${base}${DAMAGED}`.length), 10) || 0
 
-  return { kept, hasReported: !!record?.report || (!!actor?.report && (actor.reportAt ?? 0) >= at) }
+  return { kept, hasReported: !!record?.report || !!record?.reportAt || (actor?.reportAt ?? 0) >= at }
 }
 
 /** Of a folder's names, those the file `base` was ever put aside under, the oldest first (T-120). */

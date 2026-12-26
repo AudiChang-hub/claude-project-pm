@@ -136,7 +136,8 @@ export type CoreActor = { id?: unknown; title?: unknown; cwd?: unknown; report?:
 export function trackWithReport(track: Track | null, actor: CoreActor | null): Track | null {
   if (!actor?.report || typeof actor.report !== 'object') return track
   const reportAt = typeof actor.reportAt === 'number' ? actor.reportAt : typeof actor.lastSeenAt === 'number' ? actor.lastSeenAt : 0
-  if (track && reportAt <= (track.reportAt ?? 0)) return track
+  // The mod's time stays when its report is dropped (T-134): it outdoes the core's only while the report is there.
+  if (track && reportAt <= (track.report ? (track.reportAt ?? 0) : 0)) return track
   const base: Track = track ?? {
     id: typeof actor.id === 'string' ? actor.id : '',
     title: typeof actor.title === 'string' ? actor.title : '',

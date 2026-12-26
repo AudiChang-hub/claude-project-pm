@@ -71,7 +71,7 @@ export type Track = {
   agents?: AgentRecord[]
   /** What the session last reported through the report tool: the board goes by it over the session's words. */
   report?: Report
-  /** When the report was made, ms: a turn that ends after it without its own report drops it. */
+  /** When the session last reported, ms: a turn that ends after it without its own report drops `report`, not this (T-134). */
   reportAt?: number
   /** The version of the update messages this session's mod takes in (session.receive); absent before it could. */
   inbox?: number
