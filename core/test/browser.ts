@@ -32,11 +32,14 @@ const SWEEP_PS = [
   '$left -join " "',
 ].join('\n')
 
+/** How long ps may take to list the processes, well over what it needs (T-132). */
+const PS_LIMIT_MS = 30_000
+
 const ids = (out: string) => out.split(/\s+/).filter(Boolean).map(Number)
 
 /** The ids of the processes whose command line holds `profile` (ps on macOS and Linux). */
 async function posixUsing(profile: string): Promise<number[]> {
-  const out = await new Promise<string | null>(resolve => execFile('ps', ['-A', '-ww', '-o', 'pid=,args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout)))
+  const out = await new Promise<string | null>(resolve => execFile('ps', ['-A', '-ww', '-o', 'pid=,args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: PS_LIMIT_MS }, (err, stdout) => resolve(err ? null : stdout)))
   if (out === null) throw new Error('could not list the processes (ps)')
 
   return out
@@ -220,8 +223,28 @@ const at = (url: string, port: number) => Object.assign(new URL(url), { host: `1
 const CLOSE_GRACE_MS = 20_000
 const GONE_LIMIT_MS = 180_000
 
+/**
+ * How long a browser that listens may take to answer one step: a new page, the connection to it, one DevTools command
+ * (an expression's own waiting included). Without one a browser that stopped answering held a macOS run for 29 minutes,
+ * until GitHub cancelled it, and nothing said what was waited for (T-132).
+ */
+export const STEP_LIMIT_MS = 60_000
+
+/** The browser did not answer a step within its limit. */
+class NoAnswer extends Error {}
+
+/** `work`, or NoAnswer, naming `step`, once `limitMs` has passed. The timer keeps the test process running until then. */
+async function answered<T>(work: Promise<T>, limitMs: number, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([work, new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new NoAnswer(`the browser did not answer within ${limitMs / 1000} s, ${step}`)), limitMs)))])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export type Browser = {
-  /** Opens `url` at `width`, waits until `ready` (a JS expression) holds, and evaluates `expression` there. The page sees `scheme` (light unless given) and reduced motion only when `reducedMotion` is true, whatever the system says. */
+  /** Opens `url` at `width`, waits until `ready` (a JS expression) holds, and evaluates `expression` there. A step the browser does not answer in time ends the browser and throws, saying which (T-132). The page sees `scheme` (light unless given) and reduced motion only when `reducedMotion` is true, whatever the system says. */
   evaluate: <T>(url: string, ready: string, expression: string, options?: { width?: number; scheme?: 'light' | 'dark'; reducedMotion?: boolean }) => Promise<T>
   close: () => Promise<void>
   /** The browser's own temporary profile (--user-data-dir). */
@@ -262,18 +285,19 @@ async function freeBadPort(skip: ReadonlySet<number>): Promise<number | null> {
 /**
  * `before`: arguments given ahead of the browser's own (the tests' stand-in browser is a script). `startTimeoutMs`: how
  * long it may take to say where it listens. `port`: the DevTools port to ask for (0, the default, lets the system pick
- * one). A failed start throws once none of its processes runs, with the profile it had as `profile`.
+ * one). A failed start throws once none of its processes runs, with the profile it had as `profile`. `stepTimeoutMs`:
+ * how long each step after the start may take.
  *
  * A bad port is asked for after it was found free, but the browser binds it only later: another process may take it in
  * between (T-82). The browser cannot hold a port this process hands it, so that start fails at once and another free
  * bad port is tried, up to BAD_PORT_TRIES in all: the browser still listens on a bad port, reached through the relay.
  */
-export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, port = 0 }: { before?: string[]; startTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
+export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, stepTimeoutMs = STEP_LIMIT_MS, port = 0 }: { before?: string[]; startTimeoutMs?: number; stepTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
   const tried = new Set<number>()
   for (let asked = port; ; ) {
     tried.add(asked)
     try {
-      return await startBrowser(exe, { before, startTimeoutMs, askedPort: asked })
+      return await startBrowser(exe, { before, startTimeoutMs, stepTimeoutMs, askedPort: asked })
     } catch (err) {
       if (!(err as { portTaken?: boolean }).portTaken || !isBadPort(asked) || tried.size >= BAD_PORT_TRIES) throw err
       const next = await freeBadPort(tried)
@@ -284,7 +308,7 @@ export async function openBrowser(exe: string, { before = [], startTimeoutMs = 3
 }
 
 /** One start of the browser on `askedPort`; when another process holds that port, it fails at once with `portTaken`. */
-async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: { before: string[]; startTimeoutMs: number; askedPort: number }): Promise<Browser> {
+async function startBrowser(exe: string, { before, startTimeoutMs, stepTimeoutMs, askedPort }: { before: string[]; startTimeoutMs: number; stepTimeoutMs: number; askedPort: number }): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), 'pm-browser-'))
   const child: ChildProcess = spawn(exe, [...before, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--remote-debugging-port=${askedPort}`, `--user-data-dir=${profile}`, 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -330,25 +354,59 @@ async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: 
   child.unref()
   ;(child.stderr as Socket).unref()
 
-  const evaluate = async <T>(url: string, ready: string, expression: string, options: { width?: number; scheme?: 'light' | 'dark'; reducedMotion?: boolean } = {}): Promise<T> => {
-    const target = (await (await fetch(`http://127.0.0.1:${devtools.port}/json/new?about:blank`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }
+  /** Waits until no process with this browser's profile runs, ending those left from `graceMs` on, and removes the profile; throws when some did not end. */
+  const end = async (graceMs: number) => {
+    devtools.close()
+    const left = await sweep(profile, { graceMs, limitMs: GONE_LIMIT_MS }).catch((err: Error) => {
+      // The processes could not be listed: the browser and its own tree are ended without the list.
+      endNow(child)
+      throw err
+    })
+    removeProfile(profile)
+    if (left.length) throw new Error(`the browser's processes ${left.join(', ')} did not end`)
+  }
+
+  const evaluate: Browser['evaluate'] = async (url, ...rest) => {
+    try {
+      return await evaluateIn(url, ...rest)
+    } catch (err) {
+      if (!(err instanceof NoAnswer)) throw err
+      // A browser that stopped answering is of no more use: it is ended here, whatever the test does next.
+      let left = ''
+      if (OPEN.delete(child)) {
+        endNow(child)
+        left = await end(0).then(() => '', (e: Error) => `, and ${e.message}`)
+      }
+      throw new Error(`${err.message}${left}${lastSaid(said)}`)
+    }
+  }
+  const evaluateIn = async <T>(url: string, ready: string, expression: string, options: { width?: number; scheme?: 'light' | 'dark'; reducedMotion?: boolean } = {}): Promise<T> => {
+    // The address without its fragment, which holds the board's token.
+    const where = url.split('#')[0]
+    const inTime = <R>(work: Promise<R>, step: string) => answered(work, stepTimeoutMs, `on ${where}, waiting for ${step}`)
+    const opened = fetch(`http://127.0.0.1:${devtools.port}/json/new?about:blank`, { method: 'PUT' }).then(got => got.json() as Promise<{ webSocketDebuggerUrl: string }>)
+    const target = await inTime(opened, 'a new page (/json/new)')
     const ws = new WebSocket(at(target.webSocketDebuggerUrl, devtools.port))
-    await new Promise((ok, fail) => {
+    const connected = new Promise((ok, fail) => {
       ws.onopen = ok
       ws.onerror = fail
     })
+    await inTime(connected, 'the connection to the page')
     let next = 0
     const waiting = new Map<number, (message: { result?: unknown; error?: { message: string } }) => void>()
     ws.onmessage = event => {
       const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } }
       if (message.id && waiting.has(message.id)) waiting.get(message.id)!(message)
     }
-    const send = (method: string, params: Record<string, unknown> = {}) =>
-      new Promise<Record<string, unknown>>((ok, fail) => {
+    const send = (method: string, params: Record<string, unknown> = {}) => {
+      const answer = new Promise<Record<string, unknown>>((ok, fail) => {
         const id = ++next
         waiting.set(id, message => (message.error ? fail(new Error(message.error.message)) : ok((message.result ?? {}) as Record<string, unknown>)))
         ws.send(JSON.stringify({ id, method, params }))
       })
+
+      return inTime(answer, typeof params.expression === 'string' ? `${method}: ${params.expression.slice(0, 300)}` : method)
+    }
     // A promise is waited on, so an expression can watch the page for a while (T-58 QA: the hidden-tab pause). What the
     // page throws, at once or in that promise, is `thrown`: by value an error comes back as {}, never as a value (T-86).
     const run = async (expr: string) => {
@@ -359,8 +417,6 @@ async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: 
 
       return exceptionDetails ? { thrown: exceptionDetails.exception?.description ?? exceptionDetails.text ?? 'an exception' } : { value: result?.value }
     }
-    // The address without its fragment, which holds the board's token.
-    const where = url.split('#')[0]
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: options.width ?? 1280, height: 900, deviceScaleFactor: 1, mobile: false })
       // Both media features are always set, so a page looks the same on every machine: left unset, the browser takes
@@ -398,10 +454,7 @@ async function startBrowser(exe: string, { before, startTimeoutMs, askedPort }: 
     close: async () => {
       if (!OPEN.delete(child)) return
       await askToClose(devtools.port)
-      devtools.close()
-      const left = await sweep(profile, { graceMs: CLOSE_GRACE_MS, limitMs: GONE_LIMIT_MS })
-      removeProfile(profile)
-      if (left.length) throw new Error(`the browser's processes ${left.join(', ')} did not end`)
+      await end(CLOSE_GRACE_MS)
     },
   }
 }

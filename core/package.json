@@ -18,7 +18,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --import tsx --test \"test/*.spec.ts\"",
+    "test": "node --import tsx --test --test-timeout=600000 \"test/*.spec.ts\"",
     "typecheck": "node scripts/web-assets.mjs && tsc --noEmit",
     "build": "node scripts/build.mjs",
     "sea": "node scripts/sea.mjs",
