@@ -810,6 +810,50 @@ describe('a lock left by a process that died (T-113)', () => {
     assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')).sort(), ['acme.json.lock', 'acme.json.lock.gone'])
   })
 
+  for (const [step, written] of [['writeFile', ''], ['writeFile', '12'], ['close', '']] as const) {
+    test(`a lock that could not be written is known for one's own where the system has no birth time and gives the time of the last change (${step}${written && ', half written'}, T-120)`, async () => {
+      const lock = `${file}.lock`
+      const restore = patchFs(fsp => {
+        const [open, stat, rename] = [fsp.open, fsp.stat, fsp.rename] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+        // Each write and each rename changes it.
+        let changes = 0n
+        const noBirth = async (found: Promise<unknown>) => {
+          const stats = (await found) as Record<string, unknown>
+          if (typeof stats.birthtimeNs === 'bigint') stats.birthtimeNs = stats.ctimeNs = changes
+
+          return stats
+        }
+        Object.assign(fsp, {
+          open: async (...args: unknown[]) => {
+            const handle = (await open!(...args)) as Handle
+            if (args[0] !== lock) return handle
+            const whole = { stat: handle.stat!.bind(handle), write: handle.writeFile!.bind(handle), close: handle.close!.bind(handle) }
+            handle.stat = (...how) => noBirth(whole.stat(...how))
+            handle.writeFile = async text => {
+              if (step === 'close' || written) changes += 1n
+              await whole.write(step === 'close' ? text : written)
+              if (step === 'writeFile') throw noSpace()
+            }
+            if (step === 'close') handle.close = async () => whole.close().then(() => Promise.reject(noSpace()))
+
+            return handle
+          },
+          stat: (...args: unknown[]) => noBirth(stat!(...args)),
+          rename: async (...args: unknown[]) => {
+            await rename!(...args)
+            changes += 1n
+          },
+        })
+      })
+      try {
+        await assert.rejects(withLock(file, async () => 'taken'), /ENOSPC/)
+      } finally {
+        restore()
+      }
+      assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')), [])
+    })
+  }
+
   test('a holder that finishes late leaves the lock another has taken since', async () => {
     const lock = `${file}.lock`
     await withLock(file, async () => {

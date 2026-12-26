@@ -80,20 +80,21 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lock, 'wx', 0o600)
-      const made = await handle.stat({ bigint: true }).catch(() => null)
       // Made but not filled (a full disk): left there, it would stand for a holder that every later write waits for (T-120).
-      // Put away before the handle is closed: until then no other file can get its number.
       try {
         await handle.writeFile(mine)
       } catch (err) {
-        await dropUnfilled(lock, made)
+        // It may be empty or cut off, so its file number tells it: no other file can get that before the handle is closed.
+        const made = await handle.stat({ bigint: true }).catch(() => null)
+        await dropUnfilled(lock, async path => !!made && (await stat(path, { bigint: true })).ino === made.ino)
         await handle.close().catch(() => {})
         throw err
       }
       try {
         await handle.close()
       } catch (err) {
-        await dropUnfilled(lock, made)
+        // Closed perhaps, and its number free for another file: what was written tells it, where all of it is there.
+        await dropUnfilled(lock, async path => (await readFile(path, 'utf8')) === mine)
         throw err
       }
       break
@@ -147,13 +148,14 @@ async function clearStale(lock: string) {
 }
 
 /**
- * Takes away the lock this process made (`made`: that file, as it was then) and could not fill (T-120). The write may
- * have taken longer than STALE_LOCK_MS, and the lock there now be another's: that one is not touched. What a lock says
- * cannot tell them apart, for this one may be empty or cut off; which file it is does. Moved aside and looked at again
- * before it is deleted, as in clearStale, for one that changes hands in between: it goes back in its place.
+ * Takes away the lock this process made and could not fill (T-120). The write may have taken longer than STALE_LOCK_MS,
+ * and the lock there now be another's: that one is not touched. `isOwn` says whether a file is the one made here, by
+ * nothing that a write or a rename changes: a system without birth times gives that of the last change for one. Moved
+ * aside and looked at again before it is deleted, as in clearStale, for one that changes hands in between: it goes back
+ * in its place.
  */
-async function dropUnfilled(lock: string, made: { ino: bigint; birthtimeNs: bigint } | null) {
-  const isMade = (path: string) => stat(path, { bigint: true }).then(found => !!made && found.ino === made.ino && found.birthtimeNs === made.birthtimeNs, () => false)
+async function dropUnfilled(lock: string, isOwn: (path: string) => Promise<boolean>) {
+  const isMade = (path: string) => isOwn(path).catch(() => false)
   if (!(await isMade(lock))) return
   const aside = `${lock}.${process.pid}.${randomBytes(4).toString('hex')}`
   try {
