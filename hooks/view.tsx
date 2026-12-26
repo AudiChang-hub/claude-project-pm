@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, CiCheck, HeldAgent, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, CiCheck, HeldOwner, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
@@ -42,7 +42,7 @@ const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
-const heldAgents = atom({ plugin: 'project-pm', key: 'heldAgents' } as const, {} as Record<string, HeldAgent>)
+const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
@@ -215,7 +215,7 @@ async function readPaneInputs($: EngineInterface) {
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const liveFigures = await read($, liveContext)
   const gone = await read($, goneOwners)
-  const held = await read($, heldAgents)
+  const held = await read($, heldOwners)
   const now = await $.clock.now()
 
   return { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now }

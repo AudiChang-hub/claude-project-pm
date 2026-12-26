@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
 
-import type { AgentRecord, CiCheck, HeldAgent, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import type { AgentRecord, CiCheck, HeldOwner, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
@@ -109,7 +109,7 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
-const heldAgents = atom({ plugin: 'project-pm', key: 'heldAgents' } as const, {} as Record<string, HeldAgent>)
+const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 
@@ -1492,7 +1492,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
       () => verifyPushes($, list, asked),
       () => noteGone($, list),
       async () => (self?.isPm ? checkAgents($) : undefined),
-      async () => (self?.isPm ? checkHeldAgents($) : undefined),
+      async () => (self?.isPm ? checkHeldOwners($) : undefined),
       () => rememberShown($, list, asked),
       () => announce($),
       () => saveRound($),
@@ -2257,7 +2257,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
   const isIncludingDone = input.include_done === true
   const live = await read($, liveContext)
   const gone = await read($, goneOwners)
-  const held = await read($, heldAgents)
+  const held = await read($, heldOwners)
   const groups = groupProjects(state.list)
   const chosen: Project[] =
     input.scope === 'all' || !self
@@ -2285,7 +2285,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         // Only the PM's own project's board holds its agents; any other cannot tell an agent owner's state.
         // As the PM marked them (agent_done, T-74), also through the core before the next check takes the mark in.
         agents: self?.isPm && p.key === self.projectKey ? markedAgents(agentRecords(), files[p.key]?.agentMarks) : undefined,
-        heldAgents: self?.isPm && p.key === self.projectKey ? held : undefined,
+        heldOwners: self?.isPm && p.key === self.projectKey ? held : undefined,
         now,
         isIncludingDone,
         live,
@@ -2343,7 +2343,7 @@ async function formerAgent($: EngineInterface, written: string): Promise<AgentRe
 }
 
 /** What keeps an agent the PM has no record of from counting as delivered, or null: `unread` (agentsUnread), or the record the PM before it left (T-122). */
-async function unrecordedHold($: EngineInterface, written: string, project: ProjectFile, unread: string | null, found: AgentRecord | null): Promise<HeldAgent | null> {
+async function unrecordedHold($: EngineInterface, written: string, project: ProjectFile, unread: string | null, found: AgentRecord | null): Promise<HeldOwner | null> {
   if (unread) return { why: t('blocker.agentUnknown', { id: shortId(written), why: unread }), hasDelivered: false }
   if (!found) return null
   const former = markedAgents([found], project.agentMarks)[0]!
@@ -2359,12 +2359,12 @@ const formerFound = new Map<string, { one: AgentRecord | null; at: number }>()
 const FORMER_AGAIN_MS = 10 * 60_000
 
 /** Which agents the open work items name that the PM has no record of, though they may not have delivered: for its boards (T-122). */
-async function checkHeldAgents($: EngineInterface) {
+async function checkHeldOwners($: EngineInterface) {
   const self = await read($, me)
   const project = self ? (await read($, projects))[self.projectKey] : undefined
   const owners = (project?.ledger ?? []).flatMap(i => (i.status === 'open' && i.owner && isAgentId(i.owner) ? [heldKey(i.owner)] : []))
   const missing = [...new Set(owners)].filter(id => !agentRecords().some(a => isSameId(`${AGENT_OWNER}${a.id}`, id)))
-  const next: Record<string, HeldAgent> = {}
+  const next: Record<string, HeldOwner> = {}
   if (project && missing.length) {
     const unread = await agentsUnread($)
     const now = await $.clock.now()
@@ -2377,7 +2377,7 @@ async function checkHeldAgents($: EngineInterface) {
       if (hold) next[id] = hold
     }
   }
-  if (!sameJson(await read($, heldAgents), next)) await update($, heldAgents, () => next)
+  if (!sameJson(await read($, heldOwners), next)) await update($, heldOwners, () => next)
 }
 
 /** Why the owner's work cannot be counted done yet, or null when nothing stands in the way. */

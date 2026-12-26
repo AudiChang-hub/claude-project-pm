@@ -14,6 +14,7 @@ import { legacyHome } from './host'
 import { DESKTOP_ID } from './mod'
 import type { ProjectRef } from './project'
 import { loadActors, loadLegacyTrack, readJsonFile } from './store'
+import type { UnreadTrack } from './store'
 import type { Actor } from './types'
 
 /** How long the PM's last round counts as now: the mod makes one every 30 s while the desktop app runs. */
@@ -155,6 +156,8 @@ export type ProjectSessions = {
   push: Record<string, PushCheck>
   /** The PM's agents: in its actor record, or in a desktop PM's track. */
   agents: AgentRecord[]
+  /** The owners asked for whose record is there but cannot be read, by id: why (T-122). */
+  unread: Record<string, UnreadTrack>
 }
 
 /**
@@ -169,6 +172,13 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
   for (const actor of actors) tracks[actor.id] = trackOf(actor)
   const wanted = new Set(owners.map(o => o.trim()))
   const round = await desktopRound(pmId, now, env)
+  const unread: Record<string, UnreadTrack> = {}
+  const trackOfDesktop = async (id: string) => {
+    const kept = await loadLegacyTrack(id, env)
+    if (kept.unread && wanted.has(id)) unread[id] = kept.unread
+
+    return kept.track
+  }
   const everyone: Session[] = []
   const mine: Session[] = []
   for (const one of round?.list ?? []) {
@@ -177,7 +187,7 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
     if (isMine) mine.push(one)
     // Only the tracks the board reads: this project's sessions, and the owners its items name.
     if (!isMine && !wanted.has(one.id)) continue
-    const track = withReport(await loadLegacyTrack(one.id, env), actorById.get(one.id))
+    const track = withReport(await trackOfDesktop(one.id), actorById.get(one.id))
     if (track) tracks[one.id] = track
     else delete tracks[one.id]
   }
@@ -197,7 +207,7 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
     if (!id || everyone.some(s => s.id === id)) continue
     // A desktop session (local_…) no list holds: its track is in the mod's folder; the desktop app alone knows if it still runs.
     const actor = actorById.get(id)
-    const track = withReport(await loadLegacyTrack(id, env), actor) ?? (actor ? trackOf(actor) : null)
+    const track = withReport(await trackOfDesktop(id), actor) ?? (actor ? trackOf(actor) : null)
     const activeTime = track ? Math.max(track.turnAt, track.turnStartedAt ?? 0, track.planAt, track.reportAt ?? 0) : 0
     // Not in the app's list, and nothing since it was taken: archived, an owner gone as the pane has it (T-59). What is
     // kept of it says whether it had finished (T-114).
@@ -211,11 +221,11 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
     everyone.push({ id, title: track.title || id, cwd: track.cwd, isRunning: false, lastActivityAt: new Date(Math.max(track.turnAt, track.planAt, track.reportAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false })
   }
   // The PM's agents: a desktop PM's mod keeps them in its track, the core in its actor record. Its track names it too.
-  const pmTrack = pmId && round ? withReport(await loadLegacyTrack(pmId, env), actorById.get(pmId)) : null
+  const pmTrack = pmId && round ? withReport((await loadLegacyTrack(pmId, env)).track, actorById.get(pmId)) : null
   if (pmId && pmTrack) tracks[pmId] = pmTrack
   const agents = [...(pmTrack?.agents ?? []), ...(pmId ? (actorById.get(pmId)?.agents ?? []) : [])].filter((a, i, all) => all.findIndex(b => b.id === a.id) === i)
 
-  return { sessions: mine, everyone, archived, gone, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents }
+  return { sessions: mine, everyone, archived, gone, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents, unread }
 }
 
 /** How many sessions the mod asks the desktop app for (hooks/actions.ts refresh, list_sessions' limit). */

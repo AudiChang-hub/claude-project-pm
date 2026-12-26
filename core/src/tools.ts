@@ -65,7 +65,7 @@ import {
   statusOf,
 } from '../../hooks/sessions'
 import type { BoardInput, GoneOwner, GoneSession, Kpi, Status } from '../../hooks/sessions'
-import type { AgentRecord, AgentState, CiCheck, HeldAgent, LastWord, PushCheck, Session, Step, Track } from '../../types'
+import type { AgentRecord, AgentState, CiCheck, HeldOwner, LastWord, PushCheck, Session, Step, Track } from '../../types'
 import { activeAt, projectSessions, trackOf } from './actors'
 import type { ProjectSessions } from './actors'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, hasWorkLeft, needsHandoff } from '../../hooks/context'
@@ -159,7 +159,7 @@ async function isInHead(ctx: Ctx, ref: ProjectRef, commit: string): Promise<bool
 const agentIdOf = (owner: string) => heldKey(owner).replace(/^agent:/, '')
 
 /** What keeps an agent the PM has no record of from counting as delivered, or null (the mod's unrecordedHold, T-122). */
-async function unrecordedHold(ctx: Ctx, ref: ProjectRef, owner: string, marks: CoreProject['agentMarks'], unread: string | null, found: AgentRecord | null): Promise<HeldAgent | null> {
+async function unrecordedHold(ctx: Ctx, ref: ProjectRef, owner: string, marks: CoreProject['agentMarks'], unread: string | null, found: AgentRecord | null): Promise<HeldOwner | null> {
   if (unread) return { why: t('blocker.agentUnknown', { id: shortId(owner), why: unread }), hasDelivered: false }
   if (!found) return null
   const former = markedAgents([found], marks)[0]!
@@ -169,13 +169,26 @@ async function unrecordedHold(ctx: Ctx, ref: ProjectRef, owner: string, marks: C
   return why ? { why, hasDelivered: hasDelivered(former) } : null
 }
 
+/** Why an owner's own record cannot be read, in words, or null. */
+function unreadOwner(found: ProjectSessions, owner: string): string | null {
+  const id = Object.keys(found.unread).find(one => isSameId(one, owner))
+  if (!id) return null
+  const one = found.everyone.find(s => s.id === id)
+
+  return found.unread[id]!(one ? sessionName(one, found.tracks[id]) : shortId(id))
+}
+
 /** What formerAgent found for the board, by its data folder and the agent's id: that record is not kept up, and a web board asks every few seconds. */
 const formerFound = new Map<string, { one: AgentRecord | null; at: number }>()
 const FORMER_AGAIN_MS = 10 * 60_000
 
-/** The open work items' agents the PM has no record of, though they may not have delivered: for the board (the mod's checkHeldAgents, T-122). */
-async function heldAgentsOf(ctx: Ctx, ref: ProjectRef, project: CoreProject, found: ProjectSessions): Promise<Record<string, HeldAgent>> {
-  const held: Record<string, HeldAgent> = {}
+/**
+ * The open work items' owners whose record is missing though they may not have delivered, for the board (T-122): agents
+ * the PM has no record of (the mod's checkHeldOwners), and sessions whose own record cannot be read.
+ */
+async function heldOwnersOf(ctx: Ctx, ref: ProjectRef, project: CoreProject, found: ProjectSessions): Promise<Record<string, HeldOwner>> {
+  const held: Record<string, HeldOwner> = {}
+  for (const id of Object.keys(found.unread)) held[heldKey(id)] = { why: unreadOwner(found, id)!, hasDelivered: false }
   const owners = new Set(project.ledger.flatMap(i => (i.status === 'open' && i.owner && isAgentId(i.owner) ? [heldKey(i.owner)] : [])))
   for (const a of found.agents) owners.delete(heldKey(`agent:${a.id}`))
   if (owners.size === 0) return held
@@ -221,10 +234,12 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
     return (await unrecordedHold(ctx, ref, owner, marks, unread, unread ? null : await formerAgent(agentIdOf(owner), ctx.env)))?.why ?? null
   }
   const one = everyone.find(s => isSameId(s.id, owner))
+  // Nothing else that is known of a session stands for its own record (T-122): one that cannot be read holds the close.
+  const unread = unreadOwner(found, owner)
   if (!one) {
     const gone = found.gone.find(g => isSameId(g.session.id, owner))
 
-    return gone ? goneBlocker(await goneWithFacts(ctx, gone, found)) : null
+    return (gone && goneBlocker(await goneWithFacts(ctx, gone, found))) || unread
   }
   const track = hasReport(tracks[one.id]) ? tracks[one.id] : undefined
   // Its transcript is being read again by the PM's mod (T-100): the status held on its last word meanwhile is what the
@@ -234,7 +249,7 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
   const kept = found.ci[one.id] || found.push[one.id] ? { ci: found.ci[one.id], push: found.push[one.id] } : null
   const { ci, push } = kept ?? (await factsFor(ctx, one.id, one.cwd, track, words[one.id]))
   const status = statusOf(one, track, words[one.id], ctx.now(), ci, push)
-  if (!BLOCKING[status]) return null
+  if (!BLOCKING[status]) return unread
   const said = quoteOf(track, words[one.id])
   // Stopped midway by an error (T-112): the error's own words, where the transcript gave them.
   const error = status === 'open' ? errorEndOf(one, track, words[one.id])?.said : null
@@ -781,7 +796,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     if (found.errors.length) sessionsError = found.errors.join('; ')
   } catch (err) {
     sessionsError = err instanceof Error ? err.message : String(err)
-    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], gone: [] as GoneSession[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [] }
+    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], gone: [] as GoneSession[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [], unread: {} }
   }
   // The PM is not one of the sessions it follows (the desktop app's list leaves the asking session out too).
   found = { ...found, sessions: found.sessions.filter(s => s.id !== project.pmId) }
@@ -832,7 +847,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     // Every project's: an owner may work from another project's folder, as the pane reads it (T-59).
     ledgers: { ...Object.fromEntries((await keptProjects(ctx.env)).map(one => [projectRefOf(one.path).key, one.ledger])), [ref.key]: project.ledger },
     agents: agents.length ? agents : undefined,
-    heldAgents: await heldAgentsOf(ctx, ref, project, found),
+    heldOwners: await heldOwnersOf(ctx, ref, project, found),
     now,
     isIncludingDone,
     thresholds: await coreThresholds(ctx.env),

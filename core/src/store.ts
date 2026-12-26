@@ -560,14 +560,21 @@ export async function loadActors(env: NodeJS.ProcessEnv = process.env): Promise<
   return { actors, errors }
 }
 
-/** A desktop session's track (the mod's sessions/<id>.json), read only: an owner the core's actors do not hold. */
-export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = process.env): Promise<Track | null> {
-  if (!/^local_[\w-]+$/.test(id)) return null
-  try {
-    return await readJsonFile<Track>(paths(env).legacySession(id))
-  } catch {
-    return null
-  }
+/** Why a session's record cannot be read, in words, for the name its owner goes by (T-122). */
+export type UnreadTrack = (title: string) => string
+
+/**
+ * A desktop session's track (the mod's sessions/<id>.json), read only: an owner the core's actors do not hold. `unread`
+ * where there is one that cannot be opened, or is damaged: that is not a session without one (T-122).
+ */
+export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = process.env): Promise<{ track: Track | null; unread?: UnreadTrack }> {
+  if (!/^local_[\w-]+$/.test(id)) return { track: null }
+  const file = paths(env).legacySession(id)
+  const copy = await readCopy(file)
+  if (copy.state === 'closed') return { track: null, unread: title => t('blocker.sessionShut', { title, file, reason: copy.reason }) }
+  if (copy.state === 'damaged') return { track: null, unread: title => t('blocker.sessionDamaged', { title, file }) }
+
+  return { track: copy.state === 'sound' ? (copy.file as Track) : null }
 }
 
 /**
