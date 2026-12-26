@@ -9388,6 +9388,15 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     }
   }
 
+  test(`T-134 (${lang}): the board says how to go on where the record of the session that owns an item names no session`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_open', { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [`${DIR}/sessions/local_open.json`, '{}']])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(33_000)
+    const line = (await tool('board', {})).split('\n').find(one => one.startsWith(tag)) ?? ''
+    expect(line).toMatch(lang === 'zh' ? /把負責人（owner）改成另一個 Session 或 Agent，或在使用者同意後強制結案/ : /name another session or agent as its owner, or force the close once the user agrees/)
+  })
+
   test(`T-134 (${lang}): the steps lost with a record that is found damaged only now hold the item too`, opts, async ($, on) => {
     // The PM's own session: its record is cut off, and put aside at its start.
     const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_pm', { qa })], [MINE, JSON.stringify(track('local_pm', { plan: [{ content: 'Wire the Acme field', status: 'pending' }] })).slice(0, 90)]])

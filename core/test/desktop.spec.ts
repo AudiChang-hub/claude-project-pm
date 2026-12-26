@@ -821,6 +821,13 @@ for (const lang of LANGS) {
       })
     }
 
+    test('the board says how to go on where the record of the desktop session that owns an item names no session (T-134)', async () => {
+      writeFileSync(paths(w.env).legacySession('local_word'), '{}')
+      const { text } = await boardOf(w.ctx('local_pm'), ref, false)
+      const line = text.split('\n').find(one => one.startsWith(lang === 'en' ? '- [Owner to check] ' : '- [負責人待確認] '))
+      assert.match(line ?? '', lang === 'en' ? /name another session or agent as its owner, or force the close once the user agrees/ : /把負責人（owner）改成另一個 Session 或 Agent，或在使用者同意後強制結案/)
+    })
+
     for (const owner of ['claude-code:abc', 'local_word'] as const) {
       test(`a work item is not closed, nor awaiting QA, where what its owner reported to the core cannot be read (${owner}, T-126)`, async () => {
         const file = paths(w.env).actor(owner)
