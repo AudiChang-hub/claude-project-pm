@@ -129,28 +129,69 @@ export function prePushScript(command: string): string {
 /** A file that is there and cannot be read: it is never written over or taken for one that is not there (T-122). */
 export class UnreadFileError extends StoreError {}
 
+/** One that is not UTF-8 (T-126): written back it would be garbled. `bytes` is what it holds. */
+class NotUtf8Error extends UnreadFileError {
+  constructor(
+    message: string,
+    readonly bytes: Buffer,
+  ) {
+    super(message)
+  }
+}
+
+/** The text of a file's bytes, which written back gives the very same ones, or null: not UTF-8, or UTF-16 told by its zero bytes. */
+function utf8In(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 /**
  * A file's text, or null when there is none. A repository's CLAUDE.md (or v1.0's AGENTS.md) may be a committed link that leads
  * off this machine's disks: that is an error (NotPlainPathError) before anything is read, never "no file" (init would
- * then write one through it). So is one that is there and cannot be read (UnreadFileError, T-122), looked at once more
- * a moment later: another program may only have had it open.
+ * then write one through it). So is one that is there and cannot be read (UnreadFileError, T-122), or is not UTF-8
+ * (T-126), looked at once more a moment later: another program may only have had it open.
  */
 async function textOf(file: string): Promise<string | null> {
   const real = await localRealpath(file)
   for (let look = 0; ; look++) {
+    let why: UnreadFileError
     try {
-      return await readFile(real ?? file, 'utf8')
+      const bytes = await readFile(real ?? file)
+      const text = utf8In(bytes)
+      if (text !== null) return text
+      why = new NotUtf8Error(ct('install.notUtf8', { file }), bytes)
     } catch (err) {
       // No file there: nothing, a folder on the way that is none, or a folder of that name.
       if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null
-      if (look) throw new UnreadFileError(ct('install.fileUnread', { file, reason: (err as Error).message }), { cause: err })
-      await sleep(LOOK_AGAIN_MS[0]!)
+      why = new UnreadFileError(ct('install.fileUnread', { file, reason: (err as Error).message }), { cause: err })
     }
+    if (look) throw why
+    await sleep(LOOK_AGAIN_MS[0]!)
   }
 }
 
-/** textOf, for a look before anything is changed: it throws UnreadFileError as that does; a link that leads to nothing is said where it is changed. */
-async function checkReadable(file: string): Promise<string | null> {
+/**
+ * textOf for a file that is only changed where it holds what init put in: one without, a person's own hook in Big5 say,
+ * need not be UTF-8, and its bytes stand for its text then (T-126). That text is never written back.
+ */
+async function lookedInto(file: string): Promise<string | null> {
+  try {
+    return await textOf(file)
+  } catch (err) {
+    if (!(err instanceof NotUtf8Error)) throw err
+    const text = err.bytes.toString('latin1')
+    if (text.includes(START) || text.includes(SH_START)) throw err
+
+    return text
+  }
+}
+
+/** textOf (or lookedInto), for a look before anything is changed: it throws UnreadFileError as that does; a link that leads to nothing is said where it is changed. */
+async function checkReadable(file: string, look = textOf): Promise<string | null> {
   try {
     await linkedFile(file)
   } catch (err) {
@@ -159,7 +200,7 @@ async function checkReadable(file: string): Promise<string | null> {
     return null
   }
 
-  return textOf(file)
+  return look(file)
 }
 
 /** What the system says of a link that leads to nothing: no such file, a file where a folder should be, a link that leads to itself. */
@@ -316,13 +357,13 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   changes.push({ kind: 'text', file: claudeFile, block: claudeSection(), ...claudeLink })
   const skill = join(claudeHome, 'skills', 'project-pm', 'SKILL.md')
   const skillLink = await linkOf(skill)
-  const skillNow = await textOf(skill)
+  const skillNow = await lookedInto(skill)
   if (skillNow !== null && !skillNow.includes(START)) notes.push(ct('init.skillTaken', { file: skill }))
   else changes.push({ kind: 'whole', file: skill, text: skillText(), ...skillLink })
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (hooksDir) {
     const hook = join(hooksDir, 'pre-push')
-    await checkReadable(hook)
+    await checkReadable(hook, lookedInto)
     changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
@@ -333,7 +374,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   if (options.ci) {
     const workflow = join(ref.path, '.github', 'workflows', 'project-pm-qa.yml')
     const link = await linkOf(workflow)
-    const now = await textOf(workflow)
+    const now = await lookedInto(workflow)
     if (now !== null && !now.includes(SH_START)) notes.push(ct('init.ciTaken', { file: workflow }))
     else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...link })
   }
@@ -536,7 +577,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       return { ...change, at, existed: prior !== null, backup, after, root: ie.home, prior }
     }
     case 'prepush': {
-      const prior = await textOf(change.file)
+      const prior = await lookedInto(change.file)
       const isOursAlready = prior !== null && prior.includes(SH_START)
       // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
       // stands beside it was moved aside for it, and goes back at uninstall.
@@ -589,14 +630,14 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     case 'whole':
     case 'hooks': {
       const linked = await linkedFile(done.file)
-      const now = await textOf(done.file)
+      const now = await (done.kind === 'hooks' ? textOf : lookedInto)(done.file)
       if (now === null) return
       // A file init made that has become a link since is not removed: it loses what init put in, below.
       if (now === done.after && (done.existed || !linked)) {
         if (done.existed && done.backup && existsSync(done.backup)) {
           await copyFile(done.backup, linked ?? done.file)
           // A copy made when init ran again over a file changed since may still hold an older section of ours.
-          const back = await textOf(done.file)
+          const back = await lookedInto(done.file)
           if (back !== null && done.kind === 'text' && back.includes(START)) await writeThrough(done.file, withoutBlock(back))
         } else if (!done.existed) await removeMade(done.file, done.root)
 
@@ -623,12 +664,12 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       }
       const rest = withoutBlock(now, done.sep)
       if (!done.existed && !linked && !rest.trim()) await removeMade(done.file, done.root)
-      else await writeThrough(done.file, rest)
+      else if (rest !== now) await writeThrough(done.file, rest)
 
       return
     }
     case 'prepush': {
-      const now = await textOf(done.file)
+      const now = await lookedInto(done.file)
       if (now !== null && now.includes(SH_START)) await unlink(done.file)
       const local = join(dirname(done.file), 'pre-push.local')
       if (done.existed && existsSync(local) && !existsSync(done.file)) await rename(local, done.file)
@@ -720,7 +761,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
     case 'retire':
       return async () => undefined
     default: {
-      const prior = await textOf(change.file)
+      const prior = await (change.kind === 'prepush' ? lookedInto : textOf)(change.file)
       // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
       const mode = prior === null ? null : (await stat(change.file)).mode & 0o7777
       const aside = join(dirname(change.file), 'pre-push.local')
@@ -729,6 +770,8 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return async () => {
         if (change.kind === 'prepush' && !wasAside && existsSync(aside)) return rename(aside, change.file)
         if (prior === null) return unlink(change.file).catch(() => undefined)
+        // A person's own hook is only ever moved aside: it is still there, as it was.
+        if (change.kind === 'prepush' && !prior.includes(SH_START)) return
         await (change.kind === 'prepush' ? writeAtomic(change.file, prior, { isPrivate: false }) : writeThrough(change.file, prior))
         if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
       }
@@ -896,7 +939,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
 
     return 0
   }
-  for (const entry of chosen) if ('file' in entry && entry.kind !== 'copy') await checkReadable(entry.file)
+  for (const entry of chosen) if ('file' in entry && entry.kind !== 'copy') await checkReadable(entry.file, entry.kind === 'hooks' ? textOf : lookedInto)
   for (const entry of chosen) say(ct('uninstall.item', { what: describe(entry).split('\n')[0]! }))
   if (!options.yes) {
     say(ct('uninstall.dryRun'))

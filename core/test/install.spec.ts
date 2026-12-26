@@ -540,6 +540,91 @@ for (const lang of LANGS) {
       assert.match(ct('link.unread', { file: 'X', target: 'Y', reason: 'Z' }), lang === 'en' ? /^X is a link, but what it leads to, Y, cannot be looked at \(Z\).*It stops here.*your account/ : /^X 是連結，但是它指到的 Y 現在看不到（Z）.*先停在這裡.*你的帳號/)
     })
 
+    // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
+    const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
+    const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])
+    const encodings = [['Big5', BIG5], ['UTF-16', UTF16], ['UTF-16 without a mark', Buffer.from('# Acme rules\n', 'utf16le')]] as const
+
+    test('a CLAUDE.md or settings.json that is not UTF-8 is never rewritten: init stops before anything is changed, and says what to do (T-126)', async () => {
+      const files = [join(w.repo, 'CLAUDE.md'), join(claude(), 'settings.json')]
+      for (const file of files) {
+        const own = existsSync(file) ? readFileSync(file) : null
+        for (const [name, bytes] of encodings) {
+          writeFileSync(file, bytes)
+          const before = snapshot(w.home, w.repo)
+          for (const yes of [false, true]) {
+            said = []
+            const why = ct('install.notUtf8', { file })
+            assert.deepEqual(await init(ref, ie(), { yes, ci: true }, say), { applied: [], notes: [why], failed: [why], changes: [] }, name)
+            assert.deepEqual(said, [why])
+          }
+          assert.deepEqual(snapshot(w.home, w.repo), before, name)
+        }
+        if (own) writeFileSync(file, own)
+        else rmSync(file)
+      }
+      assert.match(ct('install.notUtf8', { file: 'X' }), lang === 'en' ? /^X is not saved as UTF-8 .*it stops here.*left as it was.*"Save as"/ : /^X 不是用 UTF-8 .*先停在這裡.*沒有被改動.*另存新檔/)
+      await roundTrip()
+    })
+
+    test('a file saved in another encoding after init stops an update and uninstall, with nothing garbled (T-126)', async () => {
+      const file = join(w.repo, 'CLAUDE.md')
+      await init(ref, ie(), { yes: true, ci: true }, say)
+      const skill = join(claude(), 'skills', 'project-pm', 'SKILL.md')
+      const workflow = join(w.repo, '.github', 'workflows', 'project-pm-qa.yml')
+      const hook = join(w.repo, '.git', 'hooks', 'pre-push')
+      for (const one of [file, skill, workflow, hook]) {
+        const whole = readFileSync(one)
+        writeFileSync(one, Buffer.concat([whole, BIG5]))
+        const before = snapshot(w.home, w.repo)
+        const why = ct('install.notUtf8', { file: one })
+        assert.deepEqual((await init(ref, ie({ self: [newer()] }), { yes: true, ci: true }, say)).failed, [why])
+        await assert.rejects(uninstall(ref, ie(), { yes: true, hooksOnly: false }, say), { message: why })
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+        writeFileSync(one, whole)
+      }
+      // One of a person's that holds nothing of init's any more is no reason to stop, and is left byte for byte.
+      writeFileSync(file, BIG5)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(readFileSync(file), BIG5)
+      assert.deepEqual((await readLog(w.env)).entries, [])
+      assert.ok(!existsSync(skill) && !existsSync(workflow) && !existsSync(hook))
+    })
+
+    test('a CLAUDE.md an older version garbled comes back from its copy, in the encoding it had (T-126)', async () => {
+      const file = join(w.repo, 'CLAUDE.md')
+      write(file, '# Acme \uFFFDW\uFFFDh\n')
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const entry = (await readLog(w.env)).entries.find(e => e.kind === 'text')!
+      writeFileSync(entry.backup!, BIG5)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(readFileSync(file), BIG5)
+      assert.deepEqual((await readLog(w.env)).entries, [])
+    })
+
+    test('a person\'s own hook, skill and workflow in another encoding are not rewritten, so they do not stop init, and come back byte for byte (T-126)', async () => {
+      const hook = join(w.repo, '.git', 'hooks', 'pre-push')
+      const theirs = [hook, join(claude(), 'skills', 'project-pm', 'SKILL.md'), join(w.repo, '.github', 'workflows', 'project-pm-qa.yml')]
+      for (const file of theirs) {
+        write(file, '')
+        writeFileSync(file, Buffer.concat([Buffer.from('#!/bin/sh\n'), BIG5]))
+      }
+      chmodSync(hook, 0o755)
+      const before = snapshot(w.home, w.repo)
+      const run = fakeClaude(w.home, hostWith())
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => (argv[1] === 'mcp' && argv[2] === 'list' ? 'nothing' : run(argv, cwd, ms))
+      const out = await init(ref, ie(), { yes: true, ci: true }, say)
+      assert.deepEqual(out.failed, [])
+      assert.deepEqual(out.notes, [ct('init.skillTaken', { file: theirs[1]! }), ct('init.ciTaken', { file: theirs[2]! })])
+      assert.deepEqual(readFileSync(`${hook}.local`), readFileSync(theirs[1]!))
+      // An update that fails puts everything back as it was, theirs too.
+      const setUp = snapshot(w.home, w.repo)
+      assert.notDeepEqual((await init(ref, ie({ self: [newer()], run: unlisted }), { yes: true, ci: true }, say)).failed, [])
+      assert.deepEqual(snapshot(w.home, w.repo), setUp)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
