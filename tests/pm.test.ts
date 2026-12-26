@@ -5953,6 +5953,28 @@ test('with the core, the mod registers none of its tools, the core answers them,
   expect(JSON.parse(files.get(CORE_PROJECT_FILE)!).pmId).toBe(null)
 })
 
+test("the PM's round, damaged, is written anew by the mod itself for the core to read: by a new process, and by one that has nothing new to write (T-126)", ZH, async ($, on) => {
+  const ROUND = `${DIR}/rounds/local_pm.json`
+  const files: Files = new Map([[PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 })], [ROUND, '{"sessions":{"list":[{"id":"local_o']])
+  const listed = () => {
+    try {
+      return (JSON.parse(files.get(ROUND)!) as { sessions: { list: { id: string }[] } }).sessions.list.map(one => one.id)
+    } catch {
+      return null
+    }
+  }
+  const clock = mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files, [], () => null, ['pm'], [], coreServer(files, []))
+  await $.session.start(START)
+  await clock.advance(2_000)
+  const whole = listed()
+  expect(whole).toContain('local_open')
+  files.set(ROUND, files.get(ROUND)!.slice(0, 40))
+  expect(listed()).toBe(null)
+  for (let i = 0; i < 10; i++) await clock.advance(31_000)
+  expect(listed()).toEqual(whole)
+})
+
 test("with the core set up in Claude Code's settings but not connected yet, the mod still registers nothing", ZH, async ($, on) => {
   const files: Files = new Map()
   const tools: string[] = []

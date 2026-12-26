@@ -12,10 +12,11 @@ import { goneSessionOf, hasReport, projectKey, projectPath } from '../../hooks/s
 import type { GoneSession } from '../../hooks/sessions'
 import type { AgentRecord, CiCheck, LastWord, PushCheck, Session, Track } from '../../types'
 import { legacyHome } from './host'
+import { ct } from './messages'
 import { DESKTOP_ID } from './mod'
 import type { ProjectRef } from './project'
-import { loadActors, loadLegacyTrack, readJsonFile } from './store'
-import type { UnreadTrack } from './store'
+import { loadActors, loadLegacyTrack, readCopy } from './store'
+import type { NoteUnread, UnreadTrack } from './store'
 import type { Actor } from './types'
 
 /** How long the PM's last round counts as now: the mod makes one every 30 s while the desktop app runs. */
@@ -117,20 +118,33 @@ export const ROUND_MARGIN_MS = 5 * 60_000
  * The desktop app's session list as a desktop PM's mod last saw it, with each session's last words and what git and
  * GitHub said of them; null when the PM is no desktop session or its mod kept no round. A round older than
  * ROUND_FRESH_MS (the desktop app closed) still names the sessions, but none of them counts as running. The mod's
- * folder is the one of the home folder in `env` (legacyHome, T-54).
+ * folder is the one of the home folder in `env` (legacyHome, T-54). Null too for a round that is there and cannot be
+ * read, which `note` is told of (T-126).
  */
-export async function desktopRound(pmId: string | null | undefined, now: number, env: NodeJS.ProcessEnv = process.env): Promise<DesktopRound | null> {
+export async function desktopRound(pmId: string | null | undefined, now: number, env: NodeJS.ProcessEnv = process.env, note: NoteUnread = () => {}): Promise<DesktopRound | null> {
   if (!pmId || !DESKTOP_ID.test(pmId)) return null
   const file = join(legacyHome(env), 'rounds', `${pmId}.json`)
-  let round: Round | null
-  let at: number
-  try {
-    round = await readJsonFile<Round>(file)
-    at = (await stat(file)).mtimeMs
-  } catch {
+  const copy = await readCopy(file)
+  if (copy.state === 'none') return null
+  if (copy.state === 'closed') {
+    note(file, copy.reason, false)
+
     return null
   }
-  if (!round || !Array.isArray(round.sessions?.list)) return null
+  const round = copy.state === 'sound' ? (copy.file as Round) : null
+  if (!round || !Array.isArray(round.sessions?.list)) {
+    note(file, ct('install.logDamaged'), true)
+
+    return null
+  }
+  let at: number
+  try {
+    at = (await stat(file)).mtimeMs
+  } catch (err) {
+    note(file, (err as Error).message, false)
+
+    return null
+  }
   const isFresh = now - at <= ROUND_FRESH_MS
   const list = (round.sessions.list as unknown[]).map(sessionIn).filter((one): one is Session => !!one).map(one => (isFresh ? one : { ...one, isRunning: false }))
 
@@ -172,7 +186,10 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
   const actorById = new Map(actors.map(a => [a.id, a]))
   const tracks: Record<string, Track> = {}
   for (const actor of actors) tracks[actor.id] = trackOf(actor)
-  const round = await desktopRound(pmId, now, env)
+  let unreadRound: UnreadTrack | null = null
+  const round = await desktopRound(pmId, now, env, (file, reason, isDamaged) => {
+    unreadRound = title => (isDamaged ? ct('owner.roundDamaged', { title, file }) : ct('owner.roundShut', { title, file, reason }))
+  })
   const trackOfDesktop = async (id: string) => {
     const kept = await loadLegacyTrack(id, env)
     if (kept.unread && wanted.has(id)) unread[id] = kept.unread
@@ -216,6 +233,8 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
       if (one) gone.push(one)
       continue
     }
+    // Only the PM's round could say where it stands, and that cannot be read: not that it is gone (T-126). The PM is in none.
+    if (!track && unreadRound && !unread[id] && DESKTOP_ID.test(id) && id !== pmId) unread[id] = unreadRound
     if (!track || !hasReport(track)) continue
     tracks[id] = track
     everyone.push({ id, title: track.title || id, cwd: track.cwd, isRunning: false, lastActivityAt: new Date(Math.max(track.turnAt, track.planAt, track.reportAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false })

@@ -277,7 +277,7 @@ const foundDamaged = new Map<string, string>()
  * One copy of a project. One that holds no project is looked at again a few times before it is called damaged: the
  * mod does not write its copy in one step (LOOK_AGAIN_MS). `waits`: none for a file only ever renamed into place.
  */
-async function readCopy(file: string, waits = LOOK_AGAIN_MS): Promise<Copy> {
+export async function readCopy(file: string, waits = LOOK_AGAIN_MS): Promise<Copy> {
   for (let look = 0; ; look++) {
     let text: string
     try {
