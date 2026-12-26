@@ -77,8 +77,11 @@ const USAGE_LIMIT = new RegExp(
 )
 /** A message's first clause, cut at a comma or semicolon too: where a usage limit's message says what happened. */
 const FIRST_CLAUSE = /[.。!！·∙•|\n，,；;]/
-/** When the limit resets, as its words give it: resets 3pm (Asia/Taipei), will reset at 3pm, 將於 15:00 重置. */
-const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)(?:\s+|\s*([^\s，。,；;][^，。,；;\n]{0,199}?)(?<!\s)\s*)(?:重置|恢復|重新計算)/i
+/**
+ * When the limit resets, as its words give it: resets 3pm (Asia/Taipei), will reset at 3pm, 將於 15:00 重置. What stands
+ * before the last word is tried before a bare space: 將於 重置時間 15:00 恢復 names the reset itself (T-118).
+ */
+const RESETS = /\b(?:resets?|will reset)\s+(?:at\s+|on\s+|in\s+)?([^\n·∙•|]+)|(?:將於|將在|於)(?:\s*([^\s，。,；;][^，。,；;\n]{0,199}?)(?<!\s)\s*|\s+)(?:重置|恢復|重新計算)/i
 
 /** A usage limit that ended a turn: its words, and when it resets (null when they do not say). */
 export type UsageLimit = { said: string; resets: string | null }

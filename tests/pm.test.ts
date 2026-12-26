@@ -8052,3 +8052,16 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 }
+
+test('T-118: the time a usage limit resets is read also where its words name the reset before the time', () => {
+  const resets = (text: string) => usageLimitOf(text)?.resets
+  expect(resets('已達用量上限，將於 重置時間 15:00 恢復')).toBe('重置時間 15:00')
+  expect(resets('已達用量上限，將於  重置時間 15:00 恢復。')).toBe('重置時間 15:00')
+  expect(resets('已達用量上限，將於重置時間 15:00 恢復')).toBe('重置時間 15:00')
+  expect(resets('已達用量上限，將在 恢復時間 下午 3 點 重置')).toBe('恢復時間 下午 3 點')
+  // As before: a time alone, none at all, and English.
+  expect(resets('已達用量上限，將於 15:00 重置')).toBe('15:00')
+  expect(resets('已達用量上限，將於 重置')).toBe(null)
+  expect(resets("You've hit your limit · resets 3pm (Asia/Taipei)")).toBe('3pm (Asia/Taipei)')
+  expect(resets('Weekly limit reached, will reset at reset time 3pm')).toBe('reset time 3pm')
+})
