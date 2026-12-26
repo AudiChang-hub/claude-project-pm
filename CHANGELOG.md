@@ -7,6 +7,32 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-26
+
+### Fixed
+
+What you wrote yourself is kept:
+- `init`, an update and `uninstall` stop before they change anything where a file they would change cannot be opened, or Claude Code's settings are damaged, and name the file, the reason and what to do. A file that could not be opened was taken for one that is not there, so your own pre-push hook could be written over with no copy (T-122, T-126).
+- What you added to the pre-push hook, the skill or the CI workflow that `init` made is kept by an update and by `uninstall`; both took the whole file for `init`'s own. Where the two cannot be told apart, the file is left as it is and you are told what to do. With `init`'s record lost, a new `init` still writes the skill anew, and says where the copy of yours is (T-126).
+- A pre-push hook of yours is never moved over a `pre-push.local` that is there already, gets its name back at `uninstall` also when only a second `init` moved it, and at once when `init` cannot write its own. A `pre-push.local` you always had is not made the hook; where that cannot be told, it stays and you are told where it is (T-122, T-126).
+- `CLAUDE.md` and Claude Code's settings that are not UTF-8 (Big5, UTF-16) are no longer rewritten, which garbled them: you are asked to save them as UTF-8 first. The pane's automatic compaction button does the same (T-126).
+- Hooks of an unusual shape in Claude Code's settings (`"Stop": null`, say) stop neither `init` nor `uninstall`, and stay as you wrote them (T-126).
+
+You are told what was not undone:
+- `uninstall` counted a change as undone where the file could not be deleted, the copy was gone or the settings were damaged. It names each one now, with why and the step that finishes it. So does an update that failed and could not be put back whole. With `--json`, a change for the whole computer that was not undone counts too (exit code 1), a preview without `--yes` counts nothing as failed, and with `--hooks` only the git hook and the alias count (T-126).
+- With `init`'s record lost, `uninstall` no longer puts back copies that hold `init`'s own settings, and still gives a hook that was moved aside its name back (T-122, T-126).
+- The setup card no longer offers to set up a project again where `init`'s record cannot be read: it says why, and Try again looks again (T-126).
+- The pane's automatic compaction button and its undo do nothing, and say so, where this session's own record cannot be read; the button could change a setting that nothing could put back (T-122, T-126).
+- A link to where your account may not look is no longer called a broken link (T-126).
+
+Unfinished work does not close:
+- A work item no longer closes, nor counts as awaiting QA, where the record that says how far its owner is cannot be read or is damaged: a session's own record, what it reported to the core, the PM's list of desktop sessions, or the record of a PM in a terminal. The refusal and the board name the file, the reason and the way out. The same in the desktop app and in the core (T-122, T-126).
+- After a hand-over to a new PM, an agent the old PM started and that is still at work holds its item. An agent the PM has no readable record of no longer counts as delivered on the board (T-122).
+- The board says which of its lists of warnings cannot be read, instead of showing nothing (T-122, T-126).
+
+Also:
+- A write no longer waits 15 seconds for an old lock in a folder that has become read-only: it gives up after about two and says why (T-122).
+
 ## [1.7.2] - 2026-12-26
 
 ### Fixed
