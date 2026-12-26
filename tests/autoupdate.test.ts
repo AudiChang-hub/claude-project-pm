@@ -39,7 +39,7 @@ const track = (id: string, extra: object = {}) => JSON.stringify({ id, title: id
 const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*\/\.claude\/project-pm/, DIR).replace(/^.+\/(?=[a-z]:\/)/i, '')
 const asBytes = (text: string) => new Uint8Array([...text].map(c => c.charCodeAt(0)))
 
-type Answer = { state: string; lines?: string[] } | null
+type Answer = { state: string; lines?: string[]; notes?: string[] } | null
 /** What a test sets and reads: `answers` are what `project-pm update` says, in turn, the last one again and again. */
 type World = {
   files: Map<string, string>
@@ -59,6 +59,8 @@ type World = {
   core?: (argv: readonly string[], limit: number) => { exitCode: number; stdout: string } | Promise<{ exitCode: number; stdout: string }>
   /** Says what curl prints for one hop, in place of `200 ` (T-135). */
   curl?: (url: string) => Promise<string>
+  /** The `autoUpdate` row of `/config` as another window left it; undefined: the engine does not list it. */
+  option?: boolean
   /** When a file last changed, where that matters (T-135). */
   mtimes: Map<string, number>
 }
@@ -98,6 +100,7 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return { value: e.value } as never
   })
+  on('config.list', () => ({ value: w.option === undefined ? [] : [{ key: 'project-pm.autoUpdate', label: 'Automatic updates', kind: 'boolean', value: w.option, provider: { kind: 'plugin', name: 'project-pm' }, isLocked: false }] }) as never)
   on('store.get', ($, e) => ({ value: store.get(e.key) }))
   on('store.set', ($, e) => {
     store.set(e.key, JSON.parse(JSON.stringify(e.value)))
@@ -132,7 +135,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('fs.list', ($, e) => {
     const dir = `${norm(e.path)}/`
 
-    return { value: [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const, size: 1, mtimeMs: files.get(k)!.length, isLink: false })) }
+    return { value: [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const, size: files.get(k)!.length, mtimeMs: w.mtimes.get(k) ?? files.get(k)!.length, isLink: false })) }
   })
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
@@ -459,6 +462,170 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, 6 * MINUTE)
     expect([w.curls, w.runs, w.toasts]).toEqual([[], [], []])
     expect(await ui.find({ type: 'Text', text: words.upgraded })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // ── What acceptance found (T-125) ──
+
+  const shown = async (ui: Awaited<ReturnType<typeof paneOf>>, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+
+  for (const answer of [{ state: 'ask', lines: ['Acme: the MCP server was changed'] }, { state: 'failed', lines: ['Acme: put back'] }]) {
+    test(`on, a card the person hid is there again when a toast points to it (${answer.state})`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { answers: [answer], sessions: [row('local_a', { isRunning: true })] })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:hide' })
+      await pass(clock, MINUTE)
+      // Hidden, it stays so while there is nothing to say.
+      expect([await ui.find({ key: 'setup:apply' }), w.toasts]).toEqual([undefined, []])
+      w.sessions = [row('local_a')]
+      await pass(clock, MINUTE)
+      expect(w.toasts.length).toBe(1)
+      expect(await shown(ui, answer.lines[0]!)).toBe(true)
+      expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+      // Hidden again, the same answer a day later is no news and leaves it so.
+      await ui.press({ key: 'setup:hide' })
+      await afterWait(w, clock, 24 * HOUR)
+      expect([updates(w), w.toasts.length, await ui.find({ key: 'setup:apply' })]).toEqual([2, 1, undefined])
+      await ui.unmount()
+    })
+  }
+
+  test('on, setup removed while an update was under way is not said to be a failed update', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, {
+      core: () => {
+        w.files.set(LOG, JSON.stringify({ ...olderLog, entries: [] }))
+
+        return { exitCode: 0, stdout: JSON.stringify({ state: 'notSetUp', from: null, version: '1.2.0', lines: [], notes: [] }) }
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([updates(w), w.toasts, w.files.get(OWN)]).toEqual([1, [], ''])
+    expect([await shown(ui, words.failed), [...w.store.keys()].filter(key => key.startsWith('autoUpdate'))]).toEqual([false, []])
+    await ui.unmount()
+  })
+
+  const NOTE = 'Acme: the check line of pre-push was changed, so it was not touched'
+  test('on, what the core has to say beside the update is on the card, and the toast says to look', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'updated', notes: [NOTE] }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(w.toasts.length).toBe(1)
+    expect(w.toasts[0]).toMatch(isEn ? /to v1\.2\.0, and there is something to look at on the setup card/ : /到 v1\.2\.0，但還有需要注意的地方，請看看板上方的設定卡片/)
+    expect(await shown(ui, words.upgraded)).toBe(true)
+    expect(await shown(ui, `${isEn ? 'Good to know:' : '要注意：'}\n${NOTE}`)).toBe(true)
+    await ui.unmount()
+  })
+
+  for (const state of ['ask', 'failed']) {
+    test(`on, what the core has to say beside it is on the card too where it is not applied (${state})`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      world(on, { answers: [{ state, lines: ['Acme: why'], notes: [NOTE] }] })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      for (const text of ['Acme: why', isEn ? 'Good to know:' : '要注意：', NOTE]) expect(await shown(ui, text)).toBe(true)
+      await ui.unmount()
+    })
+  }
+
+  const downloadBy = (id: string, version = '1.2.0') => OWN.replace('local_pm', id).replace('1.2.0', version)
+  const checkedAs = (file: string) => ({ [file]: { size: PROGRAM.length, mtimeMs: 1, sha: new Sha256().update(asBytes(PROGRAM)).hex() } })
+
+  test('on, a download another window left after a question or a failure is used again, not made anew', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const theirs = downloadBy('local_gone')
+    const w = world(on, { files: new Map([[theirs, PROGRAM]]), store: new Map([['coreChecked', checkedAs(theirs)]]), answers: [{ state: 'ask', lines: ['Acme'] }, { state: 'updated' }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls, w.runs]).toEqual([[], [[theirs, 'update']]])
+    expect(w.files.get(theirs)).toBe(PROGRAM)
+    await afterWait(w, clock, 24 * HOUR)
+    expect([w.curls, updates(w)]).toEqual([[], 2])
+    // Of no more use then: the window that made it is gone.
+    await pass(clock, 6 * MINUTE)
+    expect(w.files.get(theirs)).toBe('')
+    await ui.unmount()
+  })
+
+  test('on, a download is emptied once it is of no use: used up, given up on, or left behind; never one that is still coming', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const [older, coming] = [downloadBy('local_gone', '1.1.0'), downloadBy('local_other')]
+    const w = world(on, { files: new Map([[older, PROGRAM], [coming, 'MZ half of it']]), answers: [{ state: 'failed', lines: ['Acme'] }] })
+    w.mtimes.set(coming, NOW)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.files.get(older), w.files.get(coming), w.files.get(OWN)]).toEqual(['', 'MZ half of it', PROGRAM])
+    for (let day = 0; day < 3; day++) await afterWait(w, clock, 24 * HOUR)
+    expect([updates(w), w.curls, w.files.get(OWN), w.files.get(coming)]).toEqual([3, [OWN], '', 'MZ half of it'])
+    await ui.unmount()
+  })
+
+  for (const [what, text] of [['names no session', '{}'], ['has no list of steps', '{"id":"local_a"}']] as const) {
+    test(`on, a session whose record ${what} counts as at work`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on)
+      w.files.set(`${DIR}/sessions/local_a.json`, text)
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect(w.runs).toEqual([])
+      expect(await shown(ui, words.unsure)).toBe(true)
+      await ui.unmount()
+    })
+  }
+
+  for (const when of ['before the download', 'during the download', 'while it waits'] as const) {
+    test(`turned off in another window ${when}, this one starts nothing more, and its card says it is off`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, {
+        option: when !== 'before the download',
+        sessions: [row('local_a', { isRunning: true })],
+        curl: async () => {
+          if (when === 'during the download' && w.curls.length === 1) w.option = false
+
+          return '200 '
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      w.option = false
+      w.sessions = [row('local_a')]
+      await pass(clock, 6 * MINUTE)
+      expect([w.curls.length, w.runs, w.toasts]).toEqual([when === 'before the download' ? 0 : 1, [], []])
+      expect(w.files.get(OWN) ?? '').toBe('')
+      expect((await ui.find({ key: 'setup:auto' }))?.props.label).toBe(words.on)
+      expect(await ui.find({ key: 'setup-auto:0' })).toBeUndefined()
+      // On again there: it goes on here too.
+      w.option = true
+      await pass(clock, 6 * MINUTE)
+      expect(updates(w)).toBe(1)
+      await ui.unmount()
+    })
+  }
+
+  test('turned off here, the download goes, but not while the core is at an update that may be running it', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'ask', lines: ['Acme'] }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    w.files.set(`${LOG}.lock`, '4242 0a1b2c')
+    await ui.press({ key: 'setup:auto' })
+    expect(w.files.get(OWN)).toBe(PROGRAM)
+    w.files.delete(`${LOG}.lock`)
+    await $.command.run({ command: 'pm', args: 'auto-update off' } as never)
+    expect(w.files.get(OWN)).toBe('')
     await ui.unmount()
   })
 

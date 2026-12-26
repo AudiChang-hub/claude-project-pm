@@ -11,16 +11,18 @@
  * One at a time on this computer (underInstallLock), so of several windows one applies it and the others find it done.
  * One that fails is put back by init itself (T-74).
  */
-import { basename, dirname, relative } from 'node:path'
+import { readdir } from 'node:fs/promises'
+import { basename, dirname, join, relative } from 'node:path'
 
 import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
 import { backgroundOf } from '../../hooks/sessions'
 import { activeAt, isOfProject, trackOf } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEventsIn, init, lookedInto, planInstall, readLog, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { closedAtMissing, loadActors, paths } from './store'
+import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
+import type { Actor } from './types'
 import { VERSION } from './version'
 
 /** How long a turn just over still counts as at work: the next one may be about to start. */
@@ -40,10 +42,26 @@ export type UpdateResult = {
   notes: string[]
 }
 
+/** The session records that are sound JSON and name no session (`{}`, say): loadActors leaves them out without a word, and whose they are, or what runs in it, cannot be told. */
+async function namelessRecords(env: NodeJS.ProcessEnv): Promise<string[]> {
+  const dir = paths(env).actors
+  const files = (await readdir(dir).catch(() => [])).filter(name => name.endsWith('.json')).map(name => join(dir, name))
+  const isNamed = async (file: string) => {
+    // One that cannot be read is loadActors' to say; one that is gone by now is none.
+    const one = await readJsonFile<Partial<Actor>>(file).catch(() => null)
+
+    return one === null || typeof one.id === 'string'
+  }
+  const nameless: string[] = []
+  for (const file of files) if (!(await isNamed(file))) nameless.push(file)
+
+  return nameless
+}
+
 /** Who is at work in the project, as the core's own records say, in words; none when it is idle. */
 export async function atWork(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<string[]> {
   const { actors, errors } = await loadActors(env)
-  const lines = errors.map(reason => ct('update.unsure', { reason }))
+  const lines = [...errors, ...(await namelessRecords(env))].map(reason => ct('update.unsure', { reason }))
   for (const actor of actors) {
     if (!isOfProject(actor, ref)) continue
     const isLive = (at: number) => now - at < GONE_MS
@@ -61,7 +79,8 @@ const STARTS = ['mcp', 'hooks', 'alias']
 /**
  * What the person has to agree to before this version is set up, in words; none when they agreed to all of it. Agreed is
  * what the log holds for this project (or for the whole computer), at the same place, and what is still there: a
- * setting someone took out, or a section someone rewrote, is not put back or written over without asking.
+ * setting someone took out, or one someone changed, is not put back or written over without asking. Changed is what is
+ * neither as the log says it was set up, nor as this version would write it.
  */
 async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ asks: string[]; notes: string[] }> {
   const { changes, notes, command, hasServer } = await planInstall(ref, ie, { ci: false })
@@ -73,16 +92,27 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
     switch (change.kind) {
       case 'copy':
         return agreed('copy', e => isSame(dirname(e.file), dirname(change.file))) ? null : ct('update.askNew')
-      case 'mcp':
-        if (!agreed('mcp', () => true)) return ct('update.askNew')
+      case 'mcp': {
+        const old = agreed('mcp', () => true)
+        if (!old) return ct('update.askNew')
+        const now = hasServer ? await mcpNow(ie, ref.path) : { entry: null }
+        if ('unread' in now) return ct('update.askUnread', { reason: now.unread })
+        const { entry } = now
+        if (!entry) return ct('update.askGone')
+        const edits = mcpEdits(entry, old.command)
 
-        return hasServer ? null : ct('update.askGone')
+        return edits.length && mcpEdits(entry, change.command).length ? ct('update.askChanged', { what: edits.join(', ') }) : null
+      }
       case 'hooks': {
-        if (!agreed('hooks', e => isSame(e.file, change.file))) return ct('update.askNew')
-        const there = hookEventsIn(change.file, await textOf(change.file), command)
+        const old = agreed('hooks', e => isSame(e.file, change.file))
+        if (!old) return ct('update.askNew')
+        const text = await textOf(change.file)
+        const there = hookEventsIn(change.file, text, command)
         const missing = Object.keys(HOOK_EVENTS).filter(event => !there.includes(event))
+        const edits = hookEdits(change.file, text, [old.command, change.command])
+        const reasons = [...(missing.length ? [ct('update.askEvents', { events: missing.join(', ') })] : []), ...(edits.length ? [ct('update.askChanged', { what: edits.join('; ') })] : [])]
 
-        return missing.length ? ct('update.askEvents', { events: missing.join(', ') }) : null
+        return reasons.join(' / ') || null
       }
       case 'text': {
         const old = agreed('text', e => isSame(e.file, change.file))
@@ -128,7 +158,8 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
 /** Brings a project an older core set up to this version, where nobody has to be asked. Never throws: what stops it is in `lines`. */
 export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateResult> {
   let from: string | null = null
-  const as = (state: UpdateResult['state'], lines: string[] = [], notes: string[] = []): UpdateResult => ({ state, from, version: VERSION, lines, notes })
+  // That the desktop mod uses the core is so on every computer that has it, which is where this runs: no news.
+  const as = (state: UpdateResult['state'], lines: string[] = [], notes: string[] = []): UpdateResult => ({ state, from, version: VERSION, lines, notes: notes.filter(note => note !== ct('init.modOnCore')) })
   // Looked at before the lock too: a project nobody set up gets no file of ours, not even for a moment.
   const standing = async (): Promise<{ log: InstallLog } | UpdateResult> => {
     const log = await readLog(ie.env)

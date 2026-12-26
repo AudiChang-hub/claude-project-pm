@@ -120,12 +120,12 @@ export function serverCommand(...args: string[]): { command: string; args: strin
 }
 
 /**
- * Claude Code's command line as init uses it (`--version`, `mcp get|add|remove|list`), without Claude Code: the
+ * Claude Code's command line as init uses it (`--version`, `mcp get|add|add-json|remove|list`), without Claude Code: the
  * user-scope MCP servers live in `<home>/.claude.json` as Claude Code keeps them, so a test sees what init left.
  */
 export function fakeClaude(home: string, rest: Run = hostWith(), { installed = true } = {}): Run {
   const file = join(home, '.claude.json')
-  const read = (): { mcpServers?: Record<string, { command: string; args: string[] }> } & Record<string, unknown> => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {})
+  const read = (): { mcpServers?: Record<string, { command: string; args: string[]; env?: Record<string, string> }> } & Record<string, unknown> => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {})
   const write = (data: Record<string, unknown>) => writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
 
   return async (argv, cwd, timeoutMs) => {
@@ -150,10 +150,20 @@ export function fakeClaude(home: string, rest: Run = hostWith(), { installed = t
     if (b === 'add') {
       const at = more.indexOf('--')
       const [command, ...args] = more.slice(at + 1)
-      data.mcpServers = { ...servers, 'project-pm': { command: command!, args } }
+      const env = more.slice(0, at).flatMap((word, i, words) => (words[i - 1] === '-e' ? [[word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]] : []))
+      data.mcpServers = { ...servers, 'project-pm': { command: command!, args, ...(env.length ? { env: Object.fromEntries(env) } : {}) } }
       write(data)
 
       return 'Added stdio MCP server project-pm'
+    }
+    if (b === 'add-json') {
+      // As Claude Code 2.1.354 does: what it knows of an entry is kept, and the rest is dropped without a word.
+      const entry = JSON.parse(more.at(-1)!) as Record<string, unknown>
+      const known = Object.entries(entry).filter(([name]) => ['type', 'command', 'args', 'env', 'url', 'headers', 'timeout'].includes(name))
+      data.mcpServers = { ...servers, 'project-pm': Object.fromEntries(known) as never }
+      write(data)
+
+      return 'Added stdio MCP server project-pm to user config'
     }
 
     return null

@@ -30,6 +30,17 @@ describe('the release workflow (T-37: a build to try before publishing)', () => 
     assert.deepEqual(flow.permissions, { contents: 'read' })
   })
 
+  test('every test run on GitHub has the limit `npm test` gives each test, so that one that hangs is named (T-125)', () => {
+    const limitOf = (command: string) => / --test-timeout=(\d+) /.exec(command)?.[1]
+    const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: { test: string } }
+    for (const file of ['core.yml', 'release.yml']) {
+      const { jobs } = parse(readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), 'utf8')) as Workflow
+      const runs = Object.values(jobs).flatMap(job => job.steps.flatMap(step => (step.run ?? '').split('\n').filter(line => / --test\b/.test(line))))
+      assert.ok(runs.length >= 2, file)
+      for (const line of runs) assert.equal(limitOf(line), limitOf(scripts.test), `${file}: ${line}`)
+    }
+  })
+
   test('only a pushed tag publishes: the GitHub release and npm', () => {
     const publishing = Object.entries(flow.jobs).filter(([, job]) => publishes(job))
     assert.deepEqual(publishing.map(([name]) => name).sort(), ['npm', 'release'])

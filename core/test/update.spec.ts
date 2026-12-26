@@ -98,6 +98,18 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w), before)
     })
 
+    test('what init leaves alone is in the notes, and that the desktop mod is there is not', async () => {
+      const mod = join(w.home, '.claude', 'local-mods', 'project-pm', '.claude-plugin')
+      mkdirSync(mod, { recursive: true })
+      writeFileSync(join(mod, 'plugin.json'), JSON.stringify({ name: 'project-pm', version: VERSION }))
+      await setUpOlder()
+      writeFileSync(hook(), readFileSync(hook(), 'utf8').replace(/^printf.*$/m, 'acme-wrap check pre-push "$@" <<< "$input"'))
+      const out = await update(ref, ie())
+      assert.equal(out.state, 'updated', JSON.stringify(out))
+      assert.equal(out.notes.length, 1, out.notes.join('\n'))
+      assert.ok(out.notes[0]!.startsWith(ct('init.hookChanged', { file: hook(), line: '' }).slice(0, -1)), out.notes[0])
+    })
+
     test('a project nobody set up is never set up, whether or not another one is, and gets no file', async () => {
       const before = snapshot(w)
       assert.equal((await update(ref, ie())).state, 'notSetUp')
@@ -154,6 +166,18 @@ for (const lang of LANGS) {
       writeFileSync(paths(w.env).actor('claude-code:acme1'), '{"id":"claude-c')
       const [line] = await holds('busy')
       assert.match(line!, lang === 'en' ? /^A session's record cannot be read \(.+\), so there is no telling whether anyone is at work$/ : /^有一份 Session 紀錄讀不到（.+），看不出有沒有人在工作$/)
+    })
+
+    test('nor is one that names no session: whose it is, and what runs in it, cannot be told', async () => {
+      await setUpOlder()
+      actor({ state: 'idle' })
+      const file = paths(w.env).actor('claude-code:acme1')
+      for (const text of ['{}', '{"state":"running"}']) {
+        writeFileSync(file, text)
+        assert.deepEqual(await holds('busy'), [ct('update.unsure', { reason: file })])
+      }
+      unlinkSync(file)
+      assert.equal((await update(ref, ie())).state, 'updated')
     })
 
     // ── Only what was agreed to ──
@@ -240,7 +264,179 @@ for (const lang of LANGS) {
       assert.equal((await holds('ask')).length, 1)
     })
 
+    // ── What a person changed in the MCP entry or in our hooks (acceptance of T-125) ──
+
+    const claudeJson = () => join(w.home, '.claude.json')
+    type Entry = Record<string, unknown>
+    const entryNow = (): Entry => JSON.parse(readFileSync(claudeJson(), 'utf8')).mcpServers['project-pm']
+    const setEntry = (change: (entry: Entry) => Entry) => {
+      const all = JSON.parse(readFileSync(claudeJson(), 'utf8'))
+      all.mcpServers['project-pm'] = change(all.mcpServers['project-pm'])
+      writeFileSync(claudeJson(), `${JSON.stringify(all, null, 2)}\n`)
+    }
+    type Group = { matcher?: string; hooks: Entry[] } & Entry
+    /** Changes our group of `event`, as a person would in the file. */
+    const setHook = (event: string, change: (group: Group) => Group) => {
+      const settings = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { hooks: Record<string, Group[]> }
+      settings.hooks[event] = settings.hooks[event]!.map(group => (group.hooks.some(hook => String(hook.command).includes('hook claude-code')) ? change(group) : group))
+      writeFileSync(settingsFile(), JSON.stringify(settings, null, 4))
+    }
+    const inHook = (more: (hook: Entry) => Entry) => (group: Group) => ({ ...group, hooks: group.hooks.map(hook => ({ ...hook, ...more(hook) })) })
+    /** Each change of a person's, and how the question names it. */
+    const EDITS: [string, () => void, string][] = [
+      ['an extra argument and env on the MCP server', () => setEntry(entry => ({ ...entry, args: ['mcp', '--acme'], env: { ACME_KEEP: 'a value of mine' } })), 'args, env ACME_KEEP'],
+      ['the MCP server pointed at another program', () => setEntry(() => ({ type: 'stdio', command: 'acme-wrapper', args: ['mcp'], env: {} })), 'command'],
+      ['the MCP server made one that is asked over the network', () => setEntry(() => ({ type: 'http', url: 'http://127.0.0.1:9/acme' })), 'type, command, args, url'],
+      ['a timeout and an env prefix on the Stop hook', () => setHook('Stop', inHook(hook => ({ command: `ACME_KEEP=1 ${String(hook.command)}`, timeout: 120 }))), 'Stop: command, timeout'],
+      ['the PreToolUse matcher narrowed', () => setHook('PreToolUse', group => ({ ...group, matcher: 'Write' })), 'PreToolUse: matcher'],
+    ]
+    for (const [what, edit, named] of EDITS) {
+      test(`${what}: it is asked about by name, its values are not said, and nothing is changed`, async () => {
+        await setUpOlder()
+        edit()
+        const lines = await holds('ask')
+        assert.equal(lines.length, 1, lines.join('\n'))
+        assert.ok(lines[0]!.includes(ct('update.askChanged', { what: named })), lines[0])
+        assert.ok(!lines[0]!.includes('a value of mine'), lines[0])
+      })
+    }
+
+    test('our hook that a person put on another event too would go: that is asked about', async () => {
+      await setUpOlder()
+      const settings = JSON.parse(readFileSync(settingsFile(), 'utf8'))
+      settings.hooks.SubagentStop = [settings.hooks.Stop.at(-1)]
+      writeFileSync(settingsFile(), JSON.stringify(settings))
+      const lines = await holds('ask')
+      assert.ok(lines.length === 1 && lines[0]!.includes(ct('update.askChanged', { what: 'SubagentStop: command' })), lines.join('\n'))
+    })
+
+    test('a hook taken out and another changed are both named', async () => {
+      await setUpOlder()
+      setHook('Stop', inHook(() => ({ timeout: 120 })))
+      const settings = JSON.parse(readFileSync(settingsFile(), 'utf8'))
+      delete settings.hooks.PreToolUse
+      writeFileSync(settingsFile(), JSON.stringify(settings))
+      const lines = await holds('ask')
+      assert.ok(lines[0]!.includes(ct('update.askEvents', { events: 'PreToolUse' })) && lines[0]!.includes(ct('update.askChanged', { what: 'Stop: timeout' })), lines.join('\n'))
+    })
+
+    test('where Claude Code has the server and its file does not show what is set in it, it is asked about', async () => {
+      await setUpOlder()
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'get' ? 'project-pm:\n  Scope: User config' : real(argv, cwd, ms))
+      const kept = readFileSync(claudeJson(), 'utf8')
+      writeFileSync(claudeJson(), '{}\n')
+      const lines = await holds('ask', { run })
+      assert.ok(lines.length === 1 && lines[0]!.includes(ct('update.askUnread', { reason: ct('install.mcpUnseen', { file: claudeJson() }) })), lines.join('\n'))
+      writeFileSync(claudeJson(), kept.slice(0, -9))
+      assert.ok((await holds('ask', { run }))[0]!.includes(claudeJson()))
+    })
+
+    test('a hook of the person\'s own beside ours, in a group of ours too, is no change of ours: nothing is asked, and it stays', async () => {
+      await setUpOlder()
+      setHook('PreToolUse', group => ({ ...group, hooks: [...group.hooks, { type: 'command', command: 'acme-lint', timeout: 5 }] }))
+      assert.equal((await update(ref, ie())).state, 'updated')
+      const { hooks } = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { hooks: Record<string, Group[]> }
+      assert.deepEqual(hooks.PreToolUse!.map(group => group.hooks.map(hook => (hook.command === 'acme-lint' ? hook.timeout : 'ours'))), [[5], ['ours']])
+    })
+
+    /**
+     * The settings as every published version from v1.0.0 to v1.7.3 has written them, word for word and not by today's
+     * code: withHooks, shCommand, mcpLauncher, HOOK_EVENTS and the `claude mcp add` line are the same in all of them.
+     */
+    const asPublished = (sh: string, mcp: { command: string; args: string[] }, isInFull: boolean) => {
+      const settings = JSON.parse(readFileSync(settingsFile(), 'utf8'))
+      const ours = (event: string, matcher: string) => ({ matcher, hooks: [{ type: 'command', command: `${sh} hook claude-code ${event}` }] })
+      settings.hooks = {
+        Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'acme-notify' }] }, ours('Stop', '')],
+        UserPromptSubmit: [ours('UserPromptSubmit', '')],
+        PreToolUse: [ours('PreToolUse', 'Edit|MultiEdit|Write|NotebookEdit')],
+        PostToolUse: [ours('PostToolUse', 'TodoWrite|TaskCreate|TaskUpdate|Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit')],
+      }
+      writeFileSync(settingsFile(), `${JSON.stringify(settings, null, 2)}\n`)
+      setEntry(() => (isInFull ? { type: 'stdio', ...mcp, env: {} } : mcp))
+    }
+    const launches: [string, string[], string, { command: string; args: string[] }][] = [
+      ['the single program', ['C:\\Acme Tools\\project-pm-1.2.0.exe'], '"C:/Acme Tools/project-pm-1.2.0.exe"', { command: 'C:\\Acme Tools\\project-pm-1.2.0.exe', args: ['mcp'] }],
+      ['the program on macOS and Linux', ['/home/acme/.project-pm/bin/project-pm-1.6.5'], '/home/acme/.project-pm/bin/project-pm-1.6.5', { command: '/home/acme/.project-pm/bin/project-pm-1.6.5', args: ['mcp'] }],
+      ['the bundle on Node', ['C:\\Program Files\\nodejs\\node.exe', 'C:\\Acme\\dist\\project-pm-1.7.2.cjs'], '"C:/Program Files/nodejs/node.exe" C:/Acme/dist/project-pm-1.7.2.cjs', { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\Acme\\dist\\project-pm-1.7.2.cjs', 'mcp'] }],
+    ]
+    for (const [what, self, sh, mcp] of launches) {
+      test(`the settings older versions wrote, for ${what}, are not taken for changed`, async () => {
+        for (const isInFull of [true, false]) {
+          assert.deepEqual((await init(ref, ie({ self }), { yes: true, ci: false }, () => undefined)).failed, [])
+          asPublished(sh, mcp, isInFull)
+          const out = await update(ref, ie())
+          assert.deepEqual([out.state, out.lines], ['updated', []], JSON.stringify(out))
+          const settings = readFileSync(settingsFile(), 'utf8')
+          assert.ok(settings.includes('acme-notify') && !settings.includes(sh) && entryNow().command === program(VERSION), settings)
+        }
+      })
+    }
+
     // ── A failed one, and several at once ──
+
+    test('one that fails puts back what a person had set, and only then says that all was put back', async () => {
+      await setUpOlder()
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : real(argv, cwd, ms))
+      // 更新 pressed: it may write over them, but one that fails leaves them as they were.
+      for (const env of [{ ACME_KEEP: '1 2=x', ACME_B: '' }, {}]) {
+        setEntry(entry => ({ type: 'stdio', command: entry.command, args: ['mcp', '--acme'], env }))
+        setHook('Stop', inHook(hook => ({ command: String(hook.command).replace(/^(ACME_KEEP=1 )?/, 'ACME_KEEP=1 '), timeout: 120 })))
+        const [entry, settings] = [entryNow(), readFileSync(settingsFile(), 'utf8')]
+        const out = await init(ref, ie({ run }), { yes: true, ci: false }, () => undefined)
+        assert.deepEqual(out.failed, [ct('init.mcpNotListed'), ct('init.rolledBack')])
+        assert.deepEqual({ type: 'stdio', env: {}, ...entryNow() }, entry)
+        assert.equal(readFileSync(settingsFile(), 'utf8'), settings)
+      }
+      // What `claude mcp add` cannot say goes back whole too, and so does its not being there.
+      setEntry(entry => ({ ...entry, timeout: 9000 }))
+      const entry = entryNow()
+      assert.equal((await init(ref, ie({ run }), { yes: true, ci: false }, () => undefined)).failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual(entryNow(), entry)
+      await real(['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm'], w.repo)
+      assert.equal((await init(ref, ie({ run }), { yes: true, ci: false }, () => undefined)).failed.at(-1), ct('init.rolledBack'))
+      assert.ok(!readFileSync(claudeJson(), 'utf8').includes('project-pm'))
+    })
+
+    test('one that fails and cannot put back all a person had set says so, and where that is', async () => {
+      await setUpOlder()
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : real(argv, cwd, ms))
+      // Claude Code drops what it does not know.
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: 'a value of mine' }, acmeNote: 'mine' }))
+      const entry = entryNow()
+      const out = await init(ref, ie({ run }), { yes: true, ci: false }, () => undefined)
+      const last = out.failed.at(-1)!
+      assert.ok(!out.failed.includes(ct('init.rolledBack')) && last.includes(ct('init.mcpNotBack')) && !last.includes('a value of mine'), last)
+      const copy = new RegExp(lang === 'en' ? 'held before is in (.+): put that at' : '原本的內容在 (.+)，請把它放回').exec(last)![1]!
+      assert.ok(last.includes(ct('init.howMcp', { copy, file: claudeJson() })), last)
+      assert.deepEqual(JSON.parse(readFileSync(copy, 'utf8')), entry)
+      // What it held was not to be read at all: the older program is started again, and that is not called all of it.
+      writeFileSync(claudeJson(), '{}\n')
+      const unseen: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'get' ? 'project-pm:\n  Scope: User config' : run(argv, cwd, ms))
+      const again = await init(ref, ie({ run: unseen }), { yes: true, ci: false }, () => undefined)
+      assert.ok(again.failed.at(-1)!.includes(ct('init.howMcpUnread', { command: `"${program(OLD).replace(/\\/g, '/')}" mcp` })), again.failed.at(-1))
+      assert.equal(entryNow().command, program(OLD))
+    })
+
+    test('one that fails puts the section v1.0 kept in AGENTS.md back too, as the record that goes back has it', async () => {
+      await setUpOlder()
+      const agents = join(w.repo, 'AGENTS.md')
+      const block = `${START}\n## Project PM\n\nReport to the PM.\n${END}`
+      const text = `# Acme agents\nUse pnpm.\n\n${block}\n`
+      writeFileSync(agents, text)
+      const log = await readLog(w.env)
+      await writeLog(w.env, { ...log, entries: [...log.entries, { kind: 'text', file: agents, block, at: 1, existed: true, after: text, sep: '\n', root: ref.path, project: ref.key }] })
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : real(argv, cwd, ms))
+      const out = await init(ref, ie({ run }), { yes: true, ci: false }, () => undefined)
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.equal(readFileSync(agents, 'utf8'), text)
+      assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, () => undefined)).failed, [])
+      assert.equal(readFileSync(agents, 'utf8'), '# Acme agents\nUse pnpm.\n')
+    })
 
     test('one that fails is put back, says why, and the older version works on', async () => {
       await setUpOlder()
