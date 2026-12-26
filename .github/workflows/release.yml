@@ -4,6 +4,7 @@ name: Release
 # built program (not the source), and publishes the files with SHA256SUMS. Only this workflow publishes releases.
 # Started by hand (Actions > Release > Run workflow) it only builds and tests: the five programs and SHA256SUMS are
 # left as the run's artifacts, to download and try as a person would before a tag is pushed. Nothing is published then.
+# The programs contain Node.js, so its LICENSE goes with them, and SHA256SUMS covers it (T-131).
 on:
   push:
     tags: ['v*']
@@ -47,6 +48,17 @@ jobs:
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, package.json $version"; exit 1; }
           mod="$(node -p 'require("../.claude-plugin/plugin.json").version')"
           [ "v$mod" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, .claude-plugin/plugin.json $mod"; exit 1; }
+      # The LICENSE of the very Node that becomes the program: the script fails unless the official archive it comes from
+      # has nodejs.org's SHA-256 and holds this Node (T-131). One system is enough: every job has the same version.
+      - name: Node.js's LICENSE
+        if: matrix.asset == 'project-pm-linux-x64'
+        run: node scripts/node-license.mjs ../release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.asset == 'project-pm-linux-x64'
+        with:
+          name: node-license
+          path: release/node-v*-LICENSE.txt
+          if-no-files-found: error
       # Chrome's first start on a new Linux runner can take over a minute, and every start made meanwhile waits with it
       # (T-79): started once here, it is not counted against a browser test's 30 s. It says how long it took.
       - name: Start the test browser once
@@ -70,12 +82,15 @@ jobs:
           path: release/${{ matrix.asset }}
           if-no-files-found: error
 
-  # The checksums of the five programs, as their own artifact: on a run by hand, they are what to check a download against.
+  # The checksums of the five programs and Node.js's LICENSE, as their own artifact: on a run by hand, they are what to check a download against.
   checksums:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release
@@ -83,7 +98,9 @@ jobs:
       - name: SHA256SUMS
         run: |
           cd release
-          sha256sum project-pm-* > SHA256SUMS
+          # By its exact name: missing, or of another version than core/.node-version, sha256sum fails and so does this.
+          license="node-v$(cat ../core/.node-version)-LICENSE.txt"
+          sha256sum project-pm-* "$license" > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -112,11 +129,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          sha256sum project-pm-* > SHA256SUMS
+          # By its exact name: missing, or of another version than core/.node-version, sha256sum fails and so does this.
+          license="node-v$(cat ../core/.node-version)-LICENSE.txt"
+          sha256sum project-pm-* "$license" > SHA256SUMS
           cat SHA256SUMS
           version="${GITHUB_REF_NAME#v}"
           sed -e "s/{{VERSION}}/$version/g" -e "s/{{TAG}}/$GITHUB_REF_NAME/g" ../.github/release-notes.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "project-pm $version" --notes-file notes.md project-pm-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "project-pm $version" --notes-file notes.md project-pm-* "$license" SHA256SUMS
 
   npm:
     needs: build

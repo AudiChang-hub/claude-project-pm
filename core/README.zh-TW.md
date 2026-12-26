@@ -25,6 +25,8 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 - Mac：`shasum -a 256 project-pm-macos-arm64`
 - Linux：`sha256sum project-pm-linux-x64`
 
+程式裡包含 Node.js；Node.js 的授權條款在同一頁的 `node-v<版本>-LICENSE.txt`。
+
 ### 2. 第一次執行時放行
 
 **為什麼電腦會警告：** 這個程式沒有程式碼簽章。簽章憑證每年都要付費，這個專案免費，所以沒有買。警告不代表程式有問題，只代表系統不知道是誰做的；所以第 1 步的比對很重要。
