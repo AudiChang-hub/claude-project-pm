@@ -54,4 +54,14 @@ jobs:
       - name: Validate the plugin
         run: claude plugin validate .
       - name: Run the tests
-        run: claude plugin test .
+        # The command ends before a pipe has taken all it said, and a step's output is one: the last lines, with the
+        # totals, were lost. A file takes all of it. The step's result is the command's own exit code.
+        run: |
+          out="$RUNNER_TEMP/plugin-test.txt"
+          code=0
+          claude plugin test . > "$out" 2>&1 || code=$?
+          cat "$out"
+          echo
+          echo "Totals (exit code $code):"
+          grep -E '^ *[0-9]+ (pass|fail|skip|todo)$|^Ran [0-9]+ tests? ' "$out" || echo "::warning::The tests ended without their totals."
+          exit "$code"
