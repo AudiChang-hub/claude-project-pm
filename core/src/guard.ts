@@ -40,7 +40,8 @@ import { NotPlainPathError, localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitPath } from './project'
-import { paths, readJsonFile, readToAdd, sleep, withLock, writeAtomic } from './store'
+import { listIn, paths, readJsonFile, readToAdd, sleep, withLock, writeAtomic } from './store'
+import type { NoteUnread } from './store'
 
 /** Larger than this, a file's bytes are not read (its size and time are compared) nor copied. */
 export const MAX_GUIDELINES_BYTES = 1024 * 1024
@@ -371,13 +372,13 @@ export async function lastPromptAt(session: string, env: NodeJS.ProcessEnv): Pro
   return readJsonFile<Baseline>(baselineFile(session, env)).then(kept => kept?.promptAt ?? 0, () => 0)
 }
 
-/** The warnings of the last week, for the board's attention section. */
-export async function guidelinesAlerts(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<GuidelinesAlert[]> {
-  const kept = await readJsonFile<{ alerts?: GuidelinesAlert[] }>(alertsFile(ref, env)).catch(() => null)
+/** The warnings of the last week, for the board's attention section. `note` is told where their list cannot be read (T-122). */
+export async function guidelinesAlerts(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number, note?: NoteUnread): Promise<GuidelinesAlert[]> {
+  const kept = await listIn<GuidelinesAlert>(alertsFile(ref, env), 'alerts', note)
   const isAlert = (a: GuidelinesAlert) =>
     typeof a?.at === 'number' && typeof a.by === 'string' && typeof a.repo === 'string' && (a.change === 'setting' ? !!a.was?.from && !!a.now?.from : typeof a.file === 'string')
 
-  return (kept?.alerts ?? []).filter(a => isAlert(a) && now - a.at < ALERT_SHOWN_MS)
+  return kept.filter(a => isAlert(a) && now - a.at < ALERT_SHOWN_MS)
 }
 
 /**

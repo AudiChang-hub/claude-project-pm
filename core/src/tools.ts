@@ -87,7 +87,8 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, listIn, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import type { NoteUnread } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
@@ -869,20 +870,23 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   if (server?.isNotClosed && isRunning(server.pid)) attend(ct('board.serverNotClosed', { file: paths(ctx.env).server }))
   // This core is older than the one the settings start now (T-74): a session opened before an update keeps the program
   // it started with, /reload-plugins or not, and its board is that old program's.
-  const configured = serverCoreVersion(await readJsonFile(paths(ctx.env).installLog).catch(() => null))
+  // Its log, and the lists below, say nothing where they cannot be read, not that there is nothing to say (T-122).
+  const unreadAs = (key: 'board.installLogUnread' | 'board.pushProblemsUnread' | 'board.alertsUnread'): NoteUnread => (file, reason, isDamaged) =>
+    attend(ct(key, { file, reason, next: ct(!isDamaged ? 'board.unreadShut' : key === 'board.installLogUnread' ? 'board.unreadLogDamaged' : 'board.unreadListDamaged') }))
+  const configured = serverCoreVersion({ entries: await listIn(paths(ctx.env).installLog, 'entries') })
   if (configured && isOlderVersion(VERSION, configured)) attend(ct('board.coreOutdated', { running: VERSION, configured }))
   // Layer 1: commits that reached the remote past the pre-push check (6.2 point 5).
-  const hook = await prePushInstalled(ref, ctx.env)
+  const hook = await prePushInstalled(ref, ctx.env, unreadAs('board.installLogUnread'))
   const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)
   if (pushed?.commits.length) attend(ct('board.noPush', { branch: pushed.branch, n: pushed.commits.length, sha: pushed.commits[0]!.slice(0, 7) }))
   // The push check init put in, when git no longer runs it, or that cannot be told (T-107).
   const lostCheck = hook && (await pushCheckGone(ref, ctx.run, hook.file))
   if (lostCheck) attend(lostCheck.state === 'missing' ? ct('board.pushCheckMissing', { folder: lostCheck.folder }) : ct('board.pushCheckUnsure', { file: lostCheck.file }))
   // Pushes the check let through because it could not check them (6.2), for a week.
-  const problems = await pushProblems(ref, ctx.env, now)
+  const problems = await pushProblems(ref, ctx.env, now, unreadAs('board.pushProblemsUnread'))
   for (const problem of problems) attend(ct('board.pushNotChecked', { when: localMinute(problem.at), reason: problem.reason }))
   // The guidelines file changed without the person agreeing (guard.ts: only noticed, never put back), for a week.
-  for (const alert of await guidelinesAlerts(ref, ctx.env, now)) attend(alertText(alert, localMinute(alert.at)), alertText(alert, localMinute(alert.at), who))
+  for (const alert of await guidelinesAlerts(ref, ctx.env, now, unreadAs('board.alertsUnread'))) attend(alertText(alert, localMinute(alert.at)), alertText(alert, localMinute(alert.at), who))
   const notes = [...(sessionsError ? [ct('board.noSessionsRead', { error: sessionsError })] : []), ...(isCheckingCi ? [ct('board.ciChecking')] : [])]
   for (const note of notes) {
     text += `\n\n${note}`

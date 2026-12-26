@@ -577,6 +577,36 @@ export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = proce
   return { track: copy.state === 'sound' ? (copy.file as Track) : null }
 }
 
+/** Told of a file with something to warn of that cannot be read, and why; `isDamaged` where it was read and holds no such thing. */
+export type NoteUnread = (file: string, reason: string, isDamaged: boolean) => void
+
+/**
+ * The entries of the list `name` in a file the board looks through for something to warn of (T-122): none where there is
+ * no file, nor where it cannot be read, or holds no such list, which `note` is told of: nothing to warn of is not
+ * certain then. One that cannot be opened is looked at once more a moment later.
+ */
+export async function listIn<T extends object>(file: string, name: string, note: NoteUnread = () => {}): Promise<T[]> {
+  let copy = await readCopy(file)
+  if (copy.state === 'closed') {
+    await sleep(LOOK_AGAIN_MS[0]!)
+    copy = await readCopy(file)
+  }
+  if (copy.state === 'none') return []
+  if (copy.state === 'closed') {
+    note(file, copy.reason, false)
+
+    return []
+  }
+  const list = copy.state === 'sound' ? (copy.file as Record<string, unknown>)[name] : undefined
+  if (!Array.isArray(list)) {
+    note(file, ct('install.logDamaged'), true)
+
+    return []
+  }
+
+  return list.filter((one): one is T => !!one && typeof one === 'object')
+}
+
 /**
  * The agents a desktop PM keeps in its own record, and why that record may not hold them all, in words, or null: it
  * cannot be opened, is damaged, or was damaged once and began anew (the damaged one is kept beside it, T-118), however

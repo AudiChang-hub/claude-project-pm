@@ -15,7 +15,8 @@ import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { changeProject, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
+import { changeProject, listIn, loadProject, paths, readToAdd, withLock, writeAtomic } from './store'
+import type { NoteUnread } from './store'
 import type { CoreItem, CoreProject } from './types'
 import { uuidv7 } from './identity'
 
@@ -99,9 +100,9 @@ export async function recordPushProblem(ref: ProjectRef, reason: string, env: No
   })
 }
 
-/** The pushes the check could not check in the last week, oldest first. */
-export async function pushProblems(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<PushProblem[]> {
-  const held = (await readJsonFile<{ problems?: PushProblem[] }>(problemsFile(ref, env)).catch(() => null))?.problems ?? []
+/** The pushes the check could not check in the last week, oldest first. `note` is told where their list cannot be read (T-122). */
+export async function pushProblems(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, now = Date.now(), note?: NoteUnread): Promise<PushProblem[]> {
+  const held = await listIn<PushProblem>(problemsFile(ref, env), 'problems', note)
 
   return held.filter(p => typeof p.at === 'number' && typeof p.reason === 'string' && now - p.at < PROBLEM_SHOWN_MS)
 }
@@ -216,10 +217,13 @@ export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
   return ((await run(['git', 'for-each-ref', '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
 }
 
-/** When init put this project's pre-push hook in, where, and the remote branches then (install-log.json); null without one. */
-export async function prePushInstalled(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env): Promise<{ at: number; baseline: string[]; file: string | null } | null> {
-  const log = await readJsonFile<{ entries?: { kind?: string; project?: string; at?: number; baseline?: string[]; file?: string }[] }>(paths(env).installLog).catch(() => null)
-  const entry = log?.entries?.find(e => e.kind === 'prepush' && e.project === ref.key)
+/**
+ * When init put this project's pre-push hook in, where, and the remote branches then (install-log.json); null without
+ * one. `note` is told where that log cannot be read (T-122).
+ */
+export async function prePushInstalled(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, note?: NoteUnread): Promise<{ at: number; baseline: string[]; file: string | null } | null> {
+  const entries = await listIn<{ kind?: string; project?: string; at?: number; baseline?: string[]; file?: string }>(paths(env).installLog, 'entries', note)
+  const entry = entries.find(e => e.kind === 'prepush' && e.project === ref.key)
 
   return typeof entry?.at === 'number' ? { at: entry.at, baseline: Array.isArray(entry.baseline) ? entry.baseline : [], file: typeof entry.file === 'string' ? entry.file : null } : null
 }

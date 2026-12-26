@@ -142,5 +142,48 @@ for (const lang of LANGS) {
       assert.equal(out.stdout, '')
       assert.ok(out.stderr.includes(ct('push.noProject')), out.stderr)
     })
+
+    for (const [what, name, tag] of [
+      ["init's record", 'installLog', lang === 'en' ? "[init's record cannot be read] " : '[讀不到安裝紀錄] '],
+      ['the list of pushes not checked', 'push-checks', lang === 'en' ? '[push warnings cannot be read] ' : '[讀不到 push 的提醒] '],
+      ['the list of guidelines warnings', 'guidelines', lang === 'en' ? '[guidelines warnings cannot be read] ' : '[讀不到準則檔的提醒] '],
+    ] as const) {
+      test(`the board says so where ${what} cannot be read, and nothing where there is none (T-122)`, async () => {
+        const file = name === 'installLog' ? paths(w.env).installLog : join(paths(w.env).home, name, `${ref.file}.json`)
+        const said = async () => {
+          const { text } = await boardTool(w.ctx(), {})
+
+          return text.split(t('board.section.attention'))[1]!.split('\n').filter(line => line.includes(tag))
+        }
+        assert.deepEqual(await said(), [])
+        mkdirSync(dirname(file), { recursive: true })
+        const damaged = ct('install.logDamaged')
+        // Cut off by a crash; empty; JSON, but not what it should be.
+        for (const bytes of ['{ "entries": [ {', '', '[]', '{ "entries": {}, "problems": "x", "alerts": 1 }']) {
+          writeFileSync(file, bytes)
+          const lines = await said()
+          assert.equal(lines.length, 1, bytes)
+          assert.ok(lines[0]!.includes(file) && lines[0]!.includes(damaged) && lines[0]!.includes('.old'), lines[0])
+          assert.equal(readFileSync(file, 'utf8'), bytes)
+        }
+        writeFileSync(file, '{ "entries": [null], "problems": [null], "alerts": [null] }')
+        assert.deepEqual(await said(), [])
+        // Open in another program: for good, then for a moment only.
+        let left = Infinity
+        const restore = patchFs(fsp => {
+          const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === file && left-- > 0 ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+        })
+        try {
+          const shut = await said()
+          assert.equal(shut.length, 1)
+          assert.ok(shut[0]!.includes(file) && shut[0]!.includes('EBUSY: resource busy') && !shut[0]!.includes('.old'), shut[0])
+          left = 1
+          assert.deepEqual(await said(), [])
+        } finally {
+          restore()
+        }
+      })
+    }
   })
 }
