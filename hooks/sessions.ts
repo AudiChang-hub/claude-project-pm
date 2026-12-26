@@ -1,7 +1,7 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldAgent, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
 import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { damagedText } from './projectfile'
@@ -1742,6 +1742,8 @@ export type BoardInput = {
   ledger: LedgerItem[]
   /** The PM's agents, on its own project's board. */
   agents?: AgentRecord[]
+  /** The owners of open work items `agents` has no record of, though they may not have delivered, by heldKey (T-122). */
+  heldAgents?: Record<string, HeldAgent>
   now: number
   isIncludingDone: boolean
   /** Words for people (the web board): sessions by name alone, never by id (T-43). The model's board keeps the ids. */
@@ -1945,6 +1947,11 @@ export function whoOf(input: BoardInput): (id: string) => string {
   }
 }
 
+/** An owner's id as BoardInput.heldAgents has it: however a work item spaced or cased it. */
+export function heldKey(owner: string): string {
+  return owner.trim().toLowerCase()
+}
+
 export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
   const everyone = input.everyone ?? input.sessions
   const tracks = liveTracks(everyone, input.tracks, input.words)
@@ -1956,7 +1963,8 @@ export function deliveredOf(input: BoardInput): (id: string | null) => boolean {
     if (isAgentId(id)) {
       const agent = agents.find(a => isSameId(`agent:${a.id}`, id))
 
-      return agent ? hasDelivered(agent) : input.agents !== undefined
+      // One without a record was let go of once it had delivered, unless its record is lost or another PM's (T-122).
+      return agent ? hasDelivered(agent) : (input.heldAgents?.[heldKey(id)]?.hasDelivered ?? input.agents !== undefined)
     }
     const one = everyone.find(s => isSameId(s.id, id))
 
@@ -2188,8 +2196,11 @@ export function boardText(input: BoardInput): string {
   const sessionOf = (id: string) => everyone.find(s => isSameId(s.id, id))
   for (const item of openLedger) {
     if (!item.owner) attention.push(t('board.attention.unassigned', { code: itemCode(item.id), text: item.text }))
-    // An agent owner is accounted for by its own record (above, and in the owner's words below).
-    else if (!isAgentId(item.owner) && !sessionOf(item.owner)) {
+    // An agent owner is accounted for by its own record (above, and in the owner's words below), or is held for want of it.
+    else if (isAgentId(item.owner)) {
+      const held = input.heldAgents?.[heldKey(item.owner)]
+      if (held) attention.push(t('board.attention.agentHeld', { code: itemCode(item.id), text: item.text, why: held.why }))
+    } else if (!sessionOf(item.owner)) {
       const gone = goneOf(input.gone, item.owner)
       const line = { code: itemCode(item.id), text: item.text }
       // Last seen unfinished (T-114): with its name, where it stood and what to do.

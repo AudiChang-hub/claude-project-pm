@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
 
-import type { AgentRecord, CiCheck, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import type { AgentRecord, CiCheck, HeldAgent, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
@@ -43,7 +43,9 @@ import {
   goneOwnerOf,
   goneSessionOf,
   groupProjects,
+  hasDelivered,
   hasReport,
+  heldKey,
   heldStatusOf,
   isBehind,
   isCiPending,
@@ -107,6 +109,7 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
+const heldAgents = atom({ plugin: 'project-pm', key: 'heldAgents' } as const, {} as Record<string, HeldAgent>)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 
@@ -1489,6 +1492,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
       () => verifyPushes($, list, asked),
       () => noteGone($, list),
       async () => (self?.isPm ? checkAgents($) : undefined),
+      async () => (self?.isPm ? checkHeldAgents($) : undefined),
       () => rememberShown($, list, asked),
       () => announce($),
       () => saveRound($),
@@ -2253,6 +2257,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
   const isIncludingDone = input.include_done === true
   const live = await read($, liveContext)
   const gone = await read($, goneOwners)
+  const held = await read($, heldAgents)
   const groups = groupProjects(state.list)
   const chosen: Project[] =
     input.scope === 'all' || !self
@@ -2280,6 +2285,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         // Only the PM's own project's board holds its agents; any other cannot tell an agent owner's state.
         // As the PM marked them (agent_done, T-74), also through the core before the next check takes the mark in.
         agents: self?.isPm && p.key === self.projectKey ? markedAgents(agentRecords(), files[p.key]?.agentMarks) : undefined,
+        heldAgents: self?.isPm && p.key === self.projectKey ? held : undefined,
         now,
         isIncludingDone,
         live,
@@ -2336,6 +2342,44 @@ async function formerAgent($: EngineInterface, written: string): Promise<AgentRe
   return null
 }
 
+/** What keeps an agent the PM has no record of from counting as delivered, or null: `unread` (agentsUnread), or the record the PM before it left (T-122). */
+async function unrecordedHold($: EngineInterface, written: string, project: ProjectFile, unread: string | null, found: AgentRecord | null): Promise<HeldAgent | null> {
+  if (unread) return { why: t('blocker.agentUnknown', { id: shortId(written), why: unread }), hasDelivered: false }
+  if (!found) return null
+  const former = markedAgents([found], project.agentMarks)[0]!
+  // Nobody follows it any more, but git still says whether what it committed is merged.
+  if (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead($, former.commit, project.path))) return null
+  const why = formerAgentBlocker(former, project.agentMarks)
+
+  return why ? { why, hasDelivered: hasDelivered(former) } : null
+}
+
+/** What formerAgent found for the boards, by owner: that record is not kept up, so it is looked for again only after a while. */
+const formerFound = new Map<string, { one: AgentRecord | null; at: number }>()
+const FORMER_AGAIN_MS = 10 * 60_000
+
+/** Which agents the open work items name that the PM has no record of, though they may not have delivered: for its boards (T-122). */
+async function checkHeldAgents($: EngineInterface) {
+  const self = await read($, me)
+  const project = self ? (await read($, projects))[self.projectKey] : undefined
+  const owners = (project?.ledger ?? []).flatMap(i => (i.status === 'open' && i.owner && isAgentId(i.owner) ? [heldKey(i.owner)] : []))
+  const missing = [...new Set(owners)].filter(id => !agentRecords().some(a => isSameId(`${AGENT_OWNER}${a.id}`, id)))
+  const next: Record<string, HeldAgent> = {}
+  if (project && missing.length) {
+    const unread = await agentsUnread($)
+    const now = await $.clock.now()
+    for (const id of missing) {
+      const known = formerFound.get(id)
+      const isKnown = known !== undefined && now - known.at < FORMER_AGAIN_MS
+      const one = unread ? null : isKnown ? known.one : await formerAgent($, id)
+      if (!unread && !isKnown) formerFound.set(id, { one, at: now })
+      const hold = await unrecordedHold($, id, project, unread, one)
+      if (hold) next[id] = hold
+    }
+  }
+  if (!sameJson(await read($, heldAgents), next)) await update($, heldAgents, () => next)
+}
+
 /** Why the owner's work cannot be counted done yet, or null when nothing stands in the way. */
 async function ownerBlocker($: EngineInterface, written: string, project: ProjectFile): Promise<string | null> {
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
@@ -2350,15 +2394,9 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
     const { agents: kept, unread } = self?.isPm ? { agents: [], unread: await agentsUnread($) } : await agentsOfPm($, project.pmId)
     const one = markedAgents(kept, project.agentMarks).find(isIt)
     if (one) return agentBlocker(one, project.agentMarks)
-    if (unread) return t('blocker.agentUnknown', { id: shortId(written), why: unread })
-    const found = await formerAgent($, written)
-    // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
-    if (!found) return null
-    const former = markedAgents([found], project.agentMarks)[0]!
-    // Nobody follows it any more, but git still says whether what it committed is merged.
-    if (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead($, former.commit, project.path))) return null
 
-    return formerAgentBlocker(former, project.agentMarks)
+    // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
+    return (await unrecordedHold($, written, project, unread, await formerAgent($, written)))?.why ?? null
   }
   await refresh($, true, true)
   const list = (await read($, sessions)).list

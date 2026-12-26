@@ -147,6 +147,9 @@ export type Report = {
  */
 export type AgentState = 'running' | 'done' | 'verify' | 'decide' | 'failed' | 'lost' | 'dropped'
 
+/** An agent the PM has no record of that cannot be counted as delivered (T-122): why, and whether the record the PM before it left says it handed its work over. */
+export type HeldAgent = { why: string; hasDelivered: boolean }
+
 /** An agent the PM started with the Agent tool, as the PM's mod follows it (hooks/agents.ts). */
 export type AgentRecord = {
   /** The engine's agent id: SendMessage reaches it by this while it runs. */
@@ -379,6 +382,8 @@ declare module 'claude-code' {
       detailShown: { id: string; text: string } | null
       /** The PM's agents, as its track holds them: drawn on its board. */
       agents: AgentRecord[]
+      /** The owners of open work items that are agents the PM's track does not hold, yet that may not have delivered (T-122). */
+      heldAgents: Record<string, HeldAgent>
       /** The pane's "Open in browser" button is at work (T-45). */
       webOpening: boolean
       /** The core is not installed: the pane shows how to install it (T-45). */

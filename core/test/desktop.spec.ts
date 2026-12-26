@@ -619,6 +619,40 @@ for (const lang of LANGS) {
       assert.equal(await isDone(), true)
     })
 
+    test('the board counts an agent\'s item as delivered only where a record says so, or no record of it is anywhere (T-122)', async () => {
+      const file = paths(w.env).legacySession('local_pm')
+      const aside = `${file}.damaged-${NOW - 60_000}-0a1b2c`
+      const agent = (id: string, more: object) => ({ id, description: 'T-02 Add alt text', item: 2, type: 'general-purpose', isolated: true, startedAt: NOW - 180_000, ...more })
+      const board = async (pmId = 'local_pm') => {
+        const { text, json } = await boardOf(w.ctx(pmId), ref, false)
+        const tag = lang === 'en' ? '- [Agent to check] Work item T-02 "Add alt text to product images": ' : '- [Agent 待確認] 工作項目 T-02「Add alt text to product images」：'
+
+        return { qa: json.items.find(i => i.id === 2)!.qaShown, said: text.split('\n').filter(line => line.startsWith(tag)).join('\n') }
+      }
+      // The PM's record holds another agent of its own, and nothing of this one: let go of, as before.
+      write(file, { ...track('local_pm', w.repo, {}), agents: [agent('d4e5f6', { state: 'running' })] })
+      assert.deepEqual(await board(), { qa: 'awaiting', said: '' })
+      // That record began anew after it was damaged.
+      writeFileSync(aside, '{ "id": ')
+      const damaged = await board()
+      assert.equal(damaged.qa, null)
+      assert.ok(damaged.said.includes(aside), damaged.said)
+      // After a hand-over: by the record of the PM before this one.
+      const project = join(legacy, 'projects', `${keyFile(projectKey(ref.path))}.json`)
+      write(project, { ...(JSON.parse(readFileSync(project, 'utf8')) as object), pmId: 'local_new' })
+      write(join(legacy, 'sessions', 'local_new.json'), { ...track('local_new', w.repo, {}), agents: [agent('d4e5f6', { state: 'running' })] })
+      w.advance(11 * 60_000)
+      write(file, { ...track('local_pm', w.repo, {}), agents: [agent('a1b2c3', { state: 'running' })] })
+      const former = await board('local_new')
+      assert.equal(former.qa, null)
+      assert.match(former.said, lang === 'en' ? /Running, by the record of the PM before this one/ : /執行中。這是前一位 PM 的紀錄/)
+      // Another program's boards ask again and again: the record is not looked for each time, only after a while.
+      write(file, { ...track('local_pm', w.repo, {}), agents: [agent('a1b2c3', { state: 'done' })] })
+      assert.deepEqual(await board('local_new'), former)
+      w.advance(11 * 60_000)
+      assert.equal((await board('local_new')).said, '')
+    })
+
     test('an agent still running holds the close where the PM\'s round cannot be read, and one a sound record let go does not (T-120)', async () => {
       const file = paths(w.env).legacySession('local_pm')
       const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text

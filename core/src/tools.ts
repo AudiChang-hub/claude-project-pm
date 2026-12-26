@@ -45,7 +45,9 @@ import {
   statusText,
   ciWords,
   clip,
+  hasDelivered,
   hasReport,
+  heldKey,
   heldStatusOf,
   deliveredOf,
   isCiPending,
@@ -63,7 +65,7 @@ import {
   statusOf,
 } from '../../hooks/sessions'
 import type { BoardInput, GoneOwner, GoneSession, Kpi, Status } from '../../hooks/sessions'
-import type { AgentRecord, AgentState, CiCheck, LastWord, PushCheck, Session, Step, Track } from '../../types'
+import type { AgentRecord, AgentState, CiCheck, HeldAgent, LastWord, PushCheck, Session, Step, Track } from '../../types'
 import { activeAt, projectSessions, trackOf } from './actors'
 import type { ProjectSessions } from './actors'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, hasWorkLeft, needsHandoff } from '../../hooks/context'
@@ -153,6 +155,50 @@ async function isInHead(ctx: Ctx, ref: ProjectRef, commit: string): Promise<bool
   return !!(await ctx.run(['git', 'cherry', 'HEAD', commit, `${commit}^`], ref.path, GIT_TIMEOUT_MS))?.startsWith('-')
 }
 
+/** An agent's own id, of an owner as a work item names it (`agent:<id>`). */
+const agentIdOf = (owner: string) => heldKey(owner).replace(/^agent:/, '')
+
+/** What keeps an agent the PM has no record of from counting as delivered, or null (the mod's unrecordedHold, T-122). */
+async function unrecordedHold(ctx: Ctx, ref: ProjectRef, owner: string, marks: CoreProject['agentMarks'], unread: string | null, found: AgentRecord | null): Promise<HeldAgent | null> {
+  if (unread) return { why: t('blocker.agentUnknown', { id: shortId(owner), why: unread }), hasDelivered: false }
+  if (!found) return null
+  const former = markedAgents([found], marks)[0]!
+  if (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead(ctx, ref, former.commit))) return null
+  const why = formerAgentBlocker(former, marks)
+
+  return why ? { why, hasDelivered: hasDelivered(former) } : null
+}
+
+/** What formerAgent found for the board, by its data folder and the agent's id: that record is not kept up, and a web board asks every few seconds. */
+const formerFound = new Map<string, { one: AgentRecord | null; at: number }>()
+const FORMER_AGAIN_MS = 10 * 60_000
+
+/** The open work items' agents the PM has no record of, though they may not have delivered: for the board (the mod's checkHeldAgents, T-122). */
+async function heldAgentsOf(ctx: Ctx, ref: ProjectRef, project: CoreProject, found: ProjectSessions): Promise<Record<string, HeldAgent>> {
+  const held: Record<string, HeldAgent> = {}
+  const owners = new Set(project.ledger.flatMap(i => (i.status === 'open' && i.owner && isAgentId(i.owner) ? [heldKey(i.owner)] : [])))
+  for (const a of found.agents) owners.delete(heldKey(`agent:${a.id}`))
+  if (owners.size === 0) return held
+  const { agents, unread } = await agentsKept(project.pmId, ctx.env)
+  for (const owner of owners) {
+    const isIt = (a: AgentRecord) => isSameId(`agent:${a.id}`, owner)
+    // One that is there though `found` lacks it: the PM's own, whose round cannot be read, or a session's of the core's.
+    const record = markedAgents([...found.actors.flatMap(a => a.agents ?? []), ...agents], project.agentMarks).find(isIt)
+    if (record) {
+      const why = agentBlocker(record, project.agentMarks)
+      if (why) held[owner] = { why, hasDelivered: hasDelivered(record) }
+      continue
+    }
+    const key = `${paths(ctx.env).legacySession('local_')} ${owner}`
+    let known = formerFound.get(key)
+    if (!unread && (!known || ctx.now() - known.at >= FORMER_AGAIN_MS)) formerFound.set(key, (known = { one: await formerAgent(agentIdOf(owner), ctx.env), at: ctx.now() }))
+    const hold = await unrecordedHold(ctx, ref, owner, project.agentMarks, unread, unread ? null : (known?.one ?? null))
+    if (hold) held[owner] = hold
+  }
+
+  return held
+}
+
 /**
  * Why the owner's work cannot be counted done yet, or null (the mod's ownerBlocker, with the core's actors for the
  * desktop app's session list). An agent holds the close until its record says done; a session until its report,
@@ -172,12 +218,7 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
     const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? []), ...agents], marks).find(a => isSameId(`agent:${a.id}`, owner))
     if (record) return agentBlocker(record, marks)
 
-    if (unread) return t('blocker.agentUnknown', { id: shortId(owner), why: unread })
-    const kept = await formerAgent(owner.trim().replace(/^agent:/i, ''), ctx.env)
-    const former = kept && markedAgents([kept], marks)[0]!
-    if (!former || (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead(ctx, ref, former.commit)))) return null
-
-    return formerAgentBlocker(former, marks)
+    return (await unrecordedHold(ctx, ref, owner, marks, unread, unread ? null : await formerAgent(agentIdOf(owner), ctx.env)))?.why ?? null
   }
   const one = everyone.find(s => isSameId(s.id, owner))
   if (!one) {
@@ -791,6 +832,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     // Every project's: an owner may work from another project's folder, as the pane reads it (T-59).
     ledgers: { ...Object.fromEntries((await keptProjects(ctx.env)).map(one => [projectRefOf(one.path).key, one.ledger])), [ref.key]: project.ledger },
     agents: agents.length ? agents : undefined,
+    heldAgents: await heldAgentsOf(ctx, ref, project, found),
     now,
     isIncludingDone,
     thresholds: await coreThresholds(ctx.env),

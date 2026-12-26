@@ -8612,6 +8612,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
 // ── An agent's item closed by another session than the PM that started it (T-122) ──
 
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const MINE = `${DIR}/sessions/local_pm.json`
   const HELD = `${DIR}/sessions/local_boss.json`
   const agent = (more: object) => ({ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, startedAt: NOW - 600_000, ...more })
   const heldBy = (...agents: object[]) => JSON.stringify(track('local_boss', { agents }))
@@ -8699,4 +8700,32 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await close()
     expect(statusNow(files)).toBe('done')
   })
+
+  const SOUND_MINE = JSON.stringify(track('local_pm', {}))
+  // [what is there, the PM's own record, the old PM's, is the item awaiting QA, what the board says of it]
+  const CASES = [
+    ["the PM's own record was damaged", RUNNING.slice(0, 120), null, false, /local_pm\.json\.damaged-/],
+    ['the PM before it left the agent running', SOUND_MINE, RUNNING, false, lang === 'zh' ? /前一位 PM 的紀錄/ : /the PM before this one/],
+    ['the PM before it left a commit to merge', SOUND_MINE, heldBy(agent({ state: 'verify', commit: '3fa1c2e', endedAt: NOW - 60_000 })), true, lang === 'zh' ? /前一位 PM 的紀錄/ : /the PM before this one/],
+    ['the PM before it left the agent done', SOUND_MINE, DONE, true, null],
+    ['nobody has a record of the agent', SOUND_MINE, null, true, null],
+  ] as const
+  for (const [name, mine, held, isAwaiting, says] of CASES) {
+    test(`T-122 (${lang}): the board and the pane count an agent's item as ${isAwaiting ? 'awaiting QA' : 'not delivered'} where ${name}`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', { ledger: [{ ...A_ITEM, status: 'open' }] })], [MINE, mine], ...(held ? [[HELD, held] as const] : [])])
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      const board = await tool('board', {})
+      const lines = board.split('\n').filter(line => line.startsWith(lang === 'zh' ? '- [Agent 待確認] 工作項目 T-01「Acme coupon field」：' : '- [Agent to check] Work item T-01 "Acme coupon field": '))
+      expect(lines.length).toBe(says ? 1 : 0)
+      if (says) expect(lines[0]).toMatch(says)
+      expect(board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01')).toBe(isAwaiting)
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+      const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      await ui.unmount()
+      expect(texts).toContain('Acme coupon field')
+      expect(texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA')).toBe(isAwaiting)
+    })
+  }
 }

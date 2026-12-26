@@ -4,9 +4,9 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, CiCheck, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, CiCheck, HeldAgent, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
 import { progressOf } from './progress'
@@ -42,6 +42,7 @@ const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
+const heldAgents = atom({ plugin: 'project-pm', key: 'heldAgents' } as const, {} as Record<string, HeldAgent>)
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
@@ -214,9 +215,10 @@ async function readPaneInputs($: EngineInterface) {
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const liveFigures = await read($, liveContext)
   const gone = await read($, goneOwners)
+  const held = await read($, heldAgents)
   const now = await $.clock.now()
 
-  return { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, now }
+  return { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now }
 }
 type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -225,7 +227,7 @@ type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
  * the project's history, for the view asked (`view`: one project, or all of them).
  */
 function paneModel(d: PaneInputs, view: Scope) {
-  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, now } = d
+  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now } = d
   // Every project's ledger: an owner may work from another project's folder.
   const allItems = Object.values(files).flatMap(file => file.ledger)
   const settled = (id: string) => settledAt(id, allItems)
@@ -262,7 +264,7 @@ function paneModel(d: PaneInputs, view: Scope) {
   const sessionOwner = (id: string | null) => (id && !isAgentId(id) ? state.list.find(s => isSameId(s.id, id)) : undefined)
   /**
    * An item's QA: its verdict, or awaiting once its owner has delivered (a session ended, to release or on CI, or no
-   * longer listed; an agent done or to verify, or no longer recorded, in the PM's own project, where its agents are).
+   * longer listed; an agent done or to verify, or no longer recorded, in the PM's own project, where its agents are, unless it is held, T-122).
    */
   const qaOfItem = (item: LedgerItem, project: Project): QaShown | null => {
     if (!item.owner) return qaShown(item, false)
@@ -270,7 +272,7 @@ function paneModel(d: PaneInputs, view: Scope) {
       const agent = agentOwner(item.owner)
       const holdsAgents = !!self?.isPm && project.key === self.projectKey
 
-      return qaShown(item, agent ? hasDelivered(agent) : holdsAgents)
+      return qaShown(item, agent ? hasDelivered(agent) : holdsAgents && (held[heldKey(item.owner)]?.hasDelivered ?? true))
     }
     const owner = sessionOwner(item.owner)
 
