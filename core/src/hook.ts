@@ -219,7 +219,8 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
   const args = input.tool_input ?? {}
   const answer = (input.tool_response ?? {}) as Record<string, unknown>
   if (name === 'TodoWrite') {
-    await noteActor(id, old => ({ ...base(old), plan: planFromTodos(args.todos), planAt: now }), env)
+    // A whole new list: the task tools' ids belong to the steps it takes the place of (T-134).
+    await noteActor(id, old => ({ ...base(old), plan: planFromTodos(args.todos), planAt: now, taskIds: undefined }), env)
   } else if (name === 'TaskCreate') {
     const task = (answer.task ?? {}) as { id?: unknown; subject?: unknown }
     const subject = typeof args.subject === 'string' ? args.subject : typeof task.subject === 'string' ? task.subject : ''
@@ -228,8 +229,10 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
       id,
       old => {
         const next = base(old) as HookActor
-        next.plan = [...(next.plan ?? []), { content: subject, status: 'pending' }]
-        next.taskIds = [...(next.taskIds ?? []), String(task.id ?? next.plan.length)]
+        const before = next.plan ?? []
+        next.plan = [...before, { content: subject, status: 'pending' }]
+        // Each id at its step's place; a step TodoWrite wrote has none.
+        next.taskIds = [...before.map((_, i) => next.taskIds?.[i] ?? ''), String(task.id ?? next.plan.length)]
         next.planAt = now
 
         return next
@@ -243,7 +246,7 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
       id,
       old => {
         const next = base(old) as HookActor
-        const at = (next.taskIds ?? []).indexOf(taskId)
+        const at = taskId ? (next.taskIds ?? []).indexOf(taskId) : -1
         const plan: Step[] = [...(next.plan ?? [])]
         if (at < 0 || !plan[at]) return next
         if (status === 'deleted') {

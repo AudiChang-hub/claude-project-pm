@@ -20,6 +20,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - A desktop session's record that names no session (`{}`, say) no longer stops the PM's rounds, nor leaves the closing of its work item without an answer. The item is held and does not count as awaiting QA, and the refusal and the board name the file and say what to do, in the desktop app and in the core (T-134).
 - When a desktop session's own damaged record begins anew, its work item is no longer closed with the steps it had left lost in silence: it is held until the session reports where it stands or writes its whole task list again, and once it has only reported, the board says that steps may be missing and where the damaged file is kept. The same in the desktop app and in the core, as for the core's record since T-127 (T-134).
 - A guidelines file that changed is put on the board's list also where that list holds an empty entry (`null`). It was told in the conversation alone, each time as a list that could not be written right now (T-134).
+- In a terminal session that used the task tools and then wrote its whole list with TodoWrite, a task's later change no longer marks or removes another step of the new list. A step left could then count as done (T-134).
 
 ## [1.7.3] - 2026-12-27
 

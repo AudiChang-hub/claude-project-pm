@@ -897,6 +897,28 @@ for (const lang of LANGS) {
       assert.deepEqual((await actor()).plan, [{ content: 'Only step', status: 'in_progress' }])
     })
 
+    test('a task is changed by its own id alone, also after TodoWrite wrote the list anew (T-134)', async () => {
+      const create = (id: string, subject: string) => hook('PostToolUse', { tool_name: 'TaskCreate', tool_input: { subject }, tool_response: { task: { id, subject } } })
+      const change = (tool_input: Record<string, unknown>) => hook('PostToolUse', { tool_name: 'TaskUpdate', tool_input, tool_response: { success: true } })
+      const plan = async () => (await actor()).plan!.map(step => `${step.content}: ${step.status}`)
+      await create('1', 'Step A')
+      await create('2', 'Step B')
+      await hook('PostToolUse', { tool_name: 'TodoWrite', tool_input: { todos: [{ content: 'Wire the field', status: 'pending' }, { content: 'Write tests', status: 'pending' }] } })
+      // The tasks of before are not in that list: what becomes of them changes no step of it.
+      await change({ taskId: '1', status: 'completed' })
+      await change({ taskId: '2', status: 'deleted' })
+      assert.deepEqual(await plan(), ['Wire the field: pending', 'Write tests: pending'])
+      // One added to it since goes by its own id, and one that names no task changes none.
+      await create('3', 'Say so')
+      await change({ taskId: '3', status: 'completed' })
+      await change({ status: 'completed' })
+      assert.deepEqual(await plan(), ['Wire the field: pending', 'Write tests: pending', 'Say so: completed'])
+      await create('4', 'Ship it')
+      await change({ taskId: '3', status: 'deleted' })
+      await change({ taskId: '4', status: 'in_progress' })
+      assert.deepEqual(await plan(), ['Wire the field: pending', 'Write tests: pending', 'Ship it: in_progress'])
+    })
+
     test('a background command is kept until its notification, or until Stop says none runs', async () => {
       await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test', description: 'Run the Acme tests', run_in_background: true }, tool_response: { backgroundTaskId: 'bbqvaji66' } })
       assert.deepEqual((await actor()).background, [{ id: 'bbqvaji66', label: 'Run the Acme tests', at: NOW }])
