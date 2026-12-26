@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -1369,6 +1369,84 @@ for (const lang of LANGS) {
         }
       })
     }
+
+    /** init in a copy or clone of the project, whose hooks are in `dir`: its record is of the project alone. A pre-push.local always there stays. */
+    const staysInCopy = async (copy: string, dir: string) => {
+      const there = (await resolveProject(copy))!
+      const [hook, local] = [join(dir, 'pre-push'), join(dir, 'pre-push.local')]
+      assert.ok(existsSync(hook))
+      said = []
+      await uninstall(there, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual([existsSync(hook), readFileSync(local, 'utf8').replace(/\r\n/g, '\n')], [false, ownHook])
+      assert.ok(said.includes(`! ${ct('uninstall.asideLeft', { aside: local, file: hook })}`), said.join('\n'))
+    }
+
+    for (const [how, order] of [
+      ['both written anew, pre-push first', ['pre-push', 'pre-push.local']],
+      ['both written anew, pre-push.local first', ['pre-push.local', 'pre-push']],
+      ['with their times', null],
+    ] as const) {
+      test(`in a copy of the project (${how}), a pre-push.local a person always had is not made their pre-push hook (T-126)`, async () => {
+        write(localHook(), ownHook)
+        chmodSync(localHook(), 0o755)
+        await aWhile()
+        await init(ref, ie(), { yes: true, ci: false }, say)
+        const copy = join(w.root, 'acme-shop-copy')
+        cpSync(w.repo, copy, { recursive: true, preserveTimestamps: true })
+        const dir = join(copy, '.git', 'hooks')
+        // As cp -r writes them, whatever this system's own copy keeps: one after the other, each given its mode.
+        for (const name of order ?? []) {
+          const bytes = readFileSync(join(dir, name))
+          rmSync(join(dir, name))
+          writeFileSync(join(dir, name), bytes)
+          chmodSync(join(dir, name), 0o755)
+        }
+        await staysInCopy(copy, dir)
+      })
+    }
+
+    test('in a clone of a project that keeps its hooks (core.hooksPath), a pre-push.local a person always had is not made their pre-push hook (T-126)', async () => {
+      git(w.repo, 'config', 'core.hooksPath', '.githooks')
+      const dir = join(w.repo, '.githooks')
+      write(join(dir, 'pre-push.local'), ownHook)
+      await aWhile()
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      git(w.repo, 'add', '.githooks')
+      git(w.repo, 'commit', '-q', '-m', 'Keep the Acme hooks')
+      const clone = join(w.root, 'acme-shop-clone')
+      git(w.root, 'clone', '-q', w.repo, clone)
+      git(clone, 'config', 'core.hooksPath', '.githooks')
+      await staysInCopy(clone, join(clone, '.githooks'))
+    })
+
+    test('with the log lost, a hook written right before init moved it aside goes back too, however fast the machine is, and after an update (T-126)', async () => {
+      for (const isUpdated of [false, true]) {
+        write(hookFile(), ownHook)
+        chmodSync(hookFile(), 0o755)
+        const before = hooksNow()
+        // Written anew at each look init takes at it, the last one right before it is moved.
+        const restore = patchFs(fsp => {
+          const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, {
+            readFile: async (...args: unknown[]) => {
+              const text = await real(...args)
+              if (args[0] === hookFile() && readFileSync(hookFile(), 'utf8') === ownHook) {
+                writeFileSync(hookFile(), ownHook)
+                chmodSync(hookFile(), 0o755)
+              }
+
+              return text
+            },
+          })
+        })
+        await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say).finally(restore)
+        assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+        if (isUpdated) await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+        rmSync(paths(w.env).installLog)
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual(hooksNow(), before)
+      }
+    })
 
     test('with the log lost long after init, and after updates, the hook init moved aside still goes back (T-126)', async () => {
       write(hookFile(), ownHook)

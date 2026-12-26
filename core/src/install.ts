@@ -287,13 +287,29 @@ const asideOf = (hook: string) => join(dirname(hook), 'pre-push.local')
 const MOVED_WITHIN_MS = 1_000
 
 /**
+ * How much earlier than its renaming a hook that was moved aside was last written, at the least. A file just written
+ * has both times alike: cp -r and git clone left 0 ms between them, and a mode set right after the writing 1.5 ms at
+ * the most (NTFS, 300 files); this leaves a slow disk plenty of room.
+ */
+const WRITTEN_BEFORE_MS = 100
+
+/** Waits until a hook about to be moved aside is old enough for that, with room for a system's coarse clock. A hook is hardly ever so new. */
+async function untilOldEnough(hook: string) {
+  const needed = WRITTEN_BEFORE_MS + 50
+  const age = Date.now() - (await lstat(hook)).mtimeMs
+  if (age < needed) await sleep(Math.min(needed, needed - age))
+}
+
+/**
  * Whether the hook beside init's is one init moved aside, as far as the two files tell where its record is lost
  * (T-126): the system notes when a file was last renamed or changed, and init writes its hook right after it renames
- * a person's. One that was there already was last touched before that; one touched since may be either.
+ * a person's. One that was there already was last touched before that; one touched since may be either. So may one
+ * written at the time it was last touched: a copy or a clone of the project writes both files at once.
  */
 async function isMovedAside(hook: string): Promise<boolean> {
   const [ours, aside] = [await lstat(hook).catch(() => null), await lstat(asideOf(hook)).catch(() => null)]
   if (!ours || !aside) return false
+  if (aside.ctimeMs - aside.mtimeMs < WRITTEN_BEFORE_MS) return false
   const later = ours.mtimeMs - aside.ctimeMs
 
   // Set again by an update (utimes), a time may lose its last fraction.
@@ -759,7 +775,10 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       // was moved aside for it goes back at uninstall.
       const hasAside = isOursAlready && (await isMovedAside(change.file))
       const was = isOursAlready ? await stat(change.file) : null
-      if (isMoved) await rename(change.file, asideOf(change.file))
+      if (isMoved) {
+        await untilOldEnough(change.file)
+        await rename(change.file, asideOf(change.file))
+      }
       await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
       // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
       if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
