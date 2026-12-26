@@ -892,6 +892,90 @@ for (const lang of LANGS) {
       assert.ok(!(await again()).notes.some(text => text.includes(skillFile())))
     })
 
+    // ── T-126 (11): an update that fails, and whose way back fails too ──
+
+    /** Claude Code does not list the server, so an update fails after every change; from then on `isStuck` files cannot be replaced or deleted. */
+    const failingUpdate = async (isStuck: (file: string) => boolean, stuckRun: (argv: string[]) => boolean = () => false) => {
+      let isBack = false
+      const run = fakeClaude(w.home, hostWith())
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => {
+        if (argv[1] === 'mcp' && argv[2] === 'list') isBack = true
+        if (isBack && (argv[2] === 'list' || stuckRun(argv))) return argv[2] === 'list' ? 'nothing' : null
+
+        return run(argv, cwd, ms)
+      }
+      const restore = patchFs(fsp => {
+        for (const name of ['rename', 'unlink']) {
+          const real = fsp[name] as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, { [name]: async (...args: unknown[]) => (isBack && isStuck(String(args.at(-1))) ? Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })) : real(...args)) })
+        }
+      })
+      said = []
+      try {
+        return await init(ref, ie({ self: [newer()], run: unlisted }), { yes: true, ci: true }, say)
+      } finally {
+        restore()
+      }
+    }
+
+    test('a failed update names each file it could not put back, with why and where its copy is, and puts back the rest (T-126)', async () => {
+      await setUpInOlderWords()
+      rmSync(ciFile())
+      const added = readFileSync(hookFile(), 'utf8').replace('input=$(cat)', 'input=$(cat)\necho Acme')
+      writeFileSync(hookFile(), added)
+      const kept = snapshot(w.home, w.repo)
+      const old = readFileSync(skillFile(), 'utf8')
+      const stuck = [skillFile(), hookFile(), ciFile()]
+      const out = await failingUpdate(file => stuck.includes(file))
+      assert.ok(!out.failed.includes(ct('init.rolledBack')), out.failed.join('\n'))
+      const last = out.failed.at(-1)!
+      assert.match(last, lang === 'en' ? /^Not every change of this run was put back\./ : /^這次的改動沒有全部還原/)
+      const lines = last.split('\n').slice(1)
+      assert.equal(lines.length, 3, last)
+      for (const [file, text] of [[skillFile(), old], [hookFile(), added]] as const) {
+        const line = lines.find(one => one.startsWith(`• ${file}`))!
+        assert.ok(line.includes('EIO: i/o error'), line)
+        const copy = new RegExp(lang === 'en' ? 'What it held before is in (.+): put that' : '原本的內容在 (.+)，請用它').exec(line)![1]!
+        assert.equal(readFileSync(copy, 'utf8'), text)
+        assert.ok(line.endsWith(ct('init.howCopy', { copy, file })), line)
+        writeFileSync(file, readFileSync(copy))
+      }
+      assert.ok(lines.some(one => one.startsWith(`• ${ciFile()}`) && one.endsWith(ct('init.howMadeNow', { file: ciFile() }))), last)
+      assert.ok(said.join('\n').includes(last))
+      // Done as said: everything is as it was.
+      rmSync(ciFile())
+      const now = snapshot(w.home, w.repo)
+      for (const name of Object.keys(now)) if (/\.github/.test(name) && !(name in kept)) delete now[name]
+      assert.deepEqual(now, kept)
+    })
+
+    test('a failed update names the settings of Claude Code and git it could not put back, with the command that does it (T-126)', async () => {
+      await setUpInOlderWords()
+      const out = await failingUpdate(() => false, argv => argv.includes('add') || (argv[0] === 'git' && argv.includes('alias.pm') && !argv.includes('--get')))
+      const lines = out.failed.at(-1)!.split('\n').slice(1)
+      assert.equal(lines.length, 2, out.failed.at(-1))
+      assert.ok(lines.some(one => one.includes(ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand([older(), 'mcp'])}` }))), lines.join('\n'))
+      assert.ok(lines.some(one => one.includes(ct('init.howRun', { command: `git config --local alias.pm ${shCommand([`!${shCommand([older()])}`])}` }))), lines.join('\n'))
+    })
+
+    test('a hook moved aside by a failed update that cannot go back is named, with where it is (T-126)', async () => {
+      await setUpInOlderWords()
+      write(hookFile(), ownHook)
+      const out = await failingUpdate(file => file === hookFile())
+      assert.ok(out.failed.at(-1)!.includes(ct('init.howCopy', { copy: localHook(), file: hookFile() })), out.failed.at(-1))
+      assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+    })
+
+    test('a failed update whose record cannot be put back says so instead of ending without a word (T-126)', async () => {
+      await setUpInOlderWords()
+      const log = readFileSync(paths(w.env).installLog, 'utf8')
+      const out = await failingUpdate(file => file === paths(w.env).installLog)
+      const line = out.failed.at(-1)!.split('\n').find(one => one.startsWith(`• ${paths(w.env).installLog}`))
+      assert.ok(line, out.failed.join('\n'))
+      const copy = new RegExp(lang === 'en' ? 'is in (.+): put that' : '內容在 (.+)，請用它').exec(line)![1]!
+      assert.deepEqual(JSON.parse(readFileSync(copy, 'utf8')), JSON.parse(log))
+    })
+
     /** What is left in the log, by kind. */
     const leftInLog = async () => (await readLog(w.env)).entries.map(e => e.kind)
     const undoAll = async (extra: Partial<InstallEnv> = {}) => {

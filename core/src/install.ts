@@ -539,10 +539,17 @@ function describeOne(change: Change): string {
   }
 }
 
-async function backupOf(ie: InstallEnv, file: string): Promise<string | undefined> {
-  if (!existsSync(file)) return undefined
+/** Where a copy of a file goes, in the core's own backups folder. */
+async function backupPath(ie: InstallEnv, file: string): Promise<string> {
   const backup = join(paths(ie.env).home, 'backups', String(ie.now), `${Math.random().toString(36).slice(2, 8)}-${basename(file)}`)
   await mkdir(dirname(backup), { recursive: true, mode: 0o700 })
+
+  return backup
+}
+
+async function backupOf(ie: InstallEnv, file: string): Promise<string | undefined> {
+  if (!existsSync(file)) return undefined
+  const backup = await backupPath(ie, file)
   await copyFile(file, backup)
 
   return backup
@@ -725,9 +732,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
 
 /** Takes a file init made out again, and the folders it made for it that are now empty. */
 async function removeMade(file: string, root: string | undefined) {
-  await unlink(file).catch((err: NodeJS.ErrnoException) => {
-    if (err.code !== 'ENOENT') throw err
-  })
+  await unlinkMade(file)
   if (root) await removeEmptyDirs(dirname(file), root)
 }
 
@@ -924,35 +929,65 @@ export async function writeLog(env: NodeJS.ProcessEnv, log: InstallLog) {
 
 export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[] }
 
+/** One step of the way back from an update that failed: `back` throws where it does not work, and `how` then says what a person can do (T-126). */
+type WayBack = { what: string; back: () => Promise<unknown>; how: () => Promise<string> }
+
+/** Deletes a file that may not be there. */
+const unlinkMade = (file: string) =>
+  unlink(file).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err
+  })
+
+/** What to do about a file that could not be put back: its text before, saved beside the backups, or that it is new. */
+async function howToPutBack(ie: InstallEnv, file: string, before: string | null): Promise<string> {
+  if (before === null) return ct('init.howMadeNow', { file })
+  try {
+    const copy = await backupPath(ie, file)
+    await writeAtomic(copy, before)
+
+    return ct('init.howCopy', { copy, file })
+  } catch {
+    return ct('init.howNoCopy')
+  }
+}
+
 /**
  * How to put back what `change` is about to change (T-74), read before it runs: a file's text (or that it was not
  * there; a git hook someone else's file was moved aside for, moved back), a program not there yet removed, the MCP
  * server as the log had it, the git alias as it was. A v1.0 section taken out stays out: it is not ours to bring back.
  */
-async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog): Promise<() => Promise<unknown>> {
+async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog): Promise<WayBack> {
+  const what = 'file' in change ? change.file : describe(change).replace(/^• /, '')
   switch (change.kind) {
     case 'copy': {
       const wasThere = existsSync(change.file)
 
-      return async () => (wasThere || change.from === change.file ? undefined : unlink(change.file))
+      return { what, back: async () => (wasThere || change.from === change.file ? undefined : unlinkMade(change.file)), how: async () => ct('init.howMadeNow', { file: change.file }) }
     }
     case 'mcp': {
       const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
 
-      return async () => {
-        if (old) return apply({ kind: 'mcp', command: old.command }, ie, ref)
-        const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
+      if (old) return { what, back: () => apply({ kind: 'mcp', command: old.command }, ie, ref), how: async () => ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(old.command)}` }) }
 
-        return ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
-      }
+      // What it throws says what to run.
+      return { what, back: () => undo({ ...change, at: ie.now }, ie), how: async () => '' }
     }
     case 'alias': {
       const was = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
 
-      return async () => ie.run(was === null ? ['git', 'config', '--local', '--unset', 'alias.pm'] : ['git', 'config', '--local', 'alias.pm', was], change.repo)
+      const args = was === null ? ['--unset', 'alias.pm'] : ['alias.pm', was]
+
+      return {
+        what,
+        back: async () => {
+          if ((await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === was) return
+          if ((await ie.run(['git', 'config', '--local', ...args], change.repo)) === null) throw new Error(ct('init.gitRefused'))
+        },
+        how: async () => ct('init.howRun', { command: `git config --local ${args[0]} ${shCommand([args[1]!])}` }),
+      }
     }
     case 'retire':
-      return async () => undefined
+      return { what, back: async () => undefined, how: async () => '' }
     default: {
       const prior = await (change.kind === 'prepush' ? lookedInto : textOf)(change.file)
       // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
@@ -961,13 +996,20 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       const wasAside = change.kind === 'prepush' && (await isThere(aside))
       const wasThere = await isThere(change.file)
 
-      return async () => {
-        if (change.kind === 'prepush' && !wasAside && (await isThere(aside))) return rename(aside, change.file)
-        if (prior === null) return wasThere ? undefined : unlink(change.file).catch(() => undefined)
-        // A person's own hook is only ever moved aside: it is still there, as it was.
-        if (change.kind === 'prepush' && !prior.includes(SH_START)) return
-        await writeThrough(change.file, prior)
-        if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
+      const isMovedAside = async () => change.kind === 'prepush' && !wasAside && (await isThere(aside))
+
+      return {
+        what,
+        back: async () => {
+          if (await isMovedAside()) return rename(aside, change.file)
+          if (prior === null) return wasThere ? undefined : unlinkMade(change.file)
+          // A person's own hook is only ever moved aside: it is still there, as it was.
+          if (change.kind === 'prepush' && !prior.includes(SH_START)) return
+          // One this run never got to change needs no writing, which may be what failed.
+          if ((await textOf(change.file).catch(() => null)) !== prior) await writeThrough(change.file, prior)
+          if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
+        },
+        how: async () => ((await isMovedAside()) ? ct('init.howCopy', { copy: aside, file: change.file }) : howToPutBack(ie, change.file, prior)),
       }
     }
   }
@@ -1014,7 +1056,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
   const isReinstall = log.entries.some(e => e.project === ref.key)
-  const undoSteps: (() => Promise<unknown>)[] = []
+  const wayBack: WayBack[] = []
   const applied: Done[] = []
   const failed: string[] = []
   let retired = 0
@@ -1022,7 +1064,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // a first setup throws as before (its log keeps what was made, for uninstall).
   try {
     for (const change of changes) {
-      if (isReinstall) undoSteps.push(await undoStepOf(change, ie, ref, before))
+      if (isReinstall) wayBack.push(await undoStepOf(change, ie, ref, before))
       try {
         if (change.kind === 'retire') {
           // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
@@ -1081,9 +1123,19 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   }
   if (failed.length && isReinstall) {
     // Each change back as it was before this run, the last first, and the log as it was.
-    for (const step of undoSteps.reverse()) await step().catch(() => undefined)
-    await writeLog(ie.env, before)
-    failed.push(ct('init.rolledBack'))
+    const { installLog } = paths(ie.env)
+    const record: WayBack = { what: installLog, back: () => writeLog(ie.env, before), how: () => howToPutBack(ie, installLog, `${JSON.stringify(before, null, 2)}\n`) }
+    const left: string[] = []
+    for (const { what, back, how } of [...wayBack.reverse(), record]) {
+      try {
+        await back()
+      } catch (err) {
+        // The system's own reason, where the error holds one.
+        const { message } = err instanceof Error ? (err.cause instanceof Error ? err.cause : err) : { message: String(err) }
+        left.push(ct('init.notPutBack', { what, reason: message, how: await how() }))
+      }
+    }
+    failed.push(left.length ? ct('init.rolledBackPartly', { left: left.join('\n') }) : ct('init.rolledBack'))
   } else if (!failed.length) {
     // Not part of the settings: one that fails leaves the projects as they were (each is written only after its backup).
     const filled = missing
