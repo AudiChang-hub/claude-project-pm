@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
 
-import { installedCoreVersion } from '../../hooks/coreversion'
+import { installedCoreVersion, isAllPutBack } from '../../hooks/coreversion'
 import type { InstallEnv } from '../src/install'
 import { BusyInstallError, END, START, init, readLog, uninstall, underInstallLock, writeLog } from '../src/install'
 import { ct } from '../src/messages'
@@ -620,6 +620,82 @@ for (const lang of LANGS) {
       free()
       await held
       assert.equal((await update(ref, ie())).state, 'updated')
+    })
+
+    // ── What the third acceptance found (T-125) ──
+
+    const husky = () => join(w.repo, '.husky', 'pre-push')
+    const [mine, managers] = ['#!/bin/sh\nacme-tests\n', '#!/bin/sh\nacme-lint\n']
+    /** A project whose hooks folder a hook manager moved after an older core had set it up, with a hook of the person's in each. */
+    const moveHooks = async () => {
+      writeFileSync(hook(), mine, { mode: 0o755 })
+      await setUpOlder()
+      mkdirSync(join(w.repo, '.husky'))
+      writeFileSync(husky(), managers, { mode: 0o755 })
+      git(w.repo, 'config', 'core.hooksPath', '.husky')
+    }
+    const pushEntries = async () => (await readLog(w.env)).entries.filter(e => e.kind === 'prepush')
+
+    for (const [what, pressed] of [['the person presses Update', VERSION], ['an older core set it up again there, as v1.7.3 did', '1.3.0']] as const) {
+      test(`the hooks folder moved after the setup, and ${what}: it is no older for good, and uninstall takes our line out of both folders`, async () => {
+        await moveHooks()
+        const [old] = await pushEntries()
+        // Nobody agreed to a hook there yet.
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(husky()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
+        assert.deepEqual((await init(ref, ie({ self: [program(pressed)] }), { yes: true, ci: false }, () => undefined)).failed, [])
+        assert.equal(await versionNow(), pressed)
+        if (pressed !== VERSION) assert.equal((await update(ref, ie())).state, 'updated')
+        assert.equal(await versionNow(), VERSION)
+        const before = snapshot(w)
+        assert.equal((await update(ref, ie())).state, 'current')
+        assert.deepEqual(snapshot(w), before)
+        // The record of the folder left behind is as it was written: nothing of it is forgotten.
+        assert.deepEqual((await pushEntries()).find(e => e.file === hook()), old)
+        writeFileSync(hook(), `${readFileSync(hook(), 'utf8')}acme-added\n`)
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, () => undefined)
+        const left = readFileSync(hook(), 'utf8')
+        assert.ok(left.includes('acme-added') && !left.includes('project-pm'), left)
+        assert.equal(readFileSync(`${hook()}.local`, 'utf8'), mine)
+        assert.equal(readFileSync(husky(), 'utf8'), managers)
+        assert.deepEqual((await readLog(w.env)).entries, [])
+      })
+    }
+
+    test('back in the first hooks folder, whose hook an older core wrote, the next update takes it along and asks nothing', async () => {
+      await moveHooks()
+      assert.deepEqual((await init(ref, ie({ self: [program('1.3.0')] }), { yes: true, ci: false }, () => undefined)).failed, [])
+      git(w.repo, 'config', '--unset', 'core.hooksPath')
+      const out = await update(ref, ie())
+      assert.deepEqual([out.state, out.lines, await versionNow()], ['updated', [], VERSION])
+      assert.ok(readFileSync(hook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+    })
+
+    test('Claude Code\'s settings folder moved after the setup: the hooks left in the old one do not keep the project older', async () => {
+      await setUpOlder()
+      const moved = join(w.home, 'acme-claude')
+      mkdirSync(moved)
+      const there = { ...w.env, CLAUDE_CONFIG_DIR: moved }
+      assert.deepEqual((await init(ref, ie({ env: there }), { yes: true, ci: false }, () => undefined)).failed, [])
+      assert.equal(await versionNow(), VERSION)
+    })
+
+    test('someone at work beside a record that cannot be read: it is no answer that stays the same, and what to do is said all the same', async () => {
+      await setUpOlder()
+      actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
+      writeFileSync(paths(w.env).actor('claude-code:acme2'), '{ cut off')
+      const both = await update(ref, ie())
+      assert.deepEqual([both.state, both.lines.length, both.notes], ['busy', 3, []], JSON.stringify(both))
+      assert.deepEqual(both.lines.slice(1), [ct('update.atWork', { title: 'Checkout page' }), ct('update.unsureHow')])
+      // It ends: the record alone is left, which stays so until someone sees to it.
+      actor({ state: 'idle', turnAt: Date.now() - QUIET_MS * 2 })
+      const alone = await update(ref, ie())
+      assert.deepEqual([alone.lines.length, alone.notes], [1, [ct('update.unsureHow')]])
+    })
+
+    test('whether a failed update put all back is told by what init says last, as the card reads it', () => {
+      assert.ok(isAllPutBack(['Acme: why', ct('init.rolledBack')]))
+      for (const failed of [[], ['Acme: why'], [ct('init.brokenLink', { reason: 'Acme' })], ['Acme: why', ct('init.rolledBackPartly', { left: ct('init.rolledBack') })]]) assert.ok(!isAllPutBack(failed), failed.join())
     })
 
     // ── The program itself, from an older version to this one ──

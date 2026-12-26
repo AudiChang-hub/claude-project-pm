@@ -440,11 +440,12 @@ async function nameHook(from: string, hook: string) {
   }
 }
 
-/** Puts init's hook where there is none now, whole at once as writeAtomic does. */
-async function putHook(hook: string, text: string, onWritten: () => Promise<void> = async () => {}) {
+/** Puts init's hook where there is none now, whole at once as writeAtomic does, with its `mode` from the start: git passes over one it may not execute (T-125). */
+async function putHook(hook: string, text: string, mode = 0o755, onWritten: () => Promise<void> = async () => {}) {
   const temp = besideOf(hook)
   try {
     await writeAtomic(temp, text, { isPrivate: false })
+    if (process.platform !== 'win32') await chmod(temp, mode)
     await onWritten()
     await nameHook(temp, hook).catch((err: Error) => {
       throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
@@ -458,7 +459,7 @@ async function putHook(hook: string, text: string, onWritten: () => Promise<void
  * Puts `text` in the place of init's own hook, whose text was `was` when it was last read: OtherHookError, with
  * nothing written over, where another program has put its own there since (T-127). Through a link, the file it leads to.
  */
-async function replaceHook(file: string, was: string, text: string) {
+async function replaceHook(file: string, was: string, text: string, mode?: number) {
   const hook = (await linkedFile(file)) ?? file
   const isOwn = async (held: string) => (await lookedInto(held)) === was
   // init's has a second name meanwhile: it is back if this fails, and what is written into it up to the last moment is seen.
@@ -471,7 +472,7 @@ async function replaceHook(file: string, was: string, text: string) {
   try {
     try {
       // The new one is written, and on the disk, before init's older one goes: a push finds no hook for as short as can be.
-      await putHook(hook, text, async () => {
+      await putHook(hook, text, mode, async () => {
         if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
         isAway = true
       })
@@ -1233,9 +1234,10 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       const claude = await claudeProgram(ie, ie.home)
       const remove = ['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm']
       if ((await ie.run([claude ?? 'claude', ...remove.slice(1)], ie.home, 20_000)) !== null) return
-      // Not removed: no harm where it is not there any more, or only as a setting of one folder, which is not init's (T-126).
-      const still = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], ie.home, 20_000))
-      if (claude && (still === null || isOfFolder(still ?? ''))) return
+      // Not removed: no harm where it is not there any more, or only as a setting of one folder, which is not init's
+      // (T-126). No answer in time does not say so (T-125).
+      const now = claude ? await mcpNow(ie, ie.home) : null
+      if (now && 'entry' in now && !now.entry) return
       throw new ByHandError(ct('uninstall.mcpLeft', { command: remove.join(' ') }))
     }
     case 'text':
@@ -1496,9 +1498,9 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
             // What stands there is as this run found it, or another program's: nothing of this run's is to be put back.
             if (!trace.isPut && !isGone) return
             const put = hookWith(prior, change.command)!
-            if (isGone) await putHook(change.file, prior)
+            if (isGone) await putHook(change.file, prior, mode ?? undefined)
             else if (now !== prior && now !== put) throw new OtherHookError()
-            else if (now !== prior) await replaceHook(change.file, put, prior)
+            else if (now !== prior) await replaceHook(change.file, put, prior, mode ?? undefined)
             if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
 
             return

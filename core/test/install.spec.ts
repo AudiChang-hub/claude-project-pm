@@ -652,6 +652,60 @@ for (const lang of LANGS) {
       })
     }
 
+    test('init\'s hook may be executed from the moment it has its name, at a first setup and at an update (T-125)', async () => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      const modes = new Map<string, number>()
+      const named: (number | undefined)[] = []
+      const restore = patchFs(fsp => {
+        const [rename, chmod] = [fsp.rename, fsp.chmod] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            if (to === hookFile()) named.push(modes.get(from))
+
+            return rename!(from, to)
+          },
+          chmod: async (file: string, mode: number) => {
+            modes.set(file, mode)
+
+            return chmod!(file, mode)
+          },
+        })
+      })
+      Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+      try {
+        for (const self of [older(), newer()]) assert.deepEqual((await init(ref, ie({ self: [self] }), { yes: true, ci: false }, say)).failed, [])
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+        restore()
+      }
+      assert.deepEqual(named, [0o755, 0o755])
+      assert.ok(readFileSync(hookFile(), 'utf8').includes('check pre-push'))
+    })
+
+    for (const isInFile of [true, false]) {
+      test(`uninstall does not take a Claude Code that gives no answer in time for one without our server (${isInFile ? 'its file shows it' : 'nor does its file say'}, T-125)`, async () => {
+        const real = fakeClaude(w.home, hostWith())
+        assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, say)).failed, [])
+        if (!isInFile) write(join(w.home, '.claude.json'), '{}\n')
+        const clock = Date.now
+        const run: InstallEnv['run'] = async (argv, cwd, ms) => {
+          if (argv[0] !== 'claude' || !['get', 'remove'].includes(argv[2]!)) return real(argv, cwd, ms)
+          const at = Date.now() + (ms ?? 0)
+          Date.now = () => at
+
+          return null
+        }
+        said = []
+        await uninstall(ref, ie({ run }), { yes: true, hooksOnly: false }, say).finally(() => (Date.now = clock))
+        assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['mcp'])
+        assert.ok(said.join('\n').includes(ct('uninstall.mcpLeft', { command: 'claude mcp remove --scope user project-pm' })), said.join('\n'))
+        // Once Claude Code answers, it is taken out, and nothing is left.
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual((await readLog(w.env)).entries, [])
+        assert.ok(!readFileSync(join(w.home, '.claude.json'), 'utf8').includes('project-pm'))
+      })
+    }
+
     /**
      * init while another program is at the hooks too: `at` runs once, right before init gives the file `from` (null: any)
      * the name `to`, by whichever call. `hasLinks`: whether a file may have two names there, as it may not on FAT.

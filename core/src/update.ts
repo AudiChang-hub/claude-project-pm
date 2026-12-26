@@ -33,7 +33,8 @@ export const GONE_MS = 24 * 3_600_000
 export type UpdateResult = {
   /**
    * updated; current (this version or a newer one is set up already); notSetUp; busy (someone is at work, or another
-   * update is under way: ask again later); ask (the person has to agree first); failed (put back, `lines` say why).
+   * update is under way: ask again later; with `notes`, a record nobody can read is all there is, and may stay so);
+   * ask (the person has to agree first); failed (put back, `lines` say why).
    */
   state: 'updated' | 'current' | 'notSetUp' | 'busy' | 'ask' | 'failed'
   from: string | null
@@ -187,8 +188,14 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       if (asks.length) return as('ask', asks, notes)
       // The last thing looked at before anything is changed.
       const working = await atWork(ref, ie.env, ie.now)
-      // A record that cannot be read may stay so for good: what to do about it is said too, and the mod asks less often.
-      if (working.length) return as('busy', working, (await unsure(ie.env, (await loadActors(ie.env)).errors)).length ? [ct('update.unsureHow')] : [])
+      // A record that cannot be read may stay so for good: what to do about it is said too, as a note where nothing else
+      // holds it up, and the mod asks less often. Someone at work besides is done sooner: it asks as often as ever.
+      if (working.length) {
+        const unread = (await unsure(ie.env, (await loadActors(ie.env)).errors)).length
+        const how = unread ? [ct('update.unsureHow')] : []
+
+        return working.length > unread ? as('busy', [...working, ...how]) : as('busy', working, how)
+      }
       const out = await init(ref, ie, { yes: true, ci: false }, () => undefined)
 
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
