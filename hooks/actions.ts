@@ -1785,7 +1785,8 @@ export async function startAgent($: EngineInterface, input: Record<string, unkno
     description,
     item: itemOf(description),
     type: str(input.subagent_type) ?? 'general-purpose',
-    isolated: input.isolation === 'worktree',
+    // One whose answer names a worktree worked in it, whoever gave it that: what it left there is to verify.
+    isolated: input.isolation === 'worktree' || !!ended?.worktree,
     state: 'running',
     startedAt: now - (ended?.durationMs ?? 0),
     ...(detail ? { detail } : {}),

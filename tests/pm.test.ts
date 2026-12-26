@@ -7,7 +7,7 @@ import type { Status } from '../hooks/sessions'
 import { WORDS_PER_ROUND, closesBoard, forgetReads } from '../hooks/actions'
 import { promptAfter } from '../hooks/guidelines'
 import { isQaDescription, openBreakdown, qaAttention, qaBlocker, qaBrief, qaShown, qaUpdate } from '../hooks/qa'
-import { agentToMark, commitOfLine, firstLine, isSettledAgent, itemOf, markedAgents, markersOf, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
+import { READ_ONLY_TYPES, agentToMark, commitOfLine, firstLine, isSettledAgent, itemOf, markedAgents, markersOf, noticesOf, settledAgentState, settledAgents, stateOf, withMark } from '../hooks/agents'
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
@@ -3083,6 +3083,48 @@ test("the PM's agents in English: the brief, the notice and the board", { option
   expect(text).toMatch(/- \[Agent needs decision\] T-15 Check old date format: \[waiting_user\] 312 old orders/)
   expect(text).toMatch(/## Agents\n- ◆ \[To verify\] T-12 Fix CSV column order \(a1\) · took 2 m 20 s: /)
 })
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  test(`T-135 (${lang}): an agent that can only read web pages stays in the folder and is asked for no file; one of an unknown type is taken for one that writes`, opts, async ($, on) => {
+    const files: Files = new Map()
+    mock.clock(on, { now: NOW })
+    const w = agentWorld(on, files, argv => (argv[1] === 'rev-parse' ? { exitCode: 0, stdout: 'true' } : null))
+    await $.session.start(START)
+    const start = async (type: string) => {
+      const [id, description] = [`call-${type}`, 'T-12 Read the Acme terms']
+      await $.agent.spawn({ tool_use_id: id, prompt: 'x', description, subagentType: type, provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-5', background: true, fork: false } as never)
+      await $.tool.call({ tool: 'Agent', tool_use_id: id, description, prompt: 'x', subagent_type: type } as never)
+
+      return { brief: w.spawned.at(-1)!.prompt, isolation: w.calls.at(-1)!.isolation, record: JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents.at(-1) }
+    }
+    const inReply = lang === 'zh' ? '你不能寫檔：' : 'You cannot write files:'
+    const web = await start('web-fetch')
+    expect([web.isolation, web.record.isolated, web.record.detail]).toEqual([undefined, false, undefined])
+    expect(web.brief).toContain(inReply)
+    expect(web.brief).not.toContain('/reports/agents/')
+    expect(web.brief).not.toContain('git worktree')
+    for (const type of ['acme-web-fetch', 'general-purpose']) {
+      const other = await start(type)
+      expect([other.isolation, other.record.isolated]).toEqual(['worktree', true])
+      expect(other.brief).toContain(other.record.detail)
+      expect(other.brief).toContain('git worktree')
+      expect(other.brief).not.toContain(inReply)
+    }
+  })
+
+  test(`T-135 (${lang}): an agent that can only read web pages goes ahead outside git`, opts, async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const w = agentWorld(on, new Map(), () => null)
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'c1', description: 'Read the Acme terms', prompt: 'x', subagent_type: 'web-fetch' } as never)
+    expect(w.calls.length).toBe(1)
+  })
+
+  test(`T-135 (${lang}): the PM's rules name the types that stay in the folder as the mod sorts them`, () => {
+    const said = lang === 'zh' ? /（([^（）]+) 留在原資料夾）/ : /\(([^()]+) stay in the folder\)/
+    expect(said.exec(MESSAGES[lang === 'zh' ? 'zh-TW' : 'en']['role.text'])?.[1]?.split(/、|, | and /)).toEqual([...READ_ONLY_TYPES])
+  })
+}
 
 test('a notice and a first line read as the agent wrote them', () => {
   const [one] = noticesOf(notice('a7', '[blocked] needs a login\nmore', worktreeOf('a7')))

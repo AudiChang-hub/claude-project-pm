@@ -12,8 +12,8 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
-/** Agent types that only read: they work in the PM's folder. Any other works in a git worktree of its own. */
-export const READ_ONLY_TYPES: readonly string[] = ['Explore', 'Plan', 'claude-code-guide']
+/** Agent types that only read (role.text names them): they work in the PM's folder. Any other works in a git worktree of its own. */
+export const READ_ONLY_TYPES: readonly string[] = ['Explore', 'Plan', 'claude-code-guide', 'web-fetch']
 
 /** How long an agent's first line is kept, and how many agents the PM's track keeps (the latest; running ones always). */
 export const RESULT_LINE = 120
