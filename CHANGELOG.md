@@ -16,6 +16,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - In the desktop app, a PM's own record that is sound JSON but names no session (`{}`, say) is treated as damaged: it is kept under another name and a new one begins, and an agent it may have held keeps its work item open. The record was then written to `undefined.json` instead, and the item could be closed (T-127).
 - A test now holds that a session's transcript is read right where its lines end with CR, U+2028 or U+2029; what is read is the same as before (T-127).
 - An agent of the PM's that Claude Code ran in the foreground (it does so with `web-fetch` agents, say) shows as its report leaves it, with the time it took. The board listed it as interrupted a moment after it had reported, and asked to hand the work out again (T-133).
+- The core, too, treats a desktop PM's record that names no session (`{}`, say) as damaged, as the mod does since T-127: an agent it may have held keeps its work item open, and the refusal and the board name the file. The core closed the item (T-134).
 
 ## [1.7.3] - 2026-12-27
 

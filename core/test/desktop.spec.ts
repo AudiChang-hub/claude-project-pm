@@ -579,6 +579,31 @@ for (const lang of LANGS) {
       assert.equal(await isDone(), true)
     })
 
+    for (const bytes of ['{}', '{"title":"acme-shop · PM"}']) {
+      test(`an agent's item is not closed where the PM's record names no session, and it is said which file, ${bytes} (T-134)`, async () => {
+        const file = paths(w.env).legacySession('local_pm')
+        const whole = readFileSync(file, 'utf8')
+        const close = async (more: object = {}) => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...more })).text
+        const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status === 'done'
+        const cannotTell = lang === 'en' ? /whether its agent \(a1b2c3\) has delivered cannot be told: .*was damaged/ : /無法確認負責的 Agent（a1b2c3）交付了沒有：.*壞掉過/
+        writeFileSync(file, bytes)
+        const { text, json } = await boardOf(w.ctx('local_pm'), ref, false)
+        assert.equal(json.items.find(i => i.id === 2)!.qaShown, null)
+        assert.match(text.split('\n').filter(line => line.startsWith(lang === 'en' ? '- [Agent to check] ' : '- [Agent 待確認] ')).join('\n'), cannotTell)
+        const refused = await close()
+        assert.match(refused, cannotTell)
+        assert.ok(refused.includes(file), refused)
+        assert.equal(await isDone(), false)
+        // The core only reads it: the PM's mod is what keeps it aside.
+        assert.equal(readFileSync(file, 'utf8'), bytes)
+        // A sound record that holds no such agent lets the item go, as before.
+        writeFileSync(file, whole)
+        write(file, track('local_pm', w.repo, { title: 'acme-shop · PM' }))
+        await close()
+        assert.equal(await isDone(), true)
+      })
+    }
+
     test('the PM after a hand-over does not close the item of an agent the PM before it left at work, until it is done or merged (T-122)', async () => {
       const file = paths(w.env).legacySession('local_pm')
       const project = join(legacy, 'projects', `${keyFile(projectKey(ref.path))}.json`)

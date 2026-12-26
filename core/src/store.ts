@@ -681,8 +681,8 @@ export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = p
   const file = isDesktop ? paths(env).legacySession(pmId) : paths(env).actor(pmId)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  // One of the core's without its id is no record either, as loadActors has it.
-  if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  // One without its id is no record either, as loadActors has it, and the mod (T-134).
+  if (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = isDesktop ? allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }
