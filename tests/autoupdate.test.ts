@@ -47,7 +47,7 @@ type World = {
   sessions: Row[]
   isAppAway: boolean
   isPaneAway: boolean
-  net: 'fine' | 'offline' | 'tampered'
+  net: 'fine' | 'offline' | 'notOut' | 'tampered'
   answers: Answer[]
   curls: string[]
   fetched: string[]
@@ -131,7 +131,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
     if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
-    const text = e.url === SUMS_URL ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
+    const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
@@ -196,6 +196,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
         failed: 'The automatic update to v1.2.0 didn’t work, for the reason below.',
         checksum: /^The downloaded file doesn’t match the published one/,
         offline: /^Can’t reach GitHub/,
+        download: /^The download didn’t finish/,
         waiting: /^The new version is downloaded and checked\. It is applied once this project is idle/,
         atWork: '“Checkout page” is still at work, or has only just finished',
         self: 'This session is still at work, or has only just finished',
@@ -216,6 +217,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
         failed: '自動更新到 v1.2.0 沒有成功，原因如下。',
         checksum: /^下載的檔案和發布時的不一樣/,
         offline: /^連不上 GitHub/,
+        download: /^下載沒有完成/,
         waiting: /^新版已下載並核對好，等這個專案閒置就會自動更新/,
         atWork: '「Checkout page」還在工作，或剛剛才結束',
         self: '這個 Session 還在工作，或剛剛才結束',
@@ -293,14 +295,15 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  test('on, offline it stays quiet and tries again an hour later', true, async ($, on) => {
+  for (const net of ['offline', 'notOut'] as const) test(`on, ${net === 'offline' ? 'offline' : 'before the release is out'} it stays quiet and tries again an hour later`, true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { net: 'offline' })
+    const w = world(on, { net })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
     expect([w.fetched.length, w.curls.length, w.toasts.length]).toEqual([1, 0, 0])
-    expect(await ui.find({ type: 'Text', text: words.offline })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: net === 'offline' ? words.offline : words.download })).toBeDefined()
+    expect((w.store.get(`autoUpdate:${KEY}`) as { tries: number }).tries).toBe(0)
     w.net = 'fine'
     await pass(clock, 6 * MINUTE)
     expect(updates(w)).toBe(0)

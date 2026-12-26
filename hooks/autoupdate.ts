@@ -39,7 +39,7 @@ const GONE_MS = 24 * HOUR
 /** How often it is looked whether there is anything to update, and how soon again where another window is at it. */
 const LOOK_MS = 5 * MINUTE
 const SOON_MS = MINUTE
-/** After an update that did not work: how long until the next try, and how many there are; offline is no try. */
+/** After an update that did not work: how long until the next try, and how many there are; offline, or before the release is out, is no try. */
 const AGAIN_MS = 24 * HOUR
 const OFFLINE_MS = HOUR
 export const MAX_TRIES = 3
@@ -188,8 +188,10 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
     return LOOK_MS
   }
+  /** The program's own download began: before that, a release that is not there yet (this mod may be newer) costs nothing. */
+  let hasBegun = false
   const failed = (error: SetupError, lines: string[] = []) =>
-    error === 'offline'
+    error === 'offline' || (error === 'download' && !hasBegun)
       ? stop({ state: 'failed', error, lines, nextAt: now + OFFLINE_MS }, null)
       : stop({ state: 'failed', error, lines, tries: error === 'platform' ? MAX_TRIES : tries + 1, nextAt: now + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
 
@@ -204,6 +206,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     await show($, base)
   }
   const program = await programOf($, places, async bytes => {
+    hasBegun = true
     await show($, { ...base, bytes })
   })
   if (!isHere) await $.store.delete('autoUpdateLease').catch(() => undefined)
