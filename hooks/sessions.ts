@@ -1611,6 +1611,7 @@ export function parseLastWord(text: string, activity: string): LastWord {
     isWaiting: isLast && !isAsking && WAITING.test(reportedText(cutMiddle(said.body, ANSWER_KEPT))),
     activity,
     error: null,
+    ...(isLast ? { isLast } : {}),
     ...(isError ? { isError } : {}),
   }
 }
@@ -1928,13 +1929,24 @@ export function goneSessionOf(id: string, kept: Track | null | undefined, heard:
   const live = track && liveTracks([session], { [id]: track }, word ? { [id]: word } : {})[id]
 
   const at = Date.parse(lastActivityAt) || 0
-  // Turns its record missed ended with those words (liveTracks): a task list changed or background work started before
-  // them holds nothing (T-118), unless they say it waits. A turn known to have started still has to be said done.
-  const isTold = live !== track && !word?.isWaiting
+  // Turns its record missed ended with words that say the work is done (liveTracks): a task list changed or background
+  // work started before them holds nothing (T-118). A turn known to have started still has to be said done.
+  const isTold = live !== track && !!word && isToldDone(word)
   const cut = track && cutOf(isTold ? { ...track, turnAt: at, background: track.background?.filter(task => task.at > at) } : track, at)
 
   // What it ran in the background ended with it.
   return { session, track: live && { ...live, background: [] }, word, ...(cut ? { cut } : {}) }
+}
+
+/**
+ * Whether a session's last words say outright that its work is done (T-118): they end its transcript, and their
+ * delivery line says finished or released, with nothing beside it still waited on. Any other words may come from the
+ * middle of the work, however they sound, and a line that only says no release is needed does not say it is done.
+ */
+function isToldDone(word: LastWord): boolean {
+  const declared = declaredOf(word.said)
+
+  return !!word.isLast && !word.isError && !word.isAsking && !word.isWaiting && (declared === 'finished' || declared === 'done') && !isCiPending(word.said)
 }
 
 /**

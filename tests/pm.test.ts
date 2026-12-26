@@ -8000,23 +8000,55 @@ for (const lang of ['zh', 'en'] as const) {
   // Its record ends 20 minutes ago; its transcript was read 10 minutes ago, turns the mod never saw later.
   const missed = { turnAt: BACK_AT, planAt: BACK_AT }
   const planned = { plan: [{ content: 'Write the tests', status: 'completed' }], turnAt: BACK_AT - 60_000, planAt: BACK_AT }
-  const finished = { said: 'Coupon field added, tests pass.' }
-  const waiting = { said: 'The load test is still running in the background; waiting for it to finish.', isWaiting: true }
-  for (const [name, kept] of [
-    ['background work', { track: { ...missed, background: BACK }, word: finished }],
-    ['a task list changed after its last recorded turn', { track: planned, word: finished }],
-  ] as const) test(`T-118 (${lang}): an archived owner whose later words say it finished is not held by what an older turn left (${name})`, options, async ($, on) => {
-    const w = await goneWorld($, on, lang, kept)
-    expect(await w.call('board')).toContain(lang === 'zh' ? '[待 QA]' : '[Awaiting QA]')
-    await w.close()
-    expect(w.status()).toBe('done')
-  })
-  for (const [name, kept, why] of [
-    ['its later words wait on that work', { track: { ...missed, background: BACK }, word: waiting }, () => t('blocker.why.goneWaiting', { tasks: 'acme dev server' })],
-    ['work it started after those words', { track: { ...missed, background: [{ ...BACK[0]!, at: NOW - 590_000 }] }, word: finished }, () => t('blocker.why.goneWaiting', { tasks: 'acme dev server' })],
-    ['a turn under way', { track: { ...missed, turnStartedAt: BACK_AT + 60_000 }, word: { said: 'The tests come next.' } }, () => t('blocker.why.goneInTurn')],
-    ['its later turn ended in an error', { track: { ...missed, background: BACK }, word: { said: 'API Error: 500', isError: true } }, () => t('blocker.why.error')],
-  ] as const) test(`T-118 (${lang}): an archived owner behind its transcript that had not finished is still held (${name})`, options, async ($, on) => {
+  /** The transcript as the app gives it, ending on `last`, and what is read of it. */
+  const heard = (last: string, after = '') => parseLastWord(`[user] go on\n[assistant] ${last}\n${after}`, GONE_AT)
+  const ended = '[result] done (success), 1 turns'
+  const zh = lang === 'zh'
+  const tasks = () => t('blocker.why.goneWaiting', { tasks: 'acme dev server' })
+  const inTurn = () => t('blocker.why.goneInTurn')
+  const byWork = { ...missed, background: BACK }
+
+  for (const [said, words] of [
+    ['done', zh ? '優惠欄位加好了，測試通過。\n交付狀態：完成' : 'Coupon field added, tests pass.\nDelivery: done'],
+    ['released', zh ? '優惠欄位加好了。\n交付：已部署 2.4.1' : 'Coupon field added.\nDelivery: deployed 2.4.1'],
+  ] as const) for (const [name, record] of [['background work', byWork], ['a task list changed after its last recorded turn', planned]] as const) {
+    test(`T-118 (${lang}): an archived owner whose last words declare the work ${said} is not held by what an older turn left (${name})`, options, async ($, on) => {
+      const w = await goneWorld($, on, lang, { track: record, word: heard(words, ended) })
+      expect(await w.call('board')).toContain(zh ? '[待 QA]' : '[Awaiting QA]')
+      await w.close()
+      expect(w.status()).toBe('done')
+    })
+  }
+
+  const done = zh ? '優惠欄位加好了。\n交付狀態：完成' : 'Coupon field added.\nDelivery: done'
+  const older = { report: { status: 'done', delivery: 'not_needed', summary: 'Coupons work' }, reportAt: BACK_AT - 60_000 }
+  const HELD: [string, Parameters<typeof goneWorld>[3], () => string][] = [
+    // Cut off in the middle of a turn: something stands after the words, whatever they say.
+    ['waiting words, then a tool call', { track: byWork, word: heard(zh ? '壓測還在背景執行，等它跑完。' : 'The load test is still running in the background; waiting for it to finish.', '[assistant] (called BashOutput)') }, tasks],
+    ['the next step, then a tool call', { track: byWork, word: heard(zh ? '接下來寫測試。' : 'Now I will write the tests.', '[assistant] (called Edit)') }, tasks],
+    ['the next step, then a tool call, by a task list alone', { track: planned, word: heard(zh ? '接下來寫測試。' : 'Now I will write the tests.', '[assistant] (called Edit)') }, inTurn],
+    ['a new prompt with no answer', { track: byWork, word: heard(zh ? '優惠欄位加好了。' : 'Coupon field added.', '[user] Add the tests too') }, tasks],
+    ['declared done, then a tool call', { track: byWork, word: heard(done, '[assistant] (called Edit)') }, tasks],
+    ['declared done, then a new prompt with no answer', { track: planned, word: heard(done, '[user] Add the tests too') }, inTurn],
+    // Words that wait on it in ways no pattern knows, and words that declare nothing.
+    ['at 40%', { track: byWork, word: heard(zh ? '壓測還沒結束，目前 40%。' : 'Still at 40%. I will report when it finishes.', ended) }, tasks],
+    ['checking back later', { track: byWork, word: heard(zh ? '壓測還要 20 分鐘，結束後我會回報數字。' : 'The build is still running. I will check back in 10 minutes.', ended) }, tasks],
+    ['no declaration', { track: byWork, word: heard(zh ? '優惠欄位加好了，測試通過。' : 'Coupon field added, tests pass.', ended) }, tasks],
+    ['only that no release is needed', { track: byWork, word: heard(zh ? '目前 40%。\n交付：不需要部署' : 'At 40%.\nDelivery: not needed', ended) }, tasks],
+    ['words read by an older version, which kept no word of how they stood', { track: byWork, word: { said: done } }, tasks],
+    // Behind a report of done from before that work began.
+    ['CI still running, behind an older report', { track: { ...byWork, ...older }, word: heard(zh ? '已推送 3fa1c2e，CI 還在跑。' : 'CI is still running for 3fa1c2e.', ended) }, tasks],
+    ['CI still running beside a line that says done', { track: { ...byWork, ...older }, word: heard(zh ? '已推送 3fa1c2e，CI 還在跑。\n交付狀態：完成' : 'CI is still running for 3fa1c2e.\nDelivery: done', ended) }, tasks],
+    ['declared in progress, behind an older report', { track: { ...byWork, ...older }, word: heard(zh ? '交付狀態：進行中' : 'Delivery: in progress', ended) }, tasks],
+    ['declared stuck, behind an older report', { track: { ...byWork, ...older }, word: heard(zh ? '交付狀態：卡住' : 'Delivery: stuck', ended) }, tasks],
+    ["CI still running, behind an older report in the core's record", { track: byWork, actor: older, word: heard(zh ? '已推送 3fa1c2e，CI 還在跑。' : 'CI is still running for 3fa1c2e.', ended) }, tasks],
+    // As before.
+    ['waiting words standing last', { track: byWork, word: heard(zh ? '壓測還在背景執行，等它跑完。' : 'The load test is still running in the background; waiting for it to finish.', ended) }, tasks],
+    ['work it started after those words', { track: { ...missed, background: [{ ...BACK[0]!, at: NOW - 590_000 }] }, word: heard(done, ended) }, tasks],
+    ['a turn known to have started', { track: { ...missed, turnStartedAt: BACK_AT + 60_000 }, word: heard(done, ended) }, inTurn],
+    ['its later turn ended in an error', { track: byWork, word: heard('API Error: 500', '[result] error (error_during_execution), 1 turns') }, () => t('blocker.why.error')],
+  ]
+  for (const [name, kept, why] of HELD) test(`T-118 (${lang}): an archived owner behind its transcript is still held (${name})`, options, async ($, on) => {
     const w = await goneWorld($, on, lang, kept)
     expect(await w.close()).toContain(why())
     expect(w.status()).toBe('open')
@@ -8062,6 +8094,7 @@ test('T-118: the time a usage limit resets is read also where its words name the
   // As before: a time alone, none at all, and English.
   expect(resets('已達用量上限，將於 15:00 重置')).toBe('15:00')
   expect(resets('已達用量上限，將於 重置')).toBe(null)
+  expect(resets('已達用量上限，將於 重置後恢復')).toBe(null)
   expect(resets("You've hit your limit · resets 3pm (Asia/Taipei)")).toBe('3pm (Asia/Taipei)')
   expect(resets('Weekly limit reached, will reset at reset time 3pm')).toBe('reset time 3pm')
 })
@@ -8094,7 +8127,6 @@ for (const lang of ['zh', 'en'] as const) {
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
   const MINE = `${DIR}/sessions/local_pm.json`
   const own = JSON.stringify(track('local_pm', { agents: [{ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, state: 'done', startedAt: NOW - 600_000 }] }))
-  expect(resets('已達用量上限，將於 重置後恢復')).toBe(null)
   for (const [name, bytes] of [['empty', ''], ['cut off', own.slice(0, 150)], ['no record', '[]']] as const) {
     test(`T-118 (${lang}): this session's own record ${name}: it is kept under another name first, the session says so and goes on`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, bytes]])
@@ -8118,6 +8150,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     const bytes = own.slice(0, 150)
     const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, bytes]])
     let isFull = true
+    let isLeaving = false
     const { clock, toasts, start, tool, kept } = damagedWorld($, on, files)
     const set = files.set.bind(files)
     Object.defineProperty(files, 'set', {
@@ -8135,9 +8168,15 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     expect(await tool('report', { status: 'in_progress', summary: 'Half of it' })).not.toMatch(/ENOSPC/)
     expect(files.get(MINE)).toBe(bytes)
     expect(toasts).toEqual([])
+    // Tries that leave something behind go to one name, not one each.
+    isLeaving = true
+    for (let i = 0; i < 5; i++) await tool('report', { status: 'in_progress', summary: `Part ${i}` })
+    expect(kept().length).toBe(1)
+    expect(files.get(MINE)).toBe(bytes)
     // There is room again: the next change keeps the damaged one, and what was reported meanwhile is not lost.
     isFull = false
     await tool('report', { status: 'done', summary: 'All of it' })
+    expect(kept().length).toBe(1)
     expect(files.get(kept()[0]!)).toBe(bytes)
     expect(JSON.parse(files.get(MINE)!).report.summary).toBe('All of it')
   })
@@ -8153,7 +8192,6 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       },
     })
     await start()
-    let isLeaving = false
     await clock.advance(2_000)
     // Its report is not kept, and it is told so.
     expect(await tool('report', { status: 'in_progress', summary: 'Half of it' })).toMatch(lang === 'zh' ? /這次的回報沒有記下來.*local_pm\.json.*再回報一次/ : /This report was not kept.*local_pm\.json.*report again/)
@@ -8168,15 +8206,9 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
-    // Tries that leave something behind go to one name, not one each.
-    isLeaving = true
-    for (let i = 0; i < 5; i++) await tool('report', { status: 'in_progress', summary: `Part ${i}` })
-    expect(kept().length).toBe(1)
-    expect(files.get(MINE)).toBe(bytes)
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
   const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
   const whole = '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n'
-    expect(kept().length).toBe(1)
   for (const [name, bytes, isShut, words] of [
     ['cannot be opened', whole, true, lang === 'zh' ? /沒有設定成功：現在打不開 (.+?)（.+?）.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be opened right now \(.+?\).*left as it is.*press the button again/],
     ['is cut off', whole.slice(0, 40), false, lang === 'zh' ? /沒有設定成功：讀不懂 (.+?) 的內容（.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be understood \(.*left as it is.*press the button again/],

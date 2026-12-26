@@ -20,6 +20,8 @@ export type LastWord = {
   said: string
   isAsking: boolean
   isWaiting: boolean
+  /** They end the transcript: no tool call and no prompt after them (T-118). Absent when they do not, or nobody looked. */
+  isLast?: boolean
   /** The session's lastActivityAt when this was read: a newer one reads again. */
   activity: string
   error: string | null
