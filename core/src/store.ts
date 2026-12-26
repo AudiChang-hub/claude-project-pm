@@ -608,8 +608,8 @@ export type NoteUnread = (file: string, reason: string, isDamaged: boolean) => v
 
 /**
  * The entries of the list `name` in a file the board looks through for something to warn of (T-122): none where there is
- * no file, nor where it cannot be read, or holds no such list, which `note` is told of: nothing to warn of is not
- * certain then. One that cannot be opened is looked at once more a moment later.
+ * no file, nor where it cannot be read, or holds no such list, which `note` is told of (as of an entry that is none):
+ * nothing to warn of is not certain then. One that cannot be opened is looked at once more a moment later.
  */
 export async function listIn<T extends object>(file: string, name: string, note: NoteUnread = () => {}): Promise<T[]> {
   let copy = await readCopy(file)
@@ -629,8 +629,11 @@ export async function listIn<T extends object>(file: string, name: string, note:
 
     return []
   }
+  const sound = list.filter((one): one is T => !!one && typeof one === 'object')
+  // The sound ones still count, but what the others were to warn of is lost (T-126).
+  if (sound.length < list.length) note(file, ct('install.logDamaged'), true)
 
-  return list.filter((one): one is T => !!one && typeof one === 'object')
+  return sound
 }
 
 /**

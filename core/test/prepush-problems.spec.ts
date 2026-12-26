@@ -122,6 +122,18 @@ for (const lang of LANGS) {
       assert.deepEqual((await pushProblems(ref, w.env, now)).map(p => p.at), [now])
     })
 
+    test('a push listed beside an entry that is none is still on the board, with the file named as damaged (T-126)', async () => {
+      const now = w.ctx().now()
+      await prePushHook(ref, input, brokenRevList, w.env, now)
+      const list = JSON.parse(readFileSync(listFile(), 'utf8')) as { problems: unknown[] }
+      for (const odd of [null, 'x', 1]) {
+        writeFileSync(listFile(), JSON.stringify({ ...list, problems: [odd, ...list.problems] }))
+        const said = (await boardTool(w.ctx(), {})).text.split(t('board.section.attention'))[1]!
+        assert.ok(said.includes(ct('push.gitFailed', { ref: 'refs/heads/main' })), said)
+        assert.ok(said.includes(listFile()) && said.includes(ct('install.logDamaged')), said)
+      }
+    })
+
     test('a problem a week old leaves the board', async () => {
       await prePushHook(ref, input, brokenRevList, w.env, w.ctx().now())
       assert.equal((await pushProblems(ref, w.env, w.ctx().now() + 6 * DAY)).length, 1)
@@ -158,15 +170,15 @@ for (const lang of LANGS) {
         assert.deepEqual(await said(), [])
         mkdirSync(dirname(file), { recursive: true })
         const damaged = ct('install.logDamaged')
-        // Cut off by a crash; empty; JSON, but not what it should be.
-        for (const bytes of ['{ "entries": [ {', '', '[]', '{ "entries": {}, "problems": "x", "alerts": 1 }']) {
+        // Cut off by a crash; empty; JSON, but not what it should be; a list with an entry that is none (T-126).
+        for (const bytes of ['{ "entries": [ {', '', '[]', '{ "entries": {}, "problems": "x", "alerts": 1 }', '{ "entries": [null], "problems": [null], "alerts": [null] }']) {
           writeFileSync(file, bytes)
           const lines = await said()
           assert.equal(lines.length, 1, bytes)
           assert.ok(lines[0]!.includes(file) && lines[0]!.includes(damaged) && lines[0]!.includes('.old'), lines[0])
           assert.equal(readFileSync(file, 'utf8'), bytes)
         }
-        writeFileSync(file, '{ "entries": [null], "problems": [null], "alerts": [null] }')
+        writeFileSync(file, '{ "entries": [], "problems": [], "alerts": [] }')
         assert.deepEqual(await said(), [])
         // Open in another program: for good, then for a moment only.
         let left = Infinity
