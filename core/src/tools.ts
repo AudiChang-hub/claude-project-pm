@@ -7,7 +7,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { t } from '../../hooks/messages'
-import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, markedAgents, settledAgents, withMark } from '../../hooks/agents'
+import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, formerAgentBlocker, markedAgents, settledAgents, withMark } from '../../hooks/agents'
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
@@ -85,7 +85,7 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
@@ -145,12 +145,21 @@ async function goneWithFacts(ctx: Ctx, gone: GoneSession, found: { ci: Record<st
   return goneOwnerOf(gone, ci, push)
 }
 
+/** Whether the project's checked-out branch has a commit, as itself or picked over (`git cherry`); false when git does not say. */
+async function isInHead(ctx: Ctx, ref: ProjectRef, commit: string): Promise<boolean> {
+  // `merge-base --is-ancestor` answers by its exit code alone: run's '' is yes, null is no.
+  if ((await ctx.run(['git', 'merge-base', '--is-ancestor', commit, 'HEAD'], ref.path, GIT_TIMEOUT_MS)) !== null) return true
+
+  return !!(await ctx.run(['git', 'cherry', 'HEAD', commit, `${commit}^`], ref.path, GIT_TIMEOUT_MS))?.startsWith('-')
+}
+
 /**
  * Why the owner's work cannot be counted done yet, or null (the mod's ownerBlocker, with the core's actors for the
  * desktop app's session list). An agent holds the close until its record says done; a session until its report,
  * its words and git and GitHub say it delivered; one the app no longer lists, unless it had finished when it was last
  * seen (T-114); an owner nobody knows of any more holds nothing. An agent without a record holds it where the PM's
- * record cannot be read, or was damaged: it may be running still (T-120).
+ * record cannot be read, or was damaged: it may be running still (T-120). One the PM before this one started goes by
+ * that PM's record, but for a commit git says is merged since (T-122).
  */
 export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmId: string | null = null): Promise<string | null> {
   const found = await projectSessions(ref, [owner], ctx.env, pmId, ctx.now())
@@ -163,7 +172,12 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
     const record = markedAgents([...found.agents, ...actors.flatMap(a => a.agents ?? []), ...agents], marks).find(a => isSameId(`agent:${a.id}`, owner))
     if (record) return agentBlocker(record, marks)
 
-    return unread && t('blocker.agentUnknown', { id: shortId(owner), why: unread })
+    if (unread) return t('blocker.agentUnknown', { id: shortId(owner), why: unread })
+    const kept = await formerAgent(owner.trim().replace(/^agent:/i, ''), ctx.env)
+    const former = kept && markedAgents([kept], marks)[0]!
+    if (!former || (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead(ctx, ref, former.commit)))) return null
+
+    return formerAgentBlocker(former, marks)
   }
   const one = everyone.find(s => isSameId(s.id, owner))
   if (!one) {

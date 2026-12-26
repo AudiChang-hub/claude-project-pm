@@ -320,6 +320,14 @@ export function agentBlocker(one: AgentRecord, marks: readonly AgentMark[] = [])
   return t('blocker.agent', { name: agentName(one), why: t(`agent.state.${one.state}`) })
 }
 
+/**
+ * Why an agent the PM before this one started keeps its item from closing, by that PM's record of it, or null: done as
+ * far as that record says (T-122). This PM can neither follow nor mark it, so it says where to look instead.
+ */
+export function formerAgentBlocker(one: AgentRecord, marks: readonly AgentMark[] = []): string | null {
+  return agentBlocker(one, marks) && t('blocker.agentFormer', { why: t('blocker.agent', { name: agentName(one), why: agentStateText(one) }) })
+}
+
 /** An agent as a short name: its description, else its id. */
 export function agentName(record: AgentRecord): string {
   return record.description || record.id

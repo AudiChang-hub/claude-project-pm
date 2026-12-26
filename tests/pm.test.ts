@@ -8608,3 +8608,95 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 }
+
+// ── An agent's item closed by another session than the PM that started it (T-122) ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const HELD = `${DIR}/sessions/local_boss.json`
+  const agent = (more: object) => ({ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, startedAt: NOW - 600_000, ...more })
+  const heldBy = (...agents: object[]) => JSON.stringify(track('local_boss', { agents }))
+  const RUNNING = heldBy(agent({ state: 'running' }))
+  const DONE = heldBy(agent({ state: 'done', endedAt: NOW - 60_000 }))
+  /** An item of the agent's that has passed its QA, in a project whose PM is `pmId`. */
+  const projectOf = (pmId: string | null, more: object = {}) =>
+    JSON.stringify({ ...JSON.parse(SOUND), pmId, nextId: 2, ledger: [{ ...A_ITEM, status: 'open', qa: { result: 'pass', by: 'agent:q1', at: NOW - 30_000, note: '' } }], ...more })
+  const CLOSE = { action: 'update', id: 1, status: 'done' }
+  const statusNow = (files: Files) => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status
+  const isRunning = lang === 'zh' ? /無法將 T-01 標記為完成：負責的 Agent「T-01 Acme coupon field」執行中/ : /Cannot mark T-01 done: its agent "T-01 Acme coupon field" is Running/
+
+  test(`T-122 (${lang}): a session that is not the PM does not close an agent's item the PM's record says is running`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_boss')], [HELD, RUNNING]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toMatch(isRunning)
+    expect(statusNow(files)).toBe('open')
+    files.set(HELD, DONE)
+    await tool('ledger', CLOSE)
+    expect(statusNow(files)).toBe('done')
+  })
+
+  for (const [name, bytes, aside] of [['cannot be opened', RUNNING, null], ['is cut off', RUNNING.slice(0, 120), null], ['was damaged once', heldBy(), `${HELD}.damaged-${NOW - 30 * 24 * HOUR}-0a1b2c`]] as const) {
+    test(`T-122 (${lang}): nor where the PM's record ${name}, and it says which file`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, projectOf('local_boss')], [HELD, bytes]])
+      if (aside) files.set(aside, RUNNING.slice(0, 120))
+      const { clock, start, tool } = damagedWorld($, on, files, {
+        read: e => {
+          if (name === 'cannot be opened' && norm(e.path) === HELD) throw new Error('EBUSY: resource busy')
+
+          return undefined
+        },
+      })
+      await start()
+      await clock.advance(2_000)
+      const said = await tool('ledger', CLOSE)
+      expect(said).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: /)
+      expect(said).toContain(aside ?? 'local_boss.json')
+      expect(statusNow(files)).toBe('open')
+      expect(files.get(HELD)).toBe(bytes)
+    })
+  }
+
+  for (const pmId of ['local_boss', 'claude-code:acme', null]) {
+    test(`T-122 (${lang}): an agent nobody has a record of holds nothing, whoever closes its item (PM: ${pmId})`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, projectOf(pmId)], [HELD, heldBy(agent({ id: 'a2', state: 'running' }))]])
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      await tool('ledger', CLOSE)
+      expect(statusNow(files)).toBe('done')
+    })
+  }
+
+  test(`T-122 (${lang}): the PM after a hand-over does not close the item of an agent the PM before it left running, unless the person has it forced`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm')], [HELD, RUNNING]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    const said = await tool('ledger', CLOSE)
+    expect(said).toMatch(isRunning)
+    expect(said).toMatch(lang === 'zh' ? /前一位 PM 的紀錄.*worktree 或分支/ : /the record of the PM before this one.*worktree or branch/)
+    expect(statusNow(files)).toBe('open')
+    await tool('ledger', { ...CLOSE, force: true, note: 'Acme said it is merged' })
+    expect(statusNow(files)).toBe('done')
+  })
+
+  test(`T-122 (${lang}): the PM after a hand-over closes the item of an agent that was done, and of one whose commit is merged since`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm')], [HELD, heldBy(agent({ state: 'verify', commit: '3fa1c2e', endedAt: NOW - 60_000 }))]])
+    let isMerged = false
+    const clock = mock.clock(on, { now: NOW })
+    world(on, 'local_pm', files, [], argv => (argv[1] === 'merge-base' ? { exitCode: isMerged && argv.includes('3fa1c2e') ? 0 : 1, stdout: '' } : argv[1] === 'cherry' ? { exitCode: 0, stdout: '+ 3fa1c2e' } : null))
+    await during(clock, $.session.start(START))
+    const close = async () => String(((await during(clock, $.tool.call({ tool: 'mcp__project-pm__ledger', ...CLOSE } as never))) as { result?: unknown }).result)
+    expect(await close()).toMatch(lang === 'zh' ? /負責的 Agent「T-01 Acme coupon field」待驗收。這是前一位 PM 的紀錄/ : /its agent "T-01 Acme coupon field" is To verify, by the record of the PM before this one/)
+    expect(statusNow(files)).toBe('open')
+    isMerged = true
+    await close()
+    expect(statusNow(files)).toBe('done')
+    files.set(PROJECT_FILE, projectOf('local_pm'))
+    files.set(HELD, DONE)
+    isMerged = false
+    await close()
+    expect(statusNow(files)).toBe('done')
+  })
+}

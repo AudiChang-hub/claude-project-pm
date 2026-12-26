@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { cosmosAfter } from '../../hooks/galaxy'
 import { t } from '../../hooks/messages'
+import { isSameId } from '../../hooks/qa'
 import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn } from '../../hooks/projectfile'
 import type { Copy } from '../../hooks/projectfile'
 import { emptyProject } from '../../hooks/sessions'
@@ -583,4 +584,21 @@ export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = p
   const kept = allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1)
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }
+}
+
+/**
+ * The record of agent `id` that some desktop session keeps, or null (T-122): the PM before this one started it. The
+ * sessions' records are looked through from the latest written on; one that cannot be read is passed over.
+ */
+export async function formerAgent(id: string, env: NodeJS.ProcessEnv = process.env): Promise<AgentRecord | null> {
+  const dir = dirname(paths(env).legacySession('local_'))
+  const names = (await readdir(dir).catch(() => [] as string[])).filter(name => /^local_[\w-]+\.json$/.test(name))
+  const files = await Promise.all(names.map(async name => ({ file: join(dir, name), at: await mtimeOf(join(dir, name)) })))
+  for (const { file } of files.sort((a, b) => b.at - a.at)) {
+    const found = (await readJsonFile<Track>(file).catch(() => null))?.agents
+    const one = Array.isArray(found) ? found.find(a => isSameId(a.id, id)) : undefined
+    if (one) return one
+  }
+
+  return null
 }

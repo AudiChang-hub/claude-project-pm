@@ -24,7 +24,7 @@ import { changeActor, closedAtMissing, fillClosedAt, loadProject, paths } from '
 import { boardOf, ledgerTool, reportTool } from '../src/tools'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, NOW, hostWith, patchFs, world } from './helpers'
+import { LANGS, NOW, git, hostWith, patchFs, world } from './helpers'
 
 const write = (file: string, data: unknown) => {
   mkdirSync(join(file, '..'), { recursive: true })
@@ -576,6 +576,46 @@ for (const lang of LANGS) {
       assert.ok(kept.includes(aside), kept)
       assert.equal(await isDone(), false)
       await close({ force: true, note: 'Acme said it is merged' })
+      assert.equal(await isDone(), true)
+    })
+
+    test('the PM after a hand-over does not close the item of an agent the PM before it left at work, until it is done or merged (T-122)', async () => {
+      const file = paths(w.env).legacySession('local_pm')
+      const project = join(legacy, 'projects', `${keyFile(projectKey(ref.path))}.json`)
+      write(project, { ...(JSON.parse(readFileSync(project, 'utf8')) as object), pmId: 'local_new' })
+      const agentIs = (more: object) => write(file, { ...track('local_pm', w.repo, {}), agents: [{ id: 'a1b2c3', description: 'T-02 Add alt text', item: 2, type: 'general-purpose', isolated: true, startedAt: NOW - 180_000, ...more }] })
+      const close = async (more: object = {}) => (await ledgerTool(w.ctx('local_new'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...more })).text
+      const reopen = () => ledgerTool(w.ctx('local_new'), { action: 'update', id: 2, status: 'open' })
+      const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 2)!.status === 'done'
+      const why = (state: 'running' | 'verify') => t('blocker.agentFormer', { why: t('blocker.agent', { name: 'T-02 Add alt text', why: t(`agent.state.${state}`) }) })
+      assert.match(why('running'), lang === 'en' ? /by the record of the PM before this one/ : /前一位 PM 的紀錄/)
+      agentIs({ state: 'running' })
+      const held = await close()
+      assert.ok(held.includes(why('running')), held)
+      assert.equal(await isDone(), false)
+      await close({ force: true, note: 'Acme said it is merged' })
+      assert.equal(await isDone(), true)
+      await reopen()
+      // Committed on a branch of its own, then merged: git says so, whatever the record still says.
+      git(w.repo, 'checkout', '-q', '-b', 'alt-text')
+      const commit = w.commit('alt.txt', 'Acme alt text\n', 'Add alt text')
+      git(w.repo, 'checkout', '-q', 'main')
+      agentIs({ state: 'verify', commit: commit.slice(0, 7), endedAt: NOW - 60_000 })
+      const unmerged = await close()
+      assert.ok(unmerged.includes(why('verify')), unmerged)
+      assert.equal(await isDone(), false)
+      git(w.repo, 'merge', '-q', 'alt-text')
+      await close()
+      assert.equal(await isDone(), true)
+      await reopen()
+      agentIs({ state: 'done', endedAt: NOW - 60_000 })
+      await close()
+      assert.equal(await isDone(), true)
+      // No record of it anywhere, and one beside it that does not read: as before.
+      await reopen()
+      write(file, track('local_pm', w.repo, {}))
+      writeFileSync(paths(w.env).legacySession('local_ask'), '{ "id": ')
+      await close()
       assert.equal(await isDone(), true)
     })
 

@@ -15,6 +15,7 @@ import {
   agentToMark,
   commitOfLine,
   firstLine,
+  formerAgentBlocker,
   isReadFromWorktree,
   isSettledAgent,
   itemOf,
@@ -398,6 +399,9 @@ async function loadMine($: EngineInterface, id: string, title: string, cwd: stri
 }
 
 // ── Sessions tell the PM at once (session.send), the PM takes it in without a turn (session.receive) ──
+
+/** A desktop session's id, as the app and the mod name it. */
+const SESSION_ID = /^local_[\w-]+$/
 
 /** The version of the update message: a PM whose track says less than this does not take it in, and is not sent it. */
 export const INBOX_VERSION = 1
@@ -2302,23 +2306,59 @@ async function agentsUnread($: EngineInterface): Promise<string | null> {
   return kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null
 }
 
+/** The agents another session, the project's PM, keeps in its record, and why that may not hold them all (agentsUnread, T-122). */
+async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ agents: AgentRecord[]; unread: string | null }> {
+  // One the core named (claude-code:…) has no record of the mod's.
+  if (!pmId || !SESSION_ID.test(pmId)) return { agents: [], unread: null }
+  const dir = `${await dataDir($)}/sessions`
+  const file = `${dir}/${pmId}.json`
+  const copy = await readCopy($, file)
+  if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
+  if (copy.state === 'damaged') return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  const kept = allKeptNames((await mtimesIn($, dir)).keys(), `${pmId}.json`).at(-1)
+
+  return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null }
+}
+
+/**
+ * The record of an agent (as an owner is written) that a session other than the PM keeps: the PM before it started that
+ * agent (T-122). Null when none does. The sessions' records are looked through from the latest written on.
+ */
+async function formerAgent($: EngineInterface, written: string): Promise<AgentRecord | null> {
+  const dir = `${await dataDir($)}/sessions`
+  const names = [...(await mtimesIn($, dir))].filter(([name]) => SESSION_ID.test(name.replace(/\.json$/, ''))).sort((a, b) => b[1] - a[1])
+  for (const [name] of names) {
+    const found = (await readJson<Track>($, `${dir}/${name}`))?.agents
+    const one = Array.isArray(found) ? found.find(a => isSameId(`${AGENT_OWNER}${a.id}`, written)) : undefined
+    if (one) return one
+  }
+
+  return null
+}
+
 /** Why the owner's work cannot be counted done yet, or null when nothing stands in the way. */
-async function ownerBlocker($: EngineInterface, written: string): Promise<string | null> {
+async function ownerBlocker($: EngineInterface, written: string, project: ProjectFile): Promise<string | null> {
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
   // An agent: done only once it is (a commit it made counts once the PM has merged it).
   if (isAgentId(written)) {
     await checkAgents($)
-    const one = agentRecords().find(a => isSameId(`${AGENT_OWNER}${a.id}`, written))
-    if (!one) {
-      const why = await agentsUnread($)
+    const isIt = (a: AgentRecord) => isSameId(`${AGENT_OWNER}${a.id}`, written)
+    const self = await read($, me)
+    const own = agentRecords().find(isIt)
+    if (own) return agentBlocker(own, self ? (await read($, projects))[self.projectKey]?.agentMarks : undefined)
+    // Another session's close goes by the PM's record, as in the core (T-122).
+    const { agents: kept, unread } = self?.isPm ? { agents: [], unread: await agentsUnread($) } : await agentsOfPm($, project.pmId)
+    const one = markedAgents(kept, project.agentMarks).find(isIt)
+    if (one) return agentBlocker(one, project.agentMarks)
+    if (unread) return t('blocker.agentUnknown', { id: shortId(written), why: unread })
+    const found = await formerAgent($, written)
+    // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
+    if (!found) return null
+    const former = markedAgents([found], project.agentMarks)[0]!
+    // Nobody follows it any more, but git still says whether what it committed is merged.
+    if (former.state === 'verify' && former.commit && !former.uncommitted && (await isInHead($, former.commit, project.path))) return null
 
-      // No record left (let go past AGENTS_KEPT): it has delivered, as the board counts it, and does not hold the close.
-      return why && t('blocker.agentUnknown', { id: shortId(written), why })
-    }
-
-    const key = (await read($, me))?.projectKey
-
-    return agentBlocker(one, key ? (await read($, projects))[key]?.agentMarks : undefined)
+    return formerAgentBlocker(former, project.agentMarks)
   }
   await refresh($, true, true)
   const list = (await read($, sessions)).list
@@ -2443,7 +2483,7 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     let refusal = checked.refusal
     if (isClosing && !refusal) {
       // Then the owner, as this desktop reads it (GitHub and git included).
-      const blocker = owner ? await ownerBlocker($, owner) : null
+      const blocker = owner ? await ownerBlocker($, owner, project) : null
       if (blocker) refusal = t('ledger.refused', { code: itemCode(id), blocker })
     }
     // A refused close changes nothing, unless it came with a verdict: that is kept, and only the status stays.
