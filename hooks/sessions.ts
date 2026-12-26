@@ -1134,13 +1134,17 @@ export function declaredOf(text: string): Declared | null {
 const QUESTION = /？|\?(?![A-Za-z0-9=&%]|\.\w)/
 /** What may follow a done word for the line to say that and nothing more. */
 const NOTHING_MORE = /^了?[。.!！]?$/
+/** One version number (2.4.1, v2.4.1, 2.4.1-rc.1). No other suffix: it may be a commit or a place. */
+const VERSION = String.raw`v?\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|pre)(?:[.-]?\d+)*)?`
+/** What may follow a released word: the same, or one version alone, in brackets or not, as the taught line gives it. */
+const VERSION_ALONE = new RegExp(String.raw`^了? ?(?:${VERSION}|\(${VERSION}\)|（${VERSION}）)[。.!！]?$`, 'i')
 
 /**
  * Whether a whole answer closes on a plain delivery line that says finished or released (T-118): nothing on the line
- * after the word (a version or a place is a note too, as is what it still waits on), nothing after the line, no other
- * delivery line that says less, and no question anywhere. Judged by how the answer is built, not by what its prose
- * says: a plain done line that closes it outweighs free words above it such as "the load test is at 40%", an accepted
- * limit, as no list of words would catch them all.
+ * after the word but one version behind a released one (a place is a note, as is what it still waits on), nothing after
+ * the line, no other delivery line that says less, and no question anywhere. Judged by how the answer is built, not by
+ * what its prose says: a plain done line that closes it outweighs free words above it such as "the load test is at
+ * 40%", an accepted limit, as no list of words would catch them all.
  */
 function isClosedDone(text: string): boolean {
   if (QUESTION.test(text)) return false
@@ -1160,8 +1164,11 @@ function isClosedDone(text: string): boolean {
       value = rows[i] ?? ''
     }
     const state = flat(value.replace(/[`*「」『』"“”]|__/g, '')).replace(BEFORE_STATE, '')
-    const word = (DONE_WORK.exec(state) ?? RELEASED.exec(state))?.[0]
-    if (word === undefined || !NOTHING_MORE.test(state.slice(word.length))) return false
+    const released = RELEASED.exec(state)?.[0]
+    const word = released ?? DONE_WORK.exec(state)?.[0]
+    if (word === undefined) return false
+    const more = state.slice(word.length)
+    if (!NOTHING_MORE.test(more) && !(released !== undefined && VERSION_ALONE.test(more))) return false
     isClosing = true
   }
 
