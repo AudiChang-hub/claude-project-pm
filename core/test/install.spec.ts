@@ -190,6 +190,54 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w.home, w.repo), before)
     })
 
+    // ── T-120: the log of what init changed, where it cannot be read ──
+
+    const logWords = (reason: string) => ct('install.logUnread', { file: paths(w.env).installLog, reason })
+    for (const [name, isShut] of [['cannot be opened right now', true], ['is damaged', false]] as const) {
+      test(`init and uninstall change nothing, and say so, while the log of what init changed ${name} (T-120)`, async () => {
+        const logFile = paths(w.env).installLog
+        await init(ref, ie(), { yes: true, ci: false }, say)
+        if (!isShut) writeFileSync(logFile, readFileSync(logFile, 'utf8').slice(0, 200))
+        const log = readFileSync(logFile, 'utf8')
+        const before = snapshot(w.home, w.repo)
+        const restore = patchFs(fsp => {
+          const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, { readFile: async (...args: unknown[]) => (isShut && args[0] === logFile ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+        })
+        try {
+          for (const yes of [false, true]) {
+            said = []
+            const out = await init(ref, ie({ self: [newer()] }), { yes, ci: false }, say)
+            assert.equal(out.failed.length, 1)
+            assert.deepEqual(out.notes, out.failed)
+            assert.deepEqual([out.applied, out.changes], [[], []])
+            assert.deepEqual(said, out.failed)
+            assert.ok(out.failed[0]!.includes(logFile), out.failed[0])
+            if (isShut) assert.equal(out.failed[0], logWords('EBUSY: resource busy'))
+            assert.match(out.failed[0]!, lang === 'en' ? /^The record of what init changed, .+, cannot be read \(.+\)\. .*it stops here/ : /^讀不到 init 改過哪些設定的紀錄檔 .+（.+）。.*先停在這裡/)
+            await assert.rejects(uninstall(ref, ie(), { yes, hooksOnly: false }, say), { message: out.failed[0] })
+          }
+        } finally {
+          restore()
+        }
+        assert.equal(readFileSync(logFile, 'utf8'), log)
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+      })
+    }
+
+    test('uninstall --json says that the log cannot be read, for the desktop mod to show (T-120)', { timeout: 60_000 }, () => {
+      mkdirSync(join(paths(w.env).installLog, '..'), { recursive: true })
+      writeFileSync(paths(w.env).installLog, '{ "entries": [')
+      const { command, args } = serverCommand('uninstall', '--yes', '--json')
+      const ran = spawnSync(command, args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+      assert.equal(ran.status, 1, ran.stderr)
+      const out = JSON.parse(ran.stdout) as { undone: number; failed: string[] }
+      assert.equal(out.undone, 0)
+      assert.equal(out.failed.length, 1)
+      assert.ok(out.failed[0]!.includes(paths(w.env).installLog), out.failed[0])
+      assert.equal(readFileSync(paths(w.env).installLog, 'utf8'), '{ "entries": [')
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')

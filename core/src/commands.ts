@@ -9,7 +9,7 @@ import { run, systemProgram } from './host'
 import { boardAddress, runningServer, serve } from './http'
 import { isSessionShell } from './identity'
 import type { InstallEnv } from './install'
-import { describe, init, readLog, uninstall } from './install'
+import { UnreadLogError, describe, init, readLog, uninstall } from './install'
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import { resolveProject } from './project'
@@ -220,7 +220,16 @@ COMMANDS.uninstall = async args => {
   const collect = (text: string) => {
     if (text.startsWith('! ')) notes.push(text.slice(2))
   }
-  const undone = await uninstall(ref, ie, { yes: args.includes('--yes') || args.includes('-y'), hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
+  let undone: number
+  try {
+    undone = await uninstall(ref, ie, { yes: args.includes('--yes') || args.includes('-y'), hooksOnly: args.includes('--hooks') }, isJson ? collect : say)
+  } catch (err) {
+    // Without --json, the program's entry says it (main.ts).
+    if (!isJson || !(err instanceof UnreadLogError)) throw err
+    sayJson({ undone: 0, notes: [err.message], failed: [err.message] })
+
+    return 1
+  }
   if (!isJson) return 0
   // --json: what is still in the log for this project could not be undone.
   const left = ref ? (await readLog(ie.env)).entries.filter(e => e.project === ref.key).map(e => describe(e).split('\n')[0]!) : []

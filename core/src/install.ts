@@ -19,7 +19,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, writeAtomic } from './store'
+import { StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -603,8 +603,18 @@ async function removeEmptyDirs(dir: string, stop: string) {
   }
 }
 
+/** The log of what init changed is there and cannot be read: nothing is set up or undone, for it alone says what was changed (T-120). */
+export class UnreadLogError extends StoreError {}
+
+/** The log of what init changed; an empty one where there is none. Throws UnreadLogError for one that cannot be read. */
 export async function readLog(env: NodeJS.ProcessEnv): Promise<InstallLog> {
-  return (await readJsonFile<InstallLog>(paths(env).installLog).catch(() => null)) ?? { version: VERSION, entries: [] }
+  const file = paths(env).installLog
+  const log = await readJsonFile<InstallLog>(file).catch((err: Error) => {
+    const reason = err.cause instanceof Error ? err.cause.message : ct('install.logDamaged')
+    throw new UnreadLogError(ct('install.logUnread', { file, reason }), { cause: err })
+  })
+
+  return log ?? { version: VERSION, entries: [] }
 }
 
 export async function writeLog(env: NodeJS.ProcessEnv, log: InstallLog) {
@@ -674,9 +684,12 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   }
   if (ie.isPassing) return refuse(ct('init.npxCache'))
   let plan: Awaited<ReturnType<typeof planInstall>>
+  let log: InstallLog
   try {
     plan = await planInstall(ref, ie, { ci: options.ci })
+    log = await readLog(ie.env)
   } catch (err) {
+    if (err instanceof UnreadLogError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
 
     return refuse(ct('init.brokenLink', { reason: err.message }))
@@ -699,7 +712,6 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
 
     return { applied: [], notes, failed: [], changes: listed }
   }
-  const log = await readLog(ie.env)
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
   const isReinstall = log.entries.some(e => e.project === ref.key)
@@ -786,7 +798,7 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
 /**
  * uninstall: undoes what init recorded for this project, the newest first, and the machine-wide changes (the program,
  * the MCP server, Claude Code's hooks, the skill) once no other project still uses them. `hooksOnly` takes out the
- * git hook and the alias alone (6.3).
+ * git hook and the alias alone (6.3). Throws UnreadLogError, with nothing undone, while that record cannot be read.
  */
 export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options: { yes: boolean; hooksOnly: boolean }, say: (text: string) => void): Promise<number> {
   const log = await readLog(ie.env)
