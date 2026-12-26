@@ -1000,4 +1000,154 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(await stateOf(ui)).toEqual(NOT_SET_UP)
     await ui.unmount()
   })
+
+  // ── What the second acceptance found (T-125) ──
+
+  const isEn = lang === 'en'
+  const again = (name: string, autoUpdate: boolean, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, autoUpdate } }, body)
+  const texts = isEn
+    ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated by itself: this is v1\.2\.0 now/, notes: 'Good to know:' }
+    : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已自動更新，現在是 v1\.2\.0/, notes: '要注意：' }
+  const isShown = async (ui: Ui, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+  const base = { project: KEY, changes: [], notes: [], error: null, failed: [] }
+  /** What the card may still say when the mod is loaded anew, by a newer version of itself. */
+  const HELD = [
+    ['that all is set up', { ...base, phase: 'set', version: '1.1.0' }],
+    ['that an earlier update is done', { ...base, phase: 'done', upgrade: { from: '1.0.0', to: '1.1.0' }, isAuto: true }],
+    ['an older update to press for', { ...base, phase: 'ready', upgrade: { from: '1.0.0', to: '1.1.0' }, isHidden: true }],
+    ['that a press did not work', { ...base, phase: 'failed', error: 'offline', upgrade: { from: '1.1.0', to: '1.2.0' } }],
+  ] as const
+  for (const [what, held] of HELD) {
+    for (const state of ['ask', 'failed'] as const) {
+      again(`a card that outlived a reload and says ${what} shows what a toast points to (${state})`, true, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        reloaded(on, held)
+        const w = world(on, { answers: [{ state, lines: ['Acme: why'], notes: ['Acme: a note'] }] })
+        await $.session.start(START)
+        const ui = await paneOf($)
+        await pass(clock, 6 * MINUTE)
+        expect(w.toasts.length).toBe(1)
+        for (const text of [texts[state], 'Acme: why', texts.notes, 'Acme: a note']) expect(await isShown(ui, text)).toBe(true)
+        expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(offered)
+        await ui.unmount()
+      })
+    }
+    again(`one that says ${what} says the new version and the core's notes once it is updated`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, held)
+      world(on, { answers: [{ state: 'updated', notes: ['Acme: a note'] }] })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect([await isShown(ui, texts.done), await isShown(ui, `${texts.notes}\n${'Acme: a note'}`)]).toEqual([true, true])
+      await ui.unmount()
+    })
+  }
+
+  again('where another window asked already, a card that outlived a reload shows the question too, without a toast', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    reloaded(on, HELD[0][1])
+    const record = { project: KEY, from: '1.1.0', to: '1.2.0', state: 'ask', at: NOW, error: null, lines: ['Acme: why'], tries: 0, nextAt: NOW + 24 * HOUR, bytes: null }
+    const w = world(on, { store: new Map([[`autoUpdate:${KEY}`, record]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.toasts, w.runs, await isShown(ui, texts.ask), await isShown(ui, 'Acme: why')]).toEqual([[], [], true, true])
+    expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(offered)
+    await ui.unmount()
+  })
+
+  again('where another window updated it, a card that outlived a reload says the new version', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    reloaded(on, HELD[0][1])
+    const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.runs, await isShown(ui, texts.done)]).toEqual([[], true])
+    await ui.unmount()
+  })
+
+  for (const when of ['by the core, in mid-update', 'before it is looked at again'] as const) {
+    again(`setup removed (${when}) leaves no line that an update is coming`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const removed = JSON.stringify({ ...olderLog, entries: [] })
+      const w = world(on, {
+        sessions: [row('local_a', { isRunning: true })],
+        core: argv => {
+          if (argv[0] !== 'update') return { exitCode: 0, stdout: JSON.stringify({ changes: ['Acme change'], notes: [] }) }
+          w.files.set(LOG, removed)
+
+          return { exitCode: 0, stdout: JSON.stringify({ state: 'notSetUp', from: null, version: '1.2.0', lines: [], notes: [] }) }
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(offered)
+      if (when === 'before it is looked at again') w.files.set(LOG, removed)
+      w.sessions = [row('local_a')]
+      await pass(clock, 6 * MINUTE)
+      expect([w.toasts, await isShown(ui, texts.soon), await isShown(ui, texts.failed)]).toEqual([[], false, false])
+      // As for any project that is not set up: what setup would change, and its button.
+      expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(isEn ? 'Set up' : '設定')
+      await ui.unmount()
+    })
+  }
+
+  const KEPT = OWN.replace('local_pm', 'local_gone')
+  again('off as the mod is loaded, as /config does it: a download kept is emptied, and nothing is downloaded or started', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[KEPT, PROGRAM], [OWN, PROGRAM]]) })
+    await $.session.start(START)
+    await pass(clock, MINUTE)
+    expect([w.files.get(KEPT), w.files.get(OWN)]).toEqual(['', ''])
+    expect([w.curls, w.fetched, w.runs, w.toasts]).toEqual([[], [], [], []])
+  })
+
+  const LEASE = { by: 'local_other', until: NOW + 10 * MINUTE }
+  const APPLYING = { project: 'c:/users/dev/projects/acme blog', state: 'applying', at: NOW }
+  for (const [what, extra, sign] of [
+    ['another window is at a download', new Map<string, unknown>([['autoUpdateLease', LEASE]]), false],
+    ['another window has just had the core start on an update', new Map<string, unknown>([['autoUpdate:acme-blog', APPLYING]]), false],
+    ['the core is at an update', new Map<string, unknown>(), true],
+  ] as const) {
+    again(`off as the mod is loaded, a download is left while ${what}, and emptied after`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { files: new Map([[KEPT, PROGRAM]]), store: new Map(extra) })
+      on('store.keys', () => ({ value: [...w.store.keys()] }))
+      if (sign) w.files.set(LOCK, '4242 0a1b2c')
+      // The core gives a sign on its lock every 2 s.
+      for (let gone = 0; gone < 9 * MINUTE; gone += POLL) {
+        if (sign) w.mtimes.set(LOCK, NOW + gone)
+        await clock.advance(POLL)
+      }
+      await $.session.start(START)
+      for (let gone = 0; gone < 6 * MINUTE; gone += POLL) {
+        if (sign) w.mtimes.set(LOCK, NOW + HOUR + gone)
+        await clock.advance(POLL)
+        if (gone === 0) expect(w.files.get(KEPT)).toBe(PROGRAM)
+      }
+      if (sign) expect(w.files.get(KEPT)).toBe(PROGRAM)
+      // The lock is still there: what held it has ended without taking it away.
+      await pass(clock, 11 * MINUTE)
+      expect([w.files.get(KEPT), w.curls, w.runs]).toEqual(['', [], []])
+    })
+  }
+
+  again('a session record of the core\'s that stays unreadable: what to do is on the card, and the core is asked once an hour', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const stuck = { state: 'busy', lines: ['Acme: record.json cannot be read'], notes: ['Acme: what to do'] }
+    const w = world(on, { answers: [stuck] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 40 * MINUTE)
+    expect([updates(w), w.toasts]).toEqual([2, []])
+    for (const text of [...stuck.lines, ...stuck.notes]) expect(await isShown(ui, text)).toBe(true)
+    // It counts as at work all the while; once it is seen to, the update goes on.
+    w.answers = [{ state: 'updated' }]
+    await pass(clock, 35 * MINUTE)
+    expect([updates(w), await isShown(ui, texts.done)]).toEqual([3, true])
+    await ui.unmount()
+  })
 }

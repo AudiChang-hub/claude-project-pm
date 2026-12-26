@@ -255,6 +255,13 @@ async function markChecked($: EngineInterface, file: string, sha: string) {
 /** Where things are: the core's installed program (init's ~/.project-pm/bin), and where the mod downloads its own. */
 export type Places = { version: string; asset: string; installed: string; downloaded: string; curl: string | null; platform: string | undefined }
 
+/** The folder of the mod's own downloads. Told without starting a program. */
+export async function downloadFolder($: EngineInterface): Promise<string> {
+  const data = (await $.process.hookEnv().catch(() => ({}) as Record<string, string>)).CLAUDE_PLUGIN_DATA
+
+  return `${(data || `${await homeOf($)}/.claude/plugins/data/project-pm`).replace(/\\/g, '/').replace(/\/+$/, '')}/core`
+}
+
 export async function placesOf($: EngineInterface): Promise<Places | SetupError> {
   const version = await modVersion($)
   // Called inside `then`: a Claude Code without `$.session.info` (2.1.317) throws before `.catch`, and is then an
@@ -265,14 +272,12 @@ export async function placesOf($: EngineInterface): Promise<Places | SetupError>
   const asset = assetFor(platform, await machineOf($, platform))
   if (!asset) return 'platform'
   const ext = platform === 'windows' ? '.exe' : ''
-  const data = (await $.process.hookEnv().catch(() => ({}) as Record<string, string>)).CLAUDE_PLUGIN_DATA
-  const folder = (data || `${await homeOf($)}/.claude/plugins/data/project-pm`).replace(/\\/g, '/').replace(/\/+$/, '')
 
   return {
     version,
     asset,
     installed: `${await coreHome($)}/bin/project-pm-${version}${ext}`,
-    downloaded: `${folder}/core/project-pm-${version}${ext}`,
+    downloaded: `${await downloadFolder($)}/project-pm-${version}${ext}`,
     curl: await curlOf($, platform),
     platform,
   }

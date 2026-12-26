@@ -24,7 +24,7 @@ import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { backgroundOf, parseSessions, projectKey } from './sessions'
-import { NO_SETUP, busyPhases, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, runCore, texts } from './setup'
+import { INSTALL_MS, NO_SETUP, busyPhases, downloadFolder, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, runCore, texts } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -47,17 +47,22 @@ const SOON_MS = MINUTE
 const AGAIN_MS = 24 * HOUR
 const OFFLINE_MS = HOUR
 export const MAX_TRIES = 3
+/** How long the core is not asked again once it has said twice that a record cannot be read. */
+const STUCK_MS = HOUR
 /** How long one window's download keeps the others from starting theirs: longer than curl's own limit. */
 const LEASE_MS = 15 * MINUTE
 
 let isOn = false
 /** Turned off since this copy was loaded, in another window (isStillOn). */
 let isOffElsewhere = false
+/** Off, and no download left (autoUpdateRound). */
+let isCleared = false
 
 /** The `autoUpdate` option as this copy of the module was loaded with it: anything but true is off. */
 export function setAutoUpdate(value: unknown) {
   isOn = value === true
   isOffElsewhere = false
+  isCleared = false
 }
 
 export const isAutoUpdateOn = () => isOn && !isOffElsewhere
@@ -174,39 +179,63 @@ const DOWNLOAD = /^auto-.*project-pm-(\d+\.\d+\.\d+)(?:\.exe)?$/
 /** How old another window's download is before it is taken for left behind: no download or update takes so long. */
 const LEFT_MS = 24 * HOUR
 
-const folderOf = (places: Places) => places.downloaded.slice(0, places.downloaded.lastIndexOf('/'))
-
 /** The download's name for a session: two windows never write to the same file, nor to the one a press of 更新 fills. */
 const downloadOf = (id: string, name: string) => `auto-${id.replace(/[^\w-]/g, '_')}-${name}`
 
 /** The downloads there are, but the empty ones. */
-async function downloadsIn($: EngineInterface, places: Places) {
-  const found = await $.fs.list(folderOf(places)).catch(() => [])
+async function downloadsIn($: EngineInterface) {
+  const folder = await downloadFolder($)
+  const found = await $.fs.list(folder).catch(() => [])
 
   return found.flatMap(({ name, size, mtimeMs }) => {
     const version = DOWNLOAD.exec(name)?.[1]
 
-    return version && size ? [{ file: `${folderOf(places)}/${name}`, name, version, mtimeMs }] : []
+    return version && size ? [{ file: `${folder}/${name}`, name, version, mtimeMs }] : []
   })
 }
 
 /** This version's program as any window has downloaded and checked it, and not used it up; or null. */
 async function keptProgram($: EngineInterface, places: Places): Promise<string | null> {
-  for (const { file, version } of await downloadsIn($, places)) if (version === places.version && (await isStillChecked($, file))) return file
+  for (const { file, version } of await downloadsIn($)) if (version === places.version && (await isStillChecked($, file))) return file
 
   return null
 }
 
 /** Empties the downloads `isDone` is said of. One that is running, or cannot be written, waits for the next time. */
 async function clearDownloads($: EngineInterface, isDone: (one: { name: string; version: string; mtimeMs: number }) => boolean) {
-  const places = await placesOf($)
-  if (typeof places === 'string') return
-  for (const one of await downloadsIn($, places)) if (isDone(one)) await $.fs.write(one.file, '').catch(() => undefined)
+  for (const one of await downloadsIn($)) if (isDone(one)) await $.fs.write(one.file, '').catch(() => undefined)
 }
 
-/** Turned off: no download is of use any more. Not while the core is at an update, which one of them may be running. */
-async function clearAll($: EngineInterface) {
-  if (!(await $.fs.exists(`${await coreHome($)}/install-log.json.lock`))) await clearDownloads($, () => true)
+/** How long the core's install lock may go without a sign, one every 2 s, before what held it is taken to have ended. */
+const SIGN_MS = MINUTE
+/** The install lock as last seen, and since when it stands without a new sign. */
+let lockSeen: { mtimeMs: number; at: number } | null = null
+
+/** Whether a window may be at a download, or the core at an update that runs one: each says so before it begins. */
+async function isInUse($: EngineInterface): Promise<boolean> {
+  const now = await $.clock.now()
+  const sign = await $.fs.stat(`${await coreHome($)}/install-log.json.lock`).catch(() => null)
+  if (!sign) lockSeen = null
+  else if (lockSeen?.mtimeMs !== sign.mtimeMs) lockSeen = { mtimeMs: sign.mtimeMs, at: now }
+  if (lockSeen && now - lockSeen.at < SIGN_MS) return true
+  const lease = (await $.store.get('autoUpdateLease').catch(() => null)) as { until?: unknown } | null | undefined
+  if (typeof lease?.until === 'number' && lease.until > now && lease.until <= now + LEASE_MS) return true
+  for (const key of await $.store.keys().catch(() => [] as string[])) {
+    if (!key.startsWith(recordKey(''))) continue
+    const one = (await $.store.get(key).catch(() => null)) as Partial<AutoUpdate> | null | undefined
+    // Written right before the core is started, which takes its lock a moment later.
+    if (one?.state === 'applying' && typeof one.at === 'number' && now - one.at < INSTALL_MS) return true
+  }
+
+  return false
+}
+
+/** Turned off: no download is of use any more, but one that is in use is left for the next look. Whether all are gone. */
+async function clearAll($: EngineInterface): Promise<boolean> {
+  if (await isInUse($)) return false
+  await clearDownloads($, () => true)
+
+  return !(await downloadsIn($)).length
 }
 
 /** When the downloads left behind were last looked for. */
@@ -230,8 +259,33 @@ async function settle($: EngineInterface, project: string, from: string, to: str
   sweptAt = 0
   await $.store.delete(recordKey(project)).catch(() => undefined)
   await show($, null)
-  await update($, setup, (s): Setup => (busyPhases.has(s.phase) || s.phase === 'done' ? s : { phase: 'done', project, changes: [], notes, error: null, failed: [], upgrade: { from, to }, isAuto: true }))
+  // One that says so already, by a press, stays; what the core had to say goes on it too.
+  const isSaid = (s: Setup) => s.phase === 'done' && s.project === project && s.upgrade?.to === to
+  await update($, setup, (s): Setup => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes } : s) : { phase: 'done', project, changes: [], notes, error: null, failed: [], upgrade: { from, to }, isAuto: true }))
 }
+
+/**
+ * Has the setup card offer this version, which is where an automatic update says how it stands: the card outlives a
+ * reload of the mod, and may still say that all is set up, or offer an older version (T-125). A failure of a press stays
+ * until there is `isNews`, which shows a hidden card again too: the toast points there.
+ */
+async function offer($: EngineInterface, project: string, upgrade: { from: string; to: string }, isNews = false) {
+  await update($, setup, (s): Setup => {
+    if (s.project !== project || s.phase === 'unknown' || busyPhases.has(s.phase) || (s.phase === 'failed' && !isNews)) return s
+    if (s.phase === 'ready' && s.upgrade?.to === upgrade.to) return isNews && s.isHidden ? { ...s, isHidden: false } : s
+
+    return { phase: 'ready', project, changes: [], notes: [], error: null, failed: [], upgrade }
+  })
+}
+
+/** Set up no more, as uninstall does it in another window or a terminal: the card offers no update, and is looked at anew. */
+async function dropOffer($: EngineInterface, project: string) {
+  await show($, null)
+  await update($, setup, (s): Setup => (s.project === project && s.phase === 'ready' && s.upgrade ? NO_SETUP : s))
+}
+
+/** Why the core could not tell whether anyone is at work, and until when it is not asked again: it is the same each time. */
+let stuck: { project: string; to: string; lines: string[]; until: number } | null = null
 
 /** One look: updates the project where there is something to update and nothing stands in the way. When to look again, ms. */
 async function look($: EngineInterface, self: Me, now: number): Promise<number> {
@@ -239,14 +293,20 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const to = await modVersion($)
   const kept = await readInstallLog($)
   // A record that cannot be read is said by the setup card. A project that is not set up is never set up here.
-  if (!to || 'unread' in kept || !isProjectSetUp(kept.log, project)) return LOOK_MS
+  if (!to || 'unread' in kept) return LOOK_MS
+  if (!isProjectSetUp(kept.log, project)) {
+    await dropOffer($, project)
+
+    return LOOK_MS
+  }
   const from = installedCoreVersion(kept.log, project)
   if (!from) return LOOK_MS
   const held = await recordOf($, project)
   if (!isOlderVersion(from, to)) {
     // Another window did it, or this one before it was loaded again: its card still offers the update, or it left a record.
     const card = await read($, setup)
-    const old = held?.to === to ? held.from : card.project === project && card.phase === 'ready' && card.upgrade?.to === to ? card.upgrade.from : null
+    const said = card.project !== project ? null : card.phase === 'set' ? card.version : card.phase === 'done' ? card.upgrade?.to : null
+    const old = held?.to === to ? held.from : card.project === project && card.phase === 'ready' && card.upgrade?.to === to ? card.upgrade.from : from === to && said && isOlderVersion(said, to) ? said : null
     if (old !== null) await settle($, project, old, to)
     else if (held) await $.store.delete(recordKey(project)).catch(() => undefined)
     await sweep($, self, now, to, true)
@@ -254,6 +314,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     return LOOK_MS
   }
   await sweep($, self, now, to, false)
+  await offer($, project, { from, to })
   const before = held?.to === to ? held : null
   if (before && (now < before.nextAt || before.tries >= MAX_TRIES)) {
     await show($, before)
@@ -271,8 +332,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     await show($, record)
     const isNews = before?.state !== record.state || before.error !== record.error || (record.state === 'ask' && JSON.stringify(before.lines) !== JSON.stringify(record.lines))
     if (toast && isNews) {
-      // It says to look at the card: there again, if it was hidden.
-      await update($, setup, (s): Setup => (s.isHidden ? { ...s, isHidden: false } : s))
+      // It says to look at the card.
+      await offer($, project, { from, to }, true)
       $.ui.toast(toast)
     }
 
@@ -320,6 +381,12 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   }
   const working = await workIn($, self, now)
   if (working.length) return waits(working)
+  // The same answer would cost reading 100 MB, and a start of the core, each time.
+  if (stuck?.project === project && stuck.to === to && now < stuck.until) {
+    await waits(stuck.lines)
+
+    return LOOK_MS
+  }
   // Checked once more right before it changes anything, as 更新 does; that takes seconds, so who is at work is asked again.
   if (!(await isStillTheSame($, program, places))) return failed('checksum')
   const still = await workIn($, self, await $.clock.now())
@@ -346,7 +413,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (out?.state === 'notSetUp') {
     // Setup was removed while this was under way: there is nothing to update, and nothing went wrong.
     await $.store.delete(recordKey(project)).catch(() => undefined)
-    await show($, null)
+    await dropOffer($, project)
     await letGo()
 
     return LOOK_MS
@@ -354,7 +421,11 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (out?.state === 'busy') {
     if (before) await $.store.set(recordKey(project), before)
     else await $.store.delete(recordKey(project))
-    await waits(lines)
+    // With what to do about it: a record that cannot be read stays so until someone sees to it. Once may be chance.
+    const all = [...lines, ...notes]
+    const isSame = notes.length > 0 && stuck?.project === project && stuck.to === to && JSON.stringify(stuck.lines) === JSON.stringify(all)
+    stuck = notes.length ? { project, to, lines: all, until: isSame ? now + STUCK_MS : 0 } : null
+    await waits(all)
 
     return SOON_MS
   }
@@ -373,13 +444,22 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 let isLooking = false
 let nextLook = 0
 
-/** The poll's part of it: nothing at all while it is off, and one look at a time. */
+/**
+ * The poll's part of it, one look at a time. Off, it only empties what downloads there are, once: `/config` loads the
+ * mod anew as it turns it off, and nothing else would.
+ */
 export async function autoUpdateRound($: EngineInterface): Promise<void> {
-  if (!isOn || isLooking) return
+  if (isLooking || (!isOn && isCleared)) return
   isLooking = true
   try {
     const now = await $.clock.now()
     if (now < nextLook) return
+    if (!isOn) {
+      nextLook = now + LOOK_MS
+      isCleared = await clearAll($)
+
+      return
+    }
     const self = await read($, me)
     if (!self?.id || self.isScratch) return
     if (!self.isPm && !(await $.ui.panes()).some(pane => pane.id === PANE)) return
