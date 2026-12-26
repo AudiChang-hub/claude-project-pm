@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
-import { MGMT, changeMine, claim, dataDir, getMine, identify, openProject, readCopy, reason, sameJson, str, textOf } from './actions'
+import { MGMT, askMine, changeMine, claim, dataDir, getMine, identify, openProject, readCopy, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
   contextOf,
@@ -488,12 +488,15 @@ export async function setAutoCompact($: EngineInterface): Promise<string> {
 
 /**
  * The undo: the file as it was, byte for byte, when nothing else changed it since; else only the key put back. Where it
- * cannot be read, understood or written, nothing is undone, and that is said: the text before stays kept, to try again (T-120).
+ * cannot be read, understood or written, nothing is undone, and that is said: the text before stays kept, to try again
+ * (T-120). So where this session's own record, which holds that text, has not been loaded (T-122).
  */
 export async function undoAutoCompact($: EngineInterface): Promise<string> {
-  const set = getMine()?.autoCompactSet
-  if (!set) return t('context.buttonUndone')
   const failed = (why: string) => t('context.buttonNotUndone', { reason: why })
+  const own = await askMine($)
+  if ('unread' in own) return failed(own.unread)
+  const set = own.track.autoCompactSet
+  if (!set) return t('context.buttonUndone')
   let now: string | null = null
   try {
     // None is there any more: the setting went with it.

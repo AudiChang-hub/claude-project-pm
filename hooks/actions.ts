@@ -321,6 +321,15 @@ export function getMine(): Track | null {
   return mine
 }
 
+/** This session's record, loaded now where it was not yet; else why there is none, in words for what it was wanted for (T-122). */
+export async function askMine($: EngineInterface): Promise<{ track: Track } | { unread: string }> {
+  const self = mine ? null : await identify($).catch(() => null)
+  const track = getMine()
+  if (track) return { track }
+
+  return { unread: shutMine === null || !self?.id ? t('context.buttonNoRecord') : t('context.buttonRecordShut', { file: `${await dataDir($)}/sessions/${self.id}.json`, reason: shutMine }) }
+}
+
 export async function saveMine($: EngineInterface) {
   if (!mine) return
   const file = `${await dataDir($)}/sessions/${mine.id}.json`
