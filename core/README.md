@@ -25,6 +25,8 @@ Download it only from that page. To make sure the file is the real one, compare 
 - Mac: `shasum -a 256 project-pm-macos-arm64`
 - Linux: `sha256sum project-pm-linux-x64`
 
+The program contains Node.js; Node.js's license is on the same page, in `node-v<version>-LICENSE.txt`.
+
 ### 2. Let it run the first time
 
 **Why your computer warns you:** the program has no code-signing certificate. Those cost money every year, and this project is free, so we do not buy one. The warning does not mean the program is harmful; it means the system does not know who made it. That is why step 1 matters.
