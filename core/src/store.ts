@@ -202,9 +202,10 @@ async function dropUnfilled(lock: string, isOwn: (path: string) => Promise<boole
   await unlink(aside).catch(() => {})
 }
 
-/** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times. */
-export async function renameOver(from: string, to: string) {
+/** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times, each after `check`, which throws where it may not be any more. */
+export async function renameOver(from: string, to: string, check: () => Promise<void> = async () => {}) {
   for (let attempt = 0; ; attempt++) {
+    await check()
     try {
       await rename(from, to)
 

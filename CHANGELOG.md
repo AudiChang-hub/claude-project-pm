@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - Where many sessions write to one project at once, none is refused any more for having waited 15 seconds: one that wrote again and again took the file back within a millisecond each time and kept the others out. It now leaves it to them for a moment after its turn; a few writes in a row still wait for nothing (T-130).
+- `init` writes over no `pre-push` or `pre-push.local` that another program puts there while it moves yours aside and puts its own in, and an update that fails deletes or overwrites none either. You are told where each one is and what to do (T-127).
 
 ## [1.7.3] - 2026-12-27
 
