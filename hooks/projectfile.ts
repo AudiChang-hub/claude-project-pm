@@ -86,6 +86,19 @@ export function stepsLost(names: Iterable<string>, base: string, record: { planA
   return { kept, hasReported: !!record?.report }
 }
 
+/**
+ * The same of a desktop session's record of the mod's (T-134). That one holds a step only once the session has written
+ * its whole list since: to a list it does not hold, a plan's progress and wrap_up add none. `actor`: the core's record
+ * of the session, with what it reported through the core's tool, which counts where it came after the damage.
+ */
+export function modStepsLost(names: Iterable<string>, base: string, record: { plan?: unknown; report?: unknown } | null, actor: { report?: unknown; reportAt?: number } | null): { kept: string; hasReported: boolean } | null {
+  const kept = allKeptNames(names, base).at(-1)
+  if (!kept || (Array.isArray(record?.plan) && record.plan.length > 0)) return null
+  const at = Number.parseInt(kept.slice(`${base}${DAMAGED}`.length), 10) || 0
+
+  return { kept, hasReported: !!record?.report || (!!actor?.report && (actor.reportAt ?? 0) >= at) }
+}
+
 /** Of a folder's names, those the file `base` was ever put aside under, the oldest first (T-120). */
 export function allKeptNames(names: Iterable<string>, base: string): string[] {
   return [...names].filter(name => name.startsWith(`${base}${DAMAGED}`)).sort()

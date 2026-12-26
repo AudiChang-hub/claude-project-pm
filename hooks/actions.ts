@@ -20,6 +20,7 @@ import {
   isSettledAgent,
   itemOf,
   markedAgents,
+  noticeOfCall,
   noticesOf,
   resumedAgent,
   settledAgentState,
@@ -27,6 +28,7 @@ import {
   stateOf,
   withMark,
 } from './agents'
+import type { Notice as AgentNotice } from './agents'
 import {
   HELD_MS,
   QUOTE,
@@ -86,7 +88,7 @@ import {
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
-import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn, stepsLost } from './projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, modStepsLost, projectIn, stepsLost } from './projectfile'
 import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
@@ -391,6 +393,13 @@ export async function changeMine($: EngineInterface, change: (track: Track) => T
 
 /** Whether a session's record, the mod's or the core's, is one: it names its session. */
 const isRecord = (file: object) => typeof (file as { id?: unknown }).id === 'string'
+
+/** A session's record of the mod's; null where there is none, or what is there cannot be read or is no record (T-134): unreadOwner says which. */
+async function readRecord($: EngineInterface, id: string): Promise<Track | null> {
+  const found = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
+
+  return found && isRecord(found) ? found : null
+}
 
 /**
  * Loads this session's track into the module. `me` is the host's and outlives a
@@ -728,7 +737,7 @@ export async function readTracks($: EngineInterface, list: Session[]) {
     if (own === undefined && core === undefined) continue
     const seen = `${own ?? ''}:${core ?? ''}`
     if (trackSeen.get(id) === seen) continue
-    const kept = own === undefined ? null : await readJson<Track>($, `${dir}/${id}.json`)
+    const kept = own === undefined ? null : await readRecord($, id)
     const actor = core === undefined ? null : await readJson<CoreActor>($, `${actorsDir}/${encodeURIComponent(id)}.json`)
     // Not read (a file half written, or held open), either of them: asked again next round, and what is held of it
     // stands until then (T-126).
@@ -1186,7 +1195,7 @@ async function wantedIds($: EngineInterface, list: Session[]): Promise<(id: stri
 
 /** Where an owner no longer listed last stood: by its record (the mod's and the core's), its last word, git and GitHub. */
 async function readGone($: EngineInterface, id: string): Promise<GoneOwner | null> {
-  const own = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
+  const own = await readRecord($, id)
   const actor = await readJson<CoreActor>($, `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`)
   const gone = goneSessionOf(id, trackWithReport(own, actor), (await read($, lastWords))[id])
   if (!gone) return null
@@ -1759,24 +1768,39 @@ export async function agentDetailPath($: EngineInterface, callId: string): Promi
   return path
 }
 
-/** Records an agent the PM's Agent call started. */
+/**
+ * Records an agent the PM's Agent call started. One the call waited for has ended by now, and nothing else will say so
+ * (T-133): it is recorded as its report leaves it, never as running, which the next check would take for interrupted.
+ */
 export async function startAgent($: EngineInterface, input: Record<string, unknown>, result: unknown, callId: string) {
   const id = (result as { agentId?: unknown } | undefined)?.agentId
   const detail = detailsByCall.get(callId)
   detailsByCall.delete(callId)
   if (typeof id !== 'string' || !id) return
   const description = str(input.description) ?? ''
-  const record: AgentRecord = {
+  const now = await $.clock.now()
+  const ended = noticeOfCall(result)
+  const started: AgentRecord = {
     id,
     description,
     item: itemOf(description),
     type: str(input.subagent_type) ?? 'general-purpose',
     isolated: input.isolation === 'worktree',
     state: 'running',
-    startedAt: await $.clock.now(),
+    startedAt: now - (ended?.durationMs ?? 0),
     ...(detail ? { detail } : {}),
   }
+  const record = ended ? await endedAgent($, started, ended.status === 'completed' && (await isWaiting($, id)) ? { ...ended, interim: true } : ended, now) : started
   await changeAgents($, list => [...list.filter(a => a.id !== id), record])
+}
+
+/** Whether the engine holds an agent that has answered for background work of its own that still runs (T-69). */
+async function isWaiting($: EngineInterface, id: string): Promise<boolean> {
+  try {
+    return (await $.agent.list()).some(one => one.id === id && one.status === 'waiting')
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -1788,6 +1812,49 @@ export async function resumeAgent($: EngineInterface, to: string) {
   if (!one || one.state === 'running') return
   const now = await $.clock.now()
   await changeAgents($, list => list.map(a => (a.id === one.id ? resumedAgent(a, now) : a)))
+}
+
+/** An agent's record as its notification, or the result of the call that waited for it (T-133), leaves it. */
+async function endedAgent($: EngineInterface, one: AgentRecord, notice: AgentNotice, now: number): Promise<AgentRecord> {
+  const line = firstLine(notice.result)
+  const usage = {
+    ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
+    ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
+    ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+  }
+  if (notice.interim) {
+    // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
+    // and nothing saved or committed, until the final notice of the same task-id (T-69).
+    return { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
+  }
+  // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
+  // message seldom writes it again, and the mod's own copy is the last round's reply.
+  const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
+  let detail = isFresh ? one.detail : undefined
+  if (!detail && notice.result.trim() !== line) {
+    detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
+    try {
+      await $.fs.write(detail, `${notice.result}
+`)
+    } catch {
+      detail = undefined
+    }
+  }
+  const commit = commitOfLine(line)
+  const worktree = notice.worktree ?? one.worktree
+  const { state, ...left } = await leftWith($, one, stateOf(notice.status, line, one.isolated, isErrorReply(line)), worktree)
+
+  return {
+    ...one,
+    state,
+    endedAt: now,
+    result: line,
+    ...(detail ? { detail } : { detail: undefined }),
+    ...(commit ? { commit } : {}),
+    ...left,
+    ...(notice.worktree ? { worktree: notice.worktree } : {}),
+    ...usage,
+  }
 }
 
 /**
@@ -1804,46 +1871,7 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
   const now = await $.clock.now()
   const updated: Record<string, AgentRecord> = { ...known }
   for (const notice of notices) {
-    const one = known[notice.id]!
-    const line = firstLine(notice.result)
-    const usage = {
-      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
-      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
-      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
-    }
-    if (notice.interim) {
-      // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
-      // and nothing saved or committed, until the final notice of the same task-id (T-69).
-      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
-      continue
-    }
-    // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
-    // message seldom writes it again, and the mod's own copy is the last round's reply.
-    const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
-    let detail = isFresh ? one.detail : undefined
-    if (!detail && notice.result.trim() !== line) {
-      detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
-      try {
-        await $.fs.write(detail, `${notice.result}
-`)
-      } catch {
-        detail = undefined
-      }
-    }
-    const commit = commitOfLine(line)
-    const worktree = notice.worktree ?? one.worktree
-    const { state, ...left } = await leftWith($, one, stateOf(notice.status, line, one.isolated, isErrorReply(line)), worktree)
-    updated[notice.id] = {
-      ...one,
-      state,
-      endedAt: now,
-      result: line,
-      ...(detail ? { detail } : { detail: undefined }),
-      ...(commit ? { commit } : {}),
-      ...left,
-      ...(notice.worktree ? { worktree: notice.worktree } : {}),
-      ...usage,
-    }
+    updated[notice.id] = await endedAgent($, known[notice.id]!, notice, now)
   }
   await changeAgents($, list => list.map(a => updated[a.id] ?? a))
 
@@ -2392,16 +2420,15 @@ const FORMER_AGAIN_MS = 10 * 60_000
 /**
  * Why a session's own record cannot be read, in words for the name its owner goes by, or null: there is none, or it
  * reads (T-126, as the core's loadLegacyTrack and loadActors): the mod's, or the core's, with what the session reported
- * through the core's report tool. This session goes by the record it holds.
+ * through the core's report tool. This session goes by the record it holds, which may have begun anew too (stepsLostOf).
  */
 async function unreadOwner($: EngineInterface, id: string): Promise<((title: string) => string) | null> {
-  if (getMine()?.id === id) return null
   const mods = `${await dataDir($)}/sessions/${id}.json`
   const cores = `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`
-  for (const file of SESSION_ID.test(id) ? [mods, cores] : [cores]) {
+  for (const file of getMine()?.id === id ? [] : SESSION_ID.test(id) ? [mods, cores] : [cores]) {
     const copy = await readCopy($, file)
     if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
-    if (file === mods && copy.state === 'damaged') return title => t('blocker.sessionDamaged', { title, file })
+    if (file === mods && (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file)))) return title => t('blocker.sessionDamaged', { title, file })
     if (file === cores && (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string'))) return title => t('blocker.reportDamaged', { title, file })
   }
   const lost = await stepsLostOf($, id)
@@ -2410,15 +2437,22 @@ async function unreadOwner($: EngineInterface, id: string): Promise<((title: str
 }
 
 /**
- * Where the core's record of a session is kept that was damaged and began anew, for the steps it had left are in that
- * one alone (stepsLost, T-127), or null. With this mod, a desktop session's task list is in the mod's own record of it.
+ * Where a session's record is kept that was damaged and began anew, for the steps it had left are in that one alone, or
+ * null. With this mod, a desktop session's task list is in the mod's own record of it (modStepsLost, T-134); any other's,
+ * or one's this mod has no record of, in the core's (stepsLost, T-127).
  */
 async function stepsLostOf($: EngineInterface, id: string): Promise<{ file: string; hasReported: boolean } | null> {
   const dir = `${await coreHome($)}/actors`
   const name = `${encodeURIComponent(id)}.json`
+  if (SESSION_ID.test(id)) {
+    const mods = `${await dataDir($)}/sessions`
+    const own = getMine()?.id === id ? getMine() : await readRecord($, id)
+    const lost = modStepsLost((await mtimesIn($, mods)).keys(), `${id}.json`, own, await readJson<CoreActor>($, `${dir}/${name}`))
+    if (lost) return { file: `${mods}/${lost.kept}`, hasReported: lost.hasReported }
+    if (own) return null
+  }
   const names = [...(await mtimesIn($, dir)).keys()]
   if (!stepsLost(names, name, null)) return null
-  if (SESSION_ID.test(id) && (await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`))) return null
   const lost = stepsLost(names, name, await readJson<CoreActor>($, `${dir}/${name}`))
 
   return lost && { file: `${dir}/${lost.kept}`, hasReported: lost.hasReported }
@@ -2481,7 +2515,7 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
   // The session's own id where it is listed, else the id as written, trimmed: its kept files are named by it.
   const ownerId = one?.id ?? written.trim()
   const words = await read($, lastWords)
-  const kept = (await read($, tracks))[ownerId] ?? (await readJson<Track>($, `${await dataDir($)}/sessions/${ownerId}.json`))
+  const kept = (await read($, tracks))[ownerId] ?? (await readRecord($, ownerId))
   const track = hasReport(kept) ? (one ? liveTracks([one], { [ownerId]: kept }, words)[ownerId] : kept) : undefined
   const title = sessionName({ id: ownerId, title: one?.title }, track)
   // Nothing else that is known of a session stands for its own record: one that cannot be read holds the close (T-126).

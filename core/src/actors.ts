@@ -5,10 +5,10 @@
  * session, the desktop app's own list stands too, as the PM's mod kept it at its last round (E2, v1-core.md 3.2).
  */
 import { readdir, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { t } from '../../hooks/messages'
-import { stepsLost } from '../../hooks/projectfile'
+import { modStepsLost, stepsLost } from '../../hooks/projectfile'
 import { isAgentId } from '../../hooks/qa'
 import { goneSessionOf, hasReport, projectKey, projectPath } from '../../hooks/sessions'
 import type { GoneSession } from '../../hooks/sessions'
@@ -249,14 +249,19 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
   const agents = [...(pmTrack?.agents ?? []), ...(pmId ? (actorById.get(pmId)?.agents ?? []) : [])].filter((a, i, all) => all.findIndex(b => b.id === a.id) === i)
 
   // A record that was damaged and began anew does not hold the steps its session had left: until it reports, whether it
-  // has finished is not known (T-127). With the mod, a session's task list is in the mod's own record of it.
+  // has finished is not known (T-127). With the mod, a session's task list is in the mod's own record of it (T-134).
   const lostSteps: Record<string, string> = {}
   const names = wanted.size ? await readdir(paths(env).actors).catch(() => [] as string[]) : []
+  const modsDir = dirname(paths(env).legacySession('local_'))
+  const modNames = [...wanted].some(id => DESKTOP_ID.test(id)) ? await readdir(modsDir).catch(() => [] as string[]) : []
   for (const id of wanted) {
     if (!id || isAgentId(id) || unread[id]) continue
-    const lost = stepsLost(names, basename(paths(env).actor(id)), actorById.get(id) ?? null)
-    if (!lost || (await loadLegacyTrack(id, env)).track) continue
-    const file = join(paths(env).actors, lost.kept)
+    const actor = actorById.get(id) ?? null
+    const own = (await loadLegacyTrack(id, env)).track
+    const inMods = DESKTOP_ID.test(id) ? modStepsLost(modNames, `${id}.json`, own, actor) : null
+    const lost = inMods ?? (own ? null : stepsLost(names, basename(paths(env).actor(id)), actor))
+    if (!lost) continue
+    const file = join(inMods ? modsDir : paths(env).actors, lost.kept)
     if (lost.hasReported) lostSteps[id] = file
     else unread[id] = title => t('blocker.stepsLost', { title, file })
   }

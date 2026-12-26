@@ -623,14 +623,15 @@ export async function loadActors(env: NodeJS.ProcessEnv = process.env, owners: s
 
 /**
  * A desktop session's track (the mod's sessions/<id>.json), read only: an owner the core's actors do not hold. `unread`
- * where there is one that cannot be opened, or is damaged: that is not a session without one (T-122).
+ * where there is one that cannot be opened, is damaged or names no session: that is not a session without one (T-122,
+ * T-134).
  */
 export async function loadLegacyTrack(id: string, env: NodeJS.ProcessEnv = process.env): Promise<{ track: Track | null; unread?: UnreadTrack }> {
   if (!/^local_[\w-]+$/.test(id)) return { track: null }
   const file = paths(env).legacySession(id)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { track: null, unread: title => t('blocker.sessionShut', { title, file, reason: copy.reason }) }
-  if (copy.state === 'damaged') return { track: null, unread: title => t('blocker.sessionDamaged', { title, file }) }
+  if (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as Partial<Track>).id !== 'string')) return { track: null, unread: title => t('blocker.sessionDamaged', { title, file }) }
 
   return { track: copy.state === 'sound' ? (copy.file as Track) : null }
 }
@@ -681,8 +682,8 @@ export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = p
   const file = isDesktop ? paths(env).legacySession(pmId) : paths(env).actor(pmId)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  // One of the core's without its id is no record either, as loadActors has it.
-  if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  // One without its id is no record either, as loadActors has it, and the mod (T-134).
+  if (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = isDesktop ? allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }

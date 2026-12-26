@@ -3124,6 +3124,102 @@ test("a session's own background agent keeps it in the background until its noti
   expect(file().background).toEqual([])
 })
 
+// ── T-133: an agent the PM's Agent call waited for ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  /** What the engine answers an Agent call it ran in the foreground, as Claude Code 2.1.354 does for a web-fetch agent. */
+  const answered = (agentId: string, report: string, extra: object = {}) => ({
+    status: 'completed', prompt: 'x', agentId, agentType: 'web-fetch', harnessNoteCount: 0, harnessTailCount: 1,
+    content: [{ type: 'text', text: report }, { type: 'text', text: '[Harness note, not part of the agent\'s report: WebFetch saved no files during this run.]' }],
+    totalDurationMs: 35_000, totalTokens: 86_228, totalToolUseCount: 8, usage: {}, ...extra,
+  })
+
+  /** The PM, whose engine runs web-fetch agents in the foreground for 35 s (`answer`: their result) and any other in the background. */
+  function foreground($: Parameters<TestBody>[0], on: On, answer: object, ledger: object[] = []) {
+    const files: Files = new Map([[PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger, nextId: ledger.length + 1 })]])
+    const clock = mock.clock(on, { now: NOW })
+    const live: { id: string; status: string }[] = []
+    world(on, 'local_pm', files, [], settlingGit(new Set(), { '3fa1c2e': '+ worktree-agent-f1' }))
+    on('tool.call', { tool: 'Agent' }, async ($, e) => {
+      if ((e as unknown as { subagent_type?: string }).subagent_type === 'web-fetch') {
+        await clock.advance(35_000)
+
+        return { result: answer } as never
+      }
+      live.push({ id: 'b1', status: 'running' })
+
+      return { result: { agentId: 'b1', isAsync: true, status: 'async_launched' } } as never
+    })
+    on('agent.list', () => ({ value: live.map(one => ({ ...one, description: '', type: 'general-purpose' })) }) as never)
+    on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+
+    return {
+      files,
+      clock,
+      live,
+      agents: () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; [k: string]: unknown }[],
+      tool: async (tool: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result),
+      agent: (type: string, description: string) => $.tool.call({ tool: 'Agent', tool_use_id: `call-${type}`, description, prompt: 'x', subagent_type: type } as never),
+    }
+  }
+
+  test(`T-133 (${lang}): an agent that ran in the foreground and reported is done, not interrupted; one cut off with the PM's process still is`, opts, async ($, on) => {
+    const report = '[done] Read the 3 pages of the Acme terms\n\nRefunds: 14 days'
+    const w = foreground($, on, answered('f1', report), [{ ...A_ITEM, owner: 'agent:f1' }])
+    await $.session.start(START)
+    await w.agent('general-purpose', 'T-02 Acme export')
+    const told = (await w.agent('web-fetch', 'T-01 Acme terms')) as { result?: { content?: unknown } }
+    // The PM's model reads the call's own result as it came.
+    expect(told.result).toEqual(answered('f1', report))
+    const kept = `${DIR}/reports/agents/f1.md`
+    const done = { id: 'f1', description: 'T-01 Acme terms', state: 'done', startedAt: NOW, endedAt: NOW + 35_000, durationMs: 35_000, tokens: 86_228, tools: 8, result: '[done] Read the 3 pages of the Acme terms', detail: kept }
+    expect(w.agents()[1]).toMatchObject(done)
+    expect(w.files.get(kept)).toBe(`${report}\n`)
+    // The PM's process ends with the other one at work: the engine lists neither from here on.
+    w.live.splice(0)
+    await w.clock.advance(61_000)
+    expect(w.agents().map(one => [one.id, one.state])).toEqual([['b1', 'lost'], ['f1', 'done']])
+    expect(w.agents()[1]).toMatchObject(done)
+    const board = await w.tool('board', { include_done: true })
+    const lines = board.split('\n').filter(line => line.startsWith(lang === 'zh' ? '- [Agent ' : '- [Agent'))
+    expect(lines).toEqual([lang === 'zh' ? '- [Agent 已中斷] T-02 Acme export：PM 的程序結束時它還在執行，需要重新派工' : "- [Agent interrupted] T-02 Acme export: it was still running when the PM's process ended; hand the work out again"])
+    expect(board).toMatch(lang === 'zh' ? /- ◆ \[已完成\] T-01 Acme terms（f1）・耗時 35 秒/ : /- ◆ \[Done\] T-01 Acme terms \(f1\) · took 35 s/)
+    // Its work item closes, as that of any agent that is done.
+    await w.tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+    expect(JSON.parse(w.files.get(PROJECT_FILE)!).ledger[0].status).toBe('done')
+  })
+
+  for (const [name, state, answer] of [
+    ['waits on the person', 'decide', answered('f1', '[waiting_user] Which of the two Acme plans?')],
+    ['committed in its worktree', 'verify', answered('f1', '[done, 3fa1c2e] Acme coupon field', { harnessTailCount: 0, worktreePath: 'C:/w/.claude/worktrees/agent-f1', worktreeBranch: 'worktree-agent-f1' })],
+    ['stopped at its turn limit', 'failed', answered('f1', '[done] Read 1 of 3 pages', { turnLimit: { turns: 5, note: 'It stopped at its limit of 5 turns.' } })],
+    ['gave no report', 'failed', answered('f1', '', { harnessNoteCount: 1, harnessTailCount: 0, noReportNote: 'It ended without a report.', content: [{ type: 'text', text: 'It ended without a report.' }] })],
+    ['was ended by an error', 'failed', answered('f1', 'API Error: 500 Internal server error')],
+  ] as const) {
+    test(`T-133 (${lang}): an agent that ran in the foreground and ${name} still needs the PM`, opts, async ($, on) => {
+      const w = foreground($, on, answer, [{ ...A_ITEM, owner: 'agent:f1' }])
+      await $.session.start(START)
+      await w.agent('web-fetch', 'T-01 Acme terms')
+      await w.clock.advance(61_000)
+      expect(w.agents()[0]).toMatchObject({ id: 'f1', state, startedAt: NOW, endedAt: NOW + 35_000, ...(name === 'gave no report' ? { result: 'It ended without a report.' } : {}) })
+      await w.tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+      expect(JSON.parse(w.files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+    })
+  }
+
+  test(`T-133 (${lang}): an agent that ran in the foreground runs on while the engine holds it for its own background work`, opts, async ($, on) => {
+    const w = foreground($, on, answered('f1', '[done] Waiting for the Acme import'))
+    await $.session.start(START)
+    w.live.push({ id: 'f1', status: 'waiting' })
+    await w.agent('web-fetch', 'T-01 Acme terms')
+    await w.clock.advance(31_000)
+    expect(w.agents()[0]).toMatchObject({ id: 'f1', state: 'running' })
+    expect(w.agents()[0]).not.toHaveProperty('endedAt')
+    await $.prompt.submit({ text: notice('f1', '[done] Acme import checked'), isMeta: true } as never)
+    expect(w.agents()[0]).toMatchObject({ state: 'done', result: '[done] Acme import checked' })
+  })
+}
+
 /** A git that knows which agent commits exist and which branches still hold them. */
 function settlingGit(gone: Set<string>, holders: Record<string, string>) {
   return (argv: readonly string[]) => {
@@ -9037,6 +9133,31 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  // Sound JSON that names no session is no record of the owner's either: the round and the close went wrong on it.
+  for (const owner of ['local_open', 'local_gone'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    for (const [name, bytes] of [['{}', '{}'], ['a title alone', '{"title":"Acme coupons"}']] as const) {
+      test(`T-134 (${lang}): an item is not closed where the mod's record of the desktop session that owns it holds ${name}, and it says why and what to do (${owner})`, opts, async ($, on) => {
+        const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, bytes]])
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const words = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/ : /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/
+        const said = await tool('ledger', CLOSE)
+        expect(said).toMatch(words)
+        expect(said).toContain(OWNERS)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(words)
+        // Read alone: the session whose record it is keeps it aside, once it is opened.
+        expect(files.get(OWNERS)).toBe(bytes)
+        files.set(OWNERS, JSON.stringify(track(owner, { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000, turnAt: NOW - 60_000, planAt: 0 })))
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
   // What it reported through the core's report tool is in the core's own record of it: a session in a terminal, one of the
   // desktop app's, and one the app no longer lists, whose record of the mod's is older and says done.
   for (const owner of ['claude-code:abc', 'local_open', 'local_gone'] as const) {
@@ -9106,6 +9227,78 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       expect([board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA')]).toEqual([false, false])
     })
   }
+
+  // A desktop session's steps are in the mod's record of it: damaged, that began anew without them. The PM is one too.
+  for (const owner of ['local_open', 'local_gone', 'local_pm'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    const ACTOR = `${CORE_DIR}/actors/${owner}.json`
+    const brokenAt = NOW - 3 * HOUR
+    const KEPT = `${OWNERS}.damaged-${brokenAt}-0a1b2c`
+    const anew = (more: object = {}) => JSON.stringify(track(owner, { turnAt: NOW - 60_000, planAt: 0, ...more }))
+    const report = { status: 'done', summary: 'Acme coupons are in.' }
+    const reportedToCore = (at: number) => JSON.stringify({ id: owner, tool: 'claude-code', title: 'Acme coupons', cwd: PROJECT, lastSeenAt: at, report, reportAt: at })
+    const cannotTell = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄壞掉過，現在的是新開始的/ : /whether the owning session ".+" has finished cannot be told: its record was damaged and began anew/
+    const mayMiss = lang === 'zh' ? '- [步驟可能有漏] 工作項目 T-01「Acme coupon field」：' : '- [Steps may be missing] Work item T-01 "Acme coupon field": '
+    const filesOf = (record: string, more: [string, string][] = []): Files =>
+      new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [KEPT, '{"id": "local_'], [OWNERS, record], ...more])
+
+    for (const [name, record, more] of [
+      ['has said nothing yet', anew(), []],
+      ['went on with a plan it no longer holds', anew({ planAt: NOW - 60_000 }), []],
+      ['wrapped a turn up', anew({ planAt: NOW - 60_000, recapAt: NOW - 60_000, recap: 'The Acme tests are in.' }), []],
+      ['had reported to the core before the damage', anew(), [[ACTOR, reportedToCore(brokenAt - HOUR)]]],
+    ] as [string, string, [string, string][]][]) {
+      test(`T-134 (${lang}): the steps lost with the mod's damaged record of a session hold its item until it says where it stands, where it ${name} (${owner})`, opts, async ($, on) => {
+        const files = filesOf(record, more)
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const said = await tool('ledger', CLOSE)
+        expect(said).toMatch(cannotTell)
+        expect(said).toContain(KEPT)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(cannotTell)
+        expect(board).not.toContain(mayMiss)
+        // It reports, through the core here: the close goes by that, and the board says what it may leave out.
+        files.set(ACTOR, reportedToCore(NOW + 1_000))
+        const after = (await tool('board', {})).split('\n').filter(line => line.startsWith(tag) || line.startsWith(mayMiss))
+        expect(after.length).toBe(1)
+        expect(after[0]!.startsWith(mayMiss)).toBe(true)
+        expect(after[0]).toContain(KEPT)
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+        expect(files.get(KEPT)).toBe('{"id": "local_')
+      })
+    }
+
+    for (const [name, record, isSaid] of [
+      ['reported through the mod', anew({ report, reportAt: NOW - 60_000 }), true],
+      ['wrote its whole list again, all done', anew({ plan: [{ content: 'Wire the field', status: 'completed' }], planAt: NOW - 60_000 }), false],
+    ] as const) {
+      test(`T-134 (${lang}): the mod's damaged record of a session holds nothing once it ${name} (${owner})`, opts, async ($, on) => {
+        const files = filesOf(record)
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const board = await tool('board', {})
+        expect([board.includes(tag), board.includes(mayMiss)]).toEqual([false, isSaid])
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
+  test(`T-134 (${lang}): the steps lost with a record that is found damaged only now hold the item too`, opts, async ($, on) => {
+    // The PM's own session: its record is cut off, and put aside at its start.
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_pm', { qa })], [MINE, JSON.stringify(track('local_pm', { plan: [{ content: 'Wire the Acme field', status: 'pending' }] })).slice(0, 90)]])
+    const { clock, start, tool, kept } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(33_000)
+    expect(kept().length).toBe(1)
+    expect(await tool('ledger', CLOSE)).toContain(kept()[0]!)
+    expect(statusNow(files)).toBe('open')
+  })
 
   // What a session still had to do was in the core's record of it: damaged, that began anew without its steps. With this mod,
   // a desktop session's are in the mod's own record of it.

@@ -95,6 +95,33 @@ export function noticesOf(text: string): Notice[] {
 }
 
 /**
+ * What an Agent call answered that waited for its agent (T-133), as the notification it will never get: the engine may
+ * run one in the foreground whatever the call asked (a `web-fetch` agent), and its report is then the call's own result.
+ * Null for an agent launched in the background: its end is still to come. Of the result's blocks, those the harness put
+ * before and after the report are left out. One that stopped at its turn limit, or gave no report, has not finished.
+ */
+export function noticeOfCall(result: unknown): Notice | null {
+  const r = (result ?? {}) as Record<string, unknown>
+  if (r.status !== 'completed' || typeof r.agentId !== 'string') return null
+  const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const blocks = Array.isArray(r.content) ? (r.content as { text?: unknown }[]).map(one => (typeof one?.text === 'string' ? one.text : '')) : []
+  const own = blocks.slice(number(r.harnessNoteCount) ?? 0, blocks.length - (number(r.harnessTailCount) ?? 0)).join('\n').trim()
+  const handedBack = (r.handbackReport as { text?: unknown } | undefined)?.text
+  const limit = r.turnLimit as { note?: unknown } | undefined
+  const why = [limit?.note, r.noReportNote].find(note => typeof note === 'string') as string | undefined
+
+  return {
+    id: r.agentId,
+    status: limit || r.noReportNote || r.handback === 'withheld' ? 'failed' : 'completed',
+    result: (typeof handedBack === 'string' && handedBack.trim()) || own || why || blocks.join('\n').trim(),
+    tokens: number(r.totalTokens),
+    tools: number(r.totalToolUseCount),
+    durationMs: number(r.totalDurationMs),
+    worktree: typeof r.worktreePath === 'string' && typeof r.worktreeBranch === 'string' ? { path: r.worktreePath, branch: r.worktreeBranch } : undefined,
+  }
+}
+
+/**
  * A line the harness puts before a reply, never its writer's: nothing but one closed tag with a dash in its name, as
  * `<artifact-content-authored-by-others/>` (some of the reply may be written by others), also with its marks escaped.
  */
