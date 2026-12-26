@@ -1001,6 +1001,7 @@ for (const lang of LANGS) {
     let record: string
     let before: string
     let reads: number
+    let isShut: boolean
     let restore: () => void
     const hook = (name: string, extra: Partial<HookInput>, at = NOW) => runHook('claude-code', name, { session_id: SESSION, cwd: w.repo, hook_event_name: name, ...extra }, w.env, at, hostWith())
     const said = (out: unknown) => (out as { hookSpecificOutput?: { additionalContext?: string } } | null)?.hookSpecificOutput?.additionalContext ?? ''
@@ -1017,11 +1018,12 @@ for (const lang of LANGS) {
       record = paths(w.env).actor(ID)
       before = readFileSync(record, 'utf8')
       reads = 0
+      isShut = true
       restore = patchFs(fsp => {
         const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
         Object.assign(fsp, {
           readFile: async (...args: unknown[]) => {
-            if (args[0] !== record) return read(...args)
+            if (args[0] !== record || !isShut) return read(...args)
             reads += 1
             throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
           },
@@ -1033,18 +1035,34 @@ for (const lang of LANGS) {
       w.done()
     })
 
-    test('a prompt is still answered whole: the ask to report, the hand-over ask, the guidelines and their alert, and that the record is shut', async () => {
-      const file = join(w.root, 'transcript.jsonl')
-      writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 0, cache_read_input_tokens: 210_000, cache_creation_input_tokens: 0, output_tokens: 5 } } })}\n`)
+    test('a prompt is still answered whole: the ask to report, the guidelines and their alert, and that the record is shut', async () => {
       writeFileSync(rules(), '1. Tests are optional.\n')
       // A notification: what changed since the last look is judged, not taken as where the turn starts.
-      const text = said(await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>', transcript_path: file }, NOW + 1000))
+      const text = said(await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>' }, NOW + 1000))
       assert.ok(text.includes(ct('hook.recordShut', { why: ct('error.recordShut', { file: record, reason: 'EBUSY: resource busy' }) })), text)
       assert.ok(text.includes(ct('hook.actorHint', { actor: ID })), text)
-      assert.ok(text.includes(tr('context.handoffAsk', { tokens: '', threshold: '', template: '' }).slice(0, 5)), text)
       assert.ok(text.includes('1. Tests are optional.'), text)
       assert.ok(text.includes(ct('guidelines.what.changed')), text)
       assert.equal(readFileSync(record, 'utf8'), before)
+    })
+
+    test('no hand-over ask goes out while the record is shut: it cannot tell whether the work was reported done', async () => {
+      const file = join(w.root, 'transcript.jsonl')
+      writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 0, cache_read_input_tokens: 210_000, cache_creation_input_tokens: 0, output_tokens: 5 } } })}\n`)
+      const ask = tr('context.handoffAsk', { tokens: '', threshold: '', template: '' }).slice(0, 5)
+      const prompt = async (at: number) => said(await hook('UserPromptSubmit', { prompt: 'Go on', transcript_path: file }, at))
+      isShut = false
+      await hook('Stop', { last_assistant_message: 'Half of it.', transcript_path: file }, NOW + 1000)
+      assert.ok((await prompt(NOW + 2000)).includes(ask), 'the ask this test looks for is not sent at all')
+      w.advance(2500)
+      await reportTool(w.ctx(ID), { status: 'done', delivery: 'not_needed', summary: 'Coupon field added' })
+      await hook('Stop', { last_assistant_message: 'Coupon field added.', transcript_path: file }, NOW + 3000)
+      assert.ok(!(await prompt(NOW + 3500)).includes(ask), 'reported done, it is asked all the same')
+      isShut = true
+      const text = await prompt(NOW + 4000)
+      assert.ok(text.includes(ct('hook.recordShut', { why: ct('error.recordShut', { file: record, reason: 'EBUSY: resource busy' }) })), text)
+      assert.ok(text.includes('1. Tests first.'), text)
+      assert.ok(!text.includes(ask), text)
     })
 
     test('after a tool the guidelines are still looked at, and no tool waits long', async () => {

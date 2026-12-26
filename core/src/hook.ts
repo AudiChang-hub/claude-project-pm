@@ -168,9 +168,6 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
     env,
   )
   const me = noted.actor as HookActor
-  // The record would say how full the context is, for the hand-over ask below: the transcript does too.
-  const tokens = noted.shut ? await transcriptContext(input.transcript_path) : null
-  if (tokens !== null) me.context = { tokens, at: now }
   const { project, why } = await projectOrWhy(ref, env)
   if (project && !project.pmId) return null
   const parts: string[] = why ? [ct('hook.projectUnreadable', { why })] : []
@@ -184,7 +181,8 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   if (alert) parts.push(alertText(alert))
   const isPm = project?.pmId === id
   if (project && !isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
-  // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session.
+  // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session. Not
+  // while its record cannot be opened: that holds how full the context is, and whether it reported its work done.
   if (project && !isPm && !project.isDismissed && me.context) {
     const { handoff } = await coreThresholds(env)
     const track = trackOf(me)
