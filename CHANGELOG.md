@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-26
+
 ### Fixed
 - A work item whose owner was archived after it had finished now closes when Project PM had missed that session's last turns. Background work or a task list from an older turn went on holding it all the same. The owner's last message has to be the last thing in its transcript and end with a plain line that says so, `Delivery: done` or `Delivery: deployed 2.4.1` (`交付狀態：完成`, `交付：已部署 2.4.1`), with no question in it (a question mark outside a web address, 嗎 or 呢), no other `Delivery:` line that is not as plainly done, and no word that Project PM knows for waiting on CI or on background work. Anything else still holds the item, as in 1.7.0: name another owner, or force the close with a note, once you agree. Free words above such a line, that a test is at 40% say, do not hold it (T-118).
 - The pane now says that a damaged data file was kept under another name for the whole week it promises, also when a prompt came before the session's first look at its project. It then said nothing until the project's file next changed (T-118).
