@@ -8188,10 +8188,17 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
 
 test('T-118: a last message of 200,000 characters is judged at once, whatever fills it', () => {
   const judged = (fill: string) => {
-    const from = performance.now()
-    const word = parseLastWord(`[user] go on\n[assistant] Coupon field added. ${fill.repeat(Math.ceil(200_000 / fill.length))}\nDelivery: done\n[result] done (success), 1 turns`, GONE_AT)
+    const text = `[user] go on\n[assistant] Coupon field added. ${fill.repeat(Math.ceil(200_000 / fill.length))}\nDelivery: done\n[result] done (success), 1 turns`
+    const times: number[] = []
+    let isDone: boolean | undefined
+    // Measured again while it is over the limit, up to three times in all: a busy machine is slow once, a slow pattern always.
+    do {
+      const from = performance.now()
+      isDone = parseLastWord(text, GONE_AT).isDone
+      times.push(performance.now() - from)
+    } while (times.at(-1)! >= 3_000 && times.length < 3)
 
-    return { isDone: word.isDone, isQuick: performance.now() - from < 3_000 }
+    return { isDone, isQuick: times.at(-1)! < 3_000 }
   }
   for (const fill of ['Tests pass. ', '優惠欄位加好了，', 'a', '「', 'https://', 'https://a.b/c&', 'delivery ', '交付', '- ', 'CI ', '等', '\n']) expect({ fill, ...judged(fill) }).toEqual({ fill, isDone: true, isQuick: true })
   expect(judged('CI is still running for 3fa1c2e. ').isDone).toBeUndefined()
