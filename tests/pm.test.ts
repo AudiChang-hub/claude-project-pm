@@ -9430,6 +9430,21 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       })
     }
 
+    // The core's hooks: each id at its step's place, and '' for what TodoWrite wrote (after the ids where that list was empty).
+    for (const taskIds of [['', '7'], ['7', '']]) {
+      test(`T-135 (${lang}): a session's damaged record holds nothing once it wrote its whole list, also after a task was added to that (${taskIds.join()}, ${owner})`, opts, async ($, on) => {
+        const plan = taskIds[0] ? [{ content: 'Say so', status: 'completed' }] : [{ content: 'Wire the field', status: 'completed' }, { content: 'Say so', status: 'completed' }]
+        const files = filesOf(actorOf({ plan, planAt: NOW - 60_000, taskIds }), { qa })
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const board = await tool('board', {})
+        expect([board.includes(tag), board.includes(mayMiss)]).toEqual([false, false])
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+
     test(`T-127 (${lang}): once it reports, the board still says which steps that may leave out, until it writes its whole list again (${owner})`, opts, async ($, on) => {
       const files = filesOf(actorOf(done))
       const { clock, start, tool } = damagedWorld($, on, files)

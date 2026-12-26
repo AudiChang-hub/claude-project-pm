@@ -1061,6 +1061,40 @@ for (const lang of LANGS) {
       assert.equal(await isDone(), true)
     })
 
+    for (const [name, listed] of [['a list with a step', ['Wire the field']], ['an empty list', []]] as const) {
+      test(`the steps lost with a damaged record hold nothing once the whole list was written, ${name}, also after a task was added to it (T-135)`, async () => {
+        const pm = () => w.ctx('claude-code:pm1')
+        await pmTool(pm(), { action: 'claim' })
+        await ledgerTool(pm(), { action: 'add', text: 'Acme coupon field', owner: ID })
+        const close = async () => (await ledgerTool(pm(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+        const isDone = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).ledger[0]!.status === 'done'
+        const lost = lang === 'en' ? /its record was damaged and began anew/ : /它的紀錄壞掉過/
+        const board = async () => (await boardTool(pm(), {})).text
+        const create = (id: string, subject: string) => hook('PostToolUse', { tool_name: 'TaskCreate', tool_input: { subject }, tool_response: { task: { id, subject } } })
+        const change = (taskId: string, status: string) => hook('PostToolUse', { tool_name: 'TaskUpdate', tool_input: { taskId, status }, tool_response: { success: true } })
+        await create('1', 'Ask Acme')
+        writeFileSync(paths(w.env).actor(ID), '{"id": "claude-')
+        // A task added to the new record says nothing of the steps that were left.
+        await create('2', 'Write tests')
+        await hook('Stop', { last_assistant_message: 'The field is in.' })
+        assert.match(await board(), lost)
+        await hook('PostToolUse', { tool_name: 'TodoWrite', tool_input: { todos: listed.map(content => ({ content, status: 'completed' })) } })
+        assert.doesNotMatch(await board(), lost)
+        for (const [id, subject] of [['7', 'Say so'], ['8', 'Ship it']] as const) {
+          await create(id, subject)
+          assert.doesNotMatch(await board(), lost)
+          // That step is left: it alone holds the item.
+          assert.doesNotMatch(await close(), lost)
+          assert.equal(await isDone(), false)
+          await change(id, 'completed')
+        }
+        await change('7', 'deleted')
+        assert.deepEqual((await actor()).plan, [...listed, 'Ship it'].map(content => ({ content, status: 'completed' })))
+        await close()
+        assert.equal(await isDone(), true)
+      })
+    }
+
     test('a folder outside git keeps nothing', async () => {
       mkdirSync(join(w.home, 'notes'))
       const out = await runHook('claude-code', 'UserPromptSubmit', { session_id: SESSION, cwd: join(w.home, 'notes'), prompt: 'x' }, w.env, NOW, hostWith())
