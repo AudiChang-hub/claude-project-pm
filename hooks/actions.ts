@@ -394,6 +394,13 @@ export async function changeMine($: EngineInterface, change: (track: Track) => T
 /** Whether a session's record, the mod's or the core's, is one: it names its session. */
 const isRecord = (file: object) => typeof (file as { id?: unknown }).id === 'string'
 
+/** A session's record of the mod's; null where there is none, or what is there cannot be read or is no record (T-134): unreadOwner says which. */
+async function readRecord($: EngineInterface, id: string): Promise<Track | null> {
+  const found = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
+
+  return found && isRecord(found) ? found : null
+}
+
 /**
  * Loads this session's track into the module. `me` is the host's and outlives a
  * reload of the module; `mine` does not, so each reload loads it again. A damaged record is never taken for none
@@ -730,7 +737,7 @@ export async function readTracks($: EngineInterface, list: Session[]) {
     if (own === undefined && core === undefined) continue
     const seen = `${own ?? ''}:${core ?? ''}`
     if (trackSeen.get(id) === seen) continue
-    const kept = own === undefined ? null : await readJson<Track>($, `${dir}/${id}.json`)
+    const kept = own === undefined ? null : await readRecord($, id)
     const actor = core === undefined ? null : await readJson<CoreActor>($, `${actorsDir}/${encodeURIComponent(id)}.json`)
     // Not read (a file half written, or held open), either of them: asked again next round, and what is held of it
     // stands until then (T-126).
@@ -1188,7 +1195,7 @@ async function wantedIds($: EngineInterface, list: Session[]): Promise<(id: stri
 
 /** Where an owner no longer listed last stood: by its record (the mod's and the core's), its last word, git and GitHub. */
 async function readGone($: EngineInterface, id: string): Promise<GoneOwner | null> {
-  const own = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
+  const own = await readRecord($, id)
   const actor = await readJson<CoreActor>($, `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`)
   const gone = goneSessionOf(id, trackWithReport(own, actor), (await read($, lastWords))[id])
   if (!gone) return null
@@ -2422,7 +2429,7 @@ async function unreadOwner($: EngineInterface, id: string): Promise<((title: str
   for (const file of SESSION_ID.test(id) ? [mods, cores] : [cores]) {
     const copy = await readCopy($, file)
     if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
-    if (file === mods && copy.state === 'damaged') return title => t('blocker.sessionDamaged', { title, file })
+    if (file === mods && (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file)))) return title => t('blocker.sessionDamaged', { title, file })
     if (file === cores && (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string'))) return title => t('blocker.reportDamaged', { title, file })
   }
   const lost = await stepsLostOf($, id)
@@ -2439,7 +2446,7 @@ async function stepsLostOf($: EngineInterface, id: string): Promise<{ file: stri
   const name = `${encodeURIComponent(id)}.json`
   const names = [...(await mtimesIn($, dir)).keys()]
   if (!stepsLost(names, name, null)) return null
-  if (SESSION_ID.test(id) && (await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`))) return null
+  if (SESSION_ID.test(id) && (await readRecord($, id))) return null
   const lost = stepsLost(names, name, await readJson<CoreActor>($, `${dir}/${name}`))
 
   return lost && { file: `${dir}/${lost.kept}`, hasReported: lost.hasReported }
@@ -2502,7 +2509,7 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
   // The session's own id where it is listed, else the id as written, trimmed: its kept files are named by it.
   const ownerId = one?.id ?? written.trim()
   const words = await read($, lastWords)
-  const kept = (await read($, tracks))[ownerId] ?? (await readJson<Track>($, `${await dataDir($)}/sessions/${ownerId}.json`))
+  const kept = (await read($, tracks))[ownerId] ?? (await readRecord($, ownerId))
   const track = hasReport(kept) ? (one ? liveTracks([one], { [ownerId]: kept }, words)[ownerId] : kept) : undefined
   const title = sessionName({ id: ownerId, title: one?.title }, track)
   // Nothing else that is known of a session stands for its own record: one that cannot be read holds the close (T-126).

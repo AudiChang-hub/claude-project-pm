@@ -9133,6 +9133,31 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  // Sound JSON that names no session is no record of the owner's either: the round and the close went wrong on it.
+  for (const owner of ['local_open', 'local_gone'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    for (const [name, bytes] of [['{}', '{}'], ['a title alone', '{"title":"Acme coupons"}']] as const) {
+      test(`T-134 (${lang}): an item is not closed where the mod's record of the desktop session that owns it holds ${name}, and it says why and what to do (${owner})`, opts, async ($, on) => {
+        const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, bytes]])
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const words = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/ : /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/
+        const said = await tool('ledger', CLOSE)
+        expect(said).toMatch(words)
+        expect(said).toContain(OWNERS)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(words)
+        // Read alone: the session whose record it is keeps it aside, once it is opened.
+        expect(files.get(OWNERS)).toBe(bytes)
+        files.set(OWNERS, JSON.stringify(track(owner, { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000, turnAt: NOW - 60_000, planAt: 0 })))
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
   // What it reported through the core's report tool is in the core's own record of it: a session in a terminal, one of the
   // desktop app's, and one the app no longer lists, whose record of the mod's is older and says done.
   for (const owner of ['claude-code:abc', 'local_open', 'local_gone'] as const) {

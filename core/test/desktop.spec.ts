@@ -725,6 +725,28 @@ for (const lang of LANGS) {
       })
     }
 
+    for (const where of ['listed', 'no longer listed'] as const) {
+      test(`a work item is not closed, nor awaiting QA, where the record of the desktop session that owns it names no session (${where}, T-134)`, async () => {
+        const file = paths(w.env).legacySession('local_word')
+        write(join(legacy, 'rounds', 'local_pm.json'), { sessions: { list: list.filter(s => where === 'listed' || s.id !== 'local_word'), fetchedAt: NOW, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
+        writeFileSync(file, '{}')
+        const cannotTell = lang === 'en' ? /whether the owning session ".+" has finished cannot be told: its record is damaged .*Open that session/ : /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔壞掉了.*請打開這個 Session/
+        const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+        const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 1)!.status === 'done'
+        const { text, json } = await boardOf(w.ctx('local_pm'), ref, false)
+        assert.equal(json.items.find(i => i.id === 1)!.qaShown, null)
+        assert.match(text.split('\n').filter(line => line.startsWith(lang === 'en' ? '- [Owner to check] ' : '- [負責人待確認] ')).join('\n'), cannotTell)
+        const refused = await close()
+        assert.match(refused, cannotTell)
+        assert.ok(refused.includes(file), refused)
+        assert.equal(await isDone(), false)
+        // The session's next change writes a sound one, that says it is done.
+        write(file, track('local_word', w.repo, { title: 'Fix the typo in order emails', report: { status: 'done', summary: 'Fixed the typo in 3 templates.' }, reportAt: NOW - 20 * 60_000 }))
+        await close()
+        assert.equal(await isDone(), true)
+      })
+    }
+
     for (const owner of ['claude-code:abc', 'local_word'] as const) {
       test(`a work item is not closed, nor awaiting QA, where what its owner reported to the core cannot be read (${owner}, T-126)`, async () => {
         const file = paths(w.env).actor(owner)
