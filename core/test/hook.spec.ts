@@ -1399,6 +1399,23 @@ for (const lang of LANGS) {
       assert.deepEqual(await listed(), ['changed 1000'])
     })
 
+    test('a list of warnings that holds an entry that is none takes in the next one, and keeps the others (T-134)', async () => {
+      isShut = false
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      await bash(NOW + 1000)
+      const list = await listFile()
+      const [first] = (JSON.parse(readFileSync(list, 'utf8')) as { alerts: unknown[] }).alerts
+      writeFileSync(list, JSON.stringify({ alerts: [null, first] }))
+      writeFileSync(rules(), '1. No tests.\n')
+      const text = said(await bash(NOW + 2000))
+      assert.ok(text.includes(ct('guidelines.what.changed')) && !text.includes(ct('guidelines.unlisted')), text)
+      assert.match(text, onBoard)
+      // The entry that says nothing stays: the board goes on saying that the list is damaged.
+      const kept = (JSON.parse(readFileSync(list, 'utf8')) as { alerts: ({ at: number } | null)[] }).alerts
+      assert.deepEqual(kept.map(one => one && one.at - NOW), [null, 1000, 2000])
+      assert.deepEqual(kept[1], first)
+    })
+
     test('a notice that comes while the guard file cannot be opened either leaves that file as it is, and what changed before it is still told (T-120)', async () => {
       const kept = readFileSync(guardFile(), 'utf8')
       writeFileSync(rules(), '1. Tests are optional.\n')
