@@ -499,6 +499,47 @@ for (const lang of LANGS) {
       }
     })
 
+    /** `file` as a link to `target`, which the system refuses to look at with `code` (made up: an account may not be let make links). */
+    const shutLink = (file: string, target: string, code: string) =>
+      patchFs(fsp => {
+        const real = { ...fsp } as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+        const refuse = () => Promise.reject(Object.assign(new Error(`${code}: test`), { code }))
+        const stand = (name: string, self: () => Promise<unknown>) => ({ [name]: async (...args: unknown[]) => (args[0] === file ? self() : args[0] === target ? refuse() : real[name]!(...args)) })
+        Object.assign(fsp, stand('lstat', async () => ({ isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false })), stand('readlink', async () => target), stand('stat', refuse), stand('realpath', refuse), stand('readFile', refuse), stand('copyFile', refuse))
+      })
+
+    test('a link whose target may not be looked at is not called broken: init and uninstall stop, with why (T-126)', async () => {
+      const files = [join(w.repo, 'CLAUDE.md'), join(claude(), 'settings.json')]
+      const target = join(w.root, 'acme-shut', 'notes.md')
+      for (const file of files) if (!existsSync(file)) write(file, '# Acme rules\n')
+      for (const setUp of [false, true]) {
+        if (setUp) await init(ref, ie(), { yes: true, ci: false }, say)
+        const before = snapshot(w.home, w.repo)
+        for (const file of files) {
+          const words = (code: string) => ct('link.unread', { file, target, reason: `${code}: test` })
+          for (const code of ['EACCES', 'EPERM', 'EBUSY']) {
+            const restore = shutLink(file, target, code)
+            try {
+              const out = await init(ref, ie(), { yes: true, ci: false }, say)
+              assert.deepEqual(out, { applied: [], notes: [words(code)], failed: [words(code)], changes: [] })
+              if (setUp) await assert.rejects(uninstall(ref, ie(), { yes: true, hooksOnly: false }, say), { message: words(code) })
+            } finally {
+              restore()
+            }
+            assert.deepEqual(snapshot(w.home, w.repo), before)
+          }
+          // One that is not there, or is no file, is a broken link as before.
+          const restore = shutLink(file, target, 'ENOENT')
+          try {
+            assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, say)).failed, [ct('init.brokenLink', { reason: ct('link.broken', { file, target }) })])
+          } finally {
+            restore()
+          }
+        }
+      }
+      assert.match(ct('link.unread', { file: 'X', target: 'Y', reason: 'Z' }), lang === 'en' ? /^X is a link, but what it leads to, Y, cannot be looked at \(Z\).*It stops here.*your account/ : /^X 是連結，但是它指到的 Y 現在看不到（Z）.*先停在這裡.*你的帳號/)
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')

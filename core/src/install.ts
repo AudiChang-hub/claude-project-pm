@@ -149,30 +149,47 @@ async function textOf(file: string): Promise<string | null> {
   }
 }
 
-/** Throws UnreadFileError for a file that cannot be read, before anything is changed; a link gone wrong is said where it is changed. */
-async function checkReadable(file: string) {
+/** textOf, for a look before anything is changed: it throws UnreadFileError as that does; a link that leads to nothing is said where it is changed. */
+async function checkReadable(file: string): Promise<string | null> {
   try {
     await linkedFile(file)
-  } catch {
-    return
+  } catch (err) {
+    if (err instanceof UnreadFileError) throw err
+
+    return null
   }
-  await textOf(file)
+
+  return textOf(file)
 }
+
+/** What the system says of a link that leads to nothing: no such file, a file where a folder should be, a link that leads to itself. */
+const NOT_THERE = ['ENOENT', 'ENOTDIR', 'ELOOP']
 
 /** A link that leads to nothing that can be written: init changes nothing then, and uninstall leaves that file as it is. */
 class BrokenLinkError extends Error {}
 
 /**
  * The file a link leads to, or null when `file` is no link (T-113). What init and uninstall write goes there, so the
- * link stays a link. Throws BrokenLinkError for one that leads to no file, and, as textOf, NotPlainPathError for one
- * that leads off this machine's disks, before anything is looked up there.
+ * link stays a link. Throws BrokenLinkError for one that leads to no file, UnreadFileError for one whose target may not
+ * be looked at (T-126), and, as textOf, NotPlainPathError for one that leads off this machine's disks, before anything
+ * is looked up there.
  */
 async function linkedFile(file: string): Promise<string | null> {
   const real = await localRealpath(file)
   if (!(await lstat(file).catch(() => null))?.isSymbolicLink()) return null
-  if (!real || !(await stat(real).catch(() => null))?.isFile()) throw new BrokenLinkError(ct('link.broken', { file, target: await readlink(file) }))
-
-  return real
+  for (let look = 0; ; look++) {
+    try {
+      if (real && (await stat(real)).isFile()) return real
+      // Where it leads could not be told: the system says why, when it is asked for the link itself.
+      if (!real) await stat(file)
+      break
+    } catch (err) {
+      if (NOT_THERE.includes((err as NodeJS.ErrnoException).code ?? '')) break
+      if (look) throw new UnreadFileError(ct('link.unread', { file, target: await readlink(file), reason: (err as Error).message }), { cause: err })
+      await sleep(LOOK_AGAIN_MS[0]!)
+    }
+  }
+  throw new BrokenLinkError(ct('link.broken', { file, target: await readlink(file) }))
 }
 
 /** Writes a file of the project's or the person's; through a link, the file it leads to. */
@@ -268,7 +285,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   // stand aside in its desktop sessions). An older mod serves its own tools under the same names (3.7).
   const settingsFile = join(claudeHome, 'settings.json')
   // Read first: settings that cannot be read, or understood, do not say that no mod is installed (T-126).
-  const settings = settingsIn(settingsFile, await textOf(settingsFile))
+  const settings = settingsIn(settingsFile, await checkReadable(settingsFile))
   const isOldMod = isModInstalled(ie, settings) && !isModOnCore(ie, settings)
   if (!hasClaude) notes.push(ct('init.noClaude'))
   if (isOldMod) notes.push(ct('init.modInstalled'))
