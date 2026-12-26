@@ -255,10 +255,12 @@ async function sweep(env: NodeJS.ProcessEnv, now: number): Promise<void> {
  * (`isAsked` false) becomes a warning on the project's board, and is returned. No baseline yet: nothing to judge.
  * Nothing here writes, renames or deletes the guidelines file. `isUnlisted`: the board's list could not take the
  * warning in, so the baseline stays where it was: the next look finds the change again, and lists it then (T-120).
+ * The same where the baseline's own lock cannot be had (a full disk, a folder this account may not write to): the two
+ * are compared without it, and nothing at all is written.
  */
 export async function watchGuidelines(ref: ProjectRef, session: string, setting: GuidelinesSetting, isStart: boolean, isAsked: boolean, env: NodeJS.ProcessEnv, now: number): Promise<(GuidelinesAlert & { isUnlisted?: true }) | null> {
   const file = baselineFile(session, env)
-  const alert = await withLock(file, async (): Promise<(GuidelinesAlert & { isUnlisted?: true }) | null> => {
+  const judge = async (isLocked: boolean): Promise<(GuidelinesAlert & { isUnlisted?: true }) | null> => {
     const kept = isStart ? null : await readJsonFile<Baseline>(file).catch((err: Error) => (err.cause ? 'shut' : null))
     // One that cannot be opened now may be sound: left as it is, with the last prompt's time in it, for the next look.
     if (kept === 'shut') return null
@@ -278,7 +280,7 @@ export async function watchGuidelines(ref: ProjectRef, session: string, setting:
         if (ok) copies[key] = ok
       }
     }
-    if (isFileSetting(setting) && !copies[fileKey(setting.file)]) {
+    if (isLocked && isFileSetting(setting) && !copies[fileKey(setting.file)]) {
       copies[fileKey(setting.file)] = { copy: await copyOf(setting, seen, ref, env, now), since: isStart || isAsked ? 'start' : 'later' }
     }
     const next: Baseline = { session, setting, at: now, promptAt: isStart ? now : kept?.promptAt, look, copies }
@@ -295,6 +297,7 @@ export async function watchGuidelines(ref: ProjectRef, session: string, setting:
       return { at: now, by: session, repo: ref.path, change, file: setting.file, from: setting.from, copy: mine?.copy ?? null, since: mine?.since }
     }
     const found = warning()
+    if (!isLocked) return found && { ...found, isUnlisted: true }
     if (found) {
       try {
         await listAlert(ref, found, was!.at, env)
@@ -308,11 +311,22 @@ export async function watchGuidelines(ref: ProjectRef, session: string, setting:
     })
 
     return found
+  }
+  let isLocked = false
+  const alert = await withLock(file, () => {
+    isLocked = true
+
+    return judge(true)
+  }).catch((err: unknown) => {
+    // Refused before it was held: told all the same, with no further wait. The person speaking has nothing judged.
+    if (isLocked || isStart) throw err
+
+    return judge(false)
   })
   if (isStart) await sweep(env, now).catch(() => {})
   if (!alert) return null
   // The copy a warning names is in use for as long as the board shows it: touched, so the sweep keeps it.
-  if (alert.copy) await utimes(alert.copy, now / 1000, now / 1000).catch(() => {})
+  if (isLocked && alert.copy) await utimes(alert.copy, now / 1000, now / 1000).catch(() => {})
 
   return alert
 }

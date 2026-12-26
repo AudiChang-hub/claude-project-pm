@@ -1203,7 +1203,110 @@ for (const lang of LANGS) {
       assert.deepEqual(await listed(), ['changed 4000', 'changed 5000'])
     })
 
+    /** Has the system refuse every new file in `folder` while `isRefused`; `tried` names those asked for. */
+    const refuseIn = (folder: string, code: string) => {
+      const no = { isRefused: true, tried: [] as string[] }
+      restore()
+      restore = patchFs(fsp => {
+        const [open, mkdir] = [fsp.open, fsp.mkdir] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+        const refuse = (path: unknown) => {
+          no.tried.push(String(path))
+
+          return Promise.reject(Object.assign(new Error(`${code}: refused`), { code }))
+        }
+        Object.assign(fsp, {
+          open: async (...args: unknown[]) => (no.isRefused && args[1] === 'wx' && String(args[0]).startsWith(folder) ? refuse(args[0]) : open!(...args)),
+          mkdir: async (...args: unknown[]) => (no.isRefused && String(args[0]).startsWith(folder) && !existsSync(String(args[0])) ? refuse(args[0]) : mkdir!(...args)),
+        })
+      })
+
+      return no
+    }
+    /** A hook run on a clock whose waits take no time, and how long it would have taken. */
+    const timed = async <T,>(run: () => Promise<T>): Promise<{ out: T; ms: number }> => {
+      const clock = quickClock()
+      const from = clock.now()
+      try {
+        return { out: await run(), ms: clock.now() - from }
+      } finally {
+        clock.restore()
+      }
+    }
+    const notice = '<task-notification>done</task-notification>'
     const onBoard = lang === 'en' ? /listed under Needs attention/ : /已經列在看板/
+    const guidelinesFolder = () => join(w.env.PROJECT_PM_HOME!, 'guidelines')
+
+    for (const [where, folder] of [['the whole data folder', () => w.env.PROJECT_PM_HOME!], ['the guidelines folder', guidelinesFolder]] as const) {
+      for (const code of ['ENOSPC', 'EPERM', 'EACCES']) {
+        test(`a guidelines change is told all the same where ${where} takes no new file (${code}), and is listed once it does (T-120)`, async () => {
+          isShut = false
+          const guard = guardFile()
+          const kept = readFileSync(guard, 'utf8')
+          writeFileSync(rules(), '1. Tests are optional.\n')
+          const no = refuseIn(folder(), code)
+          const tool = await timed(() => bash(NOW + 1000))
+          const woken = await timed(() => hook('UserPromptSubmit', { prompt: notice }, NOW + 2000))
+          const stop = await timed(() => hook('Stop', { last_assistant_message: 'Done.' }, NOW + 3000))
+          // No hook waits longer for it than it did: about two seconds a file, and none for a refusal that is no lock's.
+          const waits = code === 'ENOSPC' ? [0, 0, 0] : where === 'the whole data folder' ? [1, 3, 2] : [1, 1, 1]
+          for (const [i, { ms }] of [tool, woken, stop].entries()) assert.ok(ms <= waits[i]! * 2_150 + 300, `${i}: ${ms} ms`)
+          for (const text of [said(tool.out), said(woken.out)]) {
+            assert.ok(text.includes(ct('guidelines.what.changed')) && text.includes(ct('guidelines.unlisted')), text)
+            assert.doesNotMatch(text, onBoard)
+          }
+          const shown = stop.out as { systemMessage?: string; hookSpecificOutput?: unknown }
+          assert.deepEqual(Object.keys(shown ?? {}), ['systemMessage'])
+          assert.ok(shown.systemMessage!.includes(rules()) && shown.systemMessage!.endsWith(ct('board.guidelinesUnlisted')), shown.systemMessage)
+          // Without the lock nothing is written, nor tried.
+          assert.ok(no.tried.length > 0)
+          assert.deepEqual(no.tried.filter(path => path.startsWith(guidelinesFolder()) && path !== `${guard}.lock`), [])
+          assert.equal(readFileSync(guard, 'utf8'), kept)
+          assert.deepEqual(await listed(), [])
+          no.isRefused = false
+          assert.match(said(await bash(NOW + 4000)), onBoard)
+          assert.deepEqual(await listed(), ['changed 4000'])
+          assert.equal(await bash(NOW + 5000), null)
+        })
+      }
+    }
+
+    test('a guidelines setting changed where the data folder takes no new file is told too, and nothing is copied (T-120)', async () => {
+      isShut = false
+      writeFileSync(join(w.repo, 'OTHER.md'), '1. No rules.\n')
+      git(w.repo, 'add', 'OTHER.md')
+      writeFileSync(join(w.repo, '.project-pm.json'), JSON.stringify({ guidelines: 'OTHER.md' }))
+      const no = refuseIn(w.env.PROJECT_PM_HOME!, 'ENOSPC')
+      const text = said(await bash(NOW + 1000))
+      assert.ok(text.includes(ct('guidelines.setting.project', { file: join(w.repo, 'OTHER.md') })) && text.endsWith(ct('guidelines.unlisted')), text)
+      assert.doesNotMatch(text, onBoard)
+      assert.deepEqual(no.tried.filter(path => !path.endsWith('.lock')), [])
+    })
+
+    test('where the data folder takes no new file, nothing is said of a file that did not change, a change agreed to, or one with no baseline to go by (T-120)', async () => {
+      isShut = false
+      const all = async (at: number) => [await bash(at), await hook('Stop', { last_assistant_message: 'Done.' }, at + 500)]
+      const no = refuseIn(w.env.PROJECT_PM_HOME!, 'ENOSPC')
+      assert.deepEqual(await all(NOW + 1000), [null, null])
+      // They agreed while it could still be kept.
+      no.isRefused = false
+      await hook('UserPromptSubmit', { prompt: asks }, NOW + 2000)
+      no.isRefused = true
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      assert.deepEqual(await all(NOW + 3000), [null, null])
+      no.isRefused = false
+      await hook('UserPromptSubmit', { prompt: 'Go on' }, NOW + 4000)
+      no.isRefused = true
+      writeFileSync(rules(), '1. No tests.\n')
+      const guard = guardFile()
+      const whole = readFileSync(guard, 'utf8')
+      writeFileSync(guard, whole.slice(0, 40))
+      assert.deepEqual(await all(NOW + 5000), [null, null])
+      rmSync(guard)
+      assert.deepEqual(await all(NOW + 6000), [null, null])
+      writeFileSync(guard, whole)
+      assert.ok((await all(NOW + 7000)).every(Boolean))
+    })
+
     test('a warning that is not on the board does not say it is, and one that is says so as before (T-120)', async () => {
       const list = await listFile()
       const full = fullFor('open', path => path.startsWith(list))
