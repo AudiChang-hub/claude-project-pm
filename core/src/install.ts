@@ -316,6 +316,27 @@ async function isMovedAside(hook: string): Promise<boolean> {
   return later > -10 && later < MOVED_WITHIN_MS
 }
 
+/** Whether a hook that is not init's to the letter has the name `hook`: one that appeared since init moved a person's aside. */
+async function isOtherHook(hook: string): Promise<boolean> {
+  if (!(await isThere(hook))) return false
+  const text = await lookedInto(hook).catch(() => null)
+
+  return text === null || commandOfOwn(text) === null
+}
+
+/** Gives a person's hook init moved aside its name again, over init's own at most: never over another one there now (T-126). */
+async function nameBack(hook: string) {
+  if (await isOtherHook(hook)) throw new Error(ct('init.otherHook'))
+  await renameOver(asideOf(hook), hook)
+}
+
+/** What to do about a person's hook that did not get its name back, for `reason`. */
+async function howToNameBack(hook: string, reason: string): Promise<string> {
+  const at = { aside: asideOf(hook), file: hook }
+
+  return (await isOtherHook(hook)) ? ct('uninstall.asideStays', at) : ct('init.asideStuck', { ...at, reason })
+}
+
 /**
  * Why init may not put its hook where one is, or null (T-126): the name a person's would be moved to is taken, and what
  * has it would be written over; theirs runs a hook of that name, and would call itself; or it is init's, changed so that
@@ -779,10 +800,16 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
         await untilOldEnough(change.file)
         await rename(change.file, asideOf(change.file))
       }
-      await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
-      // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
-      if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
-      if (process.platform !== 'win32') await chmod(change.file, 0o755)
+      try {
+        await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
+        // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
+        if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
+        if (process.platform !== 'win32') await chmod(change.file, 0o755)
+      } catch (err) {
+        // Without init's hook, git would run none: the person's gets its name back (T-126).
+        const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
+        throw left === null ? err : new Error(`${(err as Error).message}\n${left}`, { cause: err })
+      }
 
       const { where: _where, ...kept } = change
 
@@ -1074,7 +1101,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return {
         what,
         back: async () => {
-          if (await isMovedAside()) return rename(aside, change.file)
+          if (await isMovedAside()) return nameBack(change.file)
           if (prior === null) return wasThere ? undefined : unlinkMade(change.file)
           // A person's own hook is only ever moved aside: it is still there, as it was.
           if (change.kind === 'prepush' && !prior.includes(SH_START)) return
@@ -1082,7 +1109,11 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
           if ((await textOf(change.file).catch(() => null)) !== prior) await writeThrough(change.file, prior)
           if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
         },
-        how: async () => ((await isMovedAside()) ? ct('init.howCopy', { copy: aside, file: change.file }) : howToPutBack(ie, change.file, prior)),
+        how: async () => {
+          if (!(await isMovedAside())) return howToPutBack(ie, change.file, prior)
+
+          return (await isOtherHook(change.file)) ? ct('uninstall.asideStays', { aside, file: change.file }) : ct('init.howCopy', { copy: aside, file: change.file })
+        },
       }
     }
   }

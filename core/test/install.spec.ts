@@ -579,6 +579,90 @@ for (const lang of LANGS) {
       assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [ownHook, secondHook])
     })
 
+    /**
+     * init over a person's hook, where putting init's own in its place fails: its writing, or (where a system has modes)
+     * its chmod. `meanwhile` runs right before that, and `isStuck` keeps the person's from getting its name back too.
+     */
+    const failingHook = async (what: 'write' | 'chmod', { meanwhile = () => {}, isStuck = false } = {}) => {
+      const refused = () => Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }))
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      const restore = patchFs(fsp => {
+        const [rename, chmod] = [fsp.rename, fsp.chmod] as unknown as ((...args: unknown[]) => Promise<unknown>)[]
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            if (to !== hookFile()) return rename!(from, to)
+            if (from === localHook()) return isStuck ? refused() : rename!(from, to)
+            if (what === 'chmod') return rename!(from, to)
+            meanwhile()
+
+            return refused()
+          },
+          chmod: async (file: string, mode: number) => {
+            if (what !== 'chmod' || file !== hookFile()) return chmod!(file, mode)
+            meanwhile()
+
+            return refused()
+          },
+        })
+      })
+      if (what === 'chmod') Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+      said = []
+      try {
+        return await init(ref, ie(), { yes: true, ci: false }, say)
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+        restore()
+      }
+    }
+    const hookDir = () => snapshot(join(w.repo, '.git', 'hooks'))
+
+    for (const what of ['write', 'chmod'] as const) {
+      test(`a person's hook gets its name back where init's own cannot be put in its place (${what}, T-126)`, async () => {
+        write(hookFile(), ownHook)
+        chmodSync(hookFile(), 0o755)
+        const before = hookDir()
+        const out = await failingHook(what)
+        assert.equal(out.failed.length, 1, out.failed.join('\n'))
+        assert.ok(out.failed[0]!.includes('EIO: i/o error'), out.failed[0])
+        assert.deepEqual(hookDir(), before)
+        // Neither is there anything of it to undo, nor in the way of the next init.
+        assert.ok(!(await readLog(w.env)).entries.some(e => e.kind === 'prepush'))
+        assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, say)).failed, [])
+        assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual(hookDir(), before)
+      })
+
+      test(`where it cannot get its name back either, it is said where the hook is and how to name it (${what}, T-126)`, async () => {
+        write(hookFile(), ownHook)
+        const out = await failingHook(what, { isStuck: true })
+        const why = ct('init.asideStuck', { aside: localHook(), file: hookFile(), reason: 'EIO: i/o error' })
+        assert.match(why, lang === 'en' ? /a push does not run it\. Rename it to / : /push 時不會執行它。請把它改名成/)
+        assert.equal(out.failed.length, 1)
+        assert.ok(out.failed[0]!.includes(why) && said.join('\n').includes(why), out.failed[0])
+        assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+      })
+
+      test(`a pre-push that appeared meanwhile is not written over by the person's that was moved aside (${what}, T-126)`, async () => {
+        write(hookFile(), ownHook)
+        const out = await failingHook(what, { meanwhile: () => write(hookFile(), secondHook) })
+        assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+        assert.equal(out.failed.length, 1)
+        assert.ok(out.failed[0]!.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), out.failed[0])
+      })
+    }
+
+    test('nor does an update that fails there write over it, and it says both (T-126)', async () => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      // The person puts a hook of their own in the place of init's.
+      write(hookFile(), ownHook)
+      const out = await failingHook('write', { meanwhile: () => write(hookFile(), secondHook) })
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+      const last = out.failed.at(-1)!
+      assert.ok(last.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), last)
+      assert.ok(!last.includes(ct('init.howCopy', { copy: localHook(), file: hookFile() })), last)
+    })
+
     test('a hook moved aside only by a second init goes back at uninstall (T-126)', async () => {
       await init(ref, ie(), { yes: true, ci: false }, say)
       // The person puts a hook of their own in the place of init's.
