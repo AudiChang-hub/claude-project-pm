@@ -1,7 +1,7 @@
 // T-48 (M8): the core's side of context and quota: the transcript's tail, the Stop hook, the PM's own hand-over claim,
 // the thresholds from config.json, and the one-line ledger update the mod answers alike.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -15,7 +15,7 @@ import { resolveProject } from '../src/project'
 import { loadActor, loadProject, paths } from '../src/store'
 import { boardTool, ledgerTool, pmTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, NOW, hostWith, world } from './helpers'
+import { LANGS, NOW, hostWith, patchFs, world } from './helpers'
 
 const SESSION = '7c2d9e41-5b3a-4f60-9d1e-0a8b6c4e2f17'
 const ID = `claude-code:${SESSION}`
@@ -113,6 +113,33 @@ for (const lang of LANGS) {
       const taken = await pmTool(w.ctx('local_newpm'), { action: 'claim', handover_from: 'local_oldpm' })
       assert.equal(taken.structured.pmId, 'local_newpm')
       assert.equal((await loadProject(ref, w.env)).pmId, 'local_newpm')
+    })
+
+    test('pm claim with handover_from says so where the old PM\'s record cannot be read, and which file (T-120)', async () => {
+      await pmTool(w.ctx('local_oldpm'), { action: 'claim' })
+      const ref = (await resolveProject(w.repo))!
+      const file = paths(w.env).legacySession('local_oldpm')
+      mkdirSync(join(w.home, '.claude', 'project-pm', 'sessions'), { recursive: true })
+      const claim = () => pmTool(w.ctx('local_newpm'), { action: 'claim', handover_from: 'local_oldpm' })
+      const words = lang === 'en' ? /^Cannot take over: whether local_oldpm started this session \(local_newpm\) .* cannot be told/ : /^不能接手：無法確認 local_oldpm 有沒有開這個 Session（local_newpm）/
+      const whole = JSON.stringify({ id: 'local_oldpm', selfHandoff: { at: NOW, tokens: 310_000, to: 'local_newpm' } })
+      writeFileSync(file, whole.slice(0, 40))
+      const damaged = await claim()
+      assert.equal(damaged.structured.error, 'handover_refused')
+      assert.match(damaged.text, words)
+      assert.ok(damaged.text.includes(file), damaged.text)
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_oldpm')
+      assert.equal(readFileSync(file, 'utf8'), whole.slice(0, 40))
+      writeFileSync(file, whole)
+      const restore = patchFs(fsp => {
+        const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+      })
+      const shut = await claim().finally(restore)
+      assert.match(shut.text, words)
+      assert.ok(shut.text.includes('EBUSY: resource busy') && shut.text.includes(file), shut.text)
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_oldpm')
+      assert.equal((await claim()).structured.pmId, 'local_newpm')
     })
 
     test('a ledger update answers in one line, in the mod\'s own words', async () => {

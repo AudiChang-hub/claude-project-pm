@@ -489,16 +489,24 @@ export function roleText(ref: ProjectRef): string {
 
 /**
  * Why `pm claim` with `handover_from` is refused, or null: the project's PM must be that session, and its own record
- * (the mod's track, or the core's actor) must say it started this one (`selfHandoff.to`).
+ * (the mod's track, or the core's actor) must say it started this one (`selfHandoff.to`). A record that cannot be read
+ * is no record that says otherwise: which file, and why, is said (T-120).
  */
 export async function handoverRefusal(ctx: Ctx, ref: ProjectRef, from: string): Promise<string | null> {
   const project = await loadProject(ref, ctx.env)
   if (project.pmId !== from) return ct('pm.handoverNotPm', { from, project: ref.name })
-  const track = await readJsonFile<Track>(paths(ctx.env).legacySession(from)).catch(() => null)
-  const actor = await readJsonFile<Actor & { selfHandoff?: { to?: string } }>(paths(ctx.env).actor(from)).catch(() => null)
-  const to = track?.selfHandoff?.to ?? actor?.selfHandoff?.to
+  const unread: string[] = []
+  const noteUnread = (err: Error) => {
+    unread.push(err.message)
 
-  return to === ctx.actor ? null : ct('pm.handoverNotStarted', { from, actor: ctx.actor })
+    return null
+  }
+  const track = await readJsonFile<Track>(paths(ctx.env).legacySession(from)).catch(noteUnread)
+  const actor = await readJsonFile<Actor & { selfHandoff?: { to?: string } }>(paths(ctx.env).actor(from)).catch(noteUnread)
+  const to = track?.selfHandoff?.to ?? actor?.selfHandoff?.to
+  if (to === ctx.actor) return null
+
+  return unread.length ? ct('pm.handoverUnreadable', { from, actor: ctx.actor, why: unread.join(' ') }) : ct('pm.handoverNotStarted', { from, actor: ctx.actor })
 }
 
 export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {

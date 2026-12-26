@@ -8574,4 +8574,37 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await tool('ledger', CLOSE)
     expect(statusNow(files)).toBe('done')
   })
+
+  for (const [name, bytes] of [['cannot be opened', JSON.stringify(track('local_pm', { selfHandoff: { at: NOW, tokens: 320_000, to: 'local_new' } }))], ['is damaged', own.slice(0, 150)]] as const) {
+    test(`T-120 (${lang}): a hand-over says so where the old PM's record ${name}, and what to do`, opts, async ($, on) => {
+      const files: Files = new Map([[MINE, bytes]])
+      const toasts: string[] = []
+      on('ui.toast', ($, e) => {
+        toasts.push(e.text)
+
+        return { value: undefined }
+      })
+      const { clock } = quotaWorld($, on, 'local_new', files, {
+        counts: {
+          reads: 0,
+          calls: [],
+          read: e => {
+            if (name === 'cannot be opened' && norm(e.path) === MINE) throw new Error('EBUSY: resource busy')
+
+            return undefined
+          },
+        },
+      })
+      await during(clock, $.session.start(START))
+      await during(clock, $.prompt.submit({ text: `${handoverMarker('local_pm')} 你是「Acme 商店後台」的 PM，先讀交接筆記。` } as never) as Promise<unknown>)
+      await clock.advance(20_000)
+      expect(toasts).toEqual([])
+      for (let i = 0; i < 6; i++) await clock.advance(10_000)
+      expect(toasts.length).toBe(1)
+      expect(toasts[0]).toContain('sessions/local_pm.json')
+      expect(toasts[0]).toMatch(lang === 'zh' ? /交接沒有完成.*(現在打不開（.*fs\.read）|壞掉了).*\/pm/ : /The hand-over .*did not go through.*(cannot be opened right now \(.*fs\.read\)|is damaged).*\/pm/)
+      expect(JSON.parse(files.get(PROJECT_FILE)!).pmId).toBe('local_pm')
+      expect(files.get(MINE)).toBe(bytes)
+    })
+  }
 }

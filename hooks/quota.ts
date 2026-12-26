@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
-import { MGMT, changeMine, claim, dataDir, getMine, identify, openProject, readJson, reason, sameJson, str, textOf } from './actions'
+import { MGMT, changeMine, claim, dataDir, getMine, identify, openProject, readCopy, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
   contextOf,
@@ -35,6 +35,7 @@ import type { ContextMark, UsageLike } from './context'
 import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
+import type { Copy } from './projectfile'
 import { t } from './messages'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -422,14 +423,16 @@ async function prunePendingHandoffs($: EngineInterface, self: Me) {
 /**
  * The new PM of a hand-over claims the project when its brief names the old PM, that PM is still the project's, and
  * the old PM's own track says it started this session. The old PM's answer may come after the start: asked again a few times.
+ * A track that still cannot be read at the last of them is said, not taken for one that names nobody (T-120).
  */
 export async function claimHandover($: EngineInterface, from: string, attempt = 0): Promise<boolean> {
   const self = await identify($)
   if (!self?.id || self.isPm || self.isScratch) return false
   // One that cannot be read right now is asked about again, and claimed only once it can (T-113).
   const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
-  const old = project.pmId === from ? await readJson<Track>($, `${await dataDir($)}/sessions/${from}.json`) : null
-  if (!blocked && old?.selfHandoff?.to === self.id) {
+  const file = `${await dataDir($)}/sessions/${from}.json`
+  const old: Copy = project.pmId === from ? await readCopy($, file) : { state: 'none' }
+  if (!blocked && old.state === 'sound' && (old.file as Track).selfHandoff?.to === self.id) {
     const { text, isDone } = await claim($, from)
     if (!isDone) $.ui.toast(text)
 
@@ -438,6 +441,10 @@ export async function claimHandover($: EngineInterface, from: string, attempt = 
   const wait = CLAIM_RETRIES_MS[attempt]
   if ((blocked || project.pmId === from) && wait !== undefined) $.clock.after(wait, () => void claimHandover($, from, attempt + 1).catch(() => undefined))
   else if (blocked) $.ui.toast(blocked)
+  else if (old.state === 'closed' || old.state === 'damaged') {
+    const why = old.state === 'closed' ? t('claim.recordShut', { reason: old.reason }) : t('claim.recordDamaged')
+    $.ui.toast(t('claim.handoverUnread', { project: self.projectName, file, why }))
+  }
 
   return false
 }

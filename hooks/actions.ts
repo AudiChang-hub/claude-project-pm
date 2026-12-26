@@ -175,7 +175,7 @@ const foundDamaged = new Map<string, string>()
  * One copy of a project (T-113). One that does not read, or holds no project, is looked at again a few times before it
  * is called so: this mod's writes are not made in one step (saveProject), so another session may be in the middle of one.
  */
-async function readCopy($: EngineInterface, path: string): Promise<Copy> {
+export async function readCopy($: EngineInterface, path: string): Promise<Copy> {
   for (let look = 0; ; look++) {
     const isLast = look === LOOK_AGAIN_MS.length
     try {
