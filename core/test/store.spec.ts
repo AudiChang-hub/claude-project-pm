@@ -686,6 +686,55 @@ describe('a lock left by a process that died (T-113)', () => {
     }
   })
 
+  // A lock left by a program that died, `ageS` old, in a folder that lets nothing be moved while `refuse` says so.
+  const left = async (ageS: number, refuse: (ms: number) => string | null, opened: string | null = null, onWait: (ms: number) => void = () => {}) => {
+    writeFileSync(`${file}.lock`, 'left behind\n')
+    utimesSync(`${file}.lock`, new Date(Date.now() - ageS * 1000), new Date(Date.now() - ageS * 1000))
+    let now = 0
+    const restore = patchFs(fsp => {
+      const real = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+      Object.assign(fsp, {
+        rename: async (...args: unknown[]) => {
+          const code = args[0] === `${file}.lock` ? refuse(now) : null
+
+          return code ? Promise.reject(Object.assign(new Error(`${code}: refused, rename`), { code })) : real(...args)
+        },
+      })
+    })
+    try {
+      return await take(
+        () => opened,
+        ms => {
+          now = ms
+          onWait(ms)
+        },
+      )
+    } finally {
+      restore()
+    }
+  }
+
+  for (const [code, opened] of [['EPERM', null], ['EACCES', null], ['EROFS', null], ['EPERM', 'EPERM'], ['EACCES', 'EACCES']] as const) {
+    test(`a lock left in a folder that has become read-only is given up after about two seconds, and left there (${code}, the lock ${opened ? 'refused' : 'found'}, T-122)`, async () => {
+      const { got, ms } = await left(60, () => code, opened)
+      assert.match(got, new RegExp(`${code}: refused, rename`))
+      assert.ok(ms > 2_000 && ms < 3_000, `${ms} ms`)
+      assert.equal(readFileSync(`${file}.lock`, 'utf8'), 'left behind\n')
+    })
+  }
+
+  test('a live lock in such a folder is waited for as before, and one refused for a moment, or open in another program, is still cleared (T-122)', async () => {
+    const live = await left(1, () => 'EPERM', null, ms => ms >= 8_000 && rmSync(`${file}.lock`, { force: true }))
+    assert.equal(live.got, 'taken')
+    assert.ok(live.ms >= 8_000 && live.ms < 9_000, `${live.ms} ms`)
+    const moment = await left(60, ms => (ms < 1_500 ? 'EPERM' : null))
+    assert.equal(moment.got, 'taken')
+    assert.ok(moment.ms >= 1_500 && moment.ms < 2_000, `${moment.ms} ms`)
+    const open = await left(60, ms => (ms < 7_000 ? 'EBUSY' : null))
+    assert.equal(open.got, 'taken')
+    assert.ok(open.ms >= 7_000 && open.ms < 8_000, `${open.ms} ms`)
+  })
+
   for (const step of ['writeFile', 'close'] as const) {
     test(`a full disk leaves no empty lock for the next ones to wait on (${step}, T-120)`, async () => {
       let isFull = true
