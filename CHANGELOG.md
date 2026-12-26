@@ -32,6 +32,7 @@ Unfinished work does not close:
 
 Also:
 - A write no longer waits 15 seconds for an old lock in a folder that has become read-only: it gives up after about two and says why (T-122).
+- A very long last message, of many blank lines or quote marks never closed say, is read several times faster; what is read from it is the same (T-129).
 
 ## [1.7.2] - 2026-12-26
 

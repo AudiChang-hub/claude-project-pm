@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
 
 import { MESSAGES, getLang, setLang } from '../../hooks/messages'
-import { boardText, cardSummary, declaredOf, isErrorReply, keepAnswer, leftOf, liveTracks, parseLastWord, reportWords, statusOf } from '../../hooks/sessions'
+import { boardText, cardSummary, declaredOf, isErrorReply, keepAnswer, leftOf, liveTracks, parseLastWord, reportedText, reportWords, statusOf } from '../../hooks/sessions'
 import type { PushCheck, Session, Track } from '../../types'
 import { CORE_MESSAGES } from '../src/messages'
 import { LANGS, NOW } from './helpers'
@@ -601,6 +601,39 @@ test('a very long last message, whatever it repeats, is read at once (T-112)', t
     }
   }
   t.diagnostic(stalled.length ? `over 200 ms, then under it: ${stalled.join('; ')}` : 'all under 200 ms')
+})
+
+test('quoted words are blanked where their marks close, and only there (T-129)', () => {
+  const blank = (n: number) => ' '.repeat(n)
+  for (const [open, close] of ['「」', '『』', '“”']) {
+    // Up to 400 characters between them, line ends too; one more and it is no quote.
+    assert.equal(reportedText(`a${open}${'\n'.repeat(400)}${close}b`), `a${blank(402)}b`)
+    assert.equal(reportedText(`a${open}${'x'.repeat(401)}${close}b`), `a${open}${'x'.repeat(401)}${close}b`)
+    // Of many opened, the first that is near enough to the closing one.
+    assert.equal(reportedText(`${open!.repeat(500)}${close}b`), `${open!.repeat(99)}${blank(402)}b`)
+  }
+  for (const mark of ['"', '`']) {
+    assert.equal(reportedText(`a${mark}${'x'.repeat(900)}${mark}b${mark}c`), `a${blank(902)}b${mark}c`)
+    // Not over a line's end: the second mark opens on its own line.
+    assert.equal(reportedText(`a${mark}x\nb${mark}y${mark}c`), `a${mark}x\nb${blank(3)}c`)
+  }
+  // A mark inside another's quote opens nothing, and one found before is not used after it is passed.
+  assert.equal(reportedText('「a『b」c』d「e」f'), `${blank(5)}c』d${blank(3)}f`)
+})
+
+test('a very long answer is kept as the start and the end of all of it on one line, wherever its white space stands (T-129)', () => {
+  const max = 300
+  // Around the lengths where only its ends are put on one line, and with ends that hold nearly nothing there.
+  for (const length of [299, 301, 1199, 1200, 1201, 1202, 1210, 5000]) {
+    for (const unit of ['a', 'ab \r\n', 'ab  c\n', '字　', '\n']) {
+      for (const lead of ['', 'x', 'ab ', '\n\n']) {
+        const text = `${lead}${unit.repeat(length)}`.slice(0, length - 1) + 'z'
+        const line = text.replace(/\s+/g, ' ').trim()
+        const want = line.length <= max ? line : `${line.slice(0, max - 77)}…\n${line.slice(-75)}`
+        assert.equal(keepAnswer(text, max), want, JSON.stringify([length, unit, lead]))
+      }
+    }
+  }
 })
 
 test('the words an error ended a turn with, or that name a commit, are read at once whatever they repeat (T-112)', t => {

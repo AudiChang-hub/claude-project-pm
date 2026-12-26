@@ -320,7 +320,7 @@ function lastIndex(re: RegExp, text: string): number {
  * clauses about a rule, an example, a condition or someone else's work blanked; separators and offsets kept.
  */
 export function reportedText(text: string): string {
-  const parts = text.replace(QUOTED, quoted => ' '.repeat(quoted.length)).split(/([。！？!?；;，,\n]+|\.\s+)/)
+  const parts = blankQuoted(text).split(/([。！？!?；;，,\n]+|\.\s+)/)
   // Blanking keeps lengths, so a sentence's offsets in `parts` are its offsets in `text`, quotes and all.
   const offsets = [0]
   for (const part of parts) offsets.push(offsets.at(-1)! + part.length)
@@ -855,8 +855,43 @@ function commitOf(text: string): string | null {
 
   return any?.toLowerCase() ?? null
 }
-/** Quoted words name something (a status, a step, a phrase); backticks hold code and hashes. A closing mark is looked for 400 characters on: many never closed would each be looked for to the end. */
-const QUOTED = /「[^」]{0,400}」|『[^』]{0,400}』|“[^”]{0,400}”|"[^"\n]*"|`[^`\n]*`/g
+/**
+ * Quoted words name something (a status, a step, a phrase); backticks hold code and hashes. A bracket's closing mark is
+ * looked for apart (blankQuoted), up to 400 characters on.
+ */
+const QUOTED = /"[^"\n]*"|`[^`\n]*`|[「『“]/g
+const CLOSING: Record<string, string> = { '「': '」', '『': '』', '“': '”' }
+const QUOTE_REACH = 400
+
+/**
+ * The words with every quoted part, its marks too, blanked to as many spaces. Where the next closing mark stands is
+ * kept from one opening mark to the next: as a pattern (`「[^」]{0,400}」`), it was looked for anew from each of many
+ * never closed, 400 characters every time (T-129).
+ */
+function blankQuoted(text: string): string {
+  const closeAt: Record<string, number> = {}
+  let blanked = ''
+  let done = 0
+  QUOTED.lastIndex = 0
+  for (let m = QUOTED.exec(text); m; m = QUOTED.exec(text)) {
+    let end = m.index + m[0].length
+    const closing = CLOSING[m[0]]
+    if (closing) {
+      let at = closeAt[closing] ?? -1
+      if (at < end) {
+        at = text.indexOf(closing, end)
+        if (at < 0) at = Infinity
+        closeAt[closing] = at
+      }
+      if (at - end > QUOTE_REACH) continue
+      end = at + 1
+    }
+    blanked += text.slice(done, m.index) + ' '.repeat(end - m.index)
+    done = QUOTED.lastIndex = end
+  }
+
+  return blanked + text.slice(done)
+}
 
 function deliveryKind(verb: string): DeliveryKind {
   if (/^(commit|committed|提交)$/i.test(verb)) return 'commit'
@@ -1088,12 +1123,15 @@ function deliveryLine(text: string): DeliveryLine | null {
 
     return leastFinished(run, one => one.state) ?? run.at(-1)
   }
+  // No label, no such line: most answers, and the rows of a long one need not each be read (T-129).
+  if (!LABEL.test(text)) return null
   const rows = text.split('\n')
   const code = codeRows(rows)
   let last: DeliveryLine | null = null
   let run: DeliveryLine[] = []
   let next = 0
   for (let i = 0, start = 0; i < rows.length; start += rows[i]!.length + 1, i++) {
+    if (!LABEL.test(rows[i]!)) continue
     let line = code.has(i) ? '' : clip(rows[i]!, LINE_READ)
     let value = DECLARED.exec(line)?.[1]
     if (value === undefined) continue
@@ -1154,7 +1192,8 @@ const VERSION_ALONE = new RegExp(String.raw`^了? ?(?:${VERSION}|\(${VERSION}\)|
  * 40%", an accepted limit, as no list of words would catch them all.
  */
 function isClosedDone(text: string): boolean {
-  if (QUESTION.test(text.replace(ADDRESS, ' '))) return false
+  // Without a label it has no such line (T-129).
+  if (!LABEL.test(text) || QUESTION.test(text.replace(ADDRESS, ' '))) return false
   const rows = text.trimEnd().split(/\r?\n/)
   const code = codeRows(rows)
   let isClosing = false
@@ -1201,6 +1240,20 @@ function cutMiddle(text: string, max: number): string {
 }
 
 /**
+ * `cutMiddle(flat(text), max)`, without putting all of a very long text on one line first (T-129): the start of a text
+ * on one line is the start of the whole on one line, and so is its end, so where those two hold enough they do.
+ */
+function flatCut(text: string, max: number): string {
+  if (text.length > 4 * max) {
+    const start = flat(text.slice(0, 2 * max))
+    const end = flat(text.slice(-2 * max))
+    if (start.length > max && end.length > max) return cutMiddle(start + end, max)
+  }
+
+  return cutMiddle(flat(text), max)
+}
+
+/**
  * A session's last answer as it is kept: on one line and cut to `max`, in the middle. One with a delivery line (T-106)
  * keeps that on a line of its own, where it is read again, and is cut to ANSWER_KEPT: its start, what stands right
  * before the line, the line, and the end of what follows (a question) are kept.
@@ -1209,7 +1262,7 @@ export function keepAnswer(text: string, max: number): string {
   // What the whole answer does not declare, a part of it on one line must not seem to.
   const quiet = (part: string) => (declaredOf(part) ? `… ${part}` : part)
   const line = deliveryLine(text)
-  if (!line) return quiet(cutMiddle(flat(text), max))
+  if (!line) return quiet(flatCut(text, max))
   let before = flat(text.slice(0, line.start))
   let after = flat(text.slice(line.end))
   const room = ANSWER_KEPT - line.text.length
@@ -1608,7 +1661,8 @@ export function ledgerText(items: LedgerItem[], isIncludingDone = false): string
 
 /** On one line. */
 function flat(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
+  // Every run of white space but a lone space, which is one already: most of a text's are (T-129).
+  return text.replace(/[^\S ]\s*| \s+/g, ' ').trim()
 }
 
 export function clip(text: string, max: number): string {
@@ -1647,8 +1701,12 @@ export const WORD_SHOWN = 140
 /** Reads list_events' plaintext into the session's last word. */
 export function parseLastWord(text: string, activity: string): LastWord {
   const marks: { role: string; end: number; at: number }[] = []
-  const re = /^\[(user|assistant|result)\] /gm
-  for (let m = re.exec(text); m; m = re.exec(text)) marks.push({ role: m[1] as string, at: m.index, end: m.index + m[0].length })
+  // At the start of a line, looked at once a mark is found: with ^, every one of many line ends was tried (T-129).
+  const re = /\[(user|assistant|result)\] /g
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const isAtStart = m.index === 0 || /[\n\r\u2028\u2029]/.test(text[m.index - 1]!)
+    if (isAtStart) marks.push({ role: m[1] as string, at: m.index, end: m.index + m[0].length })
+  }
   const entries = marks.map((mark, i) => ({ role: mark.role, body: text.slice(mark.end, marks[i + 1]?.at ?? text.length).trim() }))
 
   const said = entries.filter(e => e.role === 'assistant' && !/^\(called /.test(e.body)).at(-1)
