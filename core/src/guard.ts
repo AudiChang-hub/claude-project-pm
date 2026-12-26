@@ -257,7 +257,9 @@ async function sweep(env: NodeJS.ProcessEnv, now: number): Promise<void> {
 export async function watchGuidelines(ref: ProjectRef, session: string, setting: GuidelinesSetting, isStart: boolean, isAsked: boolean, env: NodeJS.ProcessEnv, now: number): Promise<GuidelinesAlert | null> {
   const file = baselineFile(session, env)
   const alert = await withLock(file, async (): Promise<GuidelinesAlert | null> => {
-    const kept = isStart ? null : await readJsonFile<Baseline>(file).catch(() => null)
+    const kept = isStart ? null : await readJsonFile<Baseline>(file).catch((err: Error) => (err.cause ? 'shut' : null))
+    // One that cannot be opened now may be sound: left as it is, with the last prompt's time in it, for the next look.
+    if (kept === 'shut') return null
     // A baseline from before the setting was kept in it (or another session's, were two ids to share a hash) is none.
     const was = kept && kept.session === session && kept.setting && typeof kept.setting.from === 'string' ? kept : null
     const seen = isFileSetting(setting) ? await lookAt(setting.file) : null

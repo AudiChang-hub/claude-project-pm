@@ -170,14 +170,17 @@ export async function writeAtomic(file: string, text: string | Uint8Array, { isP
   }
 }
 
-/** A JSON file, or null when there is none; a file that is not JSON is a StoreError (it is never overwritten). */
+/**
+ * A JSON file, or null when there is none; a file that is not JSON is a StoreError (it is never overwritten), and so is
+ * one that cannot be opened, with the system's error as its `cause`.
+ */
 export async function readJsonFile<T>(file: string): Promise<T | null> {
   let text: string
   try {
     text = await readFile(file, 'utf8')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }))
+    throw new StoreError(ct('error.corrupt', { file, reason: (err as Error).message }), { cause: err })
   }
   try {
     return JSON.parse(text.replace(/^﻿/, '')) as T

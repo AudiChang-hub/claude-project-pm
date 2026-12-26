@@ -1002,6 +1002,7 @@ for (const lang of LANGS) {
     let before: string
     let reads: number
     let isShut: boolean
+    let shutGuard: string | null
     let restore: () => void
     const hook = (name: string, extra: Partial<HookInput>, at = NOW) => runHook('claude-code', name, { session_id: SESSION, cwd: w.repo, hook_event_name: name, ...extra }, w.env, at, hostWith())
     const said = (out: unknown) => (out as { hookSpecificOutput?: { additionalContext?: string } } | null)?.hookSpecificOutput?.additionalContext ?? ''
@@ -1019,12 +1020,13 @@ for (const lang of LANGS) {
       before = readFileSync(record, 'utf8')
       reads = 0
       isShut = true
+      shutGuard = null
       restore = patchFs(fsp => {
         const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
         Object.assign(fsp, {
           readFile: async (...args: unknown[]) => {
-            if (args[0] !== record || !isShut) return read(...args)
-            reads += 1
+            if (args[0] !== shutGuard && (args[0] !== record || !isShut)) return read(...args)
+            if (args[0] === record) reads += 1
             throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
           },
         })
@@ -1121,6 +1123,23 @@ for (const lang of LANGS) {
         assert.equal(await locked(NOW + 6000), true)
       })
     }
+
+    test('an agreement that a prompt ended stays ended where the guard file cannot be opened at a later tool, with no prompt id', async () => {
+      isShut = false
+      await hook('UserPromptSubmit', { prompt: asks }, NOW + 1000)
+      isShut = true
+      await hook('UserPromptSubmit', { prompt: 'Go on' }, NOW + 2000)
+      isShut = false
+      const kept = readFileSync(guardFile(), 'utf8')
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      shutGuard = guardFile()
+      assert.equal(await bash(NOW + 3000), null)
+      shutGuard = null
+      assert.equal(readFileSync(guardFile(), 'utf8'), kept)
+      assert.equal(await locked(NOW + 4000), true)
+      // What changed meanwhile is told at the next look.
+      assert.ok(said(await bash(NOW + 5000)).includes(ct('guidelines.what.changed')))
+    })
 
     test('where the whole data folder refuses new files, every hook answers well within the 30 seconds it is given', async () => {
       restore()
