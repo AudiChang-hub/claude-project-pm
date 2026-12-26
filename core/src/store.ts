@@ -361,20 +361,23 @@ async function putAside(file: string) {
 }
 
 /**
- * A list of the core's own, read under its lock to be written again with one more in it (T-120): null when there is
- * none. A damaged one is kept under another name first; one that cannot be opened may be sound, so it is a StoreError
- * and nothing is written. Looked at once more only, a moment later, as a session's own record is (changeActor).
+ * The file that holds the core's list `name`, read under its lock to be written again with one more in it (T-120): null
+ * when there is none. A damaged one, or one that holds no such list (T-127), is kept under another name first; one that
+ * cannot be opened may be sound, so it is a StoreError and nothing is written. Looked at once more only, a moment later,
+ * as a session's own record is (changeActor).
  */
-export async function readToAdd<T>(file: string): Promise<T | null> {
+export async function readToAdd<T>(file: string, name: keyof T & string): Promise<T | null> {
   let copy = await readCopy(file, [])
   if (copy.state === 'closed') {
     await sleep(LOOK_AGAIN_MS[0]!)
     copy = await readCopy(file, [])
   }
   if (copy.state === 'closed') throw new StoreError(ct('error.corrupt', { file, reason: copy.reason }))
-  if (copy.state === 'damaged') await putAside(file)
+  if (copy.state === 'none') return null
+  if (copy.state === 'sound' && Array.isArray((copy.file as T)[name])) return copy.file as T
+  await putAside(file)
 
-  return copy.state === 'sound' ? (copy.file as T) : null
+  return null
 }
 
 /**

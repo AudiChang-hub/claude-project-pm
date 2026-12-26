@@ -122,6 +122,22 @@ for (const lang of LANGS) {
       assert.deepEqual((await pushProblems(ref, w.env, now)).map(p => p.at), [now])
     })
 
+    for (const held of ['{"problems": {}}', '{"problems": "Acme"}', '{"problems": null}']) {
+      test(`a file of these pushes that holds no list (${held}) takes in the next one, and what it held is kept (T-127)`, async () => {
+        mkdirSync(dirname(listFile()), { recursive: true })
+        writeFileSync(listFile(), held)
+        const reason = ct('push.gitFailed', { ref: 'refs/heads/main' })
+        const out = await prePushHook(ref, input, brokenRevList, w.env, w.ctx().now())
+        assert.ok(out.stderr.includes(ct('push.listed')), out.stderr)
+        assert.deepEqual((await pushProblems(ref, w.env, w.ctx().now())).map(p => p.reason), [reason])
+        const board = await boardTool(w.ctx(), {})
+        assert.ok(board.text.split(t('board.section.attention'))[1]!.includes(reason), board.text)
+        const [aside, ...more] = readdirSync(dirname(listFile())).filter(name => name.includes('.damaged-'))
+        assert.deepEqual(more, [])
+        assert.equal(readFileSync(join(dirname(listFile()), aside!), 'utf8'), held)
+      })
+    }
+
     test('a push listed beside an entry that is none is still on the board, with the file named as damaged (T-126)', async () => {
       const now = w.ctx().now()
       await prePushHook(ref, input, brokenRevList, w.env, now)

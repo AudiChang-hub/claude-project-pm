@@ -11,6 +11,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Where many sessions write to one project at once, none is refused any more for having waited 15 seconds: one that wrote again and again took the file back within a millisecond each time and kept the others out. It now leaves it to them for a moment after its turn; a few writes in a row still wait for nothing (T-130).
 - `init` writes over no `pre-push` or `pre-push.local` that another program puts there while it moves yours aside and puts its own in, and an update that fails deletes or overwrites none either. You are told where each one is and what to do (T-127).
 - An update that failed no longer asks you to rename your pre-push hook yourself when it did get its name back in the end, and where it did not, says where it is and what to do once instead of twice (T-127).
+- A push that could not be checked, and a guidelines file that changed, are put on the board's list also where the file of that list holds none (`{"problems": {}}`, say): it is kept under another name and a new list begins. The push was then only said in the terminal (T-127).
 
 ## [1.7.3] - 2026-12-27
 

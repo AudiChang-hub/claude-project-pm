@@ -95,7 +95,7 @@ function problemsFile(ref: ProjectRef, env: NodeJS.ProcessEnv): string {
 export async function recordPushProblem(ref: ProjectRef, reason: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<void> {
   const file = problemsFile(ref, env)
   await withLock(file, async () => {
-    const held = (await readToAdd<{ problems?: PushProblem[] }>(file))?.problems ?? []
+    const held = (await readToAdd<{ problems?: PushProblem[] }>(file, 'problems'))?.problems ?? []
     await writeAtomic(file, `${JSON.stringify({ problems: [...held, { at: now, reason }].slice(-10) }, null, 2)}\n`)
   })
 }

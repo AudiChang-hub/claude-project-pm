@@ -340,7 +340,7 @@ async function listAlert(ref: ProjectRef, alert: GuidelinesAlert, since: number,
   const list = alertsFile(ref, env)
   const words = (one: GuidelinesAlert) => JSON.stringify({ ...one, at: 0 })
   await withLock(list, async () => {
-    const kept = (await readToAdd<{ alerts?: GuidelinesAlert[] }>(list)) ?? {}
+    const kept = (await readToAdd<{ alerts?: GuidelinesAlert[] }>(list, 'alerts')) ?? {}
     const others = (kept.alerts ?? []).filter(one => !(one.at > since && words(one) === words(alert)))
     await writeAtomic(list, `${JSON.stringify({ alerts: [...others, alert].slice(-10) }, null, 2)}\n`)
   })
