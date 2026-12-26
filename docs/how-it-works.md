@@ -201,6 +201,7 @@ Every string lives in [`hooks/messages.ts`](../hooks/messages.ts), one table per
 
 
 - Each session writes only its own record: `~/.claude/project-pm/sessions/<session id>.json` (its task list, last recap, open question, latest prompt and last answer, clipped, and whether you left its board open).
+  - A record that is damaged is kept beside it as `<file>.damaged-<time>-<six characters>` before the session writes a new one, and the session goes on; it says so once, with where the damaged one is. One that cannot be opened right now is left as it is until it can be.
 - Each project has one file for its PM and ledger: `~/.claude/project-pm/projects/<project>-<hash>.json`.
   - With the core set up there are two copies, this one and the core's in `~/.project-pm/projects/`, read as one. When one is damaged (a power cut or a crash while it was written) and the other is sound, Project PM goes on with the sound one, keeps the damaged one beside it as `<file>.damaged-<time>-<six characters>` before anything is written in its place, and says so on the board for a week. The desktop app's side keeps it by writing its text to the new name and checking it, so bytes that are not valid text are not kept as they were.
   - When neither can be read, or a file cannot be opened right now, nothing is written: the band, the pane, `/pm` and the tools say which file it is and what to do. A file that does not read is looked at again for half a second first, as another session may be in the middle of writing it.
