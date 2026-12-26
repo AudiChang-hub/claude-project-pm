@@ -26,6 +26,8 @@ import type { Actor, CoreItem, CoreProject } from './types'
 export const STALE_LOCK_MS = 10_000
 /** How long a write waits for a lock before it gives up. */
 const LOCK_WAIT_MS = 15_000
+/** How long it waits where the lock is refused and none is there to be seen: a folder that takes no new file (T-118). */
+const REFUSED_WAIT_MS = 2_000
 
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
@@ -73,6 +75,7 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   const mine = `${process.pid} ${randomBytes(8).toString('hex')}\n`
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const started = Date.now()
+  let refusedSince: number | null = null
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lock, 'wx', 0o600)
@@ -84,12 +87,17 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
       // Windows answers EPERM (or EACCES, EBUSY) while another process is deleting the lock: it is still held.
       const isHeld = code === 'EEXIST' || code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
       if (!isHeld || Date.now() - started > LOCK_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }), { cause: err })
+      let isSeen = false
       try {
         const age = Date.now() - (await stat(lock)).mtimeMs
+        isSeen = true
         if (age > STALE_LOCK_MS) await clearStale(lock)
       } catch {
         // Gone between the open and the stat: try again at once.
       }
+      // A lock being deleted is refused for a moment only; one refusal after another with no lock to see is the folder's.
+      if (isSeen || (code !== 'EPERM' && code !== 'EACCES')) refusedSince = null
+      else if (Date.now() - (refusedSince ??= Date.now()) > REFUSED_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }), { cause: err })
       if (Date.now() - started > LOCK_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: `${lock} is held` }))
       await sleep(5 + Math.floor(Math.random() * Math.min(40, 5 + attempt * 2)))
     }

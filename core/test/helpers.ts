@@ -261,6 +261,30 @@ export function watchFs(links: Record<string, string> = {}): { remote: string[];
   }
 }
 
+/**
+ * A clock that a wait moves on at once, for waits of many seconds: `now` is its time, `restore` puts the real one back.
+ * `onWait` runs after each wait, at its end.
+ */
+export function quickClock(onWait: (now: number) => void = () => {}): { now: () => number; restore: () => void } {
+  const real = { now: Date.now, setTimeout: globalThis.setTimeout }
+  let now = Date.now()
+  Date.now = () => now
+  globalThis.setTimeout = ((fn: () => void, ms = 0) =>
+    setImmediate(() => {
+      now += ms
+      onWait(now)
+      fn()
+    })) as unknown as typeof setTimeout
+
+  return {
+    now: () => now,
+    restore: () => {
+      Date.now = real.now
+      globalThis.setTimeout = real.setTimeout
+    },
+  }
+}
+
 /** The real node:fs/promises, whose functions a test stands in for; `restore` puts them back. */
 export function patchFs(swap: (fsp: Record<string, (...args: never[]) => unknown>) => void): () => void {
   const fsp = createRequire(import.meta.url)('node:fs/promises') as Record<string, (...args: never[]) => unknown>

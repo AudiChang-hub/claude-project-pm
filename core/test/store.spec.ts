@@ -18,7 +18,7 @@ import { changeActor, fillClosedAt, loadActor, loadProject, mergeLegacy, paths, 
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
-import { LANGS, patchFs, world } from './helpers'
+import { LANGS, patchFs, quickClock, world } from './helpers'
 
 const item = (id: number, extra: Partial<CoreItem> = {}): CoreItem => ({ id, text: `Item ${id}`, owner: null, status: 'open', note: '', createdAt: 1, updatedAt: 1, ...extra })
 const project = (ledger: CoreItem[], extra: Partial<CoreProject> = {}): CoreProject => ({ key: 'k', name: 'acme-shop', path: '/acme-shop', pmId: null, isDismissed: false, ledger, nextId: ledger.length + 1, ...extra })
@@ -590,6 +590,60 @@ describe('a lock left by a process that died (T-113)', () => {
     }
     assert.equal(most, 1)
     assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')), [])
+  })
+
+  // Waited for on a clock that a wait moves on at once (T-118). `refuse` answers how the lock is refused at a time, or null.
+  const take = async (refuse: (ms: number) => string | null, onWait: (ms: number) => void = () => {}) => {
+    const from = Date.now()
+    const clock = quickClock(now => onWait(now - from))
+    const restore = patchFs(fsp => {
+      const real = fsp.open as unknown as (...args: unknown[]) => Promise<unknown>
+      Object.assign(fsp, {
+        open: async (...args: unknown[]) => {
+          const code = args[0] === `${file}.lock` ? refuse(clock.now() - from) : null
+
+          return code ? Promise.reject(Object.assign(new Error(`${code}: refused`), { code })) : real(...args)
+        },
+      })
+    })
+    try {
+      const got = await withLock(file, async () => 'taken').catch((err: Error) => err.message)
+
+      return { got, ms: clock.now() - from }
+    } finally {
+      restore()
+      clock.restore()
+    }
+  }
+
+  for (const code of ['EPERM', 'EACCES']) {
+    test(`a folder that refuses every lock (${code}) is given up after about two seconds (T-118)`, async () => {
+      const { got, ms } = await take(() => code)
+      assert.match(got, new RegExp(`${code}: refused`))
+      assert.ok(ms > 2_000 && ms < 3_000, `${ms} ms`)
+    })
+  }
+
+  test('a lock that is there is waited for and then taken, however it is refused (T-118)', async () => {
+    for (const code of [null, 'EPERM', 'EACCES']) {
+      writeFileSync(`${file}.lock`, 'another holder\n')
+      const { got, ms } = await take(
+        now => (now < 8_000 ? code : null),
+        now => now >= 8_000 && rmSync(`${file}.lock`, { force: true }),
+      )
+      assert.equal(got, 'taken', String(code))
+      assert.ok(ms >= 8_000 && ms < 9_000, `${ms} ms`)
+    }
+  })
+
+  test('a lock refused for a moment, as while it is being deleted, is waited for and then taken; each time it is seen again the count starts afresh (T-118)', async () => {
+    const moment = await take(now => (now < 1_500 ? 'EPERM' : null))
+    assert.equal(moment.got, 'taken')
+    assert.ok(moment.ms >= 1_500 && moment.ms < 2_000, `${moment.ms} ms`)
+    // Held by one after another, each lock refused while it is deleted.
+    const often = await take(now => (now >= 9_000 ? null : now % 1_800 < 200 ? 'EEXIST' : 'EPERM'))
+    assert.equal(often.got, 'taken')
+    assert.ok(often.ms >= 9_000 && often.ms < 10_000, `${often.ms} ms`)
   })
 
   test('a holder that finishes late leaves the lock another has taken since', async () => {

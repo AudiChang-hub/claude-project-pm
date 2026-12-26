@@ -18,7 +18,7 @@ import { resolveProject } from '../src/project'
 import { loadActor, paths } from '../src/store'
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, NOW, PROBE_HOST, git, hostWith, patchFs, shortPath, watchFs, world } from './helpers'
+import { LANGS, NOW, PROBE_HOST, git, hostWith, patchFs, quickClock, shortPath, watchFs, world } from './helpers'
 
 const SESSION = '00000000-0000-4000-8000-000000000002'
 const ID = `claude-code:${SESSION}`
@@ -1121,6 +1121,35 @@ for (const lang of LANGS) {
         assert.equal(await locked(NOW + 6000), true)
       })
     }
+
+    test('where the whole data folder refuses new files, every hook answers well within the 30 seconds it is given', async () => {
+      restore()
+      const home = w.env.PROJECT_PM_HOME!
+      restore = patchFs(fsp => {
+        const real = fsp.open as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { open: async (...args: unknown[]) => (args[1] === 'wx' && String(args[0]).startsWith(home) ? Promise.reject(Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })) : real(...args)) })
+      })
+      const took: Record<string, number> = {}
+      const timed = async (name: string, extra: Partial<HookInput>) => {
+        const clock = quickClock()
+        const from = clock.now()
+        try {
+          return await hook(name, extra, NOW + 1000)
+        } finally {
+          took[name] = clock.now() - from
+          clock.restore()
+        }
+      }
+      const text = said(await timed('UserPromptSubmit', { prompt: 'Go on' }))
+      assert.ok(text.includes(ct('hook.recordShut', { why: ct('error.recordUnwritten', { file: record, reason: 'EPERM: operation not permitted' }) })), text)
+      assert.ok(text.includes(ct('hook.actorHint', { actor: ID })), text)
+      assert.ok(text.includes('1. Tests first.'), text)
+      await timed('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm run dev', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } })
+      await timed('Stop', { last_assistant_message: 'Done.' })
+      assert.deepEqual(Object.keys(took), ['UserPromptSubmit', 'PostToolUse', 'Stop'])
+      for (const [name, ms] of Object.entries(took)) assert.ok(ms < 10_000, `${name}: ${ms} ms`)
+      assert.equal(readFileSync(record, 'utf8'), before)
+    })
 
     test('an agreement still lasts for its whole turn: several edits, and a notice its prompt id ties to it', async () => {
       isShut = false
