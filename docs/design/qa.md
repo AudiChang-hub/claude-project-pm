@@ -110,7 +110,7 @@ PM 開的 Agent，description 符合 `^\s*T-\d+\s+QA(?=$|[\s:：,，.。（(、]
 
 回報第一行：`[pass] 摘要` 或 `[fail] 摘要`。沒做到的檢查不算通過。
 
-順便修正：唯讀的 Agent（Explore、Plan、claude-code-guide）不能寫檔，原本的說明卻要它把細節寫進詳細檔。改成：唯讀 Agent 把細節接在第一行後面、寫在同一則回覆裡，由 mod 存成 `reports/agents/<agentId>.md`（存檔的機制原本就有）。會寫檔的 Agent 照舊寫詳細檔。
+順便修正：唯讀的 Agent（Explore、Plan、claude-code-guide、web-fetch）不能寫檔，原本的說明卻要它把細節寫進詳細檔。改成：唯讀 Agent 把細節接在第一行後面、寫在同一則回覆裡，由 mod 存成 `reports/agents/<agentId>.md`（存檔的機制原本就有）。會寫檔的 Agent 照舊寫詳細檔。
 
 ## 7. CI：真實資料掃描
 

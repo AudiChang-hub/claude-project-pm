@@ -49,7 +49,7 @@
 mod 不只靠指示，也在 PM 的 Session 裡把關。做法是一個 `tool.call` hook，掛在 `Agent` 上，只在 PM 本身的 loop 生效（`e.agentId` 沒有值）：
 
 1. `run_in_background` 一律設成 `true`。
-2. `subagent_type` 不在唯讀清單時，如果 `isolation` 沒有填，就補上 `"worktree"`。唯讀清單是 `Explore`、`Plan`、`claude-code-guide`，可以用設定擴充。PM 只要選唯讀類型，就不會開 worktree；其他類型一律預設隔離。
+2. `subagent_type` 不在唯讀清單時，如果 `isolation` 沒有填，就補上 `"worktree"`。唯讀清單是 `Explore`、`Plan`、`claude-code-guide`、`web-fetch`，可以用設定擴充。PM 只要選唯讀類型，就不會開 worktree；其他類型一律預設隔離。
 3. 不在 git repo 裡的專案沒有 worktree 可用。這時寫檔的 Agent 會被拒絕（`deny`），理由寫「這個資料夾不是 git repo，會寫檔的工作請改開 Session」。
 
 選擇改寫、而不是拒絕：拒絕會讓 PM 多跑一輪重試，改寫則直接就是安全的設定。其他 Session 的 Agent 呼叫一律不動。

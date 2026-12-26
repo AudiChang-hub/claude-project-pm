@@ -112,7 +112,7 @@ PM 派工時，每件事會交給 Session 或 Agent；你仍然只跟 PM 說話�
 PM 自己呼叫 Agent 時，mod 會：
 
 - 讓 Agent 在背景執行，PM 不會被卡住，你可以繼續跟 PM 說話；
-- 把會寫檔的 Agent 放進自己的 git worktree（`isolation: "worktree"`），在那裡 commit，交給 PM 驗收和合併；`Explore`、`Plan`、`claude-code-guide` 只讀，留在原資料夾；不是 git repo 的專案，會寫檔的 Agent 會被拒絕；
+- 把會寫檔的 Agent 放進自己的 git worktree（`isolation: "worktree"`），在那裡 commit，交給 PM 驗收和合併；`Explore`、`Plan`、`claude-code-guide`、`web-fetch` 只讀，留在原資料夾；不是 git repo 的專案，會寫檔的 Agent 會被拒絕；
 - 在它的指示後面附上說明：回覆只寫一行（`[狀態, commit] 摘要`）、完整內容寫進詳細檔、不要 push 或發布，以及你的開發準則；
 - 把 PM 收到的結束通知裡的回覆，縮成第一行加詳細檔路徑，其餘內容存在檔案裡；
 - 讓 Agent 可以讀 ledger，但不能修改；

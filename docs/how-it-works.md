@@ -112,7 +112,7 @@ The PM hands each piece of work to a session or to an agent; you still talk only
 For the PM's own Agent calls the mod:
 
 - runs the agent in the background, so the PM goes on and you can keep talking to it;
-- puts an agent that may write in a git worktree of its own (`isolation: "worktree"`), where it commits for the PM to verify and merge; `Explore`, `Plan` and `claude-code-guide` only read and stay in the folder; outside a git repository an agent that may write is refused;
+- puts an agent that may write in a git worktree of its own (`isolation: "worktree"`), where it commits for the PM to verify and merge; `Explore`, `Plan`, `claude-code-guide` and `web-fetch` only read and stay in the folder; outside a git repository an agent that may write is refused;
 - adds a brief to its prompt: report in one line (`[status, commit] summary`), write the full account to a detail file, do not push or release, and your development guidelines;
 - cuts the agent's reply in the notification the PM reads to that first line and the detail file's path, and keeps the rest on disk;
 - lets an agent read the ledger but not change it;
