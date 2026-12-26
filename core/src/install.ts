@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { Run } from './host'
@@ -846,6 +847,34 @@ export function hookEventsIn(file: string, text: string | null, ours: string): s
 }
 
 /**
+ * What of our hooks in a settings file's text is not as init writes it (T-125), by event, each part by its name
+ * (`Stop: command, timeout`); none for an unedited one, whichever of the commands `ours` starts it. Every version since
+ * v1.0.0 has written the same: a group of its own for each of HOOK_EVENTS, with its matcher and `type` and `command`
+ * alone. A person's own hook in a group of ours is no edit: it stays where it is.
+ */
+export function hookEdits(file: string, text: string | null, ours: string[]): string[] {
+  const { hooks } = settingsIn(file, text)
+  const edits: string[] = []
+  for (const [event, groups] of Object.entries(isRecord(hooks) ? hooks : {})) {
+    const found = new Set<string>()
+    const wanted = Object.hasOwn(HOOK_EVENTS, event) ? HOOK_EVENTS[event as keyof typeof HOOK_EVENTS] : null
+    for (const group of Array.isArray(groups) ? groups : []) {
+      for (const hook of hooksIn(group).filter(h => ours.some(one => isOurHook(h, one)))) {
+        const { matcher = '', hooks: _, ...ofGroup } = group as Record<string, unknown>
+        const { type, command, ...ofHook } = hook as Record<string, unknown>
+        if (wanted !== null && matcher !== wanted) found.add('matcher')
+        if (type !== 'command') found.add('type')
+        if (wanted === null || !ours.some(one => command === `${one} hook claude-code ${event}`)) found.add('command')
+        for (const name of [...Object.keys(ofGroup), ...Object.keys(ofHook)]) found.add(name)
+      }
+    }
+    if (found.size) edits.push(`${event}: ${[...found].join(', ')}`)
+  }
+
+  return edits
+}
+
+/**
  * Settings with our hook entries put in (replacing older ones of ours) or only taken out. What is no hook of ours stays
  * as it is, whatever its shape (T-126); a value that is no list where our entries go makes way for them.
  */
@@ -883,6 +912,93 @@ function withOddHooks(rest: Settings, was: Settings): Settings {
   const odd = Object.entries(was.hooks).filter(([event, value]) => event in HOOK_EVENTS && !Array.isArray(value) && !(event in hooks))
 
   return odd.length ? { ...rest, hooks: { ...hooks, ...Object.fromEntries(odd) } } : rest
+}
+
+// ── Claude Code's MCP entry, as it stands (T-125) ──
+
+/** The person's own settings of Claude Code, which hold its user-scope MCP servers. */
+const claudeJson = (ie: InstallEnv) => join(ie.env.CLAUDE_CONFIG_DIR?.trim() || ie.home, '.claude.json')
+
+/** Whether what `claude mcp get` says of project-pm is about a setting of one folder, which is not init's. */
+const isOfFolder = (said: string) => /Scope:\s*(Local|Project)\b/i.test(said)
+
+/**
+ * The project-pm server of the person's own scope, with all that is set in it; null where there is none, or why it cannot be
+ * told: `claude mcp get` does not say everything, so it is read where Claude Code keeps it.
+ */
+export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Record<string, unknown> | null } | { unread: string }> {
+  const file = claudeJson(ie)
+  try {
+    const { mcpServers } = settingsIn(file, await textOf(file))
+    const entry = isRecord(mcpServers) ? mcpServers['project-pm'] : undefined
+    if (isRecord(entry)) return { entry }
+  } catch (err) {
+    return { unread: err instanceof Error ? err.message : String(err) }
+  }
+  const claude = await claudeProgram(ie, cwd)
+  const said = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], cwd, 20_000))
+
+  return said && !isOfFolder(said) ? { unread: ct('install.mcpUnseen', { file }) } : { entry: null }
+}
+
+/** An entry in full: what Claude Code leaves out, or writes out, where nothing is set. */
+const inFull = (entry: Record<string, unknown>): Record<string, unknown> => ({ type: 'stdio', args: [], env: {}, ...entry })
+
+/**
+ * What of an MCP entry is not as init has Claude Code write it for `command` (T-125), each part by its name, never with
+ * its value (`env` may hold a key of the person's); none for an unedited one. Every version since v1.0.0 has run the
+ * same `claude mcp add`: a command, its arguments, and nothing else.
+ */
+export function mcpEdits(entry: Record<string, unknown>, [program, ...args]: string[]): string[] {
+  const { type, command, args: now, env, ...more } = inFull(entry)
+  const names = isRecord(env) ? Object.keys(env) : null
+
+  return [
+    ...(type === 'stdio' ? [] : ['type']),
+    ...(command === program ? [] : ['command']),
+    ...(isDeepStrictEqual(now, args) ? [] : ['args']),
+    ...(names?.length === 0 ? [] : [names ? `env ${names.join(' ')}` : 'env']),
+    ...Object.keys(more),
+  ]
+}
+
+/** `claude mcp add`'s arguments for an entry it can write whole; null for one that has more set in it, which takes add-json. */
+function mcpAddOf(entry: Record<string, unknown>): string[] | null {
+  const { type, command, args, env, ...more } = inFull(entry)
+  const isText = (value: unknown): value is string => typeof value === 'string'
+  if (type !== 'stdio' || !isText(command) || !Array.isArray(args) || !args.every(isText) || !isRecord(env) || !Object.values(env).every(isText) || Object.keys(more).length) return null
+
+  return ['project-pm', ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), '--', command, ...args]
+}
+
+/** Has Claude Code hold `entry` again as it was before this run, and looks whether it does: it may keep less of it. */
+async function putMcpBack(entry: Record<string, unknown>, ie: InstallEnv, cwd: string) {
+  const isBack = async () => {
+    const now = await mcpNow(ie, cwd)
+
+    return 'entry' in now && !!now.entry && isDeepStrictEqual(inFull(now.entry), inFull(entry))
+  }
+  if (await isBack()) return
+  const claude = (await claudeProgram(ie, cwd)) ?? 'claude'
+  const add = mcpAddOf(entry)
+  await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], cwd, 20_000)
+  await ie.run([claude, 'mcp', ...(add ? ['add', '--scope', 'user', ...add] : ['add-json', '--scope', 'user', 'project-pm', JSON.stringify(entry)])], cwd, 20_000)
+  if (!(await isBack())) throw new Error(ct('init.mcpNotBack'))
+}
+
+/** What to do about an entry that could not be put back: the command that does it, or, where a person had set more in it, where it is kept (its values are not said). */
+async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv): Promise<string> {
+  const add = mcpAddOf(entry)
+  if (add?.[1] === '--') return ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(add.slice(2))}` })
+  const file = claudeJson(ie)
+  try {
+    const copy = await backupPath(ie, 'project-pm-mcp.json')
+    await writeAtomic(copy, `${JSON.stringify(entry, null, 2)}\n`)
+
+    return ct('init.howMcp', { copy, file })
+  } catch {
+    return ct('init.howNoCopy')
+  }
 }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
@@ -1053,7 +1169,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       if ((await ie.run([claude ?? 'claude', ...remove.slice(1)], ie.home, 20_000)) !== null) return
       // Not removed: no harm where it is not there any more, or only as a setting of one folder, which is not init's (T-126).
       const still = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], ie.home, 20_000))
-      if (claude && (still === null || /Scope:\s*(Local|Project)\b/i.test(still ?? ''))) return
+      if (claude && (still === null || isOfFolder(still ?? ''))) return
       throw new ByHandError(ct('uninstall.mcpLeft', { command: remove.join(' ') }))
     }
     case 'text':
@@ -1237,7 +1353,8 @@ async function howToPutBack(ie: InstallEnv, file: string, before: string | null)
 /**
  * How to put back what `change` is about to change (T-74), read before it runs: a file's text (or that it was not
  * there; a git hook someone else's file was moved aside for, moved back), a program not there yet removed, the MCP
- * server as the log had it, the git alias as it was. A v1.0 section taken out stays out: it is not ours to bring back.
+ * server and the git alias as they were, with what a person had set in them (T-125). A v1.0 section taken out goes
+ * back too: the log that is put back has it.
  */
 async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog): Promise<WayBack> {
   const what = 'file' in change ? change.file : describe(change).replace(/^• /, '')
@@ -1248,9 +1365,20 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return { what, back: async () => (wasThere || change.from === change.file ? undefined : unlinkMade(change.file)), how: async () => ct('init.howMadeNow', { file: change.file }) }
     }
     case 'mcp': {
-      const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
+      const was = await mcpNow(ie, ref.path)
+      if ('unread' in was) {
+        // What it held is not known: it starts the older program again, and that is not said to be all of it.
+        const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
+        const back = async () => {
+          if (old) await apply({ kind: 'mcp', command: old.command }, ie, ref)
+          else await undo({ ...change, at: ie.now }, ie)
+          throw new Error(was.unread)
+        }
 
-      if (old) return { what, back: () => apply({ kind: 'mcp', command: old.command }, ie, ref), how: async () => ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(old.command)}` }) }
+        return { what, back, how: async () => (old ? ct('init.howMcpUnread', { command: shCommand(old.command) }) : '') }
+      }
+      const { entry } = was
+      if (entry) return { what, back: () => putMcpBack(entry, ie, ref.path), how: () => howToPutMcpBack(entry, ie) }
 
       // What it throws says what to run.
       return { what, back: () => undo({ ...change, at: ie.now }, ie), how: async () => '' }
@@ -1269,8 +1397,6 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         how: async () => ct('init.howRun', { command: `git config --local ${args[0]} ${shCommand([args[1]!])}` }),
       }
     }
-    case 'retire':
-      return { what, back: async () => undefined, how: async () => '' }
     default: {
       const prior = await (change.kind === 'prepush' ? lookedInto : textOf)(change.file)
       // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
@@ -1286,7 +1412,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         back: async () => {
           if (await isMovedAside()) return nameBack(change.file)
           // One that appeared meanwhile is not this run's to take away (T-127).
-          if (prior === null) return wasThere || (change.kind === 'prepush' && (await isOtherHook(change.file))) ? undefined : unlinkMade(change.file)
+          if (prior === null) return wasThere || change.kind === 'retire' || (change.kind === 'prepush' && (await isOtherHook(change.file))) ? undefined : unlinkMade(change.file)
           if (change.kind === 'prepush') {
             // A person's own hook is only ever moved aside: it is still there, as it was.
             if (!prior.includes(SH_START)) return
