@@ -1130,8 +1130,14 @@ export function declaredOf(text: string): Declared | null {
   return deliveryLine(text)?.state ?? null
 }
 
-/** A question mark that ends a question, not one inside an address or code (?id=1, a?.b). */
-const QUESTION = /？|\?(?![A-Za-z0-9=&%]|\.\w)/
+/** A web address, with the ? before its query (?id=1). Any other ? after it may be a question's own. */
+const ADDRESS = /https?:\/\/[!->@-~]*(?:\?(?=[\w.~%[\]-]+=))?/gi
+/** A question: a question mark of any form, or 嗎 or 呢 with no Chinese word going on after it. */
+const QUESTION = /[?？﹖⁇⁈⁉❓❔]|[嗎吗呢](?!\p{Script=Han})/u
+/** A delivery label, wherever it stands, with a colon after it on its line, whatever is between them. */
+const LABEL = /交付|delivery/i
+/** What may stand before a done word: an item's code, and marks that say done. Any other (an unticked box) may say it is not. */
+const BEFORE_DONE = /^(?:(?:T-|#)\d+|\[x\]|[\s:：✅✔☑🟢🎉🚀\u{FE0F}])+/iu
 /** What may follow a done word for the line to say that and nothing more. */
 const NOTHING_MORE = /^了?[。.!！]?$/
 /** One version number (2.4.1, v2.4.1, 2.4.1-rc.1). No other suffix: it may be a commit or a place. */
@@ -1142,19 +1148,23 @@ const VERSION_ALONE = new RegExp(String.raw`^了? ?(?:${VERSION}|\(${VERSION}\)|
 /**
  * Whether a whole answer closes on a plain delivery line that says finished or released (T-118): nothing on the line
  * after the word but one version behind a released one (a place is a note, as is what it still waits on), nothing after
- * the line, no other delivery line that says less, and no question anywhere. Judged by how the answer is built, not by
- * what its prose says: a plain done line that closes it outweighs free words above it such as "the load test is at
+ * the line, no other delivery label with a colon but on such a line, and no question anywhere. The rules are blunt: held
+ * too long costs a word from the user, freed too soon hides work. Judged by how the answer is built, not by what its
+ * prose says: a plain done line that closes it outweighs free words above it such as "the load test is at
  * 40%", an accepted limit, as no list of words would catch them all.
  */
 function isClosedDone(text: string): boolean {
-  if (QUESTION.test(text)) return false
+  if (QUESTION.test(text.replace(ADDRESS, ' '))) return false
   const rows = text.trimEnd().split(/\r?\n/)
   const code = codeRows(rows)
   let isClosing = false
   for (let i = 0; i < rows.length; i++) {
-    let value = code.has(i) ? undefined : DECLARED.exec(flat(rows[i]!))?.[1]
+    const row = flat(rows[i]!)
+    let value = code.has(i) ? undefined : DECLARED.exec(row)?.[1]
     if (value === undefined) {
-      if (rows[i]!.trim()) isClosing = false
+      const label = LABEL.exec(row)
+      if (label && /[:：﹕︰]/.test(row.slice(label.index))) return false
+      if (row) isClosing = false
       continue
     }
     // The state on the next line, as deliveryLine reads it.
@@ -1163,7 +1173,7 @@ function isClosedDone(text: string): boolean {
       while (i < rows.length && !rows[i]!.trim())
       value = rows[i] ?? ''
     }
-    const state = flat(value.replace(/[`*「」『』"“”]|__/g, '')).replace(BEFORE_STATE, '')
+    const state = flat(value.replace(/[`*「」『』"“”]|__/g, '')).replace(BEFORE_DONE, '')
     const released = RELEASED.exec(state)?.[0]
     const word = released ?? DONE_WORK.exec(state)?.[0]
     if (word === undefined) return false
@@ -1656,8 +1666,8 @@ export function parseLastWord(text: string, activity: string): LastWord {
     isWaiting: isLast && !isAsking && WAITING.test(reportedText(cutMiddle(said.body, ANSWER_KEPT))),
     activity,
     error: null,
-    // Read from the whole answer: what is kept of it has its lines run together.
-    ...(isLast && isClosedDone(said.body) ? { isDone: true } : {}),
+    // Read from the whole answer: what is kept of it has its lines run together, and a long one's middle cut out.
+    ...(isLast && isClosedDone(said.body) && !isCiPending(said.body) && !WAITING.test(reportedText(said.body)) ? { isDone: true } : {}),
     ...(isError ? { isError } : {}),
   }
 }

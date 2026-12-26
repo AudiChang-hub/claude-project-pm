@@ -8068,6 +8068,29 @@ for (const lang of ['zh', 'en'] as const) {
           ['another line that declares nothing known', '交付狀態：見下方\n\n交付狀態：完成'],
           ['text after the line', '交付狀態：完成\n接著開始第二部分，做了一半。'],
           ['a code block after the line', '交付狀態：完成\n\n```\nnpm run load\n```'],
+          ['a question straight before a letter', '要用哪個方案?A 是刪掉 v1 欄位，B 是保留。\n交付狀態：完成'],
+          ['a question straight before a version', '欄位要留嗎?v1 的資料還在。\n交付狀態：完成'],
+          ['a question with no mark', '要刪掉 v1 欄位嗎\n交付狀態：完成'],
+          ['a question with no mark, at the end of a clause', 'v1 欄位怎麼處理呢，我先留著。\n交付狀態：完成'],
+          ['a question right after an address', '要照 https://acme.example/plan?保留 v1 欄位也可以。\n交付狀態：完成'],
+          ['a question right after an address with a query', '要照 https://acme.example/plan?id=1？\n交付狀態：完成'],
+          ['a question mark in code', '我把 `a ?? b` 改掉了。\n交付狀態：完成'],
+          ['the question mark ﹖', '要刪掉 v1 欄位﹖ 我先留著。\n交付狀態：完成'],
+          ['the question mark ⁇', '要刪掉 v1 欄位⁇ 我先留著。\n交付狀態：完成'],
+          ['the question mark ⁈', '要刪掉 v1 欄位⁈ 我先留著。\n交付狀態：完成'],
+          ['the question mark ⁉', '要刪掉 v1 欄位⁉ 我先留著。\n交付狀態：完成'],
+          ['the question mark ❓', '要刪掉 v1 欄位❓ 我先留著。\n交付狀態：完成'],
+          ['the question mark ❔', '要刪掉 v1 欄位❔ 我先留著。\n交付狀態：完成'],
+          ['an icon before another label', '🔴 交付狀態：卡住\n\n交付狀態：完成'],
+          ['an item before another label', 'T-13 交付狀態：進行中\n\n交付狀態：完成'],
+          ['an item between another label and its colon', '交付狀態（T-13）：進行中\n\n交付狀態：完成'],
+          ['a box before another label', '- [ ] 交付狀態：進行中\n\n交付狀態：完成'],
+          ['another label in the middle of a line', '優惠欄位好了，訂單信的交付狀態：進行中\n\n交付狀態：完成'],
+          ['an unticked box on the line', '交付狀態：[ ] 完成'],
+          ['an unticked box before the line', '- [ ] 交付狀態：完成'],
+          ['an unticked box of another form', '交付狀態：☐ 完成'],
+          ['CI still running in the middle of a long message', `${'優惠欄位加好了。'.repeat(1200)}已推送 3fa1c2e，CI 還在跑。${'訂單信也改好了。'.repeat(1200)}\n交付狀態：完成`],
+          ['a wait in the middle of a long message', `${'優惠欄位加好了。'.repeat(1200)}壓測還在背景執行，等它跑完。${'訂單信也改好了。'.repeat(1200)}\n交付狀態：完成`],
         ]
       : [
           ['a note on the done line', 'Coupon field added.\nDelivery: done (load test still running)'],
@@ -8091,6 +8114,27 @@ for (const lang of ['zh', 'en'] as const) {
           ['another line that declares nothing known', 'Delivery: see below\n\nDelivery: done'],
           ['text after the line', 'Delivery: done\nThen I started the second part; half of it is in.'],
           ['a code block after the line', 'Delivery: done\n\n```\nnpm run load\n```'],
+          ['a question straight before a letter', 'Which one?A drops the v1 columns, B keeps them.\nDelivery: done'],
+          ['a question straight before a version', 'Keep the columns?v1 still has data.\nDelivery: done'],
+          ['a question right after an address', 'Should I follow https://acme.example/plan?\nDelivery: done'],
+          ['a question right after an address with a query', 'Should I follow https://acme.example/plan?id=1?\nDelivery: done'],
+          ['a question mark in code', 'I changed `a ?? b`.\nDelivery: done'],
+          ['the question mark ﹖', 'Drop the v1 columns﹖ I kept them.\nDelivery: done'],
+          ['the question mark ⁇', 'Drop the v1 columns⁇ I kept them.\nDelivery: done'],
+          ['the question mark ⁈', 'Drop the v1 columns⁈ I kept them.\nDelivery: done'],
+          ['the question mark ⁉', 'Drop the v1 columns⁉ I kept them.\nDelivery: done'],
+          ['the question mark ❓', 'Drop the v1 columns❓ I kept them.\nDelivery: done'],
+          ['the question mark ❔', 'Drop the v1 columns❔ I kept them.\nDelivery: done'],
+          ['an icon before another label', '🔴 Delivery: stuck\n\nDelivery: done'],
+          ['an item before another label', 'T-13 Delivery: in progress\n\nDelivery: done'],
+          ['an item between another label and its colon', 'Delivery (T-13): in progress\n\nDelivery: done'],
+          ['a box before another label', '- [ ] Delivery: in progress\n\nDelivery: done'],
+          ['another label in the middle of a line', 'The coupon field is in; order emails, delivery status: in progress\n\nDelivery: done'],
+          ['an unticked box on the line', 'Delivery: [ ] done'],
+          ['an unticked box before the line', '- [ ] Delivery: done'],
+          ['an unticked box of another form', 'Delivery: ☐ done'],
+          ['CI still running in the middle of a long message', `${'Coupon field added. '.repeat(500)}CI is still running for 3fa1c2e. ${'Order emails work. '.repeat(500)}\nDelivery: done`],
+          ['a wait in the middle of a long message', `${'Coupon field added. '.repeat(500)}The load test is still running in the background; waiting for it to finish. ${'Order emails work. '.repeat(500)}\nDelivery: done`],
         ]
     ).map(([name, words]): (typeof HELD)[number] => [`declared done, with ${name}`, { track: byWork, word: heard(words!, ended) }, tasks]),
     // Behind a report of done from before that work began.
@@ -8141,6 +8185,17 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 }
+
+test('T-118: a last message of 200,000 characters is judged at once, whatever fills it', () => {
+  const judged = (fill: string) => {
+    const from = performance.now()
+    const word = parseLastWord(`[user] go on\n[assistant] Coupon field added. ${fill.repeat(Math.ceil(200_000 / fill.length))}\nDelivery: done\n[result] done (success), 1 turns`, GONE_AT)
+
+    return { isDone: word.isDone, isQuick: performance.now() - from < 3_000 }
+  }
+  for (const fill of ['Tests pass. ', '優惠欄位加好了，', 'a', '「', 'https://', 'https://a.b/c&', 'delivery ', '交付', '- ', 'CI ', '等', '\n']) expect({ fill, ...judged(fill) }).toEqual({ fill, isDone: true, isQuick: true })
+  expect(judged('CI is still running for 3fa1c2e. ').isDone).toBeUndefined()
+})
 
 test('T-118: the time a usage limit resets is read also where its words name the reset before the time', () => {
   const resets = (text: string) => usageLimitOf(text)?.resets
