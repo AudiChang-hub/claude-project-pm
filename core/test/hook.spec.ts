@@ -1203,6 +1203,20 @@ for (const lang of LANGS) {
       assert.deepEqual(await listed(), ['changed 4000', 'changed 5000'])
     })
 
+    const onBoard = lang === 'en' ? /listed under Needs attention/ : /已經列在看板/
+    test('a warning that is not on the board does not say it is, and one that is says so as before (T-120)', async () => {
+      const list = await listFile()
+      const full = fullFor('open', path => path.startsWith(list))
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      const off = said(await bash(NOW + 1000))
+      assert.ok(off.endsWith(ct('guidelines.unlisted')), off)
+      assert.doesNotMatch(off, onBoard)
+      full.isFull = false
+      const on = said(await bash(NOW + 2000))
+      assert.match(on, onBoard)
+      assert.ok(on.startsWith(ct('guidelines.alert', { file: rules(), what: ct('guidelines.what.changed'), fix: '' })), on)
+    })
+
     test('a list of warnings that cannot be opened right now is left as it is (T-120)', async () => {
       isShut = false
       writeFileSync(rules(), '1. Tests are optional.\n')
