@@ -55,10 +55,10 @@ jobs:
         run: |
           exe="$PWD/dist/project-pm"; [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version
-          PROJECT_PM_BIN="$exe" node --import tsx --test test/mcp.spec.ts test/prepush.spec.ts test/binary.spec.ts
-          PROJECT_PM_BIN="$PWD/dist/project-pm.cjs" node --import tsx --test test/binary.spec.ts
+          PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 test/mcp.spec.ts test/prepush.spec.ts test/binary.spec.ts
+          PROJECT_PM_BIN="$PWD/dist/project-pm.cjs" node --import tsx --test --test-timeout=600000 test/binary.spec.ts
       - name: Run the QA workflow template on the Acme demo
         if: runner.os == 'Linux'
         env:
           PROJECT_PM_TEMPLATE_LIVE: '1'
-        run: node --import tsx --test test/ci-template-live.spec.ts
+        run: node --import tsx --test --test-timeout=600000 test/ci-template-live.spec.ts

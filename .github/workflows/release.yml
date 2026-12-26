@@ -72,8 +72,8 @@ jobs:
         run: |
           exe="$PWD/dist/project-pm"; [ -f "$exe.exe" ] && exe="$exe.exe"
           [ "$("$exe" --version)" = "$(node -p 'require("./package.json").version')" ]
-          PROJECT_PM_BIN="$exe" node --import tsx --test test/mcp.spec.ts test/prepush.spec.ts
-          PROJECT_PM_BIN="$PWD/dist/project-pm.cjs" node --import tsx --test test/mcp.spec.ts
+          PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 test/mcp.spec.ts test/prepush.spec.ts
+          PROJECT_PM_BIN="$PWD/dist/project-pm.cjs" node --import tsx --test --test-timeout=600000 test/mcp.spec.ts
           mkdir -p ../release && cp "$exe" "../release/${{ matrix.asset }}"
           ls -l ../release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
