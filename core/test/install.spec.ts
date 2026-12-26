@@ -692,6 +692,51 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(hookFile()))
     })
 
+    /** init's record lost, and init run again: its copies are of files that hold init's part already. */
+    const againWithoutRecord = async (extra: Partial<InstallEnv> = {}) => {
+      rmSync(paths(w.env).installLog)
+      const out = await init(ref, ie({ now: Date.now() + 1000, ...extra }), { yes: true, ci: true }, say)
+      assert.deepEqual(out.failed, [])
+    }
+
+    for (const [name, files] of [
+      ['nothing of a person\'s there', {}],
+      ['a person\'s own CLAUDE.md', { 'CLAUDE.md': '# Acme\nShip on Fridays.\n' }],
+    ] as const) {
+      test(`with the log lost and init run again, uninstall puts nothing of init's back (${name}, T-126)`, async () => {
+        for (const [file, text] of Object.entries(files)) write(join(w.repo, file), text)
+        if (!Object.keys(files).length) rmSync(claude(), { recursive: true })
+        const config = readFileSync(join(w.home, '.claude.json'))
+        const before = snapshot(w.home, w.repo)
+        await init(ref, ie(), { yes: true, ci: true }, say)
+        for (const extra of [{}, { self: [newer()] }]) {
+          git(w.repo, 'config', '--local', 'alias.pm', `!${shCommand([...(extra.self ?? ie().self)])}`)
+          await againWithoutRecord(extra)
+        }
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        // The MCP server is not init's to take out without its record: init said so (init.mcpTaken).
+        writeFileSync(join(w.home, '.claude.json'), config)
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+      })
+    }
+
+    test('with the log lost, a skill of init\'s in other words goes too, and one a person added to comes back as they had it (T-126)', async () => {
+      const skill = join(claude(), 'skills', 'project-pm', 'SKILL.md')
+      await init(ref, ie(), { yes: true, ci: true }, say)
+      const ours = readFileSync(skill, 'utf8')
+      const olderText = ours.replace(/^description: .*$/m, 'description: older words').replace(START, `${START}\nOlder words of init's.`)
+      for (const [text, isKept] of [[olderText, false], [`${ours}\n## Acme notes\nShip on Fridays.\n`, true]] as const) {
+        write(skill, text)
+        if (existsSync(paths(w.env).installLog)) await againWithoutRecord()
+        else await init(ref, ie(), { yes: true, ci: true }, say)
+        assert.equal(readFileSync(skill, 'utf8'), ours)
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.equal(existsSync(skill) && readFileSync(skill, 'utf8'), isKept && text)
+        assert.equal(said.includes(`! ${ct('uninstall.putBackChanged', { file: skill })}`), isKept)
+      }
+    })
+
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
     const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
     const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])

@@ -669,6 +669,35 @@ async function removeMade(file: string, root: string | undefined) {
   if (root) await removeEmptyDirs(dirname(file), root)
 }
 
+/** init's skill and nothing else, in the words of any version. */
+const OUR_SKILL = new RegExp(`^---\\nname: project-pm\\ndescription: .*\\n---\\n\\n${START}\\n(?:(?!${END})[^])*${END}\\s*$`)
+
+/**
+ * What the copy init made of a file held of a person's (T-126): the text without init's part, null where that is all
+ * there was. With its record lost, init copies files that hold its part already, and that is not to be put back. The
+ * same text for a copy without it, and for a skill or workflow that is not init's alone: that is put back as it was.
+ */
+function theirsIn(done: Done & { kind: 'text' | 'whole' | 'hooks' }, text: string): string | null {
+  if (done.kind === 'whole') {
+    const plain = text.replace(/\r\n/g, '\n')
+
+    return OUR_SKILL.test(plain) || plain === ciTemplate() ? null : text
+  }
+  if (done.kind === 'hooks') {
+    const settings = settingsIn(done.backup ?? done.file, text)
+    const isWithOurs = Object.values(settings.hooks ?? {}).some(groups => groups.some(group => group.hooks?.some(h => isOurHook(h.command, done.command))))
+    if (!isWithOurs) return text
+    const rest = withHooks(settings, done.command, false)
+
+    return Object.keys(rest).length ? `${JSON.stringify(rest, null, 2)}\n` : null
+  }
+  if (!text.includes(START)) return text
+  // A section that is the last thing in the file was put after a blank line of init's.
+  const rest = withoutBlock(text, text.trimEnd().endsWith(END) ? '\n' : '')
+
+  return rest.trim() ? rest : null
+}
+
 /** Undoes one change; a file nobody changed since init is left exactly as it was before init. */
 export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
   switch (done.kind) {
@@ -692,14 +721,18 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       const linked = await linkedFile(done.file)
       const now = await (done.kind === 'hooks' ? textOf : lookedInto)(done.file)
       if (now === null) return
+      const copied = done.existed && done.backup ? await lookedInto(done.backup) : null
+      const theirs = copied === null ? null : theirsIn(done, copied)
+      const isMadeByInit = !done.existed || (copied !== null && theirs === null)
       // A file init made that has become a link since is not removed: it loses what init put in, below.
       if (now === done.after && (done.existed || !linked)) {
-        if (done.existed && done.backup && existsSync(done.backup)) {
-          await copyFile(done.backup, linked ?? done.file)
-          // A copy made when init ran again over a file changed since may still hold an older section of ours.
-          const back = await lookedInto(done.file)
-          if (back !== null && done.kind === 'text' && back.includes(START)) await writeThrough(done.file, withoutBlock(back))
-        } else if (!done.existed) await removeMade(done.file, done.root)
+        if (isMadeByInit && !linked) await removeMade(done.file, done.root)
+        else if (isMadeByInit) await writeThrough(done.file, done.kind === 'hooks' ? '{}\n' : '')
+        else if (theirs !== null && theirs !== copied) await writeThrough(done.file, theirs)
+        else if (theirs !== null) {
+          await copyFile(done.backup!, linked ?? done.file)
+          if (done.kind === 'whole' && (theirs.includes(START) || theirs.includes(SH_START))) return ct('uninstall.putBackChanged', { file: done.file })
+        }
 
         return
       }
@@ -717,13 +750,13 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
           return
         }
         const rest = withHooks(settings, done.command, false)
-        if (!done.existed && !linked && !Object.keys(rest).length) await removeMade(done.file, done.root)
+        if (isMadeByInit && !linked && !Object.keys(rest).length) await removeMade(done.file, done.root)
         else await writeThrough(done.file, `${JSON.stringify(rest, null, 2)}\n`)
 
         return
       }
       const rest = withoutBlock(now, done.sep)
-      if (!done.existed && !linked && !rest.trim()) await removeMade(done.file, done.root)
+      if (isMadeByInit && !linked && !rest.trim()) await removeMade(done.file, done.root)
       else if (rest !== now) await writeThrough(done.file, rest)
 
       return
@@ -750,7 +783,8 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     case 'alias': {
       const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], done.repo)
       if (now !== done.value) return
-      if (done.before !== undefined) await ie.run(['git', 'config', '--local', 'alias.pm', done.before], done.repo)
+      // One that is init's own was there because the record of it was lost (T-126).
+      if (done.before !== undefined && done.before !== done.value) await ie.run(['git', 'config', '--local', 'alias.pm', done.before], done.repo)
       else await ie.run(['git', 'config', '--local', '--unset', 'alias.pm'], done.repo)
 
       return
