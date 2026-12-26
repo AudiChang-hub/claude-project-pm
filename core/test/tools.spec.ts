@@ -523,17 +523,18 @@ for (const lang of LANGS) {
       // It opens again, and says done.
       await close()
       assert.equal(await isDone(), true)
-      // Put aside by the PM's next event, a new one in its place, however long ago; the user's word lets it go.
+      // The user's word lets it go while it is damaged.
       await reopen()
-      const aside = `${file}.damaged-${NOW - 30 * 24 * 3_600_000}-0a1b2c`
-      writeFileSync(aside, whole.slice(0, 60))
-      writeFileSync(file, recordOf())
-      assert.ok((await board()).said.includes(aside))
-      const kept = await close()
-      assert.match(kept, cannotTell)
-      assert.ok(kept.includes(aside), kept)
-      assert.equal(await isDone(), false)
+      writeFileSync(file, whole.slice(0, 60))
+      assert.match(await close(), cannotTell)
       await close({ force: true, note: 'Acme said it is merged' })
+      assert.equal(await isDone(), true)
+      // Put aside by the PM's next event, a new one that reads in its place: nothing writes agents there, so none was lost.
+      await reopen()
+      writeFileSync(`${file}.damaged-${NOW}-0a1b2c`, whole.slice(0, 60))
+      writeFileSync(file, recordOf())
+      assert.equal((await board()).said, '')
+      await close()
       assert.equal(await isDone(), true)
       // An agent there is a record of goes by it.
       await reopen()

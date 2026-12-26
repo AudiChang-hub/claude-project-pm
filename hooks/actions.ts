@@ -2328,7 +2328,9 @@ async function agentsUnread($: EngineInterface): Promise<string | null> {
 
 /**
  * The agents another session, the project's PM, keeps in its record, and why that may not hold them all (agentsUnread,
- * T-122): the mod's record of it, or the core's where that PM works in a terminal (claude-code:…, T-126).
+ * T-122): the mod's record of it, or the core's where that PM works in a terminal (claude-code:…, T-126). Nothing
+ * writes agents into the core's, so a damaged one kept beside one that reads lost none and holds nothing: only one that
+ * cannot be read now does. A desktop PM's holds however long ago it was damaged (T-120).
  */
 async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ agents: AgentRecord[]; unread: string | null }> {
   if (!pmId) return { agents: [], unread: null }
@@ -2339,7 +2341,7 @@ async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ ag
   const copy = await readCopy($, file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
   if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
-  const kept = allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1)
+  const kept = isDesktop ? allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1) : undefined
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null }
 }

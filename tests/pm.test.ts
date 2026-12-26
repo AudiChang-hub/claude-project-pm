@@ -8774,10 +8774,9 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   const BOSS = `${CORE_DIR}/actors/${encodeURIComponent('claude-code:boss')}.json`
   const actorWith = (...agents: object[]) => JSON.stringify({ id: 'claude-code:boss', tool: 'claude-code', title: 'Acme PM', cwd: PROJECT, lastSeenAt: NOW, agents })
   const RUNS = actorWith(agent({ state: 'running' }))
-  for (const [name, bytes, aside] of [['cannot be opened', RUNS, null], ['is cut off', RUNS.slice(0, 80), null], ['is empty', '', null], ['holds nothing of it', '{}', null], ['was damaged once', actorWith(), `${BOSS}.damaged-${NOW - 30 * 24 * HOUR}-0a1b2c`]] as const) {
+  for (const [name, bytes] of [['cannot be opened', RUNS], ['is cut off', RUNS.slice(0, 80)], ['is empty', ''], ['holds nothing of it', '{}']] as const) {
     test(`T-126 (${lang}): an agent's item is not closed where the record of a PM in a terminal ${name}, and it says which file`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf('claude-code:boss')], [BOSS, bytes]])
-      if (aside) files.set(aside, RUNS.slice(0, 80))
       let isShut = name === 'cannot be opened'
       const { clock, start, tool } = damagedWorld($, on, files, {
         read: e => {
@@ -8790,7 +8789,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       await clock.advance(2_000)
       const said = await tool('ledger', CLOSE)
       expect(said).toMatch(lang === 'zh' ? /無法將 T-01 標記為完成：無法確認負責的 Agent（a1）交付了沒有：/ : /Cannot mark T-01 done: whether its agent \(a1\) has delivered cannot be told: /)
-      expect(said).toContain(aside ?? BOSS)
+      expect(said).toContain(BOSS)
       expect(said).toMatch(isShut ? (lang === 'zh' ? /現在打不開（.*fs\.read/ : /cannot be opened right now \(.*fs\.read/) : lang === 'zh' ? /壞掉過.*worktree 或分支/ : /was damaged.*worktree or branch/)
       expect(statusNow(files)).toBe('open')
       expect(files.get(BOSS)).toBe(bytes)
@@ -8804,6 +8803,15 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       expect(statusNow(files)).toBe('done')
     })
   }
+
+  test(`T-126 (${lang}): a damaged record of a PM in a terminal, kept beside one that reads, holds no agent's item`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('claude-code:boss')], [BOSS, actorWith()], [`${BOSS}.damaged-${NOW}-0a1b2c`, RUNS.slice(0, 80)]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    await tool('ledger', CLOSE)
+    expect(statusNow(files)).toBe('done')
+  })
 
   test(`T-126 (${lang}): another session's damaged record of the core's holds no agent's item of a PM in a terminal`, opts, async ($, on) => {
     const other = `${CORE_DIR}/actors/${encodeURIComponent('claude-code:boss2')}.json`
