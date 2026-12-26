@@ -7090,7 +7090,7 @@ type SetupWorld = { ran: (readonly string[])[]; files: Files; logs: string[]; fe
  * download goes (fine, offline, a file that does not match, a redirect off GitHub, the host's policy refusing GitHub
  * while curl gets through, a file over the size cap).
  */
-async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offline' | 'tampered' | 'elsewhere' | 'blocked' | 'huge' | 'initFails', sizeAnswered?: Promise<void>, installLog?: unknown) {
+async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offline' | 'tampered' | 'elsewhere' | 'blocked' | 'huge' | 'initFails' | 'leftOver' | 'withNotes', sizeAnswered?: Promise<void>, installLog?: unknown) {
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   // Set up before by an older core (T-74): its install log.
@@ -7179,6 +7179,15 @@ async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offl
 
         return { exitCode: 0, stdout: JSON.stringify({ changes, notes: [], applied: 0, failed: [] }) }
       }
+      if (argv[1] === 'uninstall' && net === 'leftOver') {
+        // One change that could not be undone, and why with what to do among the notes (T-126).
+        return { exitCode: 1, stdout: JSON.stringify({ undone: 5, notes: ['Could not undo: SKILL.md (EBUSY). Close whatever is using it', 'The hook is gone'], failed: ['• Create SKILL.md'] }) }
+      }
+      if (argv[1] === 'uninstall' && net === 'withNotes') {
+        files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.2.0', entries: [] }))
+
+        return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: ['The hook is gone', 'SKILL.md was kept'], failed: [] }) }
+      }
       if (argv[1] === 'uninstall') {
         files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.2.0', entries: [] }))
 
@@ -7242,6 +7251,28 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(await ui.find({ type: 'Text', text: words.removed })).toBeDefined()
     // Not set up any more: Set up is offered again.
     expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test(`T-126 (${lang}): what Remove setup did not undo is said, with why and what to do; what it only has to add is shown too`, options, async ($, on) => {
+    const { ui } = await setupPane($, on, 'leftOver')
+    await ui.press({ key: 'setup:apply' })
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    expect(await ui.find({ type: 'Text', text: words.removed })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^Could not undo: SKILL\.md \(EBUSY\)\. Close whatever is using it$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^The hook is gone$/ })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test(`T-126 (${lang}): Remove setup with something to add does not say that everything was undone`, options, async ($, on) => {
+    const { ui } = await setupPane($, on, 'withNotes')
+    await ui.press({ key: 'setup:apply' })
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    const said = String((await ui.find({ type: 'Text', text: words.removed }))?.text ?? '')
+    expect(said).toMatch(lang === 'en' ? /^Setup removed\. A few things to look at:\n/ : /^已移除設定。還有幾件事請看一下：\n/)
+    expect(said).toContain('The hook is gone\nSKILL.md was kept')
     await ui.unmount()
   })
 

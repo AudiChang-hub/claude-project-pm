@@ -231,8 +231,11 @@ COMMANDS.uninstall = async args => {
     return 1
   }
   if (!isJson) return 0
-  // --json: what is still in the log for this project could not be undone.
-  const left = ref ? (await readLog(ie.env)).entries.filter(e => e.project === ref.key).map(e => describe(e).split('\n')[0]!) : []
+  // --json: what is still in the log for this project could not be undone; nor, once no other project is set up, what
+  // is there for the whole computer (T-126).
+  const { entries } = ref ? await readLog(ie.env) : { entries: [] }
+  const isForAll = (args.includes('--yes') || args.includes('-y')) && !args.includes('--hooks') && !entries.some(e => e.project && e.project !== ref?.key)
+  const left = entries.filter(e => (e.project ? e.project === ref?.key : isForAll)).map(e => describe(e).split('\n')[0]!)
   sayJson({ undone, notes, failed: left })
 
   return left.length ? 1 : 0

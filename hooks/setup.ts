@@ -451,8 +451,10 @@ export async function removeSetup($: EngineInterface, projectPath: string, proje
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const left = texts(out?.failed)
-  if (!out || left.length) return fail($, projectKey, 'remove', left)
-  await update($, notice, () => ({ tone: 'good', text: t('setup.removed') }))
+  // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
+  const notes = texts(out?.notes)
+  if (!out || left.length) return fail($, projectKey, 'remove', notes.length ? notes : left)
+  await update($, notice, () => ({ tone: 'good', text: notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed') }))
   // Not set up any more: what 設定 would change is shown again.
   await preview($, projectPath, projectKey)
 }

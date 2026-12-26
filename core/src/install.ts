@@ -301,11 +301,18 @@ export function separatorFor(text: string): string {
   return text.endsWith('\n') ? '\n' : '\n\n'
 }
 
+/** Where our section starts and its end mark stands, or null. A start mark whose end is gone does not take in what a person wrote up to the next section (T-126). */
+function blockIn(text: string): { at: number; end: number } | null {
+  const first = text.indexOf(START)
+  const end = first < 0 ? -1 : text.indexOf(END, first)
+
+  return end < 0 ? null : { at: text.lastIndexOf(START, end), end }
+}
+
 /** A text with our section put in: an older one of ours replaced in place, else added at the top or after a blank line. */
 export function withBlock(text: string, block: string, atTop = false): string {
-  const at = text.indexOf(START)
-  const end = text.indexOf(END, at)
-  if (at >= 0 && end > at) return `${text.slice(0, at)}${block}${text.slice(end + END.length)}`
+  const ours = blockIn(text)
+  if (ours) return `${text.slice(0, ours.at)}${block}${text.slice(ours.end + END.length)}`
   if (atTop) return `${block}\n${text}`
 
   return `${text}${separatorFor(text)}${block}\n`
@@ -313,9 +320,9 @@ export function withBlock(text: string, block: string, atTop = false): string {
 
 /** A text with our section taken out, and the separator init put before it (`sep`) when it is still there. */
 export function withoutBlock(text: string, sep = ''): string {
-  const at = text.indexOf(START)
-  const end = text.indexOf(END, at)
-  if (at < 0 || end < at) return text
+  const ours = blockIn(text)
+  if (!ours) return text
+  const { at, end } = ours
   let from = at
   if (sep && text.slice(at - sep.length, at) === sep) from = at - sep.length
   let to = end + END.length
@@ -665,7 +672,9 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
 
 /** Takes a file init made out again, and the folders it made for it that are now empty. */
 async function removeMade(file: string, root: string | undefined) {
-  await unlink(file).catch(() => {})
+  await unlink(file).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err
+  })
   if (root) await removeEmptyDirs(dirname(file), root)
 }
 
@@ -712,9 +721,15 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       await clearMovedAside(dirname(done.file))
       await removeEmptyDirs(dirname(done.file), done.root ?? dirname(done.file))
       return
-    case 'mcp':
-      await ie.run([(await claudeProgram(ie, ie.home)) ?? 'claude', 'mcp', 'remove', '--scope', 'user', 'project-pm'], ie.home, 20_000)
-      return
+    case 'mcp': {
+      const claude = await claudeProgram(ie, ie.home)
+      const remove = ['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm']
+      if ((await ie.run([claude ?? 'claude', ...remove.slice(1)], ie.home, 20_000)) !== null) return
+      // Not removed: no harm where it is not there any more, or only as a setting of one folder, which is not init's (T-126).
+      const still = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], ie.home, 20_000))
+      if (claude && (still === null || /Scope:\s*(Local|Project)\b/i.test(still ?? ''))) return
+      throw new ByHandError(ct('uninstall.mcpLeft', { command: remove.join(' ') }))
+    }
     case 'text':
     case 'whole':
     case 'hooks': {
@@ -724,38 +739,37 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       const copied = done.existed && done.backup ? await lookedInto(done.backup) : null
       const theirs = copied === null ? null : theirsIn(done, copied)
       const isMadeByInit = !done.existed || (copied !== null && theirs === null)
+      const isCopyGone = done.existed && copied === null
       // A file init made that has become a link since is not removed: it loses what init put in, below.
-      if (now === done.after && (done.existed || !linked)) {
+      if (now === done.after && !isCopyGone && (done.existed || !linked)) {
         if (isMadeByInit && !linked) await removeMade(done.file, done.root)
         else if (isMadeByInit) await writeThrough(done.file, done.kind === 'hooks' ? '{}\n' : '')
         else if (theirs !== null && theirs !== copied) await writeThrough(done.file, theirs)
         else if (theirs !== null) {
           await copyFile(done.backup!, linked ?? done.file)
-          if (done.kind === 'whole' && (theirs.includes(START) || theirs.includes(SH_START))) return ct('uninstall.putBackChanged', { file: done.file })
+          if (done.kind !== 'hooks' && (theirs.includes(START) || theirs.includes(SH_START))) return ct('uninstall.putBackChanged', { file: done.file })
         }
 
         return
       }
-      // Changed since init: take out only what init put in.
+      // Changed since init, or the copy to put back is gone: take out only what init put in.
       if (done.kind === 'whole') {
-        if (!done.existed && (now.includes(START) || now.includes(SH_START))) await removeMade(done.file, done.root)
+        if (!now.includes(START) && !now.includes(SH_START)) return
+        if (done.existed && now !== done.after) return [ct('uninstall.leftChanged', { file: done.file }), ...(theirs === null ? [] : [ct('uninstall.heldBefore', { backup: done.backup! })])].join(' ')
+        if (linked && done.existed) await writeThrough(done.file, '')
+        else await removeMade(done.file, done.root)
 
-        return
+        return done.existed ? ct('uninstall.backupGone', { file: done.file, backup: done.backup ?? '' }) : undefined
       }
       if (done.kind === 'hooks') {
-        let settings: Settings
-        try {
-          settings = JSON.parse(now) as Settings
-        } catch {
-          return
-        }
-        const rest = withHooks(settings, done.command, false)
+        const rest = withHooks(settingsIn(done.file, now), done.command, false)
         if (isMadeByInit && !linked && !Object.keys(rest).length) await removeMade(done.file, done.root)
         else await writeThrough(done.file, `${JSON.stringify(rest, null, 2)}\n`)
 
         return
       }
       const rest = withoutBlock(now, done.sep)
+      if (rest.includes(START) || rest.includes(END)) throw new ByHandError(ct('uninstall.marksBroken', { file: done.file, start: START, end: END }))
       if (isMadeByInit && !linked && !rest.trim()) await removeMade(done.file, done.root)
       else if (rest !== now) await writeThrough(done.file, rest)
 
@@ -776,7 +790,11 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         }
         await unlink(done.file)
       }
-      if (done.existed && (await isThere(local)) && !(await isThere(done.file))) await rename(local, done.file)
+      if (!done.existed) return
+      const isAside = await isThere(local)
+      if (await isThere(done.file)) return isAside ? ct('uninstall.asideStays', { aside: local, file: done.file }) : undefined
+      if (!isAside) return ct('uninstall.asideGone', { aside: local })
+      await rename(local, done.file)
 
       return
     }
@@ -784,8 +802,8 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], done.repo)
       if (now !== done.value) return
       // One that is init's own was there because the record of it was lost (T-126).
-      if (done.before !== undefined && done.before !== done.value) await ie.run(['git', 'config', '--local', 'alias.pm', done.before], done.repo)
-      else await ie.run(['git', 'config', '--local', '--unset', 'alias.pm'], done.repo)
+      const change = done.before !== undefined && done.before !== done.value ? ['alias.pm', done.before] : ['--unset', 'alias.pm']
+      if ((await ie.run(['git', 'config', '--local', ...change], done.repo)) === null) throw new ByHandError(ct('uninstall.aliasLeft', { command: `git config --local ${change[0]} ${shCommand([change[1]!])}` }))
 
       return
     }
@@ -939,7 +957,13 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
         if (change.kind === 'retire') {
           // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
           const old = retiredOf(log, ref).find(e => e.file === change.file)
-          if (old) await undo(old, ie)
+          if (old)
+            await undo(old, ie).catch(err => {
+              // Its text cannot be told from the rest: no reason to stop, now or at every update (T-126).
+              if (!(err instanceof ByHandError)) throw err
+              notes.push(err.message)
+              say(`! ${err.message}`)
+            })
           log.entries = log.entries.filter(e => e !== old)
           retired += 1
           continue
@@ -967,10 +991,11 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
       const listed = await ie.run([(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, 60_000)
       if (!listed || !listed.includes('project-pm')) {
         const entry = log.entries.find(e => e.kind === 'mcp')
-        if (entry) await undo(entry, ie)
-        log.entries = log.entries.filter(e => e.kind !== 'mcp')
+        // One that cannot be taken out stays in the log, for uninstall (T-126).
+        const left = entry ? await undo(entry, ie).then(() => null, (err: Error) => err.message) : null
+        if (left === null) log.entries = log.entries.filter(e => e.kind !== 'mcp')
         await writeLog(ie.env, log)
-        failed.push(ct('init.mcpNotListed'))
+        failed.push(left === null ? ct('init.mcpNotListed') : ct('init.mcpNotOut', { reason: left }))
       }
     }
     // The version whose program the settings now start (an update from an older core keeps its log, T-74).
@@ -1048,7 +1073,11 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
 
     return 0
   }
-  for (const entry of chosen) if ('file' in entry && entry.kind !== 'copy') await checkReadable(entry.file, entry.kind === 'hooks' ? textOf : lookedInto)
+  for (const entry of chosen) {
+    if (!('file' in entry) || entry.kind === 'copy') continue
+    const text = await checkReadable(entry.file, entry.kind === 'hooks' ? textOf : lookedInto)
+    if (entry.kind === 'hooks') settingsIn(entry.file, text)
+  }
   for (const entry of chosen) say(ct('uninstall.item', { what: describe(entry).split('\n')[0]! }))
   if (!options.yes) {
     say(ct('uninstall.dryRun'))
@@ -1068,12 +1097,15 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
       failed.add(entry)
       const what = describe(entry).split('\n')[0]!
       const reason = err instanceof Error ? err.message : String(err)
-      notes.push('file' in entry && !(err instanceof BrokenLinkError || err instanceof ByHandError) ? ct('uninstall.failedFile', { what, reason, file: entry.file }) : ct('uninstall.failed', { what, reason }))
+      if (err instanceof ByHandError) notes.push(ct('uninstall.failedHand', { what, reason }))
+      else if (err instanceof BrokenLinkError || !('file' in entry)) notes.push(ct('uninstall.failed', { what, reason }))
+      // Where a person has text of their own, they are not told to delete the file (T-126).
+      else notes.push(ct(entry.kind === 'text' || entry.kind === 'hooks' ? 'uninstall.failedPart' : 'uninstall.failedFile', { what, reason, file: entry.file }))
     }
   }
   log.entries = log.entries.filter(e => !chosen.includes(e) || failed.has(e))
   await writeLog(ie.env, log)
-  say(ct('uninstall.done', { n: chosen.length - failed.size }))
+  say(failed.size ? ct('uninstall.partly', { n: chosen.length - failed.size, left: failed.size }) : ct('uninstall.done', { n: chosen.length }))
   for (const note of notes) say(`! ${note}`)
 
   return chosen.length - failed.size

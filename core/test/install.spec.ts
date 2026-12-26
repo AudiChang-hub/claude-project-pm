@@ -737,6 +737,185 @@ for (const lang of LANGS) {
       }
     })
 
+    /** What is left in the log, by kind. */
+    const leftInLog = async () => (await readLog(w.env)).entries.map(e => e.kind)
+    const undoAll = async (extra: Partial<InstallEnv> = {}) => {
+      said = []
+
+      return uninstall(ref, ie(extra), { yes: true, hooksOnly: false }, say)
+    }
+    const saidThat = (...texts: string[]) => assert.ok(said.some(line => texts.every(text => line.includes(text))), `${texts.join(' … ')}\n--\n${said.join('\n')}`)
+
+    test('with the backups gone, uninstall still takes out init\'s part, keeps the person\'s, and says what cannot be put back (T-126)', async () => {
+      const own = '# Acme\nShip on Fridays.'
+      const skill = join(claude(), 'skills', 'project-pm', 'SKILL.md')
+      write(join(w.repo, 'CLAUDE.md'), own)
+      write(skill, `${ct('skill.description')}\n${START}\nAcme notes\n${END}\n`)
+      const settings = JSON.parse(readFileSync(join(claude(), 'settings.json'), 'utf8')) as unknown
+      const out = await init(ref, ie(), { yes: true, ci: false }, say)
+      const { backup } = out.applied.find(d => d.kind === 'whole')!
+      rmSync(join(paths(w.env).home, 'backups'), { recursive: true })
+      await undoAll()
+      assert.equal(readFileSync(join(w.repo, 'CLAUDE.md'), 'utf8'), own)
+      assert.deepEqual(JSON.parse(readFileSync(join(claude(), 'settings.json'), 'utf8')), settings)
+      assert.ok(!existsSync(skill))
+      assert.ok(said.includes(`! ${ct('uninstall.backupGone', { file: skill, backup: backup! })}`), said.join('\n'))
+      assert.deepEqual(await leftInLog(), [])
+    })
+
+    test('a file that cannot be deleted is not counted as undone: it is named with why and how, and stays in the log (T-126)', async () => {
+      const files = [join(w.repo, 'CLAUDE.md'), join(claude(), 'skills', 'project-pm', 'SKILL.md')]
+      const before = snapshot(w.home, w.repo)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const all = (await readLog(w.env)).entries.length
+      const restore = patchFs(fsp => {
+        const remove = fsp.unlink as unknown as (file: unknown) => Promise<unknown>
+        Object.assign(fsp, { unlink: async (file: unknown) => (files.includes(String(file)) ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : remove(file)) })
+      })
+      try {
+        assert.equal(await undoAll(), all - 2)
+      } finally {
+        restore()
+      }
+      assert.deepEqual((await leftInLog()).sort(), ['text', 'whole'])
+      assert.ok(said.includes(ct('uninstall.partly', { n: all - 2, left: 2 })), said.join('\n'))
+      for (const file of files) saidThat(file, 'EBUSY: resource busy', 'uninstall --yes')
+      // A person may have text of their own in CLAUDE.md: nothing tells them to delete the file.
+      saidThat(files[0]!, lang === 'en' ? 'not the whole file' : '不要刪掉整個檔案')
+      assert.equal(await undoAll(), 2)
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    test('an MCP server or git alias that is not taken out is said, with the command that does it, and stays in the log (T-126)', async () => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const run = fakeClaude(w.home, hostWith())
+      const stuck: InstallEnv['run'] = async (argv, cwd, ms) => (argv.includes('remove') || argv.includes('--unset') ? null : run(argv, cwd, ms))
+      await undoAll({ run: stuck })
+      assert.deepEqual((await leftInLog()).sort(), ['alias', 'mcp'])
+      saidThat('claude mcp remove --scope user project-pm')
+      saidThat('git config --local --unset alias.pm')
+      // Claude Code cannot be found at all.
+      await undoAll({ run: fakeClaude(w.home, hostWith(), { installed: false }) })
+      assert.deepEqual(await leftInLog(), ['mcp'])
+      saidThat('claude mcp remove --scope user project-pm')
+      // Taken out by hand: there is nothing left to undo.
+      await run(['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm'], w.home, 1000)
+      assert.equal(await undoAll(), 1)
+      assert.deepEqual(await leftInLog(), [])
+    })
+
+    test('an MCP server Claude Code neither lists nor takes out is not said to be taken back, and stays in the log (T-126)', async () => {
+      const run = fakeClaude(w.home, hostWith())
+      const stuck: InstallEnv['run'] = async (argv, cwd, ms) => (argv.includes('remove') ? null : argv[1] === 'mcp' && argv[2] === 'list' ? 'nothing' : run(argv, cwd, ms))
+      const out = await init(ref, ie({ run: stuck }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [ct('init.mcpNotOut', { reason: ct('uninstall.mcpLeft', { command: 'claude mcp remove --scope user project-pm' }) })])
+      assert.ok((await leftInLog()).includes('mcp'))
+    })
+
+    test('settings.json damaged since init: uninstall stops before anything is undone, and works once it is put right (T-126)', async () => {
+      const file = join(claude(), 'settings.json')
+      const before = snapshot(w.home, w.repo)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const whole = readFileSync(file)
+      writeFileSync(file, whole.subarray(0, -4))
+      const damaged = snapshot(w.home, w.repo)
+      const entries = await leftInLog()
+      for (const yes of [false, true]) {
+        await assert.rejects(uninstall(ref, ie(), { yes, hooksOnly: false }, say), (err: Error) => err.message.includes(file) && (lang === 'en' ? /cannot be understood.*it stops here/ : /讀不懂.*先停在這裡/).test(err.message))
+        assert.deepEqual(snapshot(w.home, w.repo), damaged)
+        assert.deepEqual(await leftInLog(), entries)
+      }
+      writeFileSync(file, whole)
+      await undoAll()
+      assert.deepEqual(snapshot(w.home, w.repo), before)
+    })
+
+    test('a CLAUDE.md with one of init\'s two marks gone is left as it is, and it is said how to finish by hand (T-126)', async () => {
+      const file = join(w.repo, 'CLAUDE.md')
+      for (const mark of [START, END]) {
+        write(file, '# Acme\n')
+        await init(ref, ie(), { yes: true, ci: false }, say)
+        const text = `${readFileSync(file, 'utf8').replace(`${mark}\n`, '')}\nShip on Fridays.\n`
+        writeFileSync(file, text)
+        await undoAll()
+        assert.equal(readFileSync(file, 'utf8'), text)
+        assert.deepEqual(await leftInLog(), ['text'])
+        saidThat(ct('uninstall.marksBroken', { file, start: START, end: END }), 'uninstall --yes')
+        write(file, '# Acme\nShip on Fridays.\n')
+        await undoAll()
+        assert.equal(readFileSync(file, 'utf8'), '# Acme\nShip on Fridays.\n')
+        assert.deepEqual(await leftInLog(), [])
+      }
+    })
+
+    test('a person\'s text after a section whose end mark is gone survives an update and uninstall (T-126)', async () => {
+      const file = join(w.repo, 'CLAUDE.md')
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      writeFileSync(file, `${readFileSync(file, 'utf8').replace(END, '')}\nShip on Fridays.\n`)
+      for (const self of [[newer()], [older()]]) {
+        assert.deepEqual((await init(ref, ie({ self }), { yes: true, ci: false }, say)).failed, [])
+        assert.ok(readFileSync(file, 'utf8').includes('\nShip on Fridays.\n'))
+      }
+      writeFileSync(file, `${readFileSync(file, 'utf8')}Use pnpm.\n`)
+      await undoAll()
+      assert.match(readFileSync(file, 'utf8'), /\nShip on Fridays\.\n[^]*Use pnpm\.\n$/)
+      saidThat(ct('uninstall.marksBroken', { file, start: START, end: END }))
+    })
+
+    test('an old AGENTS.md section with a mark gone does not stop init: it is left, and said (T-126)', async () => {
+      await v1Install()
+      const file = join(w.repo, 'AGENTS.md')
+      const text = readFileSync(file, 'utf8').replace(END, '')
+      writeFileSync(file, text)
+      said = []
+      const out = await init(ref, ie({ now: Date.now() + 1000 }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      assert.equal(readFileSync(file, 'utf8'), text)
+      saidThat(ct('uninstall.marksBroken', { file, start: START, end: END }))
+    })
+
+    test('a skill that was there before init and was changed after it is kept, and uninstall says so (T-126)', async () => {
+      const skill = join(claude(), 'skills', 'project-pm', 'SKILL.md')
+      write(skill, `# Acme skill\n${START}\nAcme notes\n${END}\n`)
+      const { applied } = await init(ref, ie(), { yes: true, ci: false }, say)
+      const mine = `${readFileSync(skill, 'utf8')}Ship on Fridays.\n`
+      writeFileSync(skill, mine)
+      await undoAll()
+      assert.equal(readFileSync(skill, 'utf8'), mine)
+      assert.ok(said.includes(`! ${ct('uninstall.leftChanged', { file: skill })} ${ct('uninstall.heldBefore', { backup: (applied.find(d => d.kind === 'whole') as { backup: string }).backup })}`), said.join('\n'))
+    })
+
+    test('a hook moved aside that is gone, or whose place another has taken, is said at uninstall (T-126)', async () => {
+      write(hookFile(), ownHook)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(localHook())
+      await undoAll()
+      assert.ok(said.includes(`! ${ct('uninstall.asideGone', { aside: localHook() })}`), said.join('\n'))
+      write(hookFile(), ownHook)
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      write(hookFile(), secondHook)
+      await undoAll()
+      assert.ok(said.includes(`! ${ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })}`), said.join('\n'))
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+    })
+
+    test('uninstall --json names a change for the whole computer that was not undone too (T-126)', { timeout: 60_000 }, async t => {
+      if (process.env.PROJECT_PM_BIN) return t.skip('a file is kept from being deleted for the source only')
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      const skill = join(claude(), 'skills', 'project-pm', 'SKILL.md')
+      const shut = `import { syncBuiltinESMExports } from 'node:module'
+        const fsp = process.getBuiltinModule('node:fs/promises')
+        const remove = fsp.unlink
+        fsp.unlink = async file => { if (file === ${JSON.stringify(skill)}) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }); return remove(file) }
+        syncBuiltinESMExports()`
+      const { command, args } = serverCommand('uninstall', '--yes', '--json')
+      const ran = spawnSync(command, ['--import', `data:text/javascript,${encodeURIComponent(shut)}`, ...args], { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+      const out = JSON.parse(ran.stdout) as { notes: string[]; failed: string[] }
+      assert.ok(out.failed.some(line => line.includes(skill)), ran.stdout)
+      assert.ok(out.notes.some(line => line.includes(skill) && line.includes('EBUSY')), ran.stdout)
+      assert.equal(ran.status, 1)
+    })
+
     // "Acme 規則" in Big5, and the same in UTF-16 as Notepad saves it: neither is UTF-8.
     const BIG5 = Buffer.concat([Buffer.from('# Acme '), Buffer.from([0xb3, 0x57, 0xab, 0x68]), Buffer.from('\n')])
     const UTF16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# Acme 規則\n', 'utf16le')])
