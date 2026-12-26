@@ -700,6 +700,81 @@ for (const lang of LANGS) {
       })
     }
 
+    for (const owner of ['claude-code:abc', 'local_word'] as const) {
+      test(`a work item is not closed, nor awaiting QA, where what its owner reported to the core cannot be read (${owner}, T-126)`, async () => {
+        const file = paths(w.env).actor(owner)
+        // The desktop app's own record of a session is the older one: it still says done.
+        if (owner === 'local_word') write(paths(w.env).legacySession(owner), track(owner, w.repo, { title: 'Fix the typo in order emails', report: { status: 'done', summary: 'Fixed the typo in 3 templates.' }, reportAt: NOW - 40 * 60_000, turnAt: NOW - 40 * 60_000, planAt: 0 }))
+        write(join(legacy, 'rounds', 'local_pm.json'), { sessions: { list, fetchedAt: NOW, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
+        await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, owner })
+        const close = async (more: object = {}) => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...more })).text
+        const reopen = () => ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'open', owner })
+        const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 1)!.status === 'done'
+        const reported = async (status: string) => void (await reportTool(w.ctx(owner), { status, summary: 'The Acme mail templates are locked' }))
+        const board = async () => {
+          const { text, json } = await boardOf(w.ctx('local_pm'), ref, false)
+          const tag = lang === 'en' ? '- [Owner to check] Work item T-01 "Fix the typo in order emails": ' : '- [負責人待確認] 工作項目 T-01「Fix the typo in order emails」：'
+
+          return { qa: json.items.find(i => i.id === 1)!.qaShown, said: text.split('\n').filter(line => line.startsWith(tag)).join('\n') }
+        }
+        const cannotTell = lang === 'en' ? /whether the owning session ".+" has finished cannot be told: / : /無法確認負責的 Session「.+」做完了沒有：/
+        // Before any verdict: it does not count as awaiting QA.
+        mkdirSync(paths(w.env).actors, { recursive: true })
+        writeFileSync(file, '{"id": "')
+        assert.equal((await board()).qa, null)
+        rmSync(file)
+        // Nothing holds it where there is no such file, whoever else's cannot be read.
+        writeFileSync(paths(w.env).actor('claude-code:other'), '{"id": "claude-code:ot')
+        assert.equal((await board()).said, '')
+        await close()
+        assert.equal(await isDone(), true)
+        await reopen()
+        await reported('blocked')
+        const whole = readFileSync(file, 'utf8')
+        assert.match(await close(), lang === 'en' ? /reported its work is blocked/ : /回報工作卡住了/)
+        // Cut off, empty, and a record of nobody's.
+        for (const bytes of [whole.slice(0, 60), '', '{}']) {
+          writeFileSync(file, bytes)
+          const held = await board()
+          assert.match(held.said, cannotTell)
+          assert.ok(held.said.includes(file), held.said)
+          const refused = await close()
+          assert.match(refused, cannotTell)
+          assert.ok(refused.includes(file), refused)
+          assert.equal(await isDone(), false)
+          assert.equal(readFileSync(file, 'utf8'), bytes)
+        }
+        // Held open by another program: for good, then for the first look alone.
+        writeFileSync(file, whole)
+        for (const looks of [Infinity, 1]) {
+          let left = looks
+          const restore = patchFs(fsp => {
+            const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+            Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === file && left-- > 0 ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+          })
+          const shut = await close().finally(restore)
+          assert.match(shut, looks === 1 ? (lang === 'en' ? /reported its work is blocked/ : /回報工作卡住了/) : cannotTell)
+          if (looks !== 1) assert.ok(shut.includes(file) && shut.includes('EBUSY: resource busy'), shut)
+          assert.equal(await isDone(), false)
+        }
+        // The ways out of a file that stays damaged, which the refusal names: a new report of the session's, another owner, the user's word.
+        writeFileSync(file, whole.slice(0, 60))
+        const refused = await close()
+        assert.match(refused, lang === 'en' ? /report once more.*another session or agent as its owner/ : /再回報一次.*改成另一個 Session 或 Agent/)
+        assert.ok(refused.includes('force: true'), refused)
+        await close({ owner: 'claude-code:new' })
+        assert.equal(await isDone(), true)
+        await reopen()
+        await close({ force: true, note: 'Acme said it is merged' })
+        assert.equal(await isDone(), true)
+        await reopen()
+        await reported('done')
+        assert.equal((await board()).said, '')
+        await close()
+        assert.equal(await isDone(), true)
+      })
+    }
+
     test('an agent still running holds the close where the PM\'s round cannot be read, and one a sound record let go does not (T-120)', async () => {
       const file = paths(w.env).legacySession('local_pm')
       const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 2, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text

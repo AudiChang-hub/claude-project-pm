@@ -7,6 +7,7 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { isAgentId } from '../../hooks/qa'
 import { goneSessionOf, hasReport, projectKey, projectPath } from '../../hooks/sessions'
 import type { GoneSession } from '../../hooks/sessions'
 import type { AgentRecord, CiCheck, LastWord, PushCheck, Session, Track } from '../../types'
@@ -166,13 +167,12 @@ export type ProjectSessions = {
  * folder with what it reported to the core; the core's own actors (Claude Code in a terminal) are added after it.
  */
 export async function projectSessions(ref: ProjectRef, owners: string[], env: NodeJS.ProcessEnv = process.env, pmId: string | null = null, now = Date.now()): Promise<ProjectSessions> {
-  const { actors, errors } = await loadActors(env)
+  const wanted = new Set(owners.map(o => o.trim()))
+  const { actors, errors, unread } = await loadActors(env, [...wanted].filter(id => id && !isAgentId(id)))
   const actorById = new Map(actors.map(a => [a.id, a]))
   const tracks: Record<string, Track> = {}
   for (const actor of actors) tracks[actor.id] = trackOf(actor)
-  const wanted = new Set(owners.map(o => o.trim()))
   const round = await desktopRound(pmId, now, env)
-  const unread: Record<string, UnreadTrack> = {}
   const trackOfDesktop = async (id: string) => {
     const kept = await loadLegacyTrack(id, env)
     if (kept.unread && wanted.has(id)) unread[id] = kept.unread

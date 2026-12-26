@@ -714,6 +714,7 @@ export async function readTracks($: EngineInterface, list: Session[]) {
   const actorsDir = `${await coreHome($)}/actors`
   const reported = await mtimesIn($, actorsDir)
   const wanted = new Set(list.map(s => s.id))
+  const held = await read($, tracks)
   const fresh: Record<string, Track> = {}
   const emptied = new Set<string>()
   for (const id of wanted) {
@@ -723,16 +724,18 @@ export async function readTracks($: EngineInterface, list: Session[]) {
     const seen = `${own ?? ''}:${core ?? ''}`
     if (trackSeen.get(id) === seen) continue
     const kept = own === undefined ? null : await readJson<Track>($, `${dir}/${id}.json`)
-    const track = core === undefined ? kept : trackWithReport(kept, await readJson<CoreActor>($, `${actorsDir}/${encodeURIComponent(id)}.json`))
-    // Not read (a file half written): asked again next round, and what is held stands until then.
+    const actor = core === undefined ? null : await readJson<CoreActor>($, `${actorsDir}/${encodeURIComponent(id)}.json`)
+    // Not read (a file half written, or held open), either of them: asked again next round, and what is held of it
+    // stands until then (T-126).
+    const isUnread = (own !== undefined && !kept) || (core !== undefined && !actor)
+    const track = trackWithReport(kept ?? (own === undefined ? null : (held[id] ?? null)), actor ?? (core === undefined ? null : (held[id] ?? null)))
     if (!track) continue
-    trackSeen.set(id, seen)
+    if (!isUnread) trackSeen.set(id, seen)
     // An empty track would hide the transcript's last word: leave it out until it holds a report, and with it the older
     // one held, whose turn is no longer the newest (T-111).
     if (hasReport(track)) fresh[id] = track
     else emptied.add(id)
   }
-  const held = await read($, tracks)
   const isStale = Object.entries(held).some(([id, track]) => !wanted.has(id) || emptied.has(id) || !hasReport(track))
   if (Object.keys(fresh).length === 0 && !isStale) return
   await update($, tracks, all => {
@@ -2371,15 +2374,21 @@ const FORMER_AGAIN_MS = 10 * 60_000
 
 /**
  * Why a session's own record cannot be read, in words for the name its owner goes by, or null: there is none, or it
- * reads (T-126, as the core's loadLegacyTrack). This session goes by the record it holds.
+ * reads (T-126, as the core's loadLegacyTrack and loadActors): the mod's, or the core's, with what the session reported
+ * through the core's report tool. This session goes by the record it holds.
  */
 async function unreadOwner($: EngineInterface, id: string): Promise<((title: string) => string) | null> {
-  if (!SESSION_ID.test(id) || getMine()?.id === id) return null
-  const file = `${await dataDir($)}/sessions/${id}.json`
-  const copy = await readCopy($, file)
-  if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
+  if (getMine()?.id === id) return null
+  const mods = `${await dataDir($)}/sessions/${id}.json`
+  const cores = `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`
+  for (const file of SESSION_ID.test(id) ? [mods, cores] : [cores]) {
+    const copy = await readCopy($, file)
+    if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
+    if (file === mods && copy.state === 'damaged') return title => t('blocker.sessionDamaged', { title, file })
+    if (file === cores && (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string'))) return title => t('blocker.reportDamaged', { title, file })
+  }
 
-  return copy.state === 'damaged' ? title => t('blocker.sessionDamaged', { title, file }) : null
+  return null
 }
 
 /**

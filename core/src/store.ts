@@ -541,33 +541,53 @@ export async function changeActor(id: string, change: (actor: Actor | null) => A
   })
 }
 
-/** Every actor record; one that cannot be read is skipped and named in `errors`. */
-export async function loadActors(env: NodeJS.ProcessEnv = process.env): Promise<{ actors: Actor[]; errors: string[] }> {
+/** Why a session's record cannot be read, in words, for the name its owner goes by (T-122). */
+export type UnreadTrack = (title: string) => string
+
+/**
+ * Every actor record; one that cannot be read is skipped and named in `errors`. One of `owners`, sessions that own work
+ * items, is looked at again first, and `unread` says why, by its id, where it is there and still cannot be read: what
+ * it reported is not known then, which is not that it reported nothing (T-126).
+ */
+export async function loadActors(env: NodeJS.ProcessEnv = process.env, owners: string[] = []): Promise<{ actors: Actor[]; errors: string[]; unread: Record<string, UnreadTrack> }> {
   const dir = paths(env).actors
+  const actors: Actor[] = []
+  const errors: string[] = []
+  const unread: Record<string, UnreadTrack> = {}
+  const lookAgain = async (owner: string, file: string) => {
+    const copy = await readCopy(file)
+    if (copy.state === 'closed') unread[owner] = title => t('blocker.sessionShut', { title, file, reason: copy.reason })
+    else if (copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id === 'string') actors.push(copy.file as Actor)
+    else if (copy.state !== 'none') unread[owner] = title => t('blocker.reportDamaged', { title, file })
+  }
   let names: string[]
   try {
     names = (await readdir(dir)).filter(name => name.endsWith('.json'))
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { actors: [], errors: [] }
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { actors, errors, unread }
+    for (const owner of owners) await lookAgain(owner, paths(env).actor(owner))
 
-    return { actors: [], errors: [(err as Error).message] }
+    return { actors, errors: [(err as Error).message], unread }
   }
-  const actors: Actor[] = []
-  const errors: string[] = []
   for (const name of names) {
+    const file = join(dir, name)
+    const owner = owners.find(id => isSameId(`${actorFile(id)}.json`, name))
+    let failed: string | null = null
     try {
-      const one = await readJsonFile<Actor>(join(dir, name))
-      if (one && typeof one.id === 'string') actors.push(one)
+      const one = await readJsonFile<Actor>(file)
+      if (one && typeof one.id === 'string') {
+        actors.push(one)
+        continue
+      }
     } catch (err) {
-      errors.push((err as Error).message)
+      failed = (err as Error).message
     }
+    if (owner !== undefined) await lookAgain(owner, file)
+    if (failed !== null && (owner === undefined || unread[owner])) errors.push(failed)
   }
 
-  return { actors, errors }
+  return { actors, errors, unread }
 }
-
-/** Why a session's record cannot be read, in words, for the name its owner goes by (T-122). */
-export type UnreadTrack = (title: string) => string
 
 /**
  * A desktop session's track (the mod's sessions/<id>.json), read only: an owner the core's actors do not hold. `unread`
