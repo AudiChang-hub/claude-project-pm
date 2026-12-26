@@ -8122,7 +8122,10 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     const set = files.set.bind(files)
     Object.defineProperty(files, 'set', {
       value: (path: string, text: string) => {
-        if (isFull && path.includes('.damaged-')) throw new Error('ENOSPC: no space left')
+        if (isFull && path.includes('.damaged-')) {
+          if (isLeaving) set(path, '')
+          throw new Error('ENOSPC: no space left')
+        }
 
         return set(path, text)
       },
@@ -8150,6 +8153,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       },
     })
     await start()
+    let isLeaving = false
     await clock.advance(2_000)
     // Its report is not kept, and it is told so.
     expect(await tool('report', { status: 'in_progress', summary: 'Half of it' })).toMatch(lang === 'zh' ? /這次的回報沒有記下來.*local_pm\.json.*再回報一次/ : /This report was not kept.*local_pm\.json.*report again/)
@@ -8164,9 +8168,15 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   })
 }
 
+    // Tries that leave something behind go to one name, not one each.
+    isLeaving = true
+    for (let i = 0; i < 5; i++) await tool('report', { status: 'in_progress', summary: `Part ${i}` })
+    expect(kept().length).toBe(1)
+    expect(files.get(MINE)).toBe(bytes)
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
   const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
   const whole = '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n'
+    expect(kept().length).toBe(1)
   for (const [name, bytes, isShut, words] of [
     ['cannot be opened', whole, true, lang === 'zh' ? /沒有設定成功：現在打不開 (.+?)（.+?）.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be opened right now \(.+?\).*left as it is.*press the button again/],
     ['is cut off', whole.slice(0, 40), false, lang === 'zh' ? /沒有設定成功：讀不懂 (.+?) 的內容（.*沒有改它.*再按一次/ : /That did not work: (.+?) cannot be understood \(.*left as it is.*press the button again/],
