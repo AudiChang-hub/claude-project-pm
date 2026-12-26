@@ -878,6 +878,28 @@ for (const lang of LANGS) {
       })
     }
 
+    test('an update has its new hook written before the older one goes, so that a push hardly ever finds none (T-125)', async () => {
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+      const ready: boolean[] = []
+      const restore = patchFs(fsp => {
+        const rename = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            if (from === hookFile()) ready.push(hookNames().some(name => readFileSync(join(w.repo, '.git', 'hooks', name), 'utf8').includes(shCommand([newer()]))))
+
+            return rename(from, to)
+          },
+        })
+      })
+      try {
+        assert.deepEqual((await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)).failed, [])
+      } finally {
+        restore()
+      }
+      assert.deepEqual(ready, [true])
+      assert.deepEqual(hookNames(), ['pre-push'])
+    })
+
     test('an update whose hook cannot take its place leaves the older one there, as it was (T-127)', async () => {
       await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
       const was = hookDir()

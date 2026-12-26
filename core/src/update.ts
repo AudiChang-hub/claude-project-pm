@@ -18,7 +18,7 @@ import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
 import { backgroundOf } from '../../hooks/sessions'
 import { activeAt, isOfProject, trackOf } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -58,10 +58,13 @@ async function namelessRecords(env: NodeJS.ProcessEnv): Promise<string[]> {
   return nameless
 }
 
+/** Why it cannot be told who is at work: the session records that cannot be read, or name no session. */
+const unsure = async (env: NodeJS.ProcessEnv, errors: string[]) => [...errors, ...(await namelessRecords(env))]
+
 /** Who is at work in the project, as the core's own records say, in words; none when it is idle. */
 export async function atWork(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<string[]> {
   const { actors, errors } = await loadActors(env)
-  const lines = [...errors, ...(await namelessRecords(env))].map(reason => ct('update.unsure', { reason }))
+  const lines = (await unsure(env, errors)).map(reason => ct('update.unsure', { reason }))
   for (const actor of actors) {
     if (!isOfProject(actor, ref)) continue
     const isLive = (at: number) => now - at < GONE_MS
@@ -83,7 +86,7 @@ const STARTS = ['mcp', 'hooks', 'alias']
  * neither as the log says it was set up, nor as this version would write it.
  */
 async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ asks: string[]; notes: string[] }> {
-  const { changes, notes, command, hasServer } = await planInstall(ref, ie, { ci: false })
+  const { changes, notes, command } = await planInstall(ref, ie, { ci: false })
   const asks: string[] = []
   const agreed = <K extends Done['kind']>(kind: K, isIt: (e: Done & { kind: K }) => boolean) => log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
   const isSame = (a: string, b: string) => relative(a, b) === ''
@@ -95,7 +98,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
       case 'mcp': {
         const old = agreed('mcp', () => true)
         if (!old) return ct('update.askNew')
-        const now = hasServer ? await mcpNow(ie, ref.path) : { entry: null }
+        const now = await mcpNow(ie, ref.path)
         if ('unread' in now) return ct('update.askUnread', { reason: now.unread })
         const { entry } = now
         if (!entry) return ct('update.askGone')
@@ -126,10 +129,14 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         if (!agreed('whole', e => isSame(e.file, change.file))) return ct('update.askNew')
 
         return (await lookedInto(change.file))?.includes(START) ? null : ct('update.askGone')
-      case 'prepush':
-        if (!agreed('prepush', e => isSame(e.file, change.file))) return ct('update.askNew')
+      case 'prepush': {
+        const old = agreed('prepush', e => isSame(e.file, change.file))
+        if (!old) return ct('update.askNew')
+        const now = await lookedInto(change.file)
+        if (!now?.includes(SH_START)) return ct('update.askGone')
 
-        return (await lookedInto(change.file))?.includes(SH_START) ? null : ct('update.askGone')
+        return isCheckOf(now, [old.command, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
+      }
       case 'alias': {
         const old = agreed('alias', e => e.repo === change.repo)
         if (!old) return ct('update.askNew')
@@ -180,7 +187,8 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       if (asks.length) return as('ask', asks, notes)
       // The last thing looked at before anything is changed.
       const working = await atWork(ref, ie.env, ie.now)
-      if (working.length) return as('busy', working)
+      // A record that cannot be read may stay so for good: what to do about it is said too, and the mod asks less often.
+      if (working.length) return as('busy', working, (await unsure(ie.env, (await loadActors(ie.env)).errors)).length ? [ct('update.unsureHow')] : [])
       const out = await init(ref, ie, { yes: true, ci: false }, () => undefined)
 
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)

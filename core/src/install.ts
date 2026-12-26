@@ -139,6 +139,9 @@ function hookWith(text: string, command: string): string | null {
   return CHECK_LINE.test(text) ? text.replace(CHECK_LINES, () => runCheck(command)) : null
 }
 
+/** Whether the check in init's hook starts as one of `commands` has it, so that nothing a person set there goes with an update (T-125). */
+export const isCheckOf = (text: string, commands: string[]) => commands.some(command => hookWith(text, command) === text)
+
 /** The command init's hook starts, where a hook is init's to the letter: one a person wrote, or added to, is not told from it by its marker alone. */
 function commandOfOwn(text: string): string | null {
   const command = CHECK_LINE.exec(text)?.[1]
@@ -410,7 +413,8 @@ const isEmpty = async (file: string) => (await lstat(file)).isFile() && !(await 
  *
  * The limit: a hook another program renames into place in the instant between the last look at the empty file and the
  * rename over it is lost, for Node has no rename that refuses a name that is taken (T-127). A link would refuse it, but
- * a file system may have none.
+ * a file system may have none; there the empty file has no second name either, and a hook written into it in that same
+ * instant is lost too.
  */
 async function nameHook(from: string, hook: string) {
   const second = besideOf(hook)
@@ -437,10 +441,11 @@ async function nameHook(from: string, hook: string) {
 }
 
 /** Puts init's hook where there is none now, whole at once as writeAtomic does. */
-async function putHook(hook: string, text: string) {
+async function putHook(hook: string, text: string, onWritten: () => Promise<void> = async () => {}) {
   const temp = besideOf(hook)
   try {
     await writeAtomic(temp, text, { isPrivate: false })
+    await onWritten()
     await nameHook(temp, hook).catch((err: Error) => {
       throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
     })
@@ -462,13 +467,17 @@ async function replaceHook(file: string, was: string, text: string) {
     throw new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
   })
   let isLeft = false
+  let isAway = false
   try {
-    if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
     try {
-      await putHook(hook, text)
+      // The new one is written, and on the disk, before init's older one goes: a push finds no hook for as short as can be.
+      await putHook(hook, text, async () => {
+        if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
+        isAway = true
+      })
     } catch (err) {
       // As it was, unless another has the name by now: without either, git would run none.
-      await alsoNamed(own, hook).catch((stuck: NodeJS.ErrnoException) => (isLeft = stuck.code !== 'EEXIST'))
+      if (isAway) await alsoNamed(own, hook).catch((stuck: NodeJS.ErrnoException) => (isLeft = stuck.code !== 'EEXIST'))
       throw err
     }
     if (await isOwn(own)) return
@@ -635,7 +644,7 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hasServer: boolean }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -659,14 +668,12 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   // Read first: settings that cannot be read, or understood, do not say that no mod is installed (T-126).
   const settings = settingsIn(settingsFile, await checkReadable(settingsFile))
   const isOldMod = isModInstalled(ie, settings) && !isModOnCore(ie, settings)
-  let hasServer = false
   if (!hasClaude) notes.push(ct('init.noClaude'))
   if (isOldMod) notes.push(ct('init.modInstalled'))
   else {
     if (isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
     if (claude) {
       const existing = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
-      hasServer = existing !== null
       if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
@@ -725,7 +732,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     }
   }
 
-  return { changes, notes, command, hasServer }
+  return { changes, notes, command }
 }
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
@@ -844,6 +851,16 @@ async function placeProgram(from: string, to: string) {
   }
 }
 
+/**
+ * Why a text is no JSON object, without a word of what is in it: the parser's own reason may quote it, and a value there
+ * may be a key of the person's (T-125). What it says of the syntax alone is kept, else the place, where it says one.
+ */
+function plainReason(reason: string): string {
+  if (/^(?:JSON Parse error: )?(?:not a JSON object|Expected|Bad |Unterminated|Exponent part|No number|Unexpected (?:end|EOF|non-whitespace))[^"]*$/.test(reason)) return reason
+
+  return ['not valid JSON', /\bat position \d+(?: \(line \d+ column \d+\))?$/.exec(reason)?.[0]].filter(Boolean).join(' ')
+}
+
 /** Claude Code's settings. A person writes them by hand: `hooks`, and whatever is in it, may be of any shape (T-126). */
 type Settings = { hooks?: unknown; enabledPlugins?: Record<string, unknown> } & Record<string, unknown>
 
@@ -855,7 +872,7 @@ function settingsIn(file: string, text: string | null): Settings {
   if (!text?.trim()) return {}
   const found = projectIn(text)
   if ('value' in found) return found.value as Settings
-  throw new UnreadFileError(ct('install.settingsDamaged', { file, reason: found.reason }))
+  throw new UnreadFileError(ct('install.settingsDamaged', { file, reason: plainReason(found.reason) }))
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -956,6 +973,9 @@ const claudeJson = (ie: InstallEnv) => join(ie.env.CLAUDE_CONFIG_DIR?.trim() || 
 /** Whether what `claude mcp get` says of project-pm is about a setting of one folder, which is not init's. */
 const isOfFolder = (said: string) => /Scope:\s*(Local|Project)\b/i.test(said)
 
+/** How long Claude Code has to answer about its servers. */
+const MCP_MS = 20_000
+
 /**
  * The project-pm server of the person's own scope, with all that is set in it; null where there is none, or why it cannot be
  * told: `claude mcp get` does not say everything, so it is read where Claude Code keeps it.
@@ -970,7 +990,10 @@ export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Reco
     return { unread: err instanceof Error ? err.message : String(err) }
   }
   const claude = await claudeProgram(ie, cwd)
-  const said = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], cwd, 20_000))
+  const began = Date.now()
+  const said = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], cwd, MCP_MS))
+  // No answer in time is not "there is none".
+  if (claude && said === null && Date.now() - began >= MCP_MS - 500) return { unread: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
 
   return said && !isOfFolder(said) ? { unread: ct('install.mcpUnseen', { file }) } : { entry: null }
 }
@@ -1413,13 +1436,16 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       if ('unread' in was) {
         // What it held is not known: it starts the older program again, and that is not said to be all of it.
         const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
+        let isSet = false
         const back = async () => {
-          if (old) await apply({ kind: 'mcp', command: old.command }, ie, ref)
-          else await undo({ ...change, at: ie.now }, ie)
+          if (old) {
+            await apply({ kind: 'mcp', command: old.command }, ie, ref)
+            isSet = true
+          } else await undo({ ...change, at: ie.now }, ie)
           throw new Error(was.unread)
         }
 
-        return { what, back, how: async () => (old ? ct('init.howMcpUnread', { command: shCommand(old.command) }) : '') }
+        return { what, back, how: async () => (old ? ct(isSet ? 'init.howMcpUnread' : 'init.howMcpUnset', { command: shCommand(old.command) }) : '') }
       }
       const { entry } = was
       if (entry) return { what, back: () => putMcpBack(entry, ie, ref.path), how: () => howToPutMcpBack(entry, ie) }
