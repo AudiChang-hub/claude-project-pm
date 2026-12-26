@@ -372,7 +372,7 @@ async function isSameHook(a: string, b: string): Promise<boolean> {
 async function takeAway(hook: string, isIt: (held: string) => Promise<boolean>): Promise<boolean> {
   const held = besideOf(hook)
   try {
-    await rename(hook, held)
+    await renameOver(hook, held)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw err
@@ -407,6 +407,10 @@ const isEmpty = async (file: string) => (await lstat(file)).isFile() && !(await 
  * Renames `from` to `hook`, a name nothing has: OtherHookError where something has it, or takes it meanwhile (T-127).
  * An empty file takes the name first, which the system allows only where it is free. That file has a second name too:
  * what another program writes into it up to the last moment is still there under that one, and gets the name.
+ *
+ * The limit: a hook another program renames into place in the instant between the last look at the empty file and the
+ * rename over it is lost, for Node has no rename that refuses a name that is taken (T-127). A link would refuse it, but
+ * a file system may have none.
  */
 async function nameHook(from: string, hook: string) {
   const second = besideOf(hook)
@@ -442,6 +446,36 @@ async function putHook(hook: string, text: string) {
     })
   } finally {
     await unlink(temp).catch(() => {})
+  }
+}
+
+/**
+ * Puts `text` in the place of init's own hook, whose text was `was` when it was last read: OtherHookError, with
+ * nothing written over, where another program has put its own there since (T-127). Through a link, the file it leads to.
+ */
+async function replaceHook(file: string, was: string, text: string) {
+  const hook = (await linkedFile(file)) ?? file
+  const isOwn = async (held: string) => (await lookedInto(held)) === was
+  // init's has a second name meanwhile: it is back if this fails, and what is written into it up to the last moment is seen.
+  const own = besideOf(hook)
+  await alsoNamed(hook, own).catch((err: NodeJS.ErrnoException) => {
+    throw new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+  })
+  let isLeft = false
+  try {
+    if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
+    try {
+      await putHook(hook, text)
+    } catch (err) {
+      // As it was, unless another has the name by now: without either, git would run none.
+      await alsoNamed(own, hook).catch((stuck: NodeJS.ErrnoException) => (isLeft = stuck.code !== 'EEXIST'))
+      throw err
+    }
+    if (await isOwn(own)) return
+    await renameOver(own, hook)
+    throw new OtherHookError()
+  } finally {
+    if (!isLeft) await unlink(own).catch(() => {})
   }
 }
 
@@ -1001,8 +1035,11 @@ async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv): 
   }
 }
 
+/** What a run did at the pre-push hook, for its way back (T-127): moved a person's aside, where it is still, and put init's own there. */
+type HookTrace = { isMoved?: boolean; isPut?: boolean }
+
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
-export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
+export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, trace: HookTrace = {}): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
   const at = ie.now
   const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
@@ -1067,11 +1104,16 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const was = isOursAlready ? await stat(change.file) : null
       if (isMoved) {
         await untilOldEnough(change.file)
-        await moveAside(change.file)
+        await moveAside(change.file).catch((err: Error) => {
+          trace.isMoved = err instanceof HookLeftError
+          throw err
+        })
+        trace.isMoved = true
       }
       try {
-        if (isOursAlready) await writeThrough(change.file, hookWith(prior, change.command)!)
+        if (isOursAlready) await replaceHook(change.file, prior, hookWith(prior, change.command)!)
         else await putHook(change.file, prePushScript(change.command))
+        trace.isPut = true
         // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
         if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
         if (process.platform !== 'win32') await chmod(change.file, 0o755)
@@ -1079,6 +1121,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
         // Without init's hook, git would run none: the person's gets its name back (T-126).
         const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
         if (left !== null) throw new HookLeftError(err as Error, left)
+        trace.isMoved = false
         throw err instanceof OtherHookError ? new Error(ct('init.hookAppeared', { file: change.file })) : err
       }
 
@@ -1354,9 +1397,10 @@ async function howToPutBack(ie: InstallEnv, file: string, before: string | null)
  * How to put back what `change` is about to change (T-74), read before it runs: a file's text (or that it was not
  * there; a git hook someone else's file was moved aside for, moved back), a program not there yet removed, the MCP
  * server and the git alias as they were, with what a person had set in them (T-125). A v1.0 section taken out goes
- * back too: the log that is put back has it.
+ * back too: the log that is put back has it. `trace` is what this run does at the hook: one another program puts there
+ * meanwhile is not this run's to take back (T-127).
  */
-async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog): Promise<WayBack> {
+async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog, trace: HookTrace): Promise<WayBack> {
   const what = 'file' in change ? change.file : describe(change).replace(/^• /, '')
   switch (change.kind) {
     case 'copy': {
@@ -1402,22 +1446,36 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       // Its mode too (T-78): writeAtomic makes a new file, so a git hook would come back without its executable bits.
       const mode = prior === null ? null : (await stat(change.file)).mode & 0o7777
       const aside = asideOf(change.file)
-      const wasAside = change.kind === 'prepush' && (await isThere(aside))
       const wasThere = await isThere(change.file)
 
-      const isMovedAside = async () => change.kind === 'prepush' && !wasAside && (await isThere(aside))
+      const isMovedAside = async () => !!trace.isMoved && (await isThere(aside))
 
       return {
         what,
         back: async () => {
           if (await isMovedAside()) return nameBack(change.file)
-          // One that appeared meanwhile is not this run's to take away (T-127).
-          if (prior === null) return wasThere || change.kind === 'retire' || (change.kind === 'prepush' && (await isOtherHook(change.file))) ? undefined : unlinkMade(change.file)
+          if (prior === null) {
+            if (wasThere || change.kind === 'retire') return
+            // One that appeared meanwhile is not this run's to take away (T-127).
+            if (change.kind === 'prepush') await takeAway(change.file, async held => !(await isOtherHook(held)))
+            else await unlinkMade(change.file)
+
+            return
+          }
           if (change.kind === 'prepush') {
             // A person's own hook is only ever moved aside: it is still there, as it was.
             if (!prior.includes(SH_START)) return
             const now = await lookedInto(change.file).catch(() => null)
-            if (now !== null && now !== prior && now !== hookWith(prior, change.command)) throw new OtherHookError()
+            const isGone = now === null && !(await isThere(change.file))
+            // What stands there is as this run found it, or another program's: nothing of this run's is to be put back.
+            if (!trace.isPut && !isGone) return
+            const put = hookWith(prior, change.command)!
+            if (isGone) await putHook(change.file, prior)
+            else if (now !== prior && now !== put) throw new OtherHookError()
+            else if (now !== prior) await replaceHook(change.file, put, prior)
+            if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
+
+            return
           }
           // One this run never got to change needs no writing, which may be what failed.
           if ((await textOf(change.file).catch(() => null)) !== prior) await writeThrough(change.file, prior)
@@ -1482,7 +1540,8 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // a first setup throws as before (its log keeps what was made, for uninstall).
   try {
     for (const change of changes) {
-      if (isReinstall) wayBack.push(await undoStepOf(change, ie, ref, before))
+      const trace: HookTrace = {}
+      if (isReinstall) wayBack.push(await undoStepOf(change, ie, ref, before, trace))
       try {
         if (change.kind === 'retire') {
           // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
@@ -1498,7 +1557,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           retired += 1
           continue
         }
-        const { prior, isMoved, isOurs, note, ...done } = await apply(change, ie, ref)
+        const { prior, isMoved, isOurs, note, ...done } = await apply(change, ie, ref, trace)
         applied.push(done)
         if (note) {
           notes.push(note)
