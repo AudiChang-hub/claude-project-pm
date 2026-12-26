@@ -1922,7 +1922,11 @@ export function goneSessionOf(id: string, kept: Track | null | undefined, heard:
   const session: Session = { id, title: track?.title || id, cwd: track?.cwd ?? '', isRunning: false, lastActivityAt, isPinned: false, hasOpenPr: false }
   const live = track && liveTracks([session], { [id]: track }, word ? { [id]: word } : {})[id]
 
-  const cut = track && cutOf(track, Date.parse(lastActivityAt) || 0)
+  const at = Date.parse(lastActivityAt) || 0
+  // Turns its record missed ended with those words (liveTracks): a task list changed or background work started before
+  // them holds nothing (T-118), unless they say it waits. A turn known to have started still has to be said done.
+  const isTold = live !== track && !word?.isWaiting
+  const cut = track && cutOf(isTold ? { ...track, turnAt: at, background: track.background?.filter(task => task.at > at) } : track, at)
 
   // What it ran in the background ended with it.
   return { session, track: live && { ...live, background: [] }, word, ...(cut ? { cut } : {}) }

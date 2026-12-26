@@ -7992,3 +7992,33 @@ for (const lang of ['zh', 'en'] as const) {
     })
   }
 }
+
+// ── T-118: what the QA of 1.7.0 left to follow ──
+
+for (const lang of ['zh', 'en'] as const) {
+  const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
+  // Its record ends 20 minutes ago; its transcript was read 10 minutes ago, turns the mod never saw later.
+  const missed = { turnAt: BACK_AT, planAt: BACK_AT }
+  const planned = { plan: [{ content: 'Write the tests', status: 'completed' }], turnAt: BACK_AT - 60_000, planAt: BACK_AT }
+  const finished = { said: 'Coupon field added, tests pass.' }
+  const waiting = { said: 'The load test is still running in the background; waiting for it to finish.', isWaiting: true }
+  for (const [name, kept] of [
+    ['background work', { track: { ...missed, background: BACK }, word: finished }],
+    ['a task list changed after its last recorded turn', { track: planned, word: finished }],
+  ] as const) test(`T-118 (${lang}): an archived owner whose later words say it finished is not held by what an older turn left (${name})`, options, async ($, on) => {
+    const w = await goneWorld($, on, lang, kept)
+    expect(await w.call('board')).toContain(lang === 'zh' ? '[待 QA]' : '[Awaiting QA]')
+    await w.close()
+    expect(w.status()).toBe('done')
+  })
+  for (const [name, kept, why] of [
+    ['its later words wait on that work', { track: { ...missed, background: BACK }, word: waiting }, () => t('blocker.why.goneWaiting', { tasks: 'acme dev server' })],
+    ['work it started after those words', { track: { ...missed, background: [{ ...BACK[0]!, at: NOW - 590_000 }] }, word: finished }, () => t('blocker.why.goneWaiting', { tasks: 'acme dev server' })],
+    ['a turn under way', { track: { ...missed, turnStartedAt: BACK_AT + 60_000 }, word: { said: 'The tests come next.' } }, () => t('blocker.why.goneInTurn')],
+    ['its later turn ended in an error', { track: { ...missed, background: BACK }, word: { said: 'API Error: 500', isError: true } }, () => t('blocker.why.error')],
+  ] as const) test(`T-118 (${lang}): an archived owner behind its transcript that had not finished is still held (${name})`, options, async ($, on) => {
+    const w = await goneWorld($, on, lang, kept)
+    expect(await w.close()).toContain(why())
+    expect(w.status()).toBe('open')
+  })
+}
