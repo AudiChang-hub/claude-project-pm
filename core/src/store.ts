@@ -33,6 +33,11 @@ const LOCK_WAIT_MS = 15_000
  * one whose old lock may not be cleared: a folder that lets nothing in it be changed (T-122).
  */
 const REFUSED_WAIT_MS = 2_000
+/**
+ * How long one process may take a lock again and again before it leaves it to those that wait, and how long it leaves it
+ * then: longer than a waiter's pause between two tries, so that each of them tries meanwhile (T-130).
+ */
+const TURN_MS = 50
 
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
@@ -74,6 +79,25 @@ export async function closeHome(env: NodeJS.ProcessEnv = process.env) {
 
 export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/**
+ * This process's turn at each lock it took: since when, and when it last let go of it. The wait for the
+ * lock counts as part of it: one that had to wait for the others gives way to them again after one write.
+ */
+const turns = new Map<string, { since: number; freedAt: number }>()
+
+/**
+ * Leaves a lock alone for a moment where this process has had it for a whole turn (T-130). One that writes again and
+ * again took it back within a millisecond of letting go of it, and those that wait, which only look now and then, were
+ * kept out for seconds. A few writes in a row wait for nothing.
+ */
+async function giveWay(lock: string) {
+  const turn = turns.get(lock)
+  if (!turn || turn.freedAt - turn.since < TURN_MS) return
+  const free = Date.now() - turn.freedAt
+  // Below 0, the clock was set back.
+  if (free >= 0 && free < TURN_MS) await sleep(TURN_MS - free)
+}
+
 /** Runs `fn` holding `<file>.lock`, made with the exclusive flag; a lock older than STALE_LOCK_MS is cleared. */
 export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`
@@ -81,6 +105,8 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const started = Date.now()
   let refusedSince: number | null = null
+  await giveWay(lock)
+  const askedAt = Date.now()
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lock, 'wx', 0o600)
@@ -133,6 +159,8 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
     // Held longer than STALE_LOCK_MS, another may have taken it since: that one's is left (T-113).
     const held = await readFile(lock, 'utf8').catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : mine))
     if (held === mine) await unlink(lock).catch(() => {})
+    const turn = turns.get(lock)
+    turns.set(lock, { since: turn && askedAt - turn.freedAt < TURN_MS ? turn.since : askedAt, freedAt: Date.now() })
   }
 }
 

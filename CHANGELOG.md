@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- Where many sessions write to one project at once, none is refused any more for having waited 15 seconds: one that wrote again and again took the file back within a millisecond each time and kept the others out. It now leaves it to them for a moment after its turn; a few writes in a row still wait for nothing (T-130).
+
 ## [1.7.3] - 2026-12-27
 
 ### Fixed
