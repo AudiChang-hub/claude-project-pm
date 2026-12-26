@@ -50,6 +50,7 @@ const zhTW = {
   'error.noTranscript': '讀不到紀錄',
   'error.cannotStart': '開不了新 Session',
   'log.cannotWrite': 'project-pm: 寫不進 Session 紀錄：{reason}',
+  'log.recordShut': 'project-pm: 現在打不開 Session 紀錄 {file}（{reason}）。先不寫入，等打得開再繼續記錄。',
   'log.cannotRegister': 'project-pm: 無法重新註冊 PM 工具：{reason}',
 
   // Toasts.
@@ -119,6 +120,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'tool.report.ci': '還在跑的 CI：GitHub Actions run 的網址或 id。',
   'tool.report.next': '下一步或在等什麼（選填）。',
   'tool.report.detail': '完整說明（選填，Markdown）：做法、驗證、數字、取捨。會存成檔案，PM 只會看到路徑。',
+  'report.recordShut': '這次的回報沒有記下來：現在打不開這個 Session 的紀錄檔 {file}，檔案沒有被改動。請過一會兒再回報一次；如果一直這樣，請使用者看是不是別的程式（例如備份或防毒軟體）正在使用它。',
   'report.saved': '已回報給 PM：{status}。',
   'report.savedDetail': '已回報給 PM：{status}。詳細內容已存到 {path}，給 PM 的訊息附上這個路徑即可。',
   'report.badStatus': 'status 要是 done、in_progress、blocked、waiting_user、waiting_ci 或 waiting_release。',
@@ -134,6 +136,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'data.damagedMods': '[資料檔壞過] 桌面版的那一份資料檔 {file} 壞掉了，讀不出來（通常是寫入時剛好斷電或當機），Project PM 用核心的那一份（{used}）繼續。核心沒有連線的期間在桌面版記下的內容可能不在裡面，請看一下工作項目有沒有少。{kept}',
   'data.damagedInPlace': '壞掉的檔案還在原位，下次有改動時會先換一個檔名保留下來，不會被刪除或蓋掉。',
   'data.damagedKept': '壞掉的檔案沒有刪除，保留在 {kept}。',
+  'data.recordDamaged': '這個 Session 的紀錄檔 {file} 壞掉了，讀不出來（通常是寫入時剛好斷電或當機）。Session 可以照常工作，紀錄從現在重新開始；之前的步驟、回報和 Agent 紀錄不在新的紀錄裡。{kept}',
   'data.cannotKeep': '桌面版的資料檔 {file} 壞掉了，要先把它換一個檔名保留下來才會寫新的，但保留不成（{reason}），所以這次什麼都沒有改。請看磁碟是不是滿了、你的帳號能不能在那個資料夾裡建立檔案，然後再試一次。',
 
   // Becoming the PM, stepping down, starting a PM session, archiving.
@@ -774,6 +777,7 @@ const en: Record<MessageKey, string> = {
   'error.noTranscript': 'Could not read the transcript',
   'error.cannotStart': 'Could not start a new session',
   'log.cannotWrite': 'project-pm: could not write the session record: {reason}',
+  'log.recordShut': 'project-pm: the session record {file} cannot be opened right now ({reason}). Nothing is written to it until it can be.',
   'log.cannotRegister': 'project-pm: could not register the PM tools again: {reason}',
 
   'toast.asking': '"{title}" is waiting on you',
@@ -840,6 +844,7 @@ Delivery: pending (what it waits on)`,
   'tool.report.detail': 'The full account (optional, Markdown): how, how it was checked, numbers, trade-offs. Saved to a file; the PM sees its path only.',
   'tool.report.ci': 'The CI still running: a GitHub Actions run URL or id.',
   'tool.report.next': 'The next step or what it waits on (optional).',
+  'report.recordShut': "This report was not kept: this session's record, {file}, cannot be opened right now, and was left as it is. Wait a moment and report again. If it keeps happening, ask the user to check whether another program (a backup or an antivirus, say) is using it.",
   'report.saved': 'Reported to the PM: {status}.',
   'report.savedDetail': 'Reported to the PM: {status}. The detail is saved to {path}; a message to the PM needs only that path.',
   'report.badStatus': 'status must be done, in_progress, blocked, waiting_user, waiting_ci or waiting_release.',
@@ -854,6 +859,7 @@ Delivery: pending (what it waits on)`,
   'data.damagedMods': '[data file was damaged] The desktop app\'s copy of this project\'s data, {file}, is damaged and cannot be read (usually a power cut or a crash while it was being written), so Project PM went on with the core\'s copy ({used}). What was recorded in the desktop app while the core was not connected may be missing: look whether any work item is. {kept}',
   'data.damagedInPlace': 'The damaged file is still in its place; the next change first keeps it under another name, and never deletes it or writes over it.',
   'data.damagedKept': 'The damaged file was not deleted: it is kept at {kept}.',
+  'data.recordDamaged': 'This session\'s record, {file}, is damaged and cannot be read (usually a power cut or a crash while it was being written). The session goes on working, with a new record from now on; its earlier steps, reports and agents are not in it. {kept}',
   'data.cannotKeep': 'The desktop app\'s data file {file} is damaged. It has to be kept under another name before a new one is written, and that failed ({reason}), so nothing was changed. Check that the disk is not full and that your account can create files in that folder, then try again.',
 
   'claim.noId': "This session's id is not available (perhaps it is not in the desktop app), so it cannot be the PM.",

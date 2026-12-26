@@ -8090,3 +8090,75 @@ for (const lang of ['zh', 'en'] as const) {
     })
   }
 }
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const MINE = `${DIR}/sessions/local_pm.json`
+  const own = JSON.stringify(track('local_pm', { agents: [{ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, state: 'done', startedAt: NOW - 600_000 }] }))
+  for (const [name, bytes] of [['empty', ''], ['cut off', own.slice(0, 150)], ['no record', '[]']] as const) {
+    test(`T-118 (${lang}): this session's own record ${name}: it is kept under another name first, the session says so and goes on`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, bytes]])
+      const { clock, toasts, start, tool, kept } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(2_000)
+      expect(kept().length).toBe(1)
+      expect(kept()[0]!.startsWith(`${MINE}.damaged-`)).toBe(true)
+      expect(files.get(kept()[0]!)).toBe(bytes)
+      expect(toasts.length).toBe(1)
+      expect(toasts[0]).toMatch(lang === 'zh' ? /這個 Session 的紀錄檔 .*壞掉了.*照常工作/ : /This session's record, .*is damaged.*goes on working/)
+      expect(toasts[0]).toContain(kept()[0]!.split('/').pop()!)
+      // It goes on: what it reports is kept, in a sound record, and the damaged one stays.
+      await tool('report', { status: 'done', summary: 'Acme coupon field added' })
+      expect(JSON.parse(files.get(MINE)!)).toMatchObject({ id: 'local_pm', report: { status: 'done', summary: 'Acme coupon field added' } })
+      expect(kept().length).toBe(1)
+    })
+  }
+
+  test(`T-118 (${lang}): a damaged record that cannot be kept under another name is not written over, and the session goes on`, opts, async ($, on) => {
+    const bytes = own.slice(0, 150)
+    const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, bytes]])
+    let isFull = true
+    const { clock, toasts, start, tool, kept } = damagedWorld($, on, files)
+    const set = files.set.bind(files)
+    Object.defineProperty(files, 'set', {
+      value: (path: string, text: string) => {
+        if (isFull && path.includes('.damaged-')) throw new Error('ENOSPC: no space left')
+
+        return set(path, text)
+      },
+    })
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('report', { status: 'in_progress', summary: 'Half of it' })).not.toMatch(/ENOSPC/)
+    expect(files.get(MINE)).toBe(bytes)
+    expect(toasts).toEqual([])
+    // There is room again: the next change keeps the damaged one, and what was reported meanwhile is not lost.
+    isFull = false
+    await tool('report', { status: 'done', summary: 'All of it' })
+    expect(files.get(kept()[0]!)).toBe(bytes)
+    expect(JSON.parse(files.get(MINE)!).report.summary).toBe('All of it')
+  })
+
+  test(`T-118 (${lang}): a record that cannot be opened right now is not taken for an empty one, and is taken in once it can be`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, own]])
+    let isShut = true
+    const { clock, start, tool, kept } = damagedWorld($, on, files, {
+      read: e => {
+        if (isShut && norm(e.path) === MINE) throw new Error('EBUSY: resource busy')
+
+        return undefined
+      },
+    })
+    await start()
+    await clock.advance(2_000)
+    // Its report is not kept, and it is told so.
+    expect(await tool('report', { status: 'in_progress', summary: 'Half of it' })).toMatch(lang === 'zh' ? /這次的回報沒有記下來.*local_pm\.json.*再回報一次/ : /This report was not kept.*local_pm\.json.*report again/)
+    expect(files.get(MINE)).toBe(own)
+    isShut = false
+    await clock.advance(31_000)
+    await tool('report', { status: 'done', summary: 'All of it' })
+    const now = JSON.parse(files.get(MINE)!)
+    expect(now.report.summary).toBe('All of it')
+    expect(now.agents[0].id).toBe('a1')
+    expect(kept()).toEqual([])
+  })
+}

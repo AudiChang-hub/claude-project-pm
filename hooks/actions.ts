@@ -250,6 +250,19 @@ export async function openProject($: EngineInterface, key: string, name: string,
 }
 
 /**
+ * Keeps a damaged file's text under a name of its own beside it, and says which: only then may the file be written
+ * over. The engine has no rename, so it is copied and read back; it throws when that does not hold the same.
+ */
+async function keepAside($: EngineInterface, file: string, text: string): Promise<string> {
+  const hex = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')
+  const aside = damagedName(file, await $.clock.now(), hex)
+  await $.fs.write(aside, text)
+  if ((await $.fs.read(aside)) !== text) throw new Error(aside)
+
+  return aside
+}
+
+/**
  * Writes the mod's copy of a project; null, or why nothing was written, in words for the person (T-113). The file is
  * looked at once more first: nothing is written while the project cannot be read, and a damaged copy (the core's stands
  * in for it) is kept under a name of its own before this one takes its place. The engine this mod is tested with has no
@@ -267,11 +280,9 @@ export async function saveProject($: EngineInterface, project: ProjectFile): Pro
   // The core's copy stands, but this one may hold what the core never got.
   if (mods.copy.state === 'closed') return blockedText(project.name, { why: 'closed', file: mods.path, reason: mods.copy.reason })
   if (mods.copy.state === 'damaged') {
-    const hex = Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')
-    const aside = damagedName(mods.path, await $.clock.now(), hex)
+    let aside: string
     try {
-      await $.fs.write(aside, mods.copy.text)
-      if ((await $.fs.read(aside)) !== mods.copy.text) throw new Error(aside)
+      aside = await keepAside($, mods.path, mods.copy.text)
     } catch (err) {
       return t('data.cannotKeep', { file: mods.path, reason: reason(err) })
     }
@@ -287,15 +298,34 @@ export async function saveProject($: EngineInterface, project: ProjectFile): Pro
 /** This session's own track, kept in the module and mirrored to its file. */
 let mine: Track | null = null
 
+/** What this session's file held when it was found damaged (T-118), until it is kept under another name: nothing is written over it before. */
+let damagedMine: string | null = null
+/** The keeping of it under way: writes that come together share one. */
+let keepingMine: Promise<void> | null = null
+/** A session record that cannot be opened is logged once. */
+let isShutLogged = false
+
 export function getMine(): Track | null {
   return mine
 }
 
 export async function saveMine($: EngineInterface) {
   if (!mine) return
-  const track = mine
+  const file = `${await dataDir($)}/sessions/${mine.id}.json`
   try {
-    await $.fs.write(`${await dataDir($)}/sessions/${track.id}.json`, JSON.stringify(track))
+    // Kept first; while that fails, the session goes on with what it holds in memory, and each change tries again.
+    if (damagedMine !== null) {
+      keepingMine ??= keepAside($, file, damagedMine)
+        .then(kept => {
+          damagedMine = null
+          $.ui.toast(t('data.recordDamaged', { file, kept: t('data.damagedKept', { kept }) }))
+        })
+        .finally(() => {
+          keepingMine = null
+        })
+      await keepingMine
+    }
+    await $.fs.write(file, JSON.stringify(mine))
   } catch (err) {
     $.ui.log(t('log.cannotWrite', { reason: reason(err) }))
   }
@@ -337,12 +367,23 @@ export async function changeMine($: EngineInterface, change: (track: Track) => T
 
 /**
  * Loads this session's track into the module. `me` is the host's and outlives a
- * reload of the module; `mine` does not, so each reload loads it again.
+ * reload of the module; `mine` does not, so each reload loads it again. A damaged record is never taken for none
+ * (T-118): the session goes on with an empty one, written once the damaged one is kept (saveMine). One that cannot be
+ * opened right now may be sound: nothing is taken or written until it can be, and changeMine asks again.
  */
 async function loadMine($: EngineInterface, id: string, title: string, cwd: string) {
   if (mine?.id === id) return
-  const kept = await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`)
-  const base = kept ?? { id, title, cwd, plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: '', turnAt: 0, planAt: 0 }
+  const file = `${await dataDir($)}/sessions/${id}.json`
+  const copy = await readCopy($, file)
+  // Another call may have loaded it while this one looked again.
+  if (getMine()?.id === id) return
+  if (copy.state === 'closed') {
+    if (!isShutLogged) $.ui.log(t('log.recordShut', { file, reason: copy.reason }))
+    isShutLogged = true
+    return
+  }
+  damagedMine = copy.state === 'damaged' ? copy.text : null
+  const base = copy.state === 'sound' ? (copy.file as Track) : { id, title, cwd, plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: '', turnAt: 0, planAt: 0 }
   // `inbox`: this copy takes in update messages (session.receive), so other sessions may send it them.
   mine = { ...base, title: title || base.title, cwd: cwd || base.cwd, inbox: INBOX_VERSION }
   await saveMine($)
@@ -494,6 +535,8 @@ export async function report($: EngineInterface, input: Record<string, unknown>)
   if (!(await isReporter($))) return blocked ?? t('report.noProject')
   const made = reportOf(input)
   if (!made) return t('report.badStatus')
+  // Its record cannot be opened right now (loadMine): there is nowhere to keep the report.
+  if (self?.id && !getMine()) return t('report.recordShut', { file: `${await dataDir($)}/sessions/${self.id}.json` })
   const now = await $.clock.now()
   const detail = typeof input.detail === 'string' ? input.detail.trim() : ''
   if (detail && self?.id) {
