@@ -8424,3 +8424,73 @@ for (const lang of ['zh', 'en'] as const) {
     expect(refused).toContain(lang === 'zh' ? '分支 worktree-agent-a1 或它的 worktree 裡有回報沒寫到的 commit' : 'branch worktree-agent-a1 or its worktree holds commits its report does not name')
   })
 }
+
+// ── T-120: what the QA of 1.7.1 left to follow ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
+  const before = '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n'
+  const set = withAutoCompact(before, 300_000)!
+  for (const [name, bytes, words] of [
+    ['cannot be opened', set, lang === 'zh' ? /沒有復原：現在打不開 (.+?)（.+?）.*沒有改它.*再按一次/ : /It was not undone: (.+?) cannot be opened right now \(.+?\).*left as it is.*press the button again/],
+    ['is cut off', set.slice(0, 40), lang === 'zh' ? /沒有復原：讀不懂 (.+?) 的內容（.*沒有改它.*再按一次/ : /It was not undone: (.+?) cannot be understood \(.*left as it is.*press the button again/],
+    ['cannot be written', set, lang === 'zh' ? /沒有復原：.*fs\.write/ : /It was not undone: .*fs\.write/],
+  ] as const) {
+    test(`T-120 (${lang}): the undo of the compaction button says it undid nothing where settings.local.json ${name}, and can be tried again`, opts, async ($, on) => {
+      const files: Files = new Map([[SETTINGS, bytes]])
+      files.set(`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { autoCompactSet: { path: SETTINGS, before, at: NOW - 60_000 } })))
+      let isHeld = true
+      const counts: Counts = {
+        reads: 0,
+        calls: [],
+        writes: [],
+        read: e => {
+          if (isHeld && name === 'cannot be opened' && norm(e.path) === SETTINGS) throw new Error('EBUSY: resource busy')
+
+          return undefined
+        },
+      }
+      const put = files.set.bind(files)
+      Object.defineProperty(files, 'set', {
+        value: (path: string, text: string) => {
+          if (isHeld && name === 'cannot be written' && path === SETTINGS) throw new Error('ENOSPC: no space left')
+
+          return put(path, text)
+        },
+      })
+      const { clock, mine } = quotaWorld($, on, 'local_pm', files, { counts })
+      await $.session.start(START)
+      await clock.advance(400)
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } } as never)
+      await ui.press({ key: 'autocompact:undo' })
+      const said = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      expect(said).toMatch(words)
+      if (name !== 'cannot be written') expect(norm(words.exec(said)![1]!)).toBe(SETTINGS)
+      // Said as what went wrong, in the pane's color for it.
+      expect((await ui.find({ key: 'notice' }))!.props).toMatchObject({ borderColor: 'error' })
+      expect(files.get(SETTINGS)).toBe(bytes)
+      expect(mine().autoCompactSet).toMatchObject({ path: SETTINGS, before })
+      // It can be read and written again: the file is back, byte for byte.
+      isHeld = false
+      files.set(SETTINGS, set)
+      await clock.advance(400)
+      await ui.press({ key: 'autocompact:undo' })
+      expect(files.get(SETTINGS)).toBe(before)
+      expect(mine().autoCompactSet).toBeUndefined()
+      await ui.unmount()
+    })
+  }
+
+  test(`T-120 (${lang}): the undo of the compaction button is done where settings.local.json is gone`, opts, async ($, on) => {
+    const files: Files = new Map([[`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { autoCompactSet: { path: SETTINGS, before: null, at: NOW - 60_000 } }))]])
+    const { clock, mine } = quotaWorld($, on, 'local_pm', files)
+    await $.session.start(START)
+    await clock.advance(400)
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } } as never)
+    await ui.press({ key: 'autocompact:undo' })
+    expect((await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')).toContain(lang === 'zh' ? '已復原' : 'Undone')
+    expect(files.has(SETTINGS)).toBe(false)
+    expect(mine().autoCompactSet).toBeUndefined()
+    await ui.unmount()
+  })
+}

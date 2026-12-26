@@ -196,7 +196,7 @@ export async function renderBand<R>($: EngineInterface, e: RenderInputOf<'AboveP
 /** The last-resort button (T-48) and its undo: what happened, said in the pane's notice. */
 async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
   const text = isUndo ? await undoAutoCompact($) : await setAutoCompact($)
-  const isBad = text.startsWith(t('context.buttonFailed', { reason: '' }).trim())
+  const isBad = text.startsWith(t(isUndo ? 'context.buttonNotUndone' : 'context.buttonFailed', { reason: '' }).trim())
   await update($, notice, () => ({ tone: isBad ? 'bad' : 'good', text }))
 }
 

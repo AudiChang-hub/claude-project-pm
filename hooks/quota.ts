@@ -34,6 +34,7 @@ import {
 import type { ContextMark, UsageLike } from './context'
 import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName } from './sessions'
 import type { BoardInput } from './sessions'
+import { projectIn } from './projectfile'
 import { t } from './messages'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -478,24 +479,30 @@ export async function setAutoCompact($: EngineInterface): Promise<string> {
   return t('context.buttonDone')
 }
 
-/** The undo: the file as it was, byte for byte, when nothing else changed it since; else only the key put back. */
+/**
+ * The undo: the file as it was, byte for byte, when nothing else changed it since; else only the key put back. Where it
+ * cannot be read, understood or written, nothing is undone, and that is said: the text before stays kept, to try again (T-120).
+ */
 export async function undoAutoCompact($: EngineInterface): Promise<string> {
   const set = getMine()?.autoCompactSet
   if (!set) return t('context.buttonUndone')
+  const failed = (why: string) => t('context.buttonNotUndone', { reason: why })
   let now: string | null = null
   try {
-    now = await $.fs.read(set.path)
-  } catch {
-    now = null
+    // None is there any more: the setting went with it.
+    now = (await $.fs.exists(set.path)) ? await $.fs.read(set.path) : null
+  } catch (err) {
+    return failed(t('context.buttonShut', { path: set.path, reason: reason(err) }))
   }
   if (now !== null) {
+    if (!('value' in projectIn(now))) return failed(t('context.buttonUnreadable', { path: set.path }))
     const previous = set.before === null ? null : previousWindow(set.before)
     const wrote = withAutoCompact(set.before, BUTTON_WINDOW)
     const text = now === wrote && set.before !== null ? set.before : withoutAutoCompact(now, previous)
     try {
       await $.fs.write(set.path, text)
     } catch (err) {
-      return t('context.buttonFailed', { reason: reason(err) })
+      return failed(reason(err))
     }
   }
   await changeMine($, track => {
