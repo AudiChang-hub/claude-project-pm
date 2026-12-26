@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink, utimes } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -282,6 +282,23 @@ async function isThere(file: string): Promise<boolean> {
 
 /** The name a person's own pre-push hook is moved to for init's, which runs it from there. */
 const asideOf = (hook: string) => join(dirname(hook), 'pre-push.local')
+
+/** How long after a hook was moved aside init's own has been written at the latest. */
+const MOVED_WITHIN_MS = 1_000
+
+/**
+ * Whether the hook beside init's is one init moved aside, as far as the two files tell where its record is lost
+ * (T-126): the system notes when a file was last renamed or changed, and init writes its hook right after it renames
+ * a person's. One that was there already was last touched before that; one touched since may be either.
+ */
+async function isMovedAside(hook: string): Promise<boolean> {
+  const [ours, aside] = [await lstat(hook).catch(() => null), await lstat(asideOf(hook)).catch(() => null)]
+  if (!ours || !aside) return false
+  const later = ours.mtimeMs - aside.ctimeMs
+
+  // Set again by an update (utimes), a time may lose its last fraction.
+  return later > -10 && later < MOVED_WITHIN_MS
+}
 
 /**
  * Why init may not put its hook where one is, or null (T-126): the name a person's would be moved to is taken, and what
@@ -739,10 +756,13 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const isOursAlready = prior !== null && prior.includes(SH_START)
       const isMoved = !isOursAlready && (await isThere(change.file))
       // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
-      // stands beside it was moved aside for it, and goes back at uninstall.
-      const hasAside = isOursAlready && (await isThere(asideOf(change.file)))
+      // was moved aside for it goes back at uninstall.
+      const hasAside = isOursAlready && (await isMovedAside(change.file))
+      const was = isOursAlready ? await stat(change.file) : null
       if (isMoved) await rename(change.file, asideOf(change.file))
       await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
+      // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
+      if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
       if (process.platform !== 'win32') await chmod(change.file, 0o755)
 
       const { where: _where, ...kept } = change
@@ -898,8 +918,9 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         }
         await unlink(done.file)
       }
-      if (!done.existed) return
       const isAside = await isThere(local)
+      // A person's from before init, or one that cannot be told from it with init's record lost: it is not made the hook.
+      if (!done.existed) return isAside && !(await isThere(done.file)) ? ct('uninstall.asideLeft', { aside: local, file: done.file }) : undefined
       if (await isThere(done.file)) return isAside ? ct('uninstall.asideStays', { aside: local, file: done.file }) : undefined
       if (!isAside) return ct('uninstall.asideGone', { aside: local })
       await rename(local, done.file)
@@ -1195,9 +1216,9 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
 }
 
 /**
- * This project's pre-push hook where init's record of it is gone and a hook stands moved aside for it (T-122), as init
- * would have recorded it; else null. Only one that is init's to the letter (commandOfOwn). Nor one in a folder outside
- * the project, which others may use too.
+ * This project's pre-push hook where init's record of it is gone and another hook stands beside it (T-122), as init
+ * would have recorded it: moved aside for it, or there before (T-126); else null. Only one that is init's to the letter
+ * (commandOfOwn). Nor one in a folder outside the project, which others may use too.
  */
 async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<Done | null> {
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
@@ -1213,7 +1234,7 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   })
   const command = text === null ? null : commandOfOwn(text)
 
-  return command ? { kind: 'prepush', file, command, at: ie.now, existed: true, project: ref.key } : null
+  return command ? { kind: 'prepush', file, command, at: ie.now, existed: await isMovedAside(file), project: ref.key } : null
 }
 
 /**

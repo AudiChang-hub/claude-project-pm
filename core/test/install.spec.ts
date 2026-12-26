@@ -1303,6 +1303,58 @@ for (const lang of LANGS) {
       })
     }
 
+    /** Long enough that a file written before it is not taken for one init moved aside just then. */
+    const aWhile = () => new Promise(resolve => setTimeout(resolve, 1_300))
+    const hooksNow = () => snapshot(join(w.repo, '.git', 'hooks'))
+
+    for (const hooksOnly of [false, true]) {
+      test(`with the log lost, uninstall${hooksOnly ? ' --hooks' : ''} does not make a pre-push.local a person always had into their pre-push hook, and says where it is (T-126)`, async () => {
+        for (const isAgain of [false, true]) {
+          write(localHook(), ownHook)
+          chmodSync(localHook(), 0o755)
+          const before = hooksNow()
+          await aWhile()
+          await init(ref, ie(), { yes: true, ci: false }, say)
+          rmSync(paths(w.env).installLog)
+          if (isAgain) await init(ref, ie({ now: Date.now() + 1000 }), { yes: true, ci: false }, say)
+          said = []
+          await uninstall(ref, ie(), { yes: true, hooksOnly }, say)
+          assert.deepEqual(hooksNow(), before)
+          const why = ct('uninstall.asideLeft', { aside: localHook(), file: hookFile() })
+          assert.ok(said.includes(`! ${why}`), said.join('\n'))
+          assert.match(why, lang === 'en' ? /left where it is.*rename it to/ : /留在原處.*改名成/)
+          // Nothing more to undo there, and it stays where it is.
+          await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+          assert.deepEqual(hooksNow(), before)
+        }
+      })
+    }
+
+    test('with the log lost long after init, and after updates, the hook init moved aside still goes back (T-126)', async () => {
+      write(hookFile(), ownHook)
+      chmodSync(hookFile(), 0o755)
+      const before = hooksNow()
+      for (const isAgain of [false, true]) {
+        await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+        await aWhile()
+        await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)
+        rmSync(paths(w.env).installLog)
+        if (isAgain) await init(ref, ie(), { yes: true, ci: false }, say)
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual(hooksNow(), before)
+      }
+    })
+
+    test('with the log lost, a pre-push.local changed since init may be anyone\'s: it stays, and it is said where it is (T-126)', async () => {
+      await loseRecord()
+      await aWhile()
+      write(localHook(), secondHook)
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.deepEqual([existsSync(hookFile()), readFileSync(localHook(), 'utf8')], [false, secondHook])
+      assert.ok(said.includes(`! ${ct('uninstall.asideLeft', { aside: localHook(), file: hookFile() })}`), said.join('\n'))
+    })
+
     // ── T-74: an older core set up first, then this one's init over it ──
 
     const older = () => join(w.root, 'Acme Tools', 'project-pm-1.2.0.exe')
