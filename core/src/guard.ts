@@ -39,7 +39,7 @@ import { NotPlainPathError, localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitPath } from './project'
-import { paths, readJsonFile, withLock, writeAtomic } from './store'
+import { paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
 
 /** Larger than this, a file's bytes are not read (its size and time are compared) nor copied. */
 export const MAX_GUIDELINES_BYTES = 1024 * 1024
@@ -324,7 +324,7 @@ async function listAlert(ref: ProjectRef, alert: GuidelinesAlert, since: number,
   const list = alertsFile(ref, env)
   const words = (one: GuidelinesAlert) => JSON.stringify({ ...one, at: 0 })
   await withLock(list, async () => {
-    const kept = (await readJsonFile<{ alerts?: GuidelinesAlert[] }>(list).catch(() => null)) ?? {}
+    const kept = (await readToAdd<{ alerts?: GuidelinesAlert[] }>(list)) ?? {}
     const others = (kept.alerts ?? []).filter(one => !(one.at > since && words(one) === words(alert)))
     await writeAtomic(list, `${JSON.stringify({ alerts: [...others, alert].slice(-10) }, null, 2)}\n`)
   })

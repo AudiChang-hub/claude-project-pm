@@ -1203,6 +1203,32 @@ for (const lang of LANGS) {
       assert.deepEqual(await listed(), ['changed 4000', 'changed 5000'])
     })
 
+    test('a list of warnings that cannot be opened right now is left as it is (T-120)', async () => {
+      isShut = false
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      await bash(NOW + 1000)
+      const kept = readFileSync(await listFile(), 'utf8')
+      assert.deepEqual(await listed(), ['changed 1000'])
+      shutGuard = await listFile()
+      writeFileSync(rules(), '')
+      await bash(NOW + 2000)
+      shutGuard = null
+      assert.equal(readFileSync(await listFile(), 'utf8'), kept)
+      assert.deepEqual(readdirSync(dirname(await listFile())).filter(name => name.includes('.damaged-')), [])
+    })
+
+    test('a damaged list of warnings is kept under another name before a new one is written (T-120)', async () => {
+      isShut = false
+      writeFileSync(await listFile(), '{ "alerts": [')
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      await bash(NOW + 1000)
+      const dir = dirname(await listFile())
+      const aside = readdirSync(dir).filter(name => name.includes('.damaged-'))
+      assert.equal(aside.length, 1)
+      assert.equal(readFileSync(join(dir, aside[0]!), 'utf8'), '{ "alerts": [')
+      assert.deepEqual(await listed(), ['changed 1000'])
+    })
+
     test('where the whole data folder refuses new files, every hook answers well within the 30 seconds it is given', async () => {
       restore()
       const home = w.env.PROJECT_PM_HOME!
