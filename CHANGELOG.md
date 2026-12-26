@@ -7,6 +7,18 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-26
+
+### Fixed
+- A guidelines file that was changed without your word is told also where the warning cannot be saved: on a full disk, in a data folder your account may not write to, or where the board's list of warnings cannot be opened or written. The change was then taken for the new start and nobody was told. Claude is now told at once, or you are at the end of a turn, with a word that the board does not show it yet; the board lists it at the next look that can write. While the folder stays unwritable, a change you made or agreed to may be told as one you did not (T-120).
+- The lists of guidelines warnings and of pushes the pre-push check could not check are no longer written over where they cannot be read. One that cannot be opened is left as it is, and one that is damaged is kept under another name before a new one is begun. The words for such a push no longer say that the board lists it where it could not be added (T-120).
+- `init` and `uninstall` stop before they change anything where the record of what init changed (`install-log.json`) cannot be opened or is damaged, and say which file it is and what to do. `init` wrote a new record over it, so what earlier runs had changed could no longer be undone, and `uninstall` said there was nothing to undo (T-120).
+- The undo of the pane's automatic compaction button no longer says it is done where it could not read `.claude/settings.local.json` and so undid nothing. It names the file, says what to do and keeps the text it is to put back, so you can press it again (T-120).
+- A work item whose owner is one of the PM's agents no longer closes where the PM's own record cannot be read or was damaged: such an agent counted as finished though it might still be running. The refusal names the file and the reason, and the close can be forced with a note once you agree. The same in the desktop app and in the core (T-120).
+- A hand-over from one PM to the next says so where it stops because the old PM's record cannot be read. The desktop app stopped without a word, and the core said that the old PM had not started the new session (T-120).
+- A write that fails because the disk is full no longer leaves an empty lock that made every later write wait about ten seconds, and never deletes a lock another process took meanwhile. A lock whose deletion another program holds up is waited for, not given up after two seconds as if the folder refused new files (T-120).
+- A session's guidelines baseline is no longer replaced where its file cannot be opened at the moment a prompt comes (T-120).
+
 ## [1.7.1] - 2026-12-26
 
 ### Fixed
