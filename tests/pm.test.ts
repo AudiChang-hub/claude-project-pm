@@ -8065,3 +8065,28 @@ test('T-118: the time a usage limit resets is read also where its words name the
   expect(resets("You've hit your limit · resets 3pm (Asia/Taipei)")).toBe('3pm (Asia/Taipei)')
   expect(resets('Weekly limit reached, will reset at reset time 3pm')).toBe('reset time 3pm')
 })
+
+for (const lang of ['zh', 'en'] as const) {
+  const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
+  const untrue = lang === 'zh' ? '回報沒有寫 commit' : 'names no commit'
+  const said = (commit: string) => (lang === 'zh' ? `分支 worktree-agent-a1 上有回報沒寫到的 commit，還沒合併進專案的分支（最新是 ${commit}）` : `branch worktree-agent-a1 holds commits its report does not name, not merged into the project's branch yet (the latest is ${commit})`)
+  test(`T-118 (${lang}): commits made after the one the report names was merged are said without saying the report names none`, options, async ($, on) => {
+    const git: LeftGit = { tip: A_TIP, cherry: '', status: ' M a.ts\n M b.ts' }
+    const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
+    await w.close()
+    Object.assign(git, { tip: '8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', cherry: '+ 8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e', status: '' })
+    const refused = await w.close()
+    expect(refused).toContain(said('8d2e3f4'))
+    for (const text of [refused, await w.board()]) expect(text).not.toContain(untrue)
+    expect(w.status()).toBe('open')
+  })
+  for (const [name, reply, isTypo] of [['names one git does not know', '[done, 3fa1c2e] x', true], ['names none', '[done] x', false]] as const) {
+    test(`T-118 (${lang}): commits found on an agent's branch are said in words true of a report that ${name}`, options, async ($, on) => {
+      const w = await leftWorld($, on, lang, { tip: A_TIP, cherry: `+ ${A_TIP}`, status: '', isTypo }, reply)
+      await w.clock.advance(31_000)
+      const refused = await w.close()
+      expect(refused).toContain(said('7c1d2e3'))
+      expect(refused).not.toContain(untrue)
+    })
+  }
+}
