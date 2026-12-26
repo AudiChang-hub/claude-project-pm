@@ -385,7 +385,7 @@ declare module 'claude-code' {
       detailShown: { id: string; text: string } | null
       /** The PM's agents, as its track holds them: drawn on its board. */
       agents: AgentRecord[]
-      /** The owners of the PM's open work items whose record is missing, yet that may not have delivered (T-122), by heldKey. */
+      /** The owners of open work items whose record is missing, or cannot be read, yet that may not have delivered (T-122, T-126), by heldKey. */
       heldOwners: Record<string, HeldOwner>
       /** The pane's "Open in browser" button is at work (T-45). */
       webOpening: boolean

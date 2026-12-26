@@ -8775,3 +8775,82 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await ui.unmount()
   })
 }
+
+// ── An item whose owning session's own record cannot be read (T-126), in the mod as in the core (T-122) ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const MINE = `${DIR}/sessions/local_pm.json`
+  const CLOSE = { action: 'update', id: 1, status: 'done' }
+  const statusNow = (files: Files) => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status
+  const cannotTell = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄檔/ : /whether the owning session ".+" has finished cannot be told: its record/
+  const tag = lang === 'zh' ? '- [負責人待確認] 工作項目 T-01「Acme coupon field」：' : '- [Owner to check] Work item T-01 "Acme coupon field": '
+  const projectOf = (pmId: string, owner: string, more: object = {}) => JSON.stringify({ ...JSON.parse(SOUND), pmId, nextId: 2, ledger: [{ ...A_ITEM, owner, ...more }] })
+  const qa = { result: 'pass', by: 'agent:q1', at: NOW - 30_000, note: '' }
+
+  for (const owner of ['local_open', 'local_gone'] as const) {
+    const OWNERS = `${DIR}/sessions/${owner}.json`
+    const whole = JSON.stringify(track(owner, { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000 }))
+    for (const [name, bytes] of [['cannot be opened', whole], ['is damaged', whole.slice(0, 120)]] as const) {
+      for (const pmId of ['local_pm', 'local_boss'] as const) {
+        test(`T-126 (${lang}): an item is not closed where the record of the session that owns it ${name}, and it says which file (${owner}, PM: ${pmId})`, opts, async ($, on) => {
+          const files: Files = new Map([[PROJECT_FILE, projectOf(pmId, owner, { qa })], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, whole]])
+          let isShut = false
+          const { clock, start, tool } = damagedWorld($, on, files, {
+            read: e => {
+              if (isShut && norm(e.path) === OWNERS) throw new Error('EBUSY: resource busy')
+
+              return undefined
+            },
+          })
+          // Read once while it was whole: what the mod still holds of it does not stand for the record either.
+          await start()
+          await clock.advance(2_000)
+          files.set(OWNERS, bytes)
+          isShut = name === 'cannot be opened'
+          const said = await tool('ledger', CLOSE)
+          expect(said).toMatch(cannotTell)
+          expect(said).toContain(OWNERS)
+          if (isShut) expect(said).toMatch(lang === 'zh' ? /現在打不開（.*fs\.read/ : /cannot be opened right now \(.*fs\.read/)
+          expect(statusNow(files)).toBe('open')
+          expect(files.get(OWNERS)).toBe(bytes)
+          files.set(OWNERS, whole)
+          isShut = false
+          await tool('ledger', CLOSE)
+          expect(statusNow(files)).toBe('done')
+        })
+      }
+    }
+
+    test(`T-126 (${lang}): the board and the pane say so, and do not count it as awaiting QA (${owner})`, opts, async ($, on) => {
+      const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', owner)], [MINE, JSON.stringify(track('local_pm', {}))], [OWNERS, whole.slice(0, 120)]])
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      const see = async () => {
+        await clock.advance(31_000)
+        await clock.advance(2_000)
+        const board = await tool('board', {})
+        const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+        const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+        await ui.unmount()
+
+        return { said: board.split('\n').filter(line => line.startsWith(tag)), isOnBoard: board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), isInPane: texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA') }
+      }
+      const held = await see()
+      expect(held.said.length).toBe(1)
+      expect(held.said[0]).toMatch(cannotTell)
+      expect(held.said[0]).toContain(OWNERS)
+      expect([held.isOnBoard, held.isInPane]).toEqual([false, false])
+      files.set(OWNERS, whole)
+      expect(await see()).toEqual({ said: [], isOnBoard: true, isInPane: true })
+    })
+  }
+
+  test(`T-126 (${lang}): a session that never had a record still holds nothing`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_gone', { qa })], [MINE, JSON.stringify(track('local_pm', {}))]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    await tool('ledger', CLOSE)
+    expect(statusNow(files)).toBe('done')
+  })
+}

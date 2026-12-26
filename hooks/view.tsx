@@ -274,6 +274,8 @@ function paneModel(d: PaneInputs, view: Scope) {
 
       return qaShown(item, agent ? hasDelivered(agent) : holdsAgents && (held[heldKey(item.owner)]?.hasDelivered ?? true))
     }
+    // Its own record cannot be read: nothing else says it has delivered (T-126).
+    if (held[heldKey(item.owner)]) return qaShown(item, false)
     const owner = sessionOwner(item.owner)
 
     // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.

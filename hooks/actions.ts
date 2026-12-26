@@ -1501,7 +1501,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
       () => verifyPushes($, list, asked),
       () => noteGone($, list),
       async () => (self?.isPm ? checkAgents($) : undefined),
-      async () => (self?.isPm ? checkHeldOwners($) : undefined),
+      () => checkHeldOwners($),
       () => rememberShown($, list, asked),
       () => announce($),
       () => saveRound($),
@@ -2294,7 +2294,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         // Only the PM's own project's board holds its agents; any other cannot tell an agent owner's state.
         // As the PM marked them (agent_done, T-74), also through the core before the next check takes the mark in.
         agents: self?.isPm && p.key === self.projectKey ? markedAgents(agentRecords(), files[p.key]?.agentMarks) : undefined,
-        heldOwners: self?.isPm && p.key === self.projectKey ? held : undefined,
+        heldOwners: held,
         now,
         isIncludingDone,
         live,
@@ -2367,13 +2367,37 @@ async function unrecordedHold($: EngineInterface, written: string, project: Proj
 const formerFound = new Map<string, { one: AgentRecord | null; at: number }>()
 const FORMER_AGAIN_MS = 10 * 60_000
 
-/** Which agents the open work items name that the PM has no record of, though they may not have delivered: for its boards (T-122). */
+/**
+ * Why a session's own record cannot be read, in words for the name its owner goes by, or null: there is none, or it
+ * reads (T-126, as the core's loadLegacyTrack). This session goes by the record it holds.
+ */
+async function unreadOwner($: EngineInterface, id: string): Promise<((title: string) => string) | null> {
+  if (!SESSION_ID.test(id) || getMine()?.id === id) return null
+  const file = `${await dataDir($)}/sessions/${id}.json`
+  const copy = await readCopy($, file)
+  if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
+
+  return copy.state === 'damaged' ? title => t('blocker.sessionDamaged', { title, file }) : null
+}
+
+/**
+ * The open work items' owners whose record is missing though they may not have delivered, for the boards: sessions whose
+ * own record cannot be read (T-126), and agents the PM has no record of (T-122).
+ */
 async function checkHeldOwners($: EngineInterface) {
   const self = await read($, me)
-  const project = self ? (await read($, projects))[self.projectKey] : undefined
+  const next: Record<string, HeldOwner> = {}
+  const list = (await read($, sessions)).list
+  const named = Object.values(await read($, projects)).flatMap(file => file.ledger.flatMap(i => (i.status === 'open' && i.owner?.trim() && !isAgentId(i.owner) ? [i.owner.trim()] : [])))
+  for (const written of new Set(named)) {
+    const one = list.find(s => isSameId(s.id, written))
+    const id = one?.id ?? written
+    const unread = await unreadOwner($, id)
+    if (unread) next[heldKey(id)] = { why: unread(sessionName({ id, title: one?.title }, (await read($, tracks))[id])), hasDelivered: false }
+  }
+  const project = self?.isPm ? (await read($, projects))[self.projectKey] : undefined
   const owners = (project?.ledger ?? []).flatMap(i => (i.status === 'open' && i.owner && isAgentId(i.owner) ? [heldKey(i.owner)] : []))
   const missing = [...new Set(owners)].filter(id => !agentRecords().some(a => isSameId(`${AGENT_OWNER}${a.id}`, id)))
-  const next: Record<string, HeldOwner> = {}
   if (project && missing.length) {
     const unread = await agentsUnread($)
     const now = await $.clock.now()
@@ -2416,6 +2440,8 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
   const kept = (await read($, tracks))[ownerId] ?? (await readJson<Track>($, `${await dataDir($)}/sessions/${ownerId}.json`))
   const track = hasReport(kept) ? (one ? liveTracks([one], { [ownerId]: kept }, words)[ownerId] : kept) : undefined
   const title = sessionName({ id: ownerId, title: one?.title }, track)
+  // Nothing else that is known of a session stands for its own record: one that cannot be read holds the close (T-126).
+  const unread = (await unreadOwner($, ownerId))?.(title) ?? null
   if (!one) {
     // Gone from the list (archived): not finished when it was last seen, nobody is left to finish it (T-114). This
     // session itself, which the list leaves out, goes by its words below.
@@ -2423,7 +2449,7 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
     const refusal = gone && goneBlocker(gone)
     if (refusal) return refusal
     // Its last words still count, and GitHub and git still answer for them.
-    if (!track) return null
+    if (!track) return unread
     const said = latestWords(track)
     if (isCiPending(said)) {
       const check = await checkCi($, ownerId, track.cwd, said, track.turnAt)
@@ -2434,7 +2460,7 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
       }
     }
     const left = leftOf(said, await checkPush($, ownerId, track.cwd, said))
-    if (left.length === 0) return null
+    if (left.length === 0) return unread
 
     return t('blocker.quoted', { title, why: t('blocker.undelivered', { kinds: deliveryText(left) }), said: clip(quoteOf(track, undefined), 120) })
   }
@@ -2445,7 +2471,7 @@ async function ownerBlocker($: EngineInterface, written: string, project: Projec
   const status = statusOf(one, track, words[ownerId], await $.clock.now(), (await read($, ciChecks))[ownerId], (await read($, pushChecks))[ownerId])
   const said = quoteOf(track, words[ownerId])
   const blocking: Partial<Record<Status, true>> = { ci: true, failed: true, limit: true, unreleased: true, running: true, waiting: true, asking: true, open: true }
-  if (!blocking[status]) return null
+  if (!blocking[status]) return unread
   // Stopped midway by an error (T-112): the error's own words, where the transcript gave them.
   const error = status === 'open' ? errorEndOf(one, track, words[ownerId])?.said : null
   if (error) return t('blocker.quoted', { title, why: t('blocker.why.error'), said: clip(error, 120) })
