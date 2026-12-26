@@ -826,6 +826,52 @@ for (const lang of LANGS) {
       assert.deepEqual(hookNames(), ['pre-push'])
     })
 
+    /** An update over a hook a person put in the place of init's, that cannot write its own; `isBackRefused` says whether the person's is refused its name that time. */
+    const stuckUpdate = async (isBackRefused: (time: number) => boolean, meanwhile = () => {}) => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      write(hookFile(), ownHook)
+      let times = 0
+      const restore = patchFs(fsp => {
+        const real = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            if (to !== hookFile() || (from === localHook() && !isBackRefused(++times))) return real(from, to)
+            if (from !== localHook()) meanwhile()
+            throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+          },
+        })
+      })
+      said = []
+      const out = await init(ref, ie(), { yes: true, ci: false }, say).finally(restore)
+      assert.ok(out.failed[0]!.includes('EIO: i/o error'), out.failed[0])
+
+      return { out, asides: [out.failed.join('\n'), said.join('\n')].map(text => text.split(localHook()).length - 1) }
+    }
+
+    test('a hook that gets its name back only as a failed update is put back is not said to be left aside (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(time => time === 1)
+      assert.equal(readFileSync(hookFile(), 'utf8'), ownHook)
+      assert.deepEqual(hookNames(), ['pre-push'])
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual(asides, [0, 0], out.failed.join('\n'))
+      assert.doesNotMatch(out.failed.join('\n'), lang === 'en' ? /Rename it/ : /改名成/)
+    })
+
+    test('where a failed update leaves the hook aside, that and what to do are said once (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(() => true)
+      assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+      assert.ok(out.failed.at(-1)!.includes(ct('init.howCopy', { copy: localHook(), file: hookFile() })), out.failed.at(-1))
+      assert.ok(!out.failed.includes(ct('init.rolledBack')))
+      assert.deepEqual(asides, [1, 1], out.failed.join('\n'))
+    })
+
+    test('so it is where another hook has the name by then (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(() => true, () => write(hookFile(), secondHook))
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+      assert.ok(out.failed.at(-1)!.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), out.failed.at(-1))
+      assert.deepEqual(asides, [1, 1], out.failed.join('\n'))
+    })
+
     test('nor does an update that fails there write over it, and it says both (T-126)', async () => {
       await init(ref, ie(), { yes: true, ci: false }, say)
       // The person puts a hook of their own in the place of init's.

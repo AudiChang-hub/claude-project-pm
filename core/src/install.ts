@@ -331,6 +331,13 @@ class OtherHookError extends Error {
   }
 }
 
+/** Init's hook could not be put in (`cause`), and a person's is still aside: `left` says where, and what to do. */
+class HookLeftError extends Error {
+  constructor(cause: Error, left: string) {
+    super(cause instanceof OtherHookError ? left : `${cause.message}\n${left}`, { cause })
+  }
+}
+
 /** A name beside `hook` that nothing has, for a moment. */
 const besideOf = (hook: string) => `${hook}.${process.pid}.${randomBytes(4).toString('hex')}`
 
@@ -389,7 +396,7 @@ async function moveAside(hook: string) {
     if (await isSameHook(hook, aside).catch(() => false)) await unlink(aside)
     throw err
   }
-  throw new Error(ct('uninstall.asideStays', { aside, file: hook }))
+  throw new HookLeftError(new OtherHookError(), ct('uninstall.asideStays', { aside, file: hook }))
 }
 
 /** An empty file: what holds a hook's name for the one to come, and nothing of a person's. */
@@ -939,7 +946,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       } catch (err) {
         // Without init's hook, git would run none: the person's gets its name back (T-126).
         const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
-        if (left !== null) throw new Error(`${(err as Error).message}\n${left}`, { cause: err })
+        if (left !== null) throw new HookLeftError(err as Error, left)
         throw err instanceof OtherHookError ? new Error(ct('init.hookAppeared', { file: change.file })) : err
       }
 
@@ -1338,7 +1345,9 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
         }
       } catch (err) {
-        failed.push(`${describe(change).split('\n')[0]}: ${err instanceof Error ? err.message : String(err)}`)
+        // Where a hook moved aside is by the end is said once this run is put back, which tries again (T-127).
+        const why = isReinstall && err instanceof HookLeftError ? (err.cause as Error) : err
+        failed.push(`${describe(change).split('\n')[0]}: ${why instanceof Error ? why.message : String(why)}`)
       }
     }
     // A hook of a person's that stands where init's was is left there: none of init's is left to update (T-126).
