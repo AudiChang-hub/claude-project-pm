@@ -12,6 +12,7 @@ import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { Notice, Setup, SetupError } from '../types'
+import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
 import { installedCoreVersion, isOlderVersion } from './coreversion'
@@ -332,6 +333,21 @@ const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'removing'])
 let isChecking = false
 
 /**
+ * The core's log of what init changed; null where there is none, or why it cannot be read, in words (T-126): that is no
+ * project without a setup (the core's readLog, which init and uninstall stop at).
+ */
+async function readInstallLog($: EngineInterface): Promise<{ log: object | null } | { unread: string }> {
+  const file = `${await coreHome($)}/install-log.json`
+  const copy = await readCopy($, file)
+  if (copy.state === 'none') return { log: null }
+  if (copy.state === 'closed') return { unread: t('setup.logShut', { file, reason: copy.reason }) }
+  const entries = copy.state === 'sound' ? (copy.file as { entries?: unknown }).entries : null
+  if (copy.state === 'damaged' || !Array.isArray(entries) || !entries.every(one => !!one && typeof one === 'object')) return { unread: t('setup.logDamaged', { file }) }
+
+  return { log: copy.file }
+}
+
+/**
  * Where setup stands for this project: set up (init's log names it), or not, and then the program is got and init's
  * list read, so the pane can show what 設定 would change. Asked again for another project, or with `isRetry`.
  */
@@ -342,7 +358,13 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
     const now = await read($, setup)
     if (busyPhases.has(now.phase)) return
     if (!isRetry && now.project === projectKey && now.phase !== 'unknown') return
-    const log = await $.fs.read(`${await coreHome($)}/install-log.json`).then(text => JSON.parse(text) as unknown, () => null)
+    const kept = await readInstallLog($)
+    if ('unread' in kept) {
+      await update($, setup, (): Setup => ({ phase: 'failed', project: projectKey, changes: [], notes: [], error: 'log', failed: [kept.unread] }))
+
+      return
+    }
+    const { log } = kept
     if (isProjectSetUp(log, projectKey)) {
       // Set up by an older core (T-74): 更新 gets this version's program and runs its init, as 設定 does. Nothing is
       // downloaded before the press.

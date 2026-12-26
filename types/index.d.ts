@@ -334,7 +334,7 @@ export type Scope = 'project' | 'all'
  * failed (or was too big), the file did not match SHA256SUMS, no program for this computer, not a git project, init or
  * uninstall did not finish.
  */
-export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'platform' | 'notGit' | 'init' | 'remove'
+export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'platform' | 'notGit' | 'init' | 'remove' | 'log'
 
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's

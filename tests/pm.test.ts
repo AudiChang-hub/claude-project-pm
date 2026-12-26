@@ -8901,3 +8901,52 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await ui.unmount()
   })
 }
+
+// ── The setup card where the core's record of what init changed cannot be read (T-126) ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const LOG = 'C:/home/.project-pm/install-log.json'
+  const whole = JSON.stringify({ version: '1.2.0', entries: [{ kind: 'text', project: projectKey(PROJECT) }] })
+  for (const [name, bytes] of [['cannot be opened', whole], ['is cut off', whole.slice(0, 40)], ['holds no list of changes', '{"version":"1.2.0"}']] as const) {
+    test(`T-126 (${lang}): a project is not taken for one not set up, nor anything downloaded, where the install log ${name}; it is said, and Try again looks again`, opts, async ($, on) => {
+      const files: Files = new Map([[LOG, bytes]])
+      files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
+      files.set('C:/Windows/System32/curl.exe', 'MZ')
+      let isShut = name === 'cannot be opened'
+      const fetched: string[] = []
+      on('http.fetch', ($, e) => {
+        fetched.push(e.url)
+
+        return { deny: 'getaddrinfo ENOTFOUND github.com' }
+      })
+      on('session.info', () => ({ value: { platform: 'windows' as const, isHosted: false, transcriptPath: '' } }))
+      const clock = mock.clock(on, { now: NOW })
+      const read = (e: { path: string }) => {
+        if (isShut && norm(e.path) === LOG) throw new Error('EBUSY: resource busy')
+
+        return /\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/')) ? '{"name":"project-pm","version":"1.2.0"}' : undefined
+      }
+      world(on, 'local_pm', files, [], () => null, [], [], { reads: 0, calls: [], env: { SystemRoot: 'C:\\Windows' }, read })
+      await $.session.start(START)
+      await clock.advance(400)
+      const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+      const settle = async () => {
+        for (let i = 0; i < 30; i++) await clock.advance(100)
+      }
+      await settle()
+      const said = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      expect(said).toMatch(lang === 'zh' ? /不知道這個專案設定過沒有/ : /no telling whether this project is set up/)
+      expect(said).toMatch(isShut ? (lang === 'zh' ? /install-log\.json 現在打不開（.*fs\.read/ : /install-log\.json, cannot be opened right now \(.*fs\.read/) : lang === 'zh' ? /install-log\.json 壞掉了.*備份.*\.old/ : /install-log\.json, is damaged.*backup.*\.old/)
+      expect(await ui.find({ key: 'setup:apply' })).toBeUndefined()
+      expect(fetched).toEqual([])
+      expect(files.get(LOG)).toBe(bytes)
+      isShut = false
+      files.set(LOG, whole)
+      await during(clock, ui.press({ key: 'setup:retry' }))
+      await settle()
+      expect(await ui.find({ key: 'setup:remove' })).toBeDefined()
+      expect(fetched).toEqual([])
+      await ui.unmount()
+    })
+  }
+}
