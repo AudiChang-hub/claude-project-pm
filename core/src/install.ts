@@ -12,7 +12,7 @@ import { createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { LOOK_AGAIN_MS } from '../../hooks/projectfile'
+import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
 import { localRealpath } from './localpath'
@@ -266,20 +266,20 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const hasClaude = claude !== null
   // A desktop mod from v1.1 on uses the core's tools (E2): the MCP server and the hooks go in beside it (the hooks
   // stand aside in its desktop sessions). An older mod serves its own tools under the same names (3.7).
-  const isOldMod = isModInstalled(ie) && !isModOnCore(ie)
+  const settingsFile = join(claudeHome, 'settings.json')
+  // Read first: settings that cannot be read, or understood, do not say that no mod is installed (T-126).
+  const settings = settingsIn(settingsFile, await textOf(settingsFile))
+  const isOldMod = isModInstalled(ie, settings) && !isModOnCore(ie, settings)
   if (!hasClaude) notes.push(ct('init.noClaude'))
   if (isOldMod) notes.push(ct('init.modInstalled'))
   else {
-    if (isModInstalled(ie)) notes.push(ct('init.modOnCore'))
+    if (isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
     if (claude) {
       const existing = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
       if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
-    const settings = join(claudeHome, 'settings.json')
-    const link = await linkOf(settings)
-    await textOf(settings)
-    changes.push({ kind: 'hooks', file: settings, command, ...link })
+    changes.push({ kind: 'hooks', file: settingsFile, command, ...(await linkOf(settingsFile)) })
   }
   // 2.1: the PM keeps nothing in the project, but a .project-pm/ folder someone made there must not reach git.
   const kept = await localRealpath(join(ref.path, '.project-pm'))
@@ -434,7 +434,18 @@ async function placeProgram(from: string, to: string) {
 }
 
 type HookGroup = { matcher?: string; hooks?: { type?: string; command?: string }[] }
-type Settings = { hooks?: Record<string, HookGroup[]> } & Record<string, unknown>
+type Settings = { hooks?: Record<string, HookGroup[]>; enabledPlugins?: Record<string, unknown> } & Record<string, unknown>
+
+/**
+ * The settings a text of Claude Code's holds, none for an empty one. Throws UnreadFileError for one that is no JSON
+ * object: what is set in it cannot be told, nor kept (T-126).
+ */
+function settingsIn(file: string, text: string | null): Settings {
+  if (!text?.trim()) return {}
+  const found = projectIn(text)
+  if ('value' in found) return found.value as Settings
+  throw new UnreadFileError(ct('install.settingsDamaged', { file, reason: found.reason }))
+}
 
 /** Whether a hook command is one of ours (this program or an older copy of it, on a Claude Code event). */
 const isOurHook = (command: string | undefined, ours: string) => !!command && (command.startsWith(`${ours} hook claude-code `) || /project-pm[^ ]* hook claude-code /.test(command))
@@ -502,8 +513,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
     case 'hooks': {
       const prior = await textOf(change.file)
       const backup = await backupOf(ie, change.file)
-      const settings = prior?.trim() ? (JSON.parse(prior) as Settings) : {}
-      const after = `${JSON.stringify(withHooks(settings, change.command, true), null, 2)}\n`
+      const after = `${JSON.stringify(withHooks(settingsIn(change.file, prior), change.command, true), null, 2)}\n`
       await writeThrough(change.file, after)
 
       return { ...change, at, existed: prior !== null, backup, after, root: ie.home, prior }

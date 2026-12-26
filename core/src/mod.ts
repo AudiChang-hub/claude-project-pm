@@ -13,17 +13,26 @@ export function claudeDir(ie: { env: NodeJS.ProcessEnv; home: string }): string 
   return ie.env.CLAUDE_CONFIG_DIR?.trim() || join(ie.home, '.claude')
 }
 
-/** Whether the desktop mod is installed: it serves its own project-pm tools and hooks unless it uses the core (3.7). */
-export function isModInstalled(ie: { env: NodeJS.ProcessEnv; home: string }): boolean {
-  const dir = claudeDir(ie)
-  if (existsSync(join(dir, 'local-mods', 'project-pm', '.claude-plugin', 'plugin.json'))) return true
-  try {
-    const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { enabledPlugins?: Record<string, boolean> }
+/** Claude Code's settings, as far as the mod shows in them. */
+type ModSettings = { enabledPlugins?: Record<string, unknown> }
 
-    return Object.entries(settings.enabledPlugins ?? {}).some(([name, on]) => on && name.startsWith('project-pm@'))
+/**
+ * Claude Code's settings as they are now, with none enabled where they cannot be read: a hook goes on then, for words
+ * said twice are better than a check left out. init, which must not go by that, reads them itself first (T-126).
+ */
+function settingsNow(dir: string): ModSettings {
+  try {
+    return JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as ModSettings
   } catch {
-    return false
+    return {}
   }
+}
+
+/** Whether the desktop mod is installed: it serves its own project-pm tools and hooks unless it uses the core (3.7). */
+export function isModInstalled(ie: { env: NodeJS.ProcessEnv; home: string }, settings: ModSettings = settingsNow(claudeDir(ie))): boolean {
+  if (existsSync(join(claudeDir(ie), 'local-mods', 'project-pm', '.claude-plugin', 'plugin.json'))) return true
+
+  return Object.entries(settings?.enabledPlugins ?? {}).some(([name, on]) => on && name.startsWith('project-pm@'))
 }
 
 /**
@@ -54,7 +63,7 @@ export function isAtLeast(a: string, b: string): boolean {
  * from a marketplace (plugins/installed_plugins.json) that settings.json has enabled, but the local copy's own entry
  * there (isLocalCopy). A copy whose version cannot be read counts as "0.0.0".
  */
-export function modVersions(ie: { env: NodeJS.ProcessEnv; home: string }): string[] {
+export function modVersions(ie: { env: NodeJS.ProcessEnv; home: string }, settings: ModSettings = settingsNow(claudeDir(ie))): string[] {
   const dir = claudeDir(ie)
   const versions: string[] = []
   const local = join(dir, 'local-mods', 'project-pm', '.claude-plugin', 'plugin.json')
@@ -66,12 +75,7 @@ export function modVersions(ie: { env: NodeJS.ProcessEnv; home: string }): strin
       versions.push('0.0.0')
     }
   }
-  let enabled: Record<string, unknown> = {}
-  try {
-    enabled = (JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { enabledPlugins?: Record<string, unknown> }).enabledPlugins ?? {}
-  } catch {
-    // None enabled.
-  }
+  const enabled = settings?.enabledPlugins ?? {}
   try {
     const installed = JSON.parse(readFileSync(join(dir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, unknown> }
     for (const [name, entries] of Object.entries(installed.plugins ?? {})) {
@@ -127,8 +131,8 @@ function isLocalCopy(dir: string, market: string): boolean {
  * Whether the mod installed here uses the core (E2): every copy of it is E2_VERSION or later. An older copy serves its
  * own project-pm tools, which the core's would clash with (3.7), so init leaves Claude Code's MCP setting alone then.
  */
-export function isModOnCore(ie: { env: NodeJS.ProcessEnv; home: string }): boolean {
-  const versions = modVersions(ie)
+export function isModOnCore(ie: { env: NodeJS.ProcessEnv; home: string }, settings?: ModSettings): boolean {
+  const versions = modVersions(ie, settings)
 
   return versions.length > 0 && versions.every(v => isAtLeast(v, E2_VERSION))
 }

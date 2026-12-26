@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -443,6 +444,59 @@ for (const lang of LANGS) {
       const setUp = snapshot(folder)
       assert.equal(await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say), 0)
       assert.deepEqual(snapshot(folder), setUp)
+    })
+
+    // ── T-126: what is a person's own is never lost, and what could not be undone is said ──
+
+    /** Settings of a person's who has `version` of the mod from a marketplace. */
+    const withMod = (version: string) => {
+      write(join(claude(), 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'project-pm@acme-market': [{ scope: 'user', version }] } }))
+
+      return JSON.stringify({ model: 'opus', enabledPlugins: { 'project-pm@acme-market': true } }, null, 2)
+    }
+
+    for (const [name, text] of [['cut off', '{ "model": "opus", "enabledPlugins": { "project-pm@acme-market": tr'], ['no settings', '["opus"]']] as const) {
+      test(`Claude Code settings that are ${name} stop init before anything is changed, and are not taken for a machine without the mod (T-126)`, async () => {
+        withMod('1.0.0')
+        const settings = join(claude(), 'settings.json')
+        write(settings, text)
+        const before = snapshot(w.home, w.repo)
+        for (const yes of [false, true]) {
+          said = []
+          const out = await init(ref, ie(), { yes, ci: false }, say)
+          assert.deepEqual([out.applied, out.changes], [[], []])
+          assert.equal(out.failed.length, 1)
+          assert.deepEqual([out.notes, said], [out.failed, out.failed])
+          assert.ok(out.failed[0]!.includes(settings), out.failed[0])
+          assert.match(out.failed[0]!, lang === 'en' ? /cannot be understood.*it stops here.*left as it was.*Open it/ : /讀不懂.*先停在這裡.*沒有被改動.*請打開它/)
+        }
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+        assert.ok(!existsSync(paths(w.env).installLog))
+      })
+    }
+
+    test('an older mod is seen where the settings were shut for a moment, or start with a byte order mark (T-126)', async () => {
+      const settings = join(claude(), 'settings.json')
+      write(settings, withMod('1.0.0'))
+      const fs = createRequire(import.meta.url)('node:fs') as { readFileSync: (...args: unknown[]) => unknown }
+      const read = fs.readFileSync
+      let looks = 0
+      fs.readFileSync = (...args) => {
+        if (args[0] === settings && ++looks) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+
+        return read(...args)
+      }
+      syncBuiltinESMExports()
+      const plan = await init(ref, ie(), { yes: false, ci: false }, say).finally(() => {
+        fs.readFileSync = read
+        syncBuiltinESMExports()
+      })
+      write(settings, `\uFEFF${withMod('1.0.0')}`)
+      for (const out of [plan, await init(ref, ie(), { yes: false, ci: false }, say)]) {
+        assert.deepEqual(out.failed, [])
+        assert.ok(out.notes.includes(ct('init.modInstalled')), out.notes.join('\n'))
+        assert.ok(!out.changes.some(text => text.includes('mcp add') || text.includes(settings)), out.changes.join('\n'))
+      }
     })
 
     // ── T-74: an older core set up first, then this one's init over it ──
