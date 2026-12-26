@@ -8456,6 +8456,54 @@ for (const lang of ['zh', 'en'] as const) {
   })
 }
 
+// ── T-126 (12): a settings.local.json that is not UTF-8 ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  const SETTINGS = `${PROJECT.replace(/\\/g, '/')}/.claude/settings.local.json`
+  // "Acme 規則" in Big5 and in UTF-16, and as the engine's fs reads each as text: U+FFFD where the bytes are no UTF-8.
+  const big5 = '{\n  "note": "Acme \xb3\x57\xab\x68"\n}\n'
+  const utf16 = `\xff\xfe${[...'{\n  "note": "Acme"\n}\n'].map(c => `${c}\0`).join('')}`
+  const asText = (bytes: string) => bytes.replace(/[\x80-\xff]/g, '\uFFFD')
+  const words = lang === 'zh' ? /(.+?) 不是用 UTF-8 編碼存的.*沒有改它.*另存新檔.*再按一次/ : /(\S+) is not saved as UTF-8 .*left as it is.*"Save as".*press the button again/
+  const pane = { plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 120 } } }
+
+  for (const [name, bytes] of [['Big5', big5], ['UTF-16', utf16]] as const) {
+    for (const use of ['set', 'undo'] as const) {
+      test(`T-126 (${lang}): the compaction button writes nothing (${use}) where settings.local.json is ${name}, and says what to do`, opts, async ($, on) => {
+        const before = '{\n  "note": "Acme"\n}\n'
+        const mineNow = use === 'set' ? { selfHandoff: { tokens: 320_000, askedAt: NOW - 60_000, failedAt: NOW - 30_000 } } : { autoCompactSet: { path: SETTINGS, before, at: NOW - 60_000 } }
+        const files: Files = new Map([[SETTINGS, asText(bytes)], [`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', mineNow))]])
+        const counts: Counts = { reads: 0, calls: [], writes: [], read: e => (norm(e.path) === SETTINGS && (e as { as?: string }).as === 'bytes' ? { base64: btoa(bytes) } : undefined) }
+        const { clock, mine } = quotaWorld($, on, 'local_pm', files, { counts })
+        await $.session.start(START)
+        await clock.advance(400)
+        const ui = await $.ui.mount(pane as never)
+        await ui.press({ key: `autocompact:${use}` })
+        const said = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+        expect(said).toMatch(words)
+        expect(said).toContain(SETTINGS)
+        expect(counts.writes!.map(norm)).not.toContain(SETTINGS)
+        expect(files.get(SETTINGS)).toBe(asText(bytes))
+        expect(!!mine().autoCompactSet).toBe(use === 'undo')
+        await ui.unmount()
+      })
+    }
+  }
+
+  test(`T-126 (${lang}): the sign U+FFFD itself, in a settings.local.json that is UTF-8, does not stop the button`, opts, async ($, on) => {
+    const whole = '{\n  "note": "Acme \uFFFD 規則"\n}\n'
+    const files: Files = new Map([[SETTINGS, whole], [`${DIR}/sessions/local_pm.json`, JSON.stringify(track('local_pm', { selfHandoff: { tokens: 320_000, askedAt: NOW - 60_000, failedAt: NOW - 30_000 } }))]])
+    const utf8 = unescape(encodeURIComponent(whole))
+    const { clock } = quotaWorld($, on, 'local_pm', files, { counts: { reads: 0, calls: [], read: e => (norm(e.path) === SETTINGS && (e as { as?: string }).as === 'bytes' ? { base64: btoa(utf8) } : undefined) } })
+    await $.session.start(START)
+    await clock.advance(400)
+    const ui = await $.ui.mount(pane as never)
+    await ui.press({ key: 'autocompact:set' })
+    expect(JSON.parse(files.get(SETTINGS)!)).toEqual({ note: 'Acme \uFFFD 規則', autoCompactWindow: 300_000 })
+    await ui.unmount()
+  })
+}
+
 // ── T-120: what the QA of 1.7.1 left to follow ──
 
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {

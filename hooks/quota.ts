@@ -35,6 +35,7 @@ import type { ContextMark, UsageLike } from './context'
 import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
+import { fromBase64 } from './sha256'
 import type { Copy } from './projectfile'
 import { t } from './messages'
 
@@ -462,6 +463,29 @@ export function needsButton(track: Track | null | undefined): boolean {
 }
 
 /**
+ * The settings file's text, null where there is none; `why` where it does not open, or is not UTF-8 (T-126): the
+ * engine reads what is no UTF-8 as U+FFFD, and that written back would garble the file. The sign may also be the
+ * person's own: the bytes say.
+ */
+async function settingsText($: EngineInterface, path: string): Promise<{ text: string | null } | { why: string }> {
+  try {
+    // None is there: the button makes one, and the undo has nothing to do. One that is there and does not open is no such thing (T-118).
+    if (!(await $.fs.exists(path))) return { text: null }
+    const text = await $.fs.read(path)
+    const signs = text.split('\uFFFD').length - 1
+    if (signs) {
+      const bytes = fromBase64((await $.fs.read(path, { as: 'bytes' })).base64)
+      const own = bytes.filter((byte, i) => byte === 0xef && bytes[i + 1] === 0xbf && bytes[i + 2] === 0xbd).length
+      if (own !== signs) return { why: t('context.buttonNotUtf8', { path }) }
+    }
+
+    return { text }
+  } catch (err) {
+    return { why: t('context.buttonShut', { path, reason: reason(err) }) }
+  }
+}
+
+/**
  * The button: `autoCompactWindow` in the project's settings.local.json, every other byte as it was; the text before kept
  * for the undo, in this session's own record: nothing is set while that has not been loaded (T-126).
  */
@@ -471,13 +495,9 @@ export async function setAutoCompact($: EngineInterface): Promise<string> {
   const own = await askMine($, 'set')
   if ('unread' in own) return t('context.buttonFailed', { reason: own.unread })
   const path = buttonSettingsPath(self.projectPath)
-  let before: string | null = null
-  try {
-    // None is there yet: the button makes one. One that is there and does not open is no such thing (T-118).
-    before = (await $.fs.exists(path)) ? await $.fs.read(path) : null
-  } catch (err) {
-    return t('context.buttonFailed', { reason: t('context.buttonShut', { path, reason: reason(err) }) })
-  }
+  const found = await settingsText($, path)
+  if ('why' in found) return t('context.buttonFailed', { reason: found.why })
+  const before = found.text
   const text = withAutoCompact(before, BUTTON_WINDOW)
   if (text === null) return t('context.buttonFailed', { reason: t('context.buttonUnreadable', { path }) })
   try {
@@ -502,13 +522,10 @@ export async function undoAutoCompact($: EngineInterface): Promise<string> {
   if ('unread' in own) return failed(own.unread)
   const set = own.track.autoCompactSet
   if (!set) return t('context.buttonUndone')
-  let now: string | null = null
-  try {
-    // None is there any more: the setting went with it.
-    now = (await $.fs.exists(set.path)) ? await $.fs.read(set.path) : null
-  } catch (err) {
-    return failed(t('context.buttonShut', { path: set.path, reason: reason(err) }))
-  }
+  const found = await settingsText($, set.path)
+  if ('why' in found) return failed(found.why)
+  // None is there any more: the setting went with it.
+  const now = found.text
   if (now !== null) {
     if (!('value' in projectIn(now))) return failed(t('context.buttonUnreadable', { path: set.path }))
     const previous = set.before === null ? null : previousWindow(set.before)
