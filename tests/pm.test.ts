@@ -8069,7 +8069,7 @@ test('T-118: the time a usage limit resets is read also where its words name the
 for (const lang of ['zh', 'en'] as const) {
   const options = { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } } as const
   const untrue = lang === 'zh' ? '回報沒有寫 commit' : 'names no commit'
-  const said = (commit: string) => (lang === 'zh' ? `分支 worktree-agent-a1 上有回報沒寫到的 commit，還沒合併進專案的分支（最新是 ${commit}）` : `branch worktree-agent-a1 holds commits its report does not name, not merged into the project's branch yet (the latest is ${commit})`)
+  const said = (commit: string) => (lang === 'zh' ? `分支 worktree-agent-a1 或它的 worktree 裡有回報沒寫到的 commit，還沒合併進專案的分支（最新是 ${commit}）` : `branch worktree-agent-a1 or its worktree holds commits its report does not name, not merged into the project's branch yet (the latest is ${commit})`)
   test(`T-118 (${lang}): commits made after the one the report names was merged are said without saying the report names none`, options, async ($, on) => {
     const git: LeftGit = { tip: A_TIP, cherry: '', status: ' M a.ts\n M b.ts' }
     const w = await leftWorld($, on, lang, git, '[done, 7c1d2e3] x')
@@ -8214,5 +8214,31 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     await ui.press({ key: 'autocompact:set' })
     expect(JSON.parse(files.get(SETTINGS)!)).toEqual({ autoCompactWindow: 300_000 })
     await ui.unmount()
+  })
+}
+
+for (const lang of ['zh', 'en'] as const) {
+  test(`T-118 (${lang}): commits an agent made on another branch of its worktree are not said to be on the branch it was given`, { options: { language: lang === 'zh' ? 'zh-TW' : 'en' } }, async ($, on) => {
+    const files: Files = new Map()
+    const clock = mock.clock(on, { now: NOW })
+    const other = '8d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e'
+    agentWorld(on, files, argv => {
+      if (argv[1] === 'rev-parse' && argv[2] === '--is-inside-work-tree') return { exitCode: 0, stdout: 'true' }
+      // Its own branch is where it began; the worktree's HEAD is on another, one commit on.
+      if (argv[1] === 'rev-parse') return { exitCode: 0, stdout: argv.at(-1) === 'HEAD' ? other : A_TIP }
+      if (argv[1] === 'cherry') return { exitCode: 0, stdout: argv[3] === other ? `+ ${other}` : '' }
+      if (argv[1] === 'log' && argv[2] === '--no-walk') return { exitCode: 0, stdout: String(Math.floor(NOW / 1000)) }
+      if (argv.includes('status')) return { exitCode: 0, stdout: '' }
+      return null
+    })
+    files.set(PROJECT_FILE, JSON.stringify({ ...JSON.parse(files.get(PROJECT_FILE)!), ledger: [A_ITEM], nextId: 2 }))
+    files.set('C:/w/.claude/worktrees/agent-a1/.git', 'gitdir: x')
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'call-1', description: 'T-01 Coupon field', prompt: 'x', subagent_type: 'general-purpose' } as never)
+    await clock.advance(1000)
+    await $.prompt.submit({ text: notice('a1', '[done] x', worktreeOf('a1')), isMeta: true } as never)
+    const refused = String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' } as never)) as { result?: unknown }).result)
+    expect(refused).toContain('8d2e3f4')
+    expect(refused).toContain(lang === 'zh' ? '分支 worktree-agent-a1 或它的 worktree 裡有回報沒寫到的 commit' : 'branch worktree-agent-a1 or its worktree holds commits its report does not name')
   })
 }
