@@ -686,6 +686,41 @@ describe('a lock left by a process that died (T-113)', () => {
     }
   })
 
+  for (const step of ['writeFile', 'close'] as const) {
+    test(`a full disk leaves no empty lock for the next ones to wait on (${step}, T-120)`, async () => {
+      let isFull = true
+      const restore = patchFs(fsp => {
+        const real = fsp.open as unknown as (...args: unknown[]) => Promise<Record<string, (...args: unknown[]) => Promise<unknown>>>
+        Object.assign(fsp, {
+          open: async (...args: unknown[]) => {
+            const handle = await real(...args)
+            if (!isFull || args[0] !== `${file}.lock`) return handle
+            const whole = handle[step]!.bind(handle)
+            // The system closes a file also where closing it says that what it held could not be written.
+            handle[step] = async () => {
+              if (step === 'close') await whole()
+              throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+            }
+
+            return handle
+          },
+        })
+      })
+      const clock = quickClock()
+      try {
+        const from = clock.now()
+        await assert.rejects(withLock(file, async () => 'taken'), /ENOSPC/)
+        assert.deepEqual(readdirSync(w.root).filter(name => name.includes('.lock')), [])
+        isFull = false
+        assert.equal(await withLock(file, async () => 'taken'), 'taken')
+        assert.ok(clock.now() - from < 100, `${clock.now() - from} ms`)
+      } finally {
+        clock.restore()
+        restore()
+      }
+    })
+  }
+
   test('a holder that finishes late leaves the lock another has taken since', async () => {
     const lock = `${file}.lock`
     await withLock(file, async () => {

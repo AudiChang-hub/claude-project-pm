@@ -79,8 +79,13 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lock, 'wx', 0o600)
-      await handle.writeFile(mine)
-      await handle.close()
+      try {
+        await handle.writeFile(mine).finally(() => handle.close())
+      } catch (err) {
+        // Made but not filled (a full disk): left there, it would stand for a holder that every later write waits for (T-120).
+        await unlink(lock).catch(() => {})
+        throw err
+      }
       break
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
