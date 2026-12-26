@@ -5,10 +5,10 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, unlink, utimes } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
@@ -324,10 +324,147 @@ async function isOtherHook(hook: string): Promise<boolean> {
   return text === null || commandOfOwn(text) === null
 }
 
+/** Another hook has the name init's, or a person's, was to have: it appeared meanwhile, and is not written over (T-127). */
+class OtherHookError extends Error {
+  constructor() {
+    super(ct('init.otherHook'))
+  }
+}
+
+/** Init's hook could not be put in (`cause`), and a person's is still aside: `left` says where, and what to do. */
+class HookLeftError extends Error {
+  constructor(cause: Error, left: string) {
+    super(cause instanceof OtherHookError ? left : `${cause.message}\n${left}`, { cause })
+  }
+}
+
+/** A name beside `hook` that nothing has, for a moment. */
+const besideOf = (hook: string) => `${hook}.${process.pid}.${randomBytes(4).toString('hex')}`
+
+/**
+ * Gives a file the name `to` as well, unless anything has it: the system refuses that (EEXIST), whenever it came there,
+ * where a rename would take its place (T-127). A copy with the same times where a file can have one name only.
+ */
+async function alsoNamed(from: string, to: string) {
+  const found = await lstat(from)
+  try {
+    await link(from, to)
+    // macOS names the file a link leads to, not the link.
+    if (!found.isSymbolicLink() || (await lstat(to)).isSymbolicLink()) return
+    await unlink(to)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err
+  }
+  if (found.isSymbolicLink()) await symlink(await readlink(from), to)
+  else await copyFile(from, to, constants.COPYFILE_EXCL)
+  await lutimes(to, found.atime, found.mtime)
+}
+
+/** Whether two names hold the same: the same bytes, or links that lead to the same place. */
+async function isSameHook(a: string, b: string): Promise<boolean> {
+  const [to, other] = await Promise.all([a, b].map(file => readlink(file).catch(() => null)))
+
+  return to !== null || other !== null ? to === other : isSameFile(a, b)
+}
+
+/** Takes what has the name `hook` away where `isIt` says that is what may go; anything else gets the name back, and it is false. */
+async function takeAway(hook: string, isIt: (held: string) => Promise<boolean>): Promise<boolean> {
+  const held = besideOf(hook)
+  try {
+    await rename(hook, held)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw err
+  }
+  const isGone = await isIt(held).catch(() => false)
+  if (!isGone) await alsoNamed(held, hook)
+  await unlink(held).catch(() => {})
+
+  return isGone
+}
+
+/** Moves a person's hook aside, over nothing that has that name by now, nor with another hook that has taken its place (T-127). */
+async function moveAside(hook: string) {
+  const aside = asideOf(hook)
+  await alsoNamed(hook, aside).catch((err: NodeJS.ErrnoException) => {
+    throw err.code === 'EEXIST' ? new Error(ct('init.hookTaken', { file: hook, aside })) : err
+  })
+  try {
+    if (await takeAway(hook, held => isSameHook(held, aside))) return
+  } catch (err) {
+    // Not to be moved: it has its own name still, and that one alone again.
+    if (await isSameHook(hook, aside).catch(() => false)) await unlink(aside)
+    throw err
+  }
+  throw new HookLeftError(new OtherHookError(), ct('uninstall.asideStays', { aside, file: hook }))
+}
+
+/** An empty file: what holds a hook's name for the one to come, and nothing of a person's. */
+const isEmpty = async (file: string) => (await lstat(file)).isFile() && !(await stat(file)).size
+
+/**
+ * Renames `from` to `hook`, a name nothing has: OtherHookError where something has it, or takes it meanwhile (T-127).
+ * An empty file takes the name first, which the system allows only where it is free. That file has a second name too:
+ * what another program writes into it up to the last moment is still there under that one, and gets the name.
+ */
+async function nameHook(from: string, hook: string) {
+  const second = besideOf(hook)
+  await (await open(second, 'wx')).close()
+  try {
+    await alsoNamed(second, hook).catch((err: NodeJS.ErrnoException) => {
+      throw err.code === 'EEXIST' ? new OtherHookError() : err
+    })
+    try {
+      await renameOver(from, hook, async () => {
+        if (!(await isEmpty(hook).catch(() => false))) throw new OtherHookError()
+      })
+    } catch (err) {
+      await takeAway(hook, isEmpty)
+      throw err
+    }
+    if (await isEmpty(second)) return
+    await alsoNamed(hook, from)
+    await renameOver(second, hook)
+    throw new OtherHookError()
+  } finally {
+    await unlink(second).catch(() => {})
+  }
+}
+
+/** Puts init's hook where there is none now, whole at once as writeAtomic does. */
+async function putHook(hook: string, text: string) {
+  const temp = besideOf(hook)
+  try {
+    await writeAtomic(temp, text, { isPrivate: false })
+    await nameHook(temp, hook).catch((err: Error) => {
+      throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+    })
+  } finally {
+    await unlink(temp).catch(() => {})
+  }
+}
+
 /** Gives a person's hook init moved aside its name again, over init's own at most: never over another one there now (T-126). */
 async function nameBack(hook: string) {
-  if (await isOtherHook(hook)) throw new Error(ct('init.otherHook'))
-  await renameOver(asideOf(hook), hook)
+  if (await isOtherHook(hook)) throw new OtherHookError()
+  const own = besideOf(hook)
+  const hasOwn = await isThere(hook)
+  if (hasOwn) {
+    await alsoNamed(hook, own)
+    if (!(await takeAway(hook, async held => !(await isOtherHook(held))))) {
+      await unlink(own)
+      throw new OtherHookError()
+    }
+  }
+  try {
+    await nameHook(asideOf(hook), hook)
+  } catch (err) {
+    // As it was: without either, git would run none.
+    if (hasOwn) await alsoNamed(own, hook).catch(() => {})
+    throw err
+  } finally {
+    if (hasOwn) await unlink(own).catch(() => {})
+  }
 }
 
 /** What to do about a person's hook that did not get its name back, for `reason`. */
@@ -798,17 +935,19 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       const was = isOursAlready ? await stat(change.file) : null
       if (isMoved) {
         await untilOldEnough(change.file)
-        await rename(change.file, asideOf(change.file))
+        await moveAside(change.file)
       }
       try {
-        await writeThrough(change.file, isOursAlready ? hookWith(prior, change.command)! : prePushScript(change.command))
+        if (isOursAlready) await writeThrough(change.file, hookWith(prior, change.command)!)
+        else await putHook(change.file, prePushScript(change.command))
         // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
         if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
         if (process.platform !== 'win32') await chmod(change.file, 0o755)
       } catch (err) {
         // Without init's hook, git would run none: the person's gets its name back (T-126).
         const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
-        throw left === null ? err : new Error(`${(err as Error).message}\n${left}`, { cause: err })
+        if (left !== null) throw new HookLeftError(err as Error, left)
+        throw err instanceof OtherHookError ? new Error(ct('init.hookAppeared', { file: change.file })) : err
       }
 
       const { where: _where, ...kept } = change
@@ -1102,9 +1241,14 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         what,
         back: async () => {
           if (await isMovedAside()) return nameBack(change.file)
-          if (prior === null) return wasThere ? undefined : unlinkMade(change.file)
-          // A person's own hook is only ever moved aside: it is still there, as it was.
-          if (change.kind === 'prepush' && !prior.includes(SH_START)) return
+          // One that appeared meanwhile is not this run's to take away (T-127).
+          if (prior === null) return wasThere || (change.kind === 'prepush' && (await isOtherHook(change.file))) ? undefined : unlinkMade(change.file)
+          if (change.kind === 'prepush') {
+            // A person's own hook is only ever moved aside: it is still there, as it was.
+            if (!prior.includes(SH_START)) return
+            const now = await lookedInto(change.file).catch(() => null)
+            if (now !== null && now !== prior && now !== hookWith(prior, change.command)) throw new OtherHookError()
+          }
           // One this run never got to change needs no writing, which may be what failed.
           if ((await textOf(change.file).catch(() => null)) !== prior) await writeThrough(change.file, prior)
           if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
@@ -1201,7 +1345,9 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
         }
       } catch (err) {
-        failed.push(`${describe(change).split('\n')[0]}: ${err instanceof Error ? err.message : String(err)}`)
+        // Where a hook moved aside is by the end is said once this run is put back, which tries again (T-127).
+        const why = isReinstall && err instanceof HookLeftError ? (err.cause as Error) : err
+        failed.push(`${describe(change).split('\n')[0]}: ${why instanceof Error ? why.message : String(why)}`)
       }
     }
     // A hook of a person's that stands where init's was is left there: none of init's is left to update (T-126).

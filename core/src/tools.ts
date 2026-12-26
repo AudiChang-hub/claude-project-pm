@@ -797,7 +797,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     if (found.errors.length) sessionsError = found.errors.join('; ')
   } catch (err) {
     sessionsError = err instanceof Error ? err.message : String(err)
-    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], gone: [] as GoneSession[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [], unread: {} }
+    found = { sessions: [] as Session[], everyone: [] as Session[], archived: [] as Session[], gone: [] as GoneSession[], tracks: {} as Record<string, Track>, actors: [] as Actor[], errors: [], words: {}, ci: {}, push: {}, agents: [], unread: {}, stepsLost: {} }
   }
   // The PM is not one of the sessions it follows (the desktop app's list leaves the asking session out too).
   found = { ...found, sessions: found.sessions.filter(s => s.id !== project.pmId) }
@@ -849,6 +849,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     ledgers: { ...Object.fromEntries((await keptProjects(ctx.env)).map(one => [projectRefOf(one.path).key, one.ledger])), [ref.key]: project.ledger },
     agents: agents.length ? agents : undefined,
     heldOwners: await heldOwnersOf(ctx, ref, project, found),
+    stepsLost: Object.fromEntries(Object.entries(found.stepsLost).map(([id, file]) => [heldKey(id), file])),
     now,
     isIncludingDone,
     thresholds: await coreThresholds(ctx.env),

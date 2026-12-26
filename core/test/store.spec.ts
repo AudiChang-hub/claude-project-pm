@@ -126,6 +126,62 @@ describe('many processes writing one project', () => {
   })
 })
 
+describe('a lock one process takes again and again (T-130)', () => {
+  let w: World
+  let file: string
+  beforeEach(() => {
+    w = world('en')
+    file = join(w.root, 'acme.json')
+  })
+  afterEach(() => w.done())
+
+  /** Takes the lock `times` times in a row, `holdMs` each, on a clock that a wait moves on at once: how long it was free before each. */
+  const freeBetween = async (times: number, holdMs: number) => {
+    const clock = quickClock()
+    const free: number[] = []
+    let freedAt = clock.now()
+    try {
+      for (let n = 0; n < times; n++) {
+        await withLock(file, async () => {
+          free.push(clock.now() - freedAt)
+          await new Promise(resolve => setTimeout(resolve, holdMs))
+          freedAt = clock.now()
+        })
+      }
+    } finally {
+      clock.restore()
+    }
+
+    return free
+  }
+
+  // A waiter pauses for up to 44 ms between two tries: only a lock left free for longer is sure to be found free.
+  for (const holdMs of [5, 30, 400]) {
+    test(`is left to those that wait for it after 50 ms at most, for longer than they pause between two tries (held ${holdMs} ms each time)`, async () => {
+      const free = await freeBetween(100, holdMs)
+      const turn = Math.ceil(50 / holdMs)
+      for (let n = 1; n + turn <= free.length; n++) assert.ok(free.slice(n, n + turn).some(ms => ms > 44), `taken ${turn + 1} times in a row from take ${n}: ${free.slice(n, n + turn)}`)
+    })
+  }
+
+  test('a few short writes in a row wait for nothing', async () => {
+    assert.deepEqual(await freeBetween(5, 10), [0, 0, 0, 0, 0])
+  })
+
+  test('a clock set back meanwhile makes no write wait for longer', async () => {
+    await freeBetween(1, 60)
+    const now = Date.now
+    Date.now = () => now() - 3_600_000
+    try {
+      const from = performance.now()
+      await withLock(file, async () => {})
+      assert.ok(performance.now() - from < 5_000)
+    } finally {
+      Date.now = now
+    }
+  })
+})
+
 for (const lang of LANGS) {
   describe(`formerOwners, as v0.9.1's mod keeps them, in the core too (${lang})`, () => {
     let w: World

@@ -1802,6 +1802,8 @@ export type BoardInput = {
   agents?: AgentRecord[]
   /** The owners of open work items whose record is missing or cannot be read, though they may not have delivered, by heldKey (T-122). */
   heldOwners?: Record<string, HeldOwner>
+  /** The owners that reported since their record was damaged, with where that one is: the steps it held are lost, by heldKey (T-127). */
+  stepsLost?: Record<string, string>
   now: number
   isIncludingDone: boolean
   /** Words for people (the web board): sessions by name alone, never by id (T-43). The model's board keeps the ids. */
@@ -2255,6 +2257,11 @@ export function boardText(input: BoardInput): string {
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
   const sessionOf = (id: string) => everyone.find(s => isSameId(s.id, id))
   for (const item of openLedger) {
+    const damaged = item.owner ? input.stepsLost?.[heldKey(item.owner)] : undefined
+    if (item.owner && damaged) {
+      const one = sessionOf(item.owner)
+      attention.push(t('board.attention.stepsLost', { code: itemCode(item.id), text: item.text, title: one ? sessionName(one, tracks[one.id]) : shortId(item.owner), file: damaged }))
+    }
     if (!item.owner) attention.push(t('board.attention.unassigned', { code: itemCode(item.id), text: item.text }))
     // Held for want of its record (T-122): why.
     else if (input.heldOwners?.[heldKey(item.owner)]) {

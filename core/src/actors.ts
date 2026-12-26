@@ -4,9 +4,11 @@
  * Session and Track, and the mod's board and status logic read them unchanged. When the project's PM is a desktop
  * session, the desktop app's own list stands too, as the PM's mod kept it at its last round (E2, v1-core.md 3.2).
  */
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 
+import { t } from '../../hooks/messages'
+import { stepsLost } from '../../hooks/projectfile'
 import { isAgentId } from '../../hooks/qa'
 import { goneSessionOf, hasReport, projectKey, projectPath } from '../../hooks/sessions'
 import type { GoneSession } from '../../hooks/sessions'
@@ -15,7 +17,7 @@ import { legacyHome } from './host'
 import { ct } from './messages'
 import { DESKTOP_ID } from './mod'
 import type { ProjectRef } from './project'
-import { loadActors, loadLegacyTrack, readCopy } from './store'
+import { loadActors, loadLegacyTrack, paths, readCopy } from './store'
 import type { NoteUnread, UnreadTrack } from './store'
 import type { Actor } from './types'
 
@@ -173,6 +175,8 @@ export type ProjectSessions = {
   agents: AgentRecord[]
   /** The owners asked for whose record is there but cannot be read, by id: why (T-122). */
   unread: Record<string, UnreadTrack>
+  /** Those that reported since their record was damaged, by id, with where that one is kept: the steps it held are lost (T-127). */
+  stepsLost: Record<string, string>
 }
 
 /**
@@ -244,7 +248,20 @@ export async function projectSessions(ref: ProjectRef, owners: string[], env: No
   if (pmId && pmTrack) tracks[pmId] = pmTrack
   const agents = [...(pmTrack?.agents ?? []), ...(pmId ? (actorById.get(pmId)?.agents ?? []) : [])].filter((a, i, all) => all.findIndex(b => b.id === a.id) === i)
 
-  return { sessions: mine, everyone, archived, gone, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents, unread }
+  // A record that was damaged and began anew does not hold the steps its session had left: until it reports, whether it
+  // has finished is not known (T-127). With the mod, a session's task list is in the mod's own record of it.
+  const lostSteps: Record<string, string> = {}
+  const names = wanted.size ? await readdir(paths(env).actors).catch(() => [] as string[]) : []
+  for (const id of wanted) {
+    if (!id || isAgentId(id) || unread[id]) continue
+    const lost = stepsLost(names, basename(paths(env).actor(id)), actorById.get(id) ?? null)
+    if (!lost || (await loadLegacyTrack(id, env)).track) continue
+    const file = join(paths(env).actors, lost.kept)
+    if (lost.hasReported) lostSteps[id] = file
+    else unread[id] = title => t('blocker.stepsLost', { title, file })
+  }
+
+  return { sessions: mine, everyone, archived, gone, tracks, actors, errors, words: round?.words ?? {}, ci: round?.ci ?? {}, push: round?.push ?? {}, agents, unread, stepsLost: lostSteps }
 }
 
 /** How many sessions the mod asks the desktop app for (hooks/actions.ts refresh, list_sessions' limit). */

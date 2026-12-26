@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -651,6 +651,226 @@ for (const lang of LANGS) {
         assert.ok(out.failed[0]!.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), out.failed[0])
       })
     }
+
+    /**
+     * init while another program is at the hooks too: `at` runs once, right before init gives the file `from` (null: any)
+     * the name `to`, by whichever call. `hasLinks`: whether a file may have two names there, as it may not on FAT.
+     */
+    const withAnother = async (from: string | null, to: string, at: () => void, { hasLinks = true, before = async () => {} }: { hasLinks?: boolean; before?: () => Promise<void> } = {}) => {
+      let isDone = false
+      const restore = patchFs(fsp => {
+        for (const name of ['rename', 'link', 'copyFile', 'symlink'] as const) {
+          const real = fsp[name] as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, {
+            [name]: async (...args: unknown[]) => {
+              if (name === 'link' && !hasLinks) throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' })
+              if (!isDone && args[1] === to && (from === null || args[0] === from)) {
+                isDone = true
+                at()
+              }
+
+              return real(...args)
+            },
+          })
+        }
+      })
+      said = []
+      try {
+        await before()
+
+        return await init(ref, ie(), { yes: true, ci: false }, say)
+      } finally {
+        restore()
+        assert.ok(isDone, 'the other program never got its turn')
+      }
+    }
+    const hookNames = () => readdirSync(join(w.repo, '.git', 'hooks')).filter(name => name.startsWith('pre-push') && !name.endsWith('.sample')).sort()
+
+    test('a pre-push.local that appears while init waits to move the hook is not written over (T-127)', async () => {
+      write(hookFile(), ownHook)
+      // From the future: init waits its longest.
+      utimesSync(hookFile(), new Date(), new Date(Date.now() + 3_600_000))
+      const real = globalThis.setTimeout
+      let waits = 0
+      globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms === 150 && !waits++) write(localHook(), secondHook)
+
+        return (real as (...args: unknown[]) => unknown)(fn, ms, ...rest)
+      }) as unknown as typeof setTimeout
+      const out = await init(ref, ie(), { yes: true, ci: false }, say).finally(() => (globalThis.setTimeout = real))
+      assert.equal(waits, 1)
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [ownHook, secondHook])
+      assert.equal(out.failed.length, 1)
+      assert.ok(out.failed[0]!.includes(ct('init.hookTaken', { file: hookFile(), aside: localHook() })), out.failed[0])
+      assert.deepEqual(hookNames(), ['pre-push', 'pre-push.local'])
+    })
+
+    for (const hasLinks of [true, false]) {
+      const where = hasLinks ? '' : ', where a file has one name only'
+
+      test(`a pre-push.local that appears right as init moves the hook is not written over (T-127${where})`, async () => {
+        write(hookFile(), ownHook)
+        const out = await withAnother(hookFile(), localHook(), () => write(localHook(), secondHook), { hasLinks })
+        assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [ownHook, secondHook])
+        assert.equal(out.failed.length, 1)
+        assert.ok(out.failed[0]!.includes(ct('init.hookTaken', { file: hookFile(), aside: localHook() })), out.failed[0])
+        assert.deepEqual(hookNames(), ['pre-push', 'pre-push.local'])
+      })
+
+      test(`a pre-push that appears after init moved the hook aside is not written over, and it is said where both are (T-127${where})`, async () => {
+        write(hookFile(), ownHook)
+        const out = await withAnother(null, hookFile(), () => write(hookFile(), secondHook), { hasLinks })
+        assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+        assert.equal(out.failed.length, 1)
+        assert.ok(out.failed[0]!.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), out.failed[0])
+        assert.deepEqual(hookNames(), ['pre-push', 'pre-push.local'])
+      })
+
+      test(`a pre-push that appears where there was none is not written over, and it is said what to do (T-127${where})`, async () => {
+        const out = await withAnother(null, hookFile(), () => write(hookFile(), secondHook), { hasLinks })
+        assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
+        const why = ct('init.hookAppeared', { file: hookFile() })
+        assert.match(why, lang === 'en' ? /was not touched.*was not put in\. Run init again/ : /沒有動它.*沒有裝上。請再執行一次 init/)
+        assert.equal(out.failed.length, 1)
+        assert.ok(out.failed[0]!.includes(why), out.failed[0])
+        assert.deepEqual(hookNames(), ['pre-push'])
+        // Done as said: both run, and both come back.
+        assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, say)).failed, [])
+        assert.equal(readFileSync(localHook(), 'utf8'), secondHook)
+      })
+
+      test(`a hook moved aside keeps its time and mode, and goes back, also with the log lost (T-127${where})`, async () => {
+        for (const isLost of [false, true]) {
+          write(hookFile(), ownHook)
+          chmodSync(hookFile(), 0o755)
+          const [before, { mtimeMs }] = [hookDir(), statSync(hookFile())]
+          await withAnother(hookFile(), localHook(), () => {}, { hasLinks })
+          assert.ok(Math.abs(statSync(localHook()).mtimeMs - mtimeMs) < 10)
+          assert.deepEqual(hookNames(), ['pre-push', 'pre-push.local'])
+          if (isLost) rmSync(paths(w.env).installLog)
+          await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+          assert.deepEqual(hookDir(), before)
+        }
+      })
+    }
+
+    test('a pre-push written at the last moment, just as init\'s own takes its place, is not lost (T-127)', async () => {
+      for (const hadOwn of [true, false]) {
+        rmSync(localHook(), { force: true })
+        if (hadOwn) write(hookFile(), ownHook)
+        else rmSync(hookFile(), { force: true })
+        let isDone = false
+        const restore = patchFs(fsp => {
+          const real = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, {
+            rename: async (...args: unknown[]) => {
+              if (!isDone && args[1] === hookFile()) {
+                isDone = true
+                write(hookFile(), secondHook)
+              }
+
+              return real(...args)
+            },
+          })
+        })
+        const out = await init(ref, ie(), { yes: true, ci: false }, say).finally(restore)
+        assert.ok(isDone)
+        assert.ok(out.failed.length)
+        assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
+        if (hadOwn) assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+        assert.deepEqual(hookNames(), hadOwn ? ['pre-push', 'pre-push.local'] : ['pre-push'])
+      }
+    })
+
+    test('an update that cannot put its hook in does not delete one that appeared meanwhile (T-127)', async () => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      rmSync(hookFile())
+      const out = await withAnother(null, hookFile(), () => write(hookFile(), secondHook))
+      assert.ok(out.failed.length)
+      assert.equal(existsSync(hookFile()) && readFileSync(hookFile(), 'utf8'), secondHook)
+      assert.deepEqual(hookNames(), ['pre-push'])
+    })
+
+    test('a failed update does not write over a hook that has taken the place of init\'s meanwhile (T-127)', async () => {
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+      const was = readFileSync(hookFile(), 'utf8')
+      const run = fakeClaude(w.home, hostWith())
+      const unlisted: InstallEnv['run'] = async (argv, cwd, ms) => {
+        if (argv[1] !== 'mcp' || argv[2] !== 'list') return run(argv, cwd, ms)
+        write(hookFile(), secondHook)
+
+        return 'nothing'
+      }
+      const out = await init(ref, ie({ self: [newer()], run: unlisted }), { yes: true, ci: false }, say)
+      assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
+      const line = out.failed.at(-1)!.split('\n').find(one => one.startsWith(`• ${hookFile()}`))!
+      assert.ok(line?.includes(ct('init.otherHook')), out.failed.join('\n'))
+      const copy = new RegExp(lang === 'en' ? 'is in (.+): put that' : '內容在 (.+)，請用它').exec(line)![1]!
+      assert.equal(readFileSync(copy, 'utf8'), was)
+    })
+
+    test('a hook that is a link is moved aside as a link, and goes back as one (T-127)', async t => {
+      const target = join(w.repo, 'acme-hook.sh')
+      write(target, ownHook)
+      try {
+        symlinkSync('../../acme-hook.sh', hookFile())
+      } catch {
+        return t.skip('this account may not make links here')
+      }
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      assert.ok(!lstatSync(hookFile()).isSymbolicLink())
+      assert.equal(readlinkSync(localHook()).replace(/\\/g, '/'), '../../acme-hook.sh')
+      assert.equal(readFileSync(target, 'utf8'), ownHook)
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readlinkSync(hookFile()).replace(/\\/g, '/'), '../../acme-hook.sh')
+      assert.deepEqual(hookNames(), ['pre-push'])
+    })
+
+    /** An update over a hook a person put in the place of init's, that cannot write its own; `isBackRefused` says whether the person's is refused its name that time. */
+    const stuckUpdate = async (isBackRefused: (time: number) => boolean, meanwhile = () => {}) => {
+      await init(ref, ie(), { yes: true, ci: false }, say)
+      write(hookFile(), ownHook)
+      let times = 0
+      const restore = patchFs(fsp => {
+        const real = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            if (to !== hookFile() || (from === localHook() && !isBackRefused(++times))) return real(from, to)
+            if (from !== localHook()) meanwhile()
+            throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+          },
+        })
+      })
+      said = []
+      const out = await init(ref, ie(), { yes: true, ci: false }, say).finally(restore)
+      assert.ok(out.failed[0]!.includes('EIO: i/o error'), out.failed[0])
+
+      return { out, asides: [out.failed.join('\n'), said.join('\n')].map(text => text.split(localHook()).length - 1) }
+    }
+
+    test('a hook that gets its name back only as a failed update is put back is not said to be left aside (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(time => time === 1)
+      assert.equal(readFileSync(hookFile(), 'utf8'), ownHook)
+      assert.deepEqual(hookNames(), ['pre-push'])
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual(asides, [0, 0], out.failed.join('\n'))
+      assert.doesNotMatch(out.failed.join('\n'), lang === 'en' ? /Rename it/ : /改名成/)
+    })
+
+    test('where a failed update leaves the hook aside, that and what to do are said once (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(() => true)
+      assert.equal(readFileSync(localHook(), 'utf8'), ownHook)
+      assert.ok(out.failed.at(-1)!.includes(ct('init.howCopy', { copy: localHook(), file: hookFile() })), out.failed.at(-1))
+      assert.ok(!out.failed.includes(ct('init.rolledBack')))
+      assert.deepEqual(asides, [1, 1], out.failed.join('\n'))
+    })
+
+    test('so it is where another hook has the name by then (T-127)', async () => {
+      const { out, asides } = await stuckUpdate(() => true, () => write(hookFile(), secondHook))
+      assert.deepEqual([readFileSync(hookFile(), 'utf8'), readFileSync(localHook(), 'utf8')], [secondHook, ownHook])
+      assert.ok(out.failed.at(-1)!.includes(ct('uninstall.asideStays', { aside: localHook(), file: hookFile() })), out.failed.at(-1))
+      assert.deepEqual(asides, [1, 1], out.failed.join('\n'))
+    })
 
     test('nor does an update that fails there write over it, and it says both (T-126)', async () => {
       await init(ref, ie(), { yes: true, ci: false }, say)

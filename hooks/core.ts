@@ -127,7 +127,7 @@ export function mergedProject(base: ProjectFile, core: ProjectFile | null, legac
 }
 
 /** What a session reported to the core (its record there), as far as the mod's card needs it. */
-export type CoreActor = { id?: unknown; title?: unknown; cwd?: unknown; report?: Track['report']; reportAt?: number; lastSeenAt?: number }
+export type CoreActor = { id?: unknown; title?: unknown; cwd?: unknown; report?: Track['report']; reportAt?: number; lastSeenAt?: number; planAt?: unknown; taskIds?: unknown }
 
 /**
  * A desktop session's track with the report it made through the core's report tool, when that one is newer (the core

@@ -7,6 +7,15 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- Where many sessions write to one project at once, none is refused any more for having waited 15 seconds: one that wrote again and again took the file back within a millisecond each time and kept the others out. It now leaves it to them for a moment after its turn; a few writes in a row still wait for nothing (T-130).
+- `init` writes over no `pre-push` or `pre-push.local` that another program puts there while it moves yours aside and puts its own in, and an update that fails deletes or overwrites none either. You are told where each one is and what to do (T-127).
+- An update that failed no longer asks you to rename your pre-push hook yourself when it did get its name back in the end, and where it did not, says where it is and what to do once instead of twice (T-127).
+- A push that could not be checked, and a guidelines file that changed, are put on the board's list also where the file of that list holds none (`{"problems": {}}`, say): it is kept under another name and a new list begins. The push was then only said in the terminal (T-127).
+- When a session's damaged record in the core begins anew, the steps it had left are no longer lost in silence: its work item is not closed until the session reports where it stands or writes its whole task list again, and once it has only reported, the board says that steps may be missing and where the damaged file is kept (T-127).
+- In the desktop app, a PM's own record that is sound JSON but names no session (`{}`, say) is treated as damaged: it is kept under another name and a new one begins, and an agent it may have held keeps its work item open. The record was then written to `undefined.json` instead, and the item could be closed (T-127).
+- A test now holds that a session's transcript is read right where its lines end with CR, U+2028 or U+2029; what is read is the same as before (T-127).
+
 ## [1.7.3] - 2026-12-27
 
 ### Fixed
