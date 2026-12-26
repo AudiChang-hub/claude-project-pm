@@ -527,4 +527,124 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  /**
+   * The mod loaded anew while a press of 更新 was under way, whose own copy of the module is gone: the card's value
+   * outlives that, and is `held` until this copy writes it.
+   */
+  const reloaded = (on: On, held: object) => {
+    let isWritten = false
+    on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (isWritten ? got : { ...got, value: { ...got.value, value: held } }) as never
+    })
+    on('state.set', { plugin: 'project-pm', key: 'setup' }, ($, e, next) => {
+      isWritten = true
+
+      return next(e)
+    })
+  }
+  const LOCK = `${LOG}.lock`
+  const [updating, offered, upgraded] = lang === 'en' ? ['Updating…', 'Update', /^Updated to v1\.2\.0\./] : ['更新中…', '更新', /^已更新到 v1\.2\.0。/]
+  const applying = (run?: object) => ({ phase: 'applying', project: KEY, changes: [], notes: [], error: null, failed: [], upgrade: { from: '1.1.0', to: '1.2.0' }, ...(run ? { run } : {}) })
+  type Ui = Awaited<ReturnType<typeof paneOf>>
+  const cardOf = async (ui: Ui) => ({ isUpdating: !!(await ui.find({ type: 'Text', text: updating })), button: (await ui.find({ key: 'setup:apply' }))?.props.label })
+  const AT_WORK = { isUpdating: true, button: undefined }
+
+  for (const [name, run, waits] of [
+    ['init had begun and gives no sign of itself', { id: NOW, at: NOW, isInit: true }, MINUTE],
+    ['the program was still on its way', { id: NOW, at: NOW }, 10 * MINUTE],
+    ['an older copy of the mod began it, and did not say when', undefined, 10 * MINUTE],
+  ] as const) {
+    kitTest(`T-135 (${lang}): an update the mod was loaded anew in the middle of ends by itself, and is offered again: ${name}`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, applying(run))
+      const w = world(on)
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, waits - POLL)
+      expect(await cardOf(ui)).toEqual(AT_WORK)
+      await pass(clock, 3 * POLL)
+      expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
+      expect(w.runs).toEqual([])
+      await ui.press({ key: 'setup:apply' })
+      expect(w.runs.map(argv => argv.slice(1))).toEqual([['init', '--yes', '--json']])
+      expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  for (const [name, end] of [['put back', olderLog], ['done', newerLog]] as const) {
+    kitTest(`T-135 (${lang}): while init still runs after the mod was loaded anew, the card says so and starts no other; it then shows what is on disk (${name})`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      reloaded(on, applying({ id: NOW, at: NOW, isInit: true }))
+      const w = world(on)
+      w.files.set(LOCK, '4242 0a1b2c')
+      await $.session.start(START)
+      const ui = await paneOf($)
+      for (let gone = 0; gone < 8 * MINUTE; gone += POLL) {
+        // init gives a sign every 2 s, and writes its log before it has looked whether all of it works.
+        w.mtimes.set(LOCK, NOW + gone + POLL - 2_000)
+        if (gone === 4 * MINUTE) w.files.set(LOG, JSON.stringify(newerLog))
+        await clock.advance(POLL)
+        expect(await cardOf(ui)).toEqual(AT_WORK)
+      }
+      w.files.set(LOG, JSON.stringify(end))
+      w.files.delete(LOCK)
+      await pass(clock, MINUTE)
+      expect(await cardOf(ui)).toEqual({ isUpdating: false, button: name === 'done' ? undefined : offered })
+      expect(!!(await ui.find({ type: 'Text', text: upgraded }))).toBe(name === 'done')
+      expect(w.runs).toEqual([])
+      await ui.unmount()
+    })
+  }
+
+  kitTest(`T-135 (${lang}): an update under way in this copy of the mod is left to it, however long`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let finish = () => {}
+    const begun: string[] = []
+    const w = world(on, {
+      core: async argv => {
+        begun.push(argv.join(' '))
+        await new Promise<void>(resolve => (finish = resolve))
+        w.files.set(LOG, JSON.stringify(newerLog))
+
+        return { exitCode: 0, stdout: JSON.stringify({ changes: [], notes: [], applied: 6, failed: [] }) }
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const press = ui.press({ key: 'setup:apply' })
+    await pass(clock, 9 * MINUTE)
+    expect(await cardOf(ui)).toEqual(AT_WORK)
+    expect(begun).toEqual(['init --yes --json'])
+    finish()
+    await press
+    expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
+    await ui.unmount()
+  })
+
+  kitTest(`T-135 (${lang}): an update that a copy of the mod loaded since has given up starts no init, and leaves the card alone`, { timeoutMs: 30_000, options: { language: lang } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    // From the download on, the card is as that other copy left it: offered again.
+    const { phase: _, ...card } = applying()
+    let isGivenUp = false
+    on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (isGivenUp ? { ...got, value: { ...got.value, value: { ...card, phase: 'ready' } } } : got) as never
+    })
+    const curls = Object.defineProperty([] as string[], 'push', { value: () => (isGivenUp = true) })
+    const w = world(on, { curls })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect(isGivenUp).toBe(true)
+    expect(w.runs).toEqual([])
+    expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
+    await ui.unmount()
+  })
 }

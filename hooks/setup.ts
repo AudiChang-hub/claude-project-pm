@@ -336,6 +336,32 @@ export const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'remo
  */
 let isChecking = false
 
+/** Whether this copy of the module is at a press of 設定 or 更新: a copy loaded since does not hold it, and goes by the card's `run`. */
+let isApplyingHere = false
+/** How long the core's install lock may go without a sign, one every 2 s, before init is taken to have ended (or not to have begun). */
+const SIGN_MS = 60_000
+
+/**
+ * Whether the press the card shows under way is over though the card does not say so (T-135): the mod was loaded anew
+ * meanwhile, and the copy that waited for it is gone. Never while init may still run: not while it (or another one) holds
+ * the core's install lock, nor, where that says nothing, before the time the engine gives a step has passed.
+ */
+async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
+  if (card.phase !== 'applying' || isApplyingHere) return false
+  const now = await $.clock.now()
+  if (!card.run) {
+    // Begun by an older copy of the mod, which did not say when: it counts from now.
+    await update($, setup, (s): Setup => (s.phase === 'applying' && !s.run ? { ...s, run: { id: now, at: now } } : s))
+
+    return false
+  }
+  if (now - card.run.at < (card.run.isInit ? SIGN_MS : INSTALL_MS)) return false
+  const lock = `${await coreHome($)}/install-log.json.lock`
+  const sign = (await $.fs.exists(lock)) ? await $.fs.stat(lock).catch(() => null) : null
+
+  return !sign || now - sign.mtimeMs >= SIGN_MS
+}
+
 /**
  * The core's log of what init changed; null where there is none, or why it cannot be read, in words (T-126): that is no
  * project without a setup (the core's readLog, which init and uninstall stop at).
@@ -359,7 +385,17 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
   if (isChecking) return
   isChecking = true
   try {
-    const now = await read($, setup)
+    let now = await read($, setup)
+    /** The press that was left over, once this copy has taken its card: what is on disk says how it ended. */
+    let left: Setup | null = null
+    if (await isLeftOver($, now)) {
+      left = now
+      const { run } = now
+      // Only as it was looked at: a copy that is still at it has said so meanwhile, and goes on.
+      await update($, setup, (s): Setup => (s.phase === 'applying' && s.run?.id === run?.id && s.run?.at === run?.at ? NO_SETUP : s))
+      forgetCore()
+      now = await read($, setup)
+    }
     if (busyPhases.has(now.phase)) return
     if (!isRetry && now.project === projectKey && now.phase !== 'unknown') return
     const kept = await readInstallLog($)
@@ -379,7 +415,8 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
 
         return
       }
-      await update($, setup, (): Setup => ({ phase: 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}) }))
+      const isDone = left?.project === projectKey
+      await update($, setup, (): Setup => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && left?.upgrade ? { upgrade: left.upgrade } : {}) }))
 
       return
     }
@@ -416,25 +453,44 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
 /** 設定: runs `init --yes`. The core's MCP server joins sessions started after it; this one keeps the mod's own tools. */
 export async function applySetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   const now = await read($, setup)
-  if (now.phase !== 'ready' || now.project !== projectKey) return
-  await update($, setup, (s): Setup => ({ ...s, phase: 'applying', error: null, failed: [] }))
+  if (now.phase !== 'ready' || now.project !== projectKey || isApplyingHere) return
+  isApplyingHere = true
+  try {
+    await applyRun($, projectPath, projectKey)
+  } finally {
+    isApplyingHere = false
+  }
+}
+
+async function applyRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
+  const id = await $.clock.now()
+  await update($, setup, (s): Setup => ({ ...s, phase: 'applying', error: null, failed: [], run: { id, at: id } }))
+  // The card is this press's until a copy of the mod loaded since has given it up (isLeftOver): nothing is changed then.
+  const mine = async (change: (s: Setup) => Setup) => {
+    await update($, setup, (s): Setup => (s.run?.id === id ? change(s) : s))
+  }
+  const stop = (error: SetupError, failed: string[] = []) => mine(s => ({ ...s, phase: 'failed', project: projectKey, error, failed }))
   const places = await placesOf($)
-  if (typeof places === 'string') return fail($, projectKey, places)
+  if (typeof places === 'string') return stop(places)
   // An update (T-74) gets the program only now: the card says so while curl downloads.
   const program = await programOf($, places, async bytes => {
-    await update($, setup, (s): Setup => ({ ...s, download: { version: places.version, bytes } }))
+    const at = await $.clock.now()
+    await mine(s => ({ ...s, download: { version: places.version, bytes }, run: { id, at } }))
   })
-  if (program !== places.installed && program !== places.downloaded) return fail($, projectKey, program as SetupError)
+  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   // Checked once more right before it changes anything: a file changed since its check is never run.
-  if (!(await isStillTheSame($, program, places))) return fail($, projectKey, 'checksum')
+  if (!(await isStillTheSame($, program, places))) return stop('checksum')
+  const at = await $.clock.now()
+  await mine(s => ({ ...s, run: { id, at, isInit: true } }))
+  if ((await read($, setup)).run?.id !== id) return
   markSetUpHere()
   // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
   const ran = await runCore($, program, ['init', '--yes', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const failed = texts(out?.failed)
-  if (!out || failed.length || ran?.exitCode !== 0) return fail($, projectKey, 'init', failed)
-  await update($, setup, (s): Setup => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  if (!out || failed.length || ran?.exitCode !== 0) return stop('init', failed)
+  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }
