@@ -20,6 +20,7 @@ import {
   isSettledAgent,
   itemOf,
   markedAgents,
+  noticeOfCall,
   noticesOf,
   resumedAgent,
   settledAgentState,
@@ -27,6 +28,7 @@ import {
   stateOf,
   withMark,
 } from './agents'
+import type { Notice as AgentNotice } from './agents'
 import {
   HELD_MS,
   QUOTE,
@@ -1759,24 +1761,39 @@ export async function agentDetailPath($: EngineInterface, callId: string): Promi
   return path
 }
 
-/** Records an agent the PM's Agent call started. */
+/**
+ * Records an agent the PM's Agent call started. One the call waited for has ended by now, and nothing else will say so
+ * (T-133): it is recorded as its report leaves it, never as running, which the next check would take for interrupted.
+ */
 export async function startAgent($: EngineInterface, input: Record<string, unknown>, result: unknown, callId: string) {
   const id = (result as { agentId?: unknown } | undefined)?.agentId
   const detail = detailsByCall.get(callId)
   detailsByCall.delete(callId)
   if (typeof id !== 'string' || !id) return
   const description = str(input.description) ?? ''
-  const record: AgentRecord = {
+  const now = await $.clock.now()
+  const ended = noticeOfCall(result)
+  const started: AgentRecord = {
     id,
     description,
     item: itemOf(description),
     type: str(input.subagent_type) ?? 'general-purpose',
     isolated: input.isolation === 'worktree',
     state: 'running',
-    startedAt: await $.clock.now(),
+    startedAt: now - (ended?.durationMs ?? 0),
     ...(detail ? { detail } : {}),
   }
+  const record = ended ? await endedAgent($, started, ended.status === 'completed' && (await isWaiting($, id)) ? { ...ended, interim: true } : ended, now) : started
   await changeAgents($, list => [...list.filter(a => a.id !== id), record])
+}
+
+/** Whether the engine holds an agent that has answered for background work of its own that still runs (T-69). */
+async function isWaiting($: EngineInterface, id: string): Promise<boolean> {
+  try {
+    return (await $.agent.list()).some(one => one.id === id && one.status === 'waiting')
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -1788,6 +1805,49 @@ export async function resumeAgent($: EngineInterface, to: string) {
   if (!one || one.state === 'running') return
   const now = await $.clock.now()
   await changeAgents($, list => list.map(a => (a.id === one.id ? resumedAgent(a, now) : a)))
+}
+
+/** An agent's record as its notification, or the result of the call that waited for it (T-133), leaves it. */
+async function endedAgent($: EngineInterface, one: AgentRecord, notice: AgentNotice, now: number): Promise<AgentRecord> {
+  const line = firstLine(notice.result)
+  const usage = {
+    ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
+    ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
+    ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+  }
+  if (notice.interim) {
+    // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
+    // and nothing saved or committed, until the final notice of the same task-id (T-69).
+    return { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
+  }
+  // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
+  // message seldom writes it again, and the mod's own copy is the last round's reply.
+  const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
+  let detail = isFresh ? one.detail : undefined
+  if (!detail && notice.result.trim() !== line) {
+    detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
+    try {
+      await $.fs.write(detail, `${notice.result}
+`)
+    } catch {
+      detail = undefined
+    }
+  }
+  const commit = commitOfLine(line)
+  const worktree = notice.worktree ?? one.worktree
+  const { state, ...left } = await leftWith($, one, stateOf(notice.status, line, one.isolated, isErrorReply(line)), worktree)
+
+  return {
+    ...one,
+    state,
+    endedAt: now,
+    result: line,
+    ...(detail ? { detail } : { detail: undefined }),
+    ...(commit ? { commit } : {}),
+    ...left,
+    ...(notice.worktree ? { worktree: notice.worktree } : {}),
+    ...usage,
+  }
 }
 
 /**
@@ -1804,46 +1864,7 @@ export async function takeNotices($: EngineInterface, text: string): Promise<str
   const now = await $.clock.now()
   const updated: Record<string, AgentRecord> = { ...known }
   for (const notice of notices) {
-    const one = known[notice.id]!
-    const line = firstLine(notice.result)
-    const usage = {
-      ...(notice.tokens !== undefined ? { tokens: notice.tokens } : {}),
-      ...(notice.tools !== undefined ? { tools: notice.tools } : {}),
-      ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
-    }
-    if (notice.interim) {
-      // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
-      // and nothing saved or committed, until the final notice of the same task-id (T-69).
-      updated[notice.id] = { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
-      continue
-    }
-    // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
-    // message seldom writes it again, and the mod's own copy is the last round's reply.
-    const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
-    let detail = isFresh ? one.detail : undefined
-    if (!detail && notice.result.trim() !== line) {
-      detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
-      try {
-        await $.fs.write(detail, `${notice.result}
-`)
-      } catch {
-        detail = undefined
-      }
-    }
-    const commit = commitOfLine(line)
-    const worktree = notice.worktree ?? one.worktree
-    const { state, ...left } = await leftWith($, one, stateOf(notice.status, line, one.isolated, isErrorReply(line)), worktree)
-    updated[notice.id] = {
-      ...one,
-      state,
-      endedAt: now,
-      result: line,
-      ...(detail ? { detail } : { detail: undefined }),
-      ...(commit ? { commit } : {}),
-      ...left,
-      ...(notice.worktree ? { worktree: notice.worktree } : {}),
-      ...usage,
-    }
+    updated[notice.id] = await endedAgent($, known[notice.id]!, notice, now)
   }
   await changeAgents($, list => list.map(a => updated[a.id] ?? a))
 

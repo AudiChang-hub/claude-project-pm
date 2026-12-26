@@ -3124,6 +3124,102 @@ test("a session's own background agent keeps it in the background until its noti
   expect(file().background).toEqual([])
 })
 
+// ── T-133: an agent the PM's Agent call waited for ──
+
+for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
+  /** What the engine answers an Agent call it ran in the foreground, as Claude Code 2.1.354 does for a web-fetch agent. */
+  const answered = (agentId: string, report: string, extra: object = {}) => ({
+    status: 'completed', prompt: 'x', agentId, agentType: 'web-fetch', harnessNoteCount: 0, harnessTailCount: 1,
+    content: [{ type: 'text', text: report }, { type: 'text', text: '[Harness note, not part of the agent\'s report: WebFetch saved no files during this run.]' }],
+    totalDurationMs: 35_000, totalTokens: 86_228, totalToolUseCount: 8, usage: {}, ...extra,
+  })
+
+  /** The PM, whose engine runs web-fetch agents in the foreground for 35 s (`answer`: their result) and any other in the background. */
+  function foreground($: Parameters<TestBody>[0], on: On, answer: object, ledger: object[] = []) {
+    const files: Files = new Map([[PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger, nextId: ledger.length + 1 })]])
+    const clock = mock.clock(on, { now: NOW })
+    const live: { id: string; status: string }[] = []
+    world(on, 'local_pm', files, [], settlingGit(new Set(), { '3fa1c2e': '+ worktree-agent-f1' }))
+    on('tool.call', { tool: 'Agent' }, async ($, e) => {
+      if ((e as unknown as { subagent_type?: string }).subagent_type === 'web-fetch') {
+        await clock.advance(35_000)
+
+        return { result: answer } as never
+      }
+      live.push({ id: 'b1', status: 'running' })
+
+      return { result: { agentId: 'b1', isAsync: true, status: 'async_launched' } } as never
+    })
+    on('agent.list', () => ({ value: live.map(one => ({ ...one, description: '', type: 'general-purpose' })) }) as never)
+    on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+
+    return {
+      files,
+      clock,
+      live,
+      agents: () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!).agents as { id: string; state: string; [k: string]: unknown }[],
+      tool: async (tool: string, input: object = {}) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result),
+      agent: (type: string, description: string) => $.tool.call({ tool: 'Agent', tool_use_id: `call-${type}`, description, prompt: 'x', subagent_type: type } as never),
+    }
+  }
+
+  test(`T-133 (${lang}): an agent that ran in the foreground and reported is done, not interrupted; one cut off with the PM's process still is`, opts, async ($, on) => {
+    const report = '[done] Read the 3 pages of the Acme terms\n\nRefunds: 14 days'
+    const w = foreground($, on, answered('f1', report), [{ ...A_ITEM, owner: 'agent:f1' }])
+    await $.session.start(START)
+    await w.agent('general-purpose', 'T-02 Acme export')
+    const told = (await w.agent('web-fetch', 'T-01 Acme terms')) as { result?: { content?: unknown } }
+    // The PM's model reads the call's own result as it came.
+    expect(told.result).toEqual(answered('f1', report))
+    const kept = `${DIR}/reports/agents/f1.md`
+    const done = { id: 'f1', description: 'T-01 Acme terms', state: 'done', startedAt: NOW, endedAt: NOW + 35_000, durationMs: 35_000, tokens: 86_228, tools: 8, result: '[done] Read the 3 pages of the Acme terms', detail: kept }
+    expect(w.agents()[1]).toMatchObject(done)
+    expect(w.files.get(kept)).toBe(`${report}\n`)
+    // The PM's process ends with the other one at work: the engine lists neither from here on.
+    w.live.splice(0)
+    await w.clock.advance(61_000)
+    expect(w.agents().map(one => [one.id, one.state])).toEqual([['b1', 'lost'], ['f1', 'done']])
+    expect(w.agents()[1]).toMatchObject(done)
+    const board = await w.tool('board', { include_done: true })
+    const lines = board.split('\n').filter(line => line.startsWith(lang === 'zh' ? '- [Agent ' : '- [Agent'))
+    expect(lines).toEqual([lang === 'zh' ? '- [Agent 已中斷] T-02 Acme export：PM 的程序結束時它還在執行，需要重新派工' : "- [Agent interrupted] T-02 Acme export: it was still running when the PM's process ended; hand the work out again"])
+    expect(board).toMatch(lang === 'zh' ? /- ◆ \[已完成\] T-01 Acme terms（f1）・耗時 35 秒/ : /- ◆ \[Done\] T-01 Acme terms \(f1\) · took 35 s/)
+    // Its work item closes, as that of any agent that is done.
+    await w.tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+    expect(JSON.parse(w.files.get(PROJECT_FILE)!).ledger[0].status).toBe('done')
+  })
+
+  for (const [name, state, answer] of [
+    ['waits on the person', 'decide', answered('f1', '[waiting_user] Which of the two Acme plans?')],
+    ['committed in its worktree', 'verify', answered('f1', '[done, 3fa1c2e] Acme coupon field', { harnessTailCount: 0, worktreePath: 'C:/w/.claude/worktrees/agent-f1', worktreeBranch: 'worktree-agent-f1' })],
+    ['stopped at its turn limit', 'failed', answered('f1', '[done] Read 1 of 3 pages', { turnLimit: { turns: 5, note: 'It stopped at its limit of 5 turns.' } })],
+    ['gave no report', 'failed', answered('f1', '', { harnessNoteCount: 1, harnessTailCount: 0, noReportNote: 'It ended without a report.', content: [{ type: 'text', text: 'It ended without a report.' }] })],
+    ['was ended by an error', 'failed', answered('f1', 'API Error: 500 Internal server error')],
+  ] as const) {
+    test(`T-133 (${lang}): an agent that ran in the foreground and ${name} still needs the PM`, opts, async ($, on) => {
+      const w = foreground($, on, answer, [{ ...A_ITEM, owner: 'agent:f1' }])
+      await $.session.start(START)
+      await w.agent('web-fetch', 'T-01 Acme terms')
+      await w.clock.advance(61_000)
+      expect(w.agents()[0]).toMatchObject({ id: 'f1', state, startedAt: NOW, endedAt: NOW + 35_000, ...(name === 'gave no report' ? { result: 'It ended without a report.' } : {}) })
+      await w.tool('ledger', { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+      expect(JSON.parse(w.files.get(PROJECT_FILE)!).ledger[0].status).toBe('open')
+    })
+  }
+
+  test(`T-133 (${lang}): an agent that ran in the foreground runs on while the engine holds it for its own background work`, opts, async ($, on) => {
+    const w = foreground($, on, answered('f1', '[done] Waiting for the Acme import'))
+    await $.session.start(START)
+    w.live.push({ id: 'f1', status: 'waiting' })
+    await w.agent('web-fetch', 'T-01 Acme terms')
+    await w.clock.advance(31_000)
+    expect(w.agents()[0]).toMatchObject({ id: 'f1', state: 'running' })
+    expect(w.agents()[0]).not.toHaveProperty('endedAt')
+    await $.prompt.submit({ text: notice('f1', '[done] Acme import checked'), isMeta: true } as never)
+    expect(w.agents()[0]).toMatchObject({ state: 'done', result: '[done] Acme import checked' })
+  })
+}
+
 /** A git that knows which agent commits exist and which branches still hold them. */
 function settlingGit(gone: Set<string>, holders: Record<string, string>) {
   return (argv: readonly string[]) => {
