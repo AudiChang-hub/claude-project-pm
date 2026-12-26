@@ -115,8 +115,8 @@ export async function prePushHook(ref: ProjectRef, stdin: string, run: Run, env:
     const checked = await checkPrePush(ref, stdin, run, env)
     const said: string[] = checked.ok ? [] : [`\n${checked.message}\n`]
     for (const reason of checked.problems ?? []) {
-      await recordPushProblem(ref, reason, env, now).catch(() => {})
-      said.push(ct('push.notChecked', { reason }))
+      const isListed = await recordPushProblem(ref, reason, env, now).then(() => true, () => false)
+      said.push(ct('push.notChecked', { reason }) + ct(isListed ? 'push.listed' : 'push.unlisted'))
     }
 
     return { code: checked.ok ? 0 : 1, stderr: said.join('\n') }

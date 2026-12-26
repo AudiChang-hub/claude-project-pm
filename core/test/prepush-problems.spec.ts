@@ -91,6 +91,27 @@ for (const lang of LANGS) {
       assert.deepEqual((await pushProblems(ref, w.env, now + 2000)).map(p => p.at), [now, now + 2000])
     })
 
+    test('a push that could not be put on the board\'s list is not said to be on it, and one that was reads as before (T-120)', async () => {
+      const now = w.ctx().now()
+      const reason = ct('push.gitFailed', { ref: 'refs/heads/main' })
+      const listed = lang === 'en' ? `Project PM could not fully check this push (${reason}), so it goes through. The board lists it under Needs attention: make sure what was pushed got checked.` : `Project PM 這次沒辦法完整檢查（${reason}），先讓 push 通過。看板會把這件事列在「需要處理」，請確認這次上傳的改動有沒有驗收。`
+      assert.equal((await prePushHook(ref, input, brokenRevList, w.env, now)).stderr, listed)
+      const refuse = (call: 'readFile' | 'open', code: string) =>
+        patchFs(fsp => {
+          const real = fsp[call] as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, { [call]: async (...args: unknown[]) => (String(args[0]).startsWith(listFile()) ? Promise.reject(Object.assign(new Error(`${code}: refused`), { code })) : real(...args)) })
+        })
+      for (const [call, code] of [['readFile', 'EBUSY'], ['open', 'ENOSPC']] as const) {
+        const restore = refuse(call, code)
+        const out = await prePushHook(ref, input, brokenRevList, w.env, now + 1000).finally(restore)
+        assert.equal(out.code, 0)
+        assert.ok(out.stderr.includes(reason), out.stderr)
+        assert.doesNotMatch(out.stderr, lang === 'en' ? /Needs attention/ : /需要處理/)
+        assert.match(out.stderr, lang === 'en' ? /cannot be added to the board's list right now.*make sure what was pushed got checked/ : /現在寫不進看板的清單.*請.*確認這次上傳的改動有沒有驗收/)
+      }
+      assert.deepEqual((await pushProblems(ref, w.env, now + 2000)).map(p => p.at), [now])
+    })
+
     test('a damaged list of these pushes is kept under another name before a new one is written (T-120)', async () => {
       const now = w.ctx().now()
       mkdirSync(dirname(listFile()), { recursive: true })
