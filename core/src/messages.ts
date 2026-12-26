@@ -71,6 +71,7 @@ const zhTW = {
   board [--all] [--done] [--json] 在終端機印出文字看板（--json：同一份 JSON）
   init [--yes] [--ci]         設定 Claude Code（預設只列出要改的內容）
   uninstall [--yes] [--hooks] 還原 init 改過的每個檔
+  update                      給桌面版的自動更新呼叫：把已設定的專案換成這一版，要先問你的就不做
   hook claude-code <事件>     給 Claude Code 的 hook 呼叫
   check pre-push              給 git 的 pre-push hook 呼叫
   skip "<理由>"               明確略過這次 push 的驗收（在你自己的終端機執行），理由會記在看板上
@@ -224,6 +225,17 @@ const zhTW = {
   'init.fillFailed': '結案時間沒有補上（{reason}），工作項目維持原樣。',
   'install.logUnread': '讀不到 init 改過哪些設定的紀錄檔 {file}（{reason}）。沒有它就不知道改過什麼、怎麼還原，所以先停在這裡，這個檔案也沒有被改動。請過一會兒再試，並看是不是別的程式（例如備份或防毒軟體）正在使用它。如果它壞掉了，請把備份放回原位；沒有備份就把它改名保留（例如在檔名後面加上 .old），再執行一次 init：之後會重新記錄，之前改過的設定要從舊檔裡查。',
   'install.logDamaged': '檔案壞掉了，通常是寫入時剛好斷電或當機',
+  'install.busy': '另一個視窗正在設定、更新或移除 Project PM，這次先不動任何東西。請等它完成後再試一次。',
+  // ── update (T-125) ──
+  'update.unsure': '有一份 Session 紀錄讀不到（{reason}），看不出有沒有人在工作',
+  'update.atWork': '「{title}」還在工作，或剛剛才結束',
+  'update.ask': '{what}（{why}）',
+  'update.askNew': '這個專案還沒同意過這一項',
+  'update.askGone': '之前設定過，但現在已經不在了，可能是有人拿掉的',
+  'update.askEdited': '內容後來被改過，更新會蓋掉它',
+  'update.askLink': '這個檔案現在是連結，會改到專案以外的檔案',
+  'update.askEvents': '這些事件目前沒有 Project PM 的 hook：{events}',
+  'update.askLeft': '這次更新換不到這一項，它會繼續用舊版',
   'install.fileUnread': '{file} 在，但是讀不到內容（{reason}）。現在寫入可能會蓋掉裡面原本的內容，所以先停在這裡，這個檔案沒有被改動。請看是不是別的程式（例如編輯器、備份或防毒軟體）正在使用它，以及你的帳號有沒有讀取它的權限，然後再試一次。',
   'init.mcpNotOut': 'claude mcp list 看不到 project-pm，要撤回 MCP 設定也沒有成功：{reason}。',
   'install.notUtf8': '{file} 不是用 UTF-8 編碼存的（可能是 Big5 或 UTF-16），寫入會讓裡面的文字變成亂碼，所以先停在這裡，這個檔案沒有被改動。請用編輯器打開它，確認文字顯示正常，再「另存新檔」並把編碼選成 UTF-8（記事本的編碼選單在存檔按鈕旁邊），然後再試一次。',
@@ -356,6 +368,7 @@ const en: Record<CoreKey, string> = {
   board [--all] [--done] [--json] Print the text board in the terminal (--json: the same as JSON)
   init [--yes] [--ci]         Set up Claude Code (by default only lists what would change)
   uninstall [--yes] [--hooks] Undo every file init changed
+  update                      Called by the desktop app's automatic update: brings a project already set up to this version, unless you have to be asked
   hook claude-code <event>    Called by Claude Code's hooks
   check pre-push              Called by git's pre-push hook
   skip "<reason>"             Skip QA for this push on purpose (in your own terminal); the reason shows on the board
@@ -503,6 +516,17 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'init.fillFailed': 'When work was closed was not recorded ({reason}); the work items are as they were.',
   'install.logUnread': 'The record of what init changed, {file}, cannot be read ({reason}). Without it there is no telling what was changed or how to undo it, so it stops here, and the file was left as it is. Try again in a moment, and check whether another program (a backup or an antivirus, say) is using it. If it is damaged, put a backup back in its place; with none, rename it to keep it (add .old to its name, say) and run init again: a new record starts, and what was changed before has to be looked up in the old file.',
   'install.logDamaged': 'the file is damaged, usually by a power cut or a crash while it was being written',
+  'install.busy': 'Another window is setting up, updating or removing Project PM right now, so nothing was touched. Wait for it to finish, then try again.',
+  // ── update (T-125) ──
+  'update.unsure': 'A session\'s record cannot be read ({reason}), so there is no telling whether anyone is at work',
+  'update.atWork': '"{title}" is still at work, or has only just finished',
+  'update.ask': '{what} ({why})',
+  'update.askNew': 'not agreed to for this project yet',
+  'update.askGone': 'it was set up before and is no longer there; someone may have taken it out',
+  'update.askEdited': 'it was edited since, and the update would write over that',
+  'update.askLink': 'this file is a link now, so a file outside the project would change',
+  'update.askEvents': 'these events have no Project PM hook now: {events}',
+  'update.askLeft': 'this update cannot change it, so it would keep the older version',
   'install.fileUnread': '{file} is there but cannot be read ({reason}). Writing it now could lose what is in it, so it stops here, and the file was left as it is. Check whether another program (an editor, a backup or an antivirus, say) is using it, and whether your account may read it, then try again.',
   'init.mcpNotOut': 'claude mcp list does not show project-pm, and the MCP setting could not be taken back out: {reason}.',
   'install.notUtf8': '{file} is not saved as UTF-8 (it may be Big5 or UTF-16), and writing it would garble the text in it, so it stops here, and the file was left as it was. Open it in an editor, check that the text looks right, then use "Save as" with the encoding set to UTF-8 (in Notepad it is beside the Save button), and try again.',
