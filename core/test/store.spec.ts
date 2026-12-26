@@ -14,7 +14,7 @@ import { serve } from '../src/http'
 import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
-import { fillClosedAt, loadProject, mergeLegacy, paths, withLock, writeAtomic } from '../src/store'
+import { changeActor, fillClosedAt, loadActor, loadProject, mergeLegacy, paths, withLock, writeAtomic } from '../src/store'
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreItem, CoreProject } from '../src/types'
 import type { World } from './helpers'
@@ -490,6 +490,58 @@ for (const lang of LANGS) {
       }
       assert.deepEqual(aside(), [])
       assert.equal((await loadProject(ref, w.env)).ledger.length, 1)
+    })
+  })
+}
+
+for (const lang of LANGS) {
+  describe(`a session's own record a crash left unreadable (T-118, ${lang})`, () => {
+    let w: World
+    let file: string
+    let id: string
+    beforeEach(() => {
+      w = world(lang)
+      id = w.ctx().actor
+      file = paths(w.env).actor(id)
+      mkdirSync(dirname(file), { recursive: true })
+    })
+    afterEach(() => w.done())
+    const aside = () => readdirSync(dirname(file)).filter(name => name.includes('.damaged-'))
+    const report = (summary: string) => reportTool(w.ctx(), { status: 'done', summary })
+
+    for (const [name, bytes] of [['empty', ''], ['cut off', '{ "id": "claude-code:dev1", "report": {'], ['no record', '[]']] as const) {
+      test(`${name}: kept under another name before a new one is written, and the session goes on`, async () => {
+        writeFileSync(file, bytes)
+        const out = await report('Acme coupon field added')
+        assert.ok(!out.isError, out.text)
+        assert.equal(aside().length, 1)
+        assert.match(aside()[0]!, /\.json\.damaged-\d+-[0-9a-f]{6}$/)
+        assert.equal(readFileSync(join(dirname(file), aside()[0]!), 'utf8'), bytes)
+        assert.equal((await loadActor(id, w.env))!.report!.summary, 'Acme coupon field added')
+        // The next change finds a sound one: nothing more is put aside, and what is there is kept.
+        await changeActor(id, old => ({ ...old!, title: 'Acme coupons' }), w.env)
+        assert.equal(aside().length, 1)
+        assert.equal((await loadActor(id, w.env))!.report!.summary, 'Acme coupon field added')
+      })
+    }
+
+    test('one that cannot be opened right now is left as it is, and the answer says which file', async () => {
+      await report('Acme coupon field added')
+      const before = readFileSync(file, 'utf8')
+      const restore = patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (args[0] === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+      })
+      try {
+        const out = await report('Acme order emails')
+        assert.equal(out.isError, true)
+        assert.ok(out.text.includes(ct('error.corrupt', { file, reason: 'EBUSY: resource busy' })), out.text)
+      } finally {
+        restore()
+      }
+      assert.equal(readFileSync(file, 'utf8'), before)
+      assert.deepEqual(aside(), [])
+      assert.ok(!(await report('Acme order emails')).isError)
     })
   })
 }

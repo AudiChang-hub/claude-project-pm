@@ -409,12 +409,24 @@ export async function loadActor(id: string, env: NodeJS.ProcessEnv = process.env
   return readJsonFile<Actor>(paths(env).actor(id))
 }
 
-/** Changes an actor's record under its lock (a hook and the MCP server of one session may write at once). */
+/**
+ * Changes an actor's record under its lock (a hook and the MCP server of one session may write at once). A damaged one
+ * is kept under another name first, as a project's file is, and the session goes on with a new one; one that cannot be
+ * opened may be sound, so it is looked at again and then left as it is, with a StoreError (T-118).
+ */
 export async function changeActor(id: string, change: (actor: Actor | null) => Actor, env: NodeJS.ProcessEnv = process.env): Promise<Actor> {
   const file = paths(env).actor(id)
 
   return withLock(file, async () => {
-    const next = change(await readJsonFile<Actor>(file).catch(() => null))
+    let copy = await readCopy(file)
+    for (const wait of LOOK_AGAIN_MS) {
+      if (copy.state !== 'closed') break
+      await sleep(wait)
+      copy = await readCopy(file)
+    }
+    if (copy.state === 'closed') throw new StoreError(ct('error.corrupt', { file, reason: copy.reason }))
+    const next = change(copy.state === 'sound' ? (copy.file as Actor) : null)
+    if (copy.state === 'damaged') await putAside(file)
     await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
 
     return next

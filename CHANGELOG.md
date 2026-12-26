@@ -12,6 +12,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The pane now says that a damaged data file was kept under another name for the whole week it promises, also when a prompt came before the session's first look at its project. It then said nothing until the project's file next changed (T-118).
 - The time a usage limit resets is read again where its words name the reset before the time, as in `將於 重置時間 15:00 恢復`. 1.7.0 gave no time there. Other wordings read as before (T-118).
 - When an agent's reported commit was merged and it then committed more, the refusal to close its work item said that its report names no commit, though it did. It now says that the branch holds commits the report does not name, which is also true where the report named one git does not know (T-118).
+- A session's own record that a power cut or a crash left empty or cut off is no longer replaced by an empty one, neither the desktop app's (`sessions/<id>.json`, where the PM's agents are kept too) nor the core's. It is first kept under another name beside where it was, and the session goes on working with a new record; the desktop app says so, with where the damaged file is. A record that cannot be opened for a moment is left as it is and taken in once it opens, and a report made meanwhile says that it was not kept (T-118).
 
 ## [1.7.0] - 2026-12-24
 
