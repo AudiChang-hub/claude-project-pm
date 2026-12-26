@@ -24,7 +24,7 @@ import { NotPlainPathError, localRealpath, plainLocalPath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitPath, resolveProject } from './project'
-import { changeActor, loadActor, loadProject, readJsonFile } from './store'
+import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile } from './store'
 import type { Actor, CoreProject } from './types'
 import { REPORT_TOOL } from './tools'
 import { coreThresholds, transcriptContext } from './quota'
@@ -116,6 +116,22 @@ async function projectOrWhy(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ 
   }
 }
 
+/**
+ * changeActor for a hook (T-118): a session's record that cannot be opened costs it neither the hook's answer nor the
+ * checks after it. The hook goes on with what an empty record would hold, in memory; nothing is written, and `shut`
+ * says why.
+ */
+async function noteActor(id: string, change: (old: Actor | null) => Actor, env: NodeJS.ProcessEnv): Promise<{ actor: Actor; shut: string | null }> {
+  try {
+    return { actor: await changeActor(id, change, env), shut: null }
+  } catch (err) {
+    if (!(err instanceof RecordShutError)) throw err
+    if (env.PROJECT_PM_DEBUG) process.stderr.write(`project-pm hook: ${err.message}\n`)
+
+    return { actor: change(null), shut: err.message }
+  }
+}
+
 async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: NodeJS.ProcessEnv, now: number, base: (old: Actor | null) => HookActor, run: Run): Promise<HookOutput> {
   const prompt = input.prompt ?? ''
   // A notification or another session's message wakes the turn; it is not the person's instruction.
@@ -124,7 +140,7 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   // message begins with words.
   const words = ownWords(prompt)
   const finished = new Set(finishedTasks(prompt))
-  const me = (await changeActor(
+  const noted = await noteActor(
     id,
     old => {
       const next = base(old) as HookActor
@@ -150,10 +166,15 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
       return next
     },
     env,
-  )) as HookActor
+  )
+  const me = noted.actor as HookActor
+  // The record would say how full the context is, for the hand-over ask below: the transcript does too.
+  const tokens = noted.shut ? await transcriptContext(input.transcript_path) : null
+  if (tokens !== null) me.context = { tokens, at: now }
   const { project, why } = await projectOrWhy(ref, env)
   if (project && !project.pmId) return null
   const parts: string[] = why ? [ct('hook.projectUnreadable', { why })] : []
+  if (noted.shut) parts.push(ct('hook.recordShut', { why: noted.shut }))
   // The person speaking: the guidelines file as it is now is where this session's turn starts from (guard.ts). A
   // notification waking the turn is not the person: what changed since the session's last look is judged first, as of
   // the person's last word.
@@ -188,12 +209,12 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
   const args = input.tool_input ?? {}
   const answer = (input.tool_response ?? {}) as Record<string, unknown>
   if (name === 'TodoWrite') {
-    await changeActor(id, old => ({ ...base(old), plan: planFromTodos(args.todos), planAt: now }), env)
+    await noteActor(id, old => ({ ...base(old), plan: planFromTodos(args.todos), planAt: now }), env)
   } else if (name === 'TaskCreate') {
     const task = (answer.task ?? {}) as { id?: unknown; subject?: unknown }
     const subject = typeof args.subject === 'string' ? args.subject : typeof task.subject === 'string' ? task.subject : ''
     if (!subject) return
-    await changeActor(
+    await noteActor(
       id,
       old => {
         const next = base(old) as HookActor
@@ -208,7 +229,7 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
   } else if (name === 'TaskUpdate') {
     const taskId = String(args.taskId ?? '')
     const status = args.status
-    await changeActor(
+    await noteActor(
       id,
       old => {
         const next = base(old) as HookActor
@@ -231,7 +252,7 @@ async function postToolUse(id: string, input: HookInput, env: NodeJS.ProcessEnv,
     const taskId = typeof answer.backgroundTaskId === 'string' ? answer.backgroundTaskId : input.tool_use_id
     if (!taskId) return
     const label = clip(String(args.description || args.command || ''), 80)
-    await changeActor(id, old => {
+    await noteActor(id, old => {
       const next = base(old)
       const task: BackgroundTask = { id: taskId, label, at: now }
 
@@ -263,7 +284,7 @@ async function stop(id: string, input: HookInput, env: NodeJS.ProcessEnv, now: n
   const said = input.last_assistant_message ?? ''
   // The context the turn left (T-48): the CLI has no mod to record it, so the transcript's tail says it.
   const tokens = await transcriptContext(input.transcript_path)
-  await changeActor(
+  await noteActor(
     id,
     old => {
       const next = base(old) as HookActor

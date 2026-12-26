@@ -187,6 +187,9 @@ async function mtimeOf(file: string): Promise<number> {
   }
 }
 
+/** A session's own record that cannot be opened right now (T-118): it may be sound, so it is left as it is. */
+export class RecordShutError extends StoreError {}
+
 /** A project file with every field it must have, whatever an old or partial file left out. */
 function filled(ref: ProjectRef, file: Partial<CoreProject> | null): CoreProject {
   const base = emptyProject(ref.key, ref.name, ref.path) as CoreProject
@@ -201,9 +204,9 @@ const foundDamaged = new Map<string, string>()
 
 /**
  * One copy of a project. One that holds no project is looked at again a few times before it is called damaged: the
- * mod does not write its copy in one step (LOOK_AGAIN_MS).
+ * mod does not write its copy in one step (LOOK_AGAIN_MS). `waits`: none for a file only ever renamed into place.
  */
-async function readCopy(file: string): Promise<Copy> {
+async function readCopy(file: string, waits = LOOK_AGAIN_MS): Promise<Copy> {
   for (let look = 0; ; look++) {
     let text: string
     try {
@@ -217,12 +220,12 @@ async function readCopy(file: string): Promise<Copy> {
 
       return { state: 'sound', file: found.value }
     }
-    if (look === LOOK_AGAIN_MS.length || foundDamaged.get(file) === text) {
+    if (look === waits.length || foundDamaged.get(file) === text) {
       foundDamaged.set(file, text)
 
       return { state: 'damaged', text }
     }
-    await sleep(LOOK_AGAIN_MS[look]!)
+    await sleep(waits[look]!)
   }
 }
 
@@ -412,19 +415,19 @@ export async function loadActor(id: string, env: NodeJS.ProcessEnv = process.env
 /**
  * Changes an actor's record under its lock (a hook and the MCP server of one session may write at once). A damaged one
  * is kept under another name first, as a project's file is, and the session goes on with a new one; one that cannot be
- * opened may be sound, so it is looked at again and then left as it is, with a StoreError (T-118).
+ * opened may be sound, so it is left as it is, with a RecordShutError (T-118). It is looked at once more only, a moment
+ * later: a hook waits on this, and each tool call of a session whose record stays shut would.
  */
 export async function changeActor(id: string, change: (actor: Actor | null) => Actor, env: NodeJS.ProcessEnv = process.env): Promise<Actor> {
   const file = paths(env).actor(id)
 
   return withLock(file, async () => {
-    let copy = await readCopy(file)
-    for (const wait of LOOK_AGAIN_MS) {
-      if (copy.state !== 'closed') break
-      await sleep(wait)
-      copy = await readCopy(file)
+    let copy = await readCopy(file, [])
+    if (copy.state === 'closed') {
+      await sleep(LOOK_AGAIN_MS[0]!)
+      copy = await readCopy(file, [])
     }
-    if (copy.state === 'closed') throw new StoreError(ct('error.corrupt', { file, reason: copy.reason }))
+    if (copy.state === 'closed') throw new RecordShutError(ct('error.recordShut', { file, reason: copy.reason }))
     const next = change(copy.state === 'sound' ? (copy.file as Actor) : null)
     if (copy.state === 'damaged') await putAside(file)
     await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`)

@@ -84,7 +84,7 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { StoreError, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { RecordShutError, StoreError, allProjects, changeActor, changeProject, damagedFiles, keptProjects, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
 
@@ -469,6 +469,8 @@ export async function reportTool(ctx: Ctx, input: Record<string, unknown>): Prom
 
     return { text: `${text}${note}`, structured: { actor: actorId, report: made, pm: project.pmId } }
   } catch (err) {
+    if (err instanceof RecordShutError) return failed(new StoreError(ct('report.notKept', { why: err.message })))
+
     return failed(err)
   }
 }

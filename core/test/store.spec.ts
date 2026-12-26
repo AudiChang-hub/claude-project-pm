@@ -535,7 +535,8 @@ for (const lang of LANGS) {
       try {
         const out = await report('Acme order emails')
         assert.equal(out.isError, true)
-        assert.ok(out.text.includes(ct('error.corrupt', { file, reason: 'EBUSY: resource busy' })), out.text)
+        assert.equal(out.text, ct('report.notKept', { why: ct('error.recordShut', { file, reason: 'EBUSY: resource busy' }) }))
+        assert.match(out.text, lang === 'en' ? /^This report was not kept\./ : /^這次的回報沒有記下來。/)
       } finally {
         restore()
       }

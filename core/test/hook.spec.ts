@@ -16,9 +16,9 @@ import type { HookInput } from '../src/hook'
 import type { Run } from '../src/host'
 import { resolveProject } from '../src/project'
 import { loadActor, paths } from '../src/store'
-import { boardTool, pmTool, reportTool } from '../src/tools'
+import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, NOW, PROBE_HOST, git, hostWith, shortPath, watchFs, world } from './helpers'
+import { LANGS, NOW, PROBE_HOST, git, hostWith, patchFs, shortPath, watchFs, world } from './helpers'
 
 const SESSION = '00000000-0000-4000-8000-000000000002'
 const ID = `claude-code:${SESSION}`
@@ -991,6 +991,85 @@ for (const lang of LANGS) {
       const out = await runHook('claude-code', 'UserPromptSubmit', { session_id: SESSION, cwd: join(w.home, 'notes'), prompt: 'x' }, w.env, NOW, hostWith())
       assert.equal(out, null)
       assert.equal(await loadActor(ID, w.env), null)
+    })
+  })
+}
+
+for (const lang of LANGS) {
+  describe(`a session's record that cannot be opened costs a hook nothing else (T-118, ${lang})`, () => {
+    let w: World
+    let record: string
+    let before: string
+    let reads: number
+    let restore: () => void
+    const hook = (name: string, extra: Partial<HookInput>, at = NOW) => runHook('claude-code', name, { session_id: SESSION, cwd: w.repo, hook_event_name: name, ...extra }, w.env, at, hostWith())
+    const said = (out: unknown) => (out as { hookSpecificOutput?: { additionalContext?: string } } | null)?.hookSpecificOutput?.additionalContext ?? ''
+    const rules = () => join(w.repo, 'GUIDELINES.md')
+
+    beforeEach(async () => {
+      w = world(lang)
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon field', owner: ID })
+      writeFileSync(rules(), '1. Tests first.\n')
+      git(w.repo, 'add', 'GUIDELINES.md')
+      writeFileSync(join(w.repo, '.project-pm.json'), JSON.stringify({ guidelines: 'GUIDELINES.md' }))
+      await hook('UserPromptSubmit', { prompt: 'Add the Acme coupon field' })
+      record = paths(w.env).actor(ID)
+      before = readFileSync(record, 'utf8')
+      reads = 0
+      restore = patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          readFile: async (...args: unknown[]) => {
+            if (args[0] !== record) return read(...args)
+            reads += 1
+            throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+          },
+        })
+      })
+    })
+    afterEach(() => {
+      restore()
+      w.done()
+    })
+
+    test('a prompt is still answered whole: the ask to report, the hand-over ask, the guidelines and their alert, and that the record is shut', async () => {
+      const file = join(w.root, 'transcript.jsonl')
+      writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 0, cache_read_input_tokens: 210_000, cache_creation_input_tokens: 0, output_tokens: 5 } } })}\n`)
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      // A notification: what changed since the last look is judged, not taken as where the turn starts.
+      const text = said(await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>', transcript_path: file }, NOW + 1000))
+      assert.ok(text.includes(ct('hook.recordShut', { why: ct('error.recordShut', { file: record, reason: 'EBUSY: resource busy' }) })), text)
+      assert.ok(text.includes(ct('hook.actorHint', { actor: ID })), text)
+      assert.ok(text.includes(tr('context.handoffAsk', { tokens: '', threshold: '', template: '' }).slice(0, 5)), text)
+      assert.ok(text.includes('1. Tests are optional.'), text)
+      assert.ok(text.includes(ct('guidelines.what.changed')), text)
+      assert.equal(readFileSync(record, 'utf8'), before)
+    })
+
+    test('after a tool the guidelines are still looked at, and no tool waits long', async () => {
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      const text = said(await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm run dev', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } }, NOW + 1000))
+      assert.ok(text.includes(ct('guidelines.what.changed')), text)
+      for (const [tool_name, tool_input] of [
+        ['TodoWrite', { todos: [{ content: 'Write the tests', status: 'pending' }] }],
+        ['TaskCreate', { subject: 'Write the tests' }],
+        ['TaskUpdate', { taskId: '1', status: 'completed' }],
+      ] as const) {
+        reads = 0
+        assert.equal(await hook('PostToolUse', { tool_name, tool_input, tool_response: {} } as Partial<HookInput>, NOW + 2000), null)
+        // Looked at twice, a moment apart, and no more: each such call of the session waits on it.
+        assert.equal(reads, 2, tool_name)
+      }
+      assert.equal(readFileSync(record, 'utf8'), before)
+    })
+
+    test('the end of a turn still looks at the guidelines', async () => {
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      assert.equal(await hook('Stop', { last_assistant_message: 'Done.' }, NOW + 1000), null)
+      const board = (await boardTool(w.ctx(), {})).text
+      assert.ok(board.includes(ct('board.guidelinesAlert').slice(0, 8)), board)
+      assert.equal(readFileSync(record, 'utf8'), before)
     })
   })
 }

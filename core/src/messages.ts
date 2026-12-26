@@ -47,6 +47,9 @@ const zhTW = {
   'tool.report.item': '這份回報對應的工作項目 id（選填）。有給又帶 commit 時，commit 會記到該項目。',
   'tool.report.title': '這個 Session 在看板上的名稱（選填）。',
   'hook.actorHint': '呼叫 report 時，actor 填 {actor}。',
+  'error.recordShut': '現在打不開這個 Session 的紀錄檔 {file}（{reason}），檔案沒有被改動。請看是不是別的程式（例如備份或防毒軟體）正在使用它，以及你的帳號能不能讀取它。',
+  'report.notKept': '這次的回報沒有記下來。{why}打得開之後，請再回報一次。',
+  'hook.recordShut': '{why}\n打得開之前，這個 Session 的進度和回報都不會記下來；使用者同意改開發準則也記不住，所以準則檔維持鎖定。其他照常。請在回覆裡告訴使用者這件事和可以怎麼做；不要自己修改、改名或刪除這個檔案，除非使用者要求。',
   'hook.projectUnreadable': '{why}\n修好之前，開發準則檔維持鎖定。請在回覆裡把這件事和可以怎麼做告訴使用者，由使用者決定；不要自己修改、改名或刪除這個資料檔，除非使用者要求。',
   'cli.usage': `用法：project-pm <指令>
 
@@ -270,6 +273,9 @@ const en: Record<CoreKey, string> = {
   'tool.report.item': 'The work item this report is about (optional). With a commit, the commit is recorded on that item.',
   'tool.report.title': 'This session\'s name on the board (optional).',
   'hook.actorHint': 'When you call report, set actor to {actor}.',
+  'error.recordShut': "This session's record, {file}, cannot be opened right now ({reason}), and was left as it is. Check whether another program (a backup or an antivirus, say) is using it, and whether your account may read it.",
+  'report.notKept': 'This report was not kept. {why} Once it can be opened, report again.',
+  'hook.recordShut': "{why}\nUntil it can be opened, this session's progress and reports are not recorded, and neither is the user's agreement to change the development guidelines, so that file stays locked. Everything else goes on. Tell the user this in your reply, with what they can do; do not change, rename or delete the file yourself unless the user asks.",
   'hook.projectUnreadable': '{why}\nUntil it is fixed, the development guidelines file stays locked. Tell the user this in your reply, with what they can do, and let them decide; do not change, rename or delete the data file yourself unless the user asks.',
   'cli.usage': `Usage: project-pm <command>
 
