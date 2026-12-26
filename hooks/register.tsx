@@ -56,6 +56,7 @@ import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
+import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { renderBand, renderPane } from './view'
@@ -249,6 +250,8 @@ async function start($: EngineInterface) {
     .then(() => quotaRound($))
     .then(() => reloadIfUpdated($))
     .catch(() => undefined))
+  // On its own clock, and not waited for: getting the program may take minutes. Off, it does nothing (T-125).
+  $.clock.every(POLL_MS, () => void autoUpdateRound($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`)))
   refreshSoon($, 300)
   $.clock.after(1_000, () => void reloadIfUpdated($).catch(() => undefined))
   // The quota's first round (quota.ts) once the first round has the sessions; the poll's after that.
@@ -263,6 +266,7 @@ export const register: Register = (on, options) => {
   setLang(resolveLang(options.language, systemLocale()))
   guidelinesOption = typeof options.guidelines === 'string' ? options.guidelines : ''
   setThresholds(options.context)
+  setAutoUpdate(options.autoUpdate)
 
   on('session.start', async ($, e, next) => {
     await start($)
@@ -635,6 +639,8 @@ export const register: Register = (on, options) => {
     if (rules) return { text: await changeGuidelines($, rules[1] ?? '') }
     const context = /^\s*(?:context|上下文|門檻)(?:\s+([\s\S]+))?$/i.exec(e.args)
     if (context) return { text: await changeContext($, context[1] ?? '') }
+    const auto = /^\s*(?:auto-?update|自動更新)(?:\s+(\S+))?\s*$/i.exec(e.args)
+    if (auto) return { text: await changeAutoUpdate($, auto[1] ?? '') }
     const { text, isDone } = await claim($)
     const self = await read($, me)
     if (!isDone || !self?.isPm) return { text }

@@ -88,7 +88,7 @@ export function jsonOf(stdout: string): Record<string, unknown> | null {
   }
 }
 
-const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [])
+export const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [])
 
 /** Whether the core's install log records a change init made for this project (its key, as the core and the mod share it). */
 export function isProjectSetUp(log: unknown, projectKey: string): boolean {
@@ -102,7 +102,7 @@ async function homeOf($: EngineInterface): Promise<string> {
 }
 
 /** This mod's version: the core's release of the same number is the one it gets. */
-async function modVersion($: EngineInterface): Promise<string | null> {
+export async function modVersion($: EngineInterface): Promise<string | null> {
   try {
     const { version } = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)) as { version?: unknown }
 
@@ -218,7 +218,7 @@ export async function sha256Of($: EngineInterface, file: string): Promise<string
 type Checked = Record<string, { size: number; mtimeMs: number; sha: string }>
 const CHECKED_KEY = 'coreChecked'
 
-async function isStillChecked($: EngineInterface, file: string): Promise<boolean> {
+export async function isStillChecked($: EngineInterface, file: string): Promise<boolean> {
   const checked = ((await $.store.get(CHECKED_KEY).catch(() => undefined)) ?? {}) as Checked
   const one = checked[file]
   if (!one) return false
@@ -231,7 +231,7 @@ async function isStillChecked($: EngineInterface, file: string): Promise<boolean
  * Whether `file` still has the SHA-256 it was checked with, read afresh (about 3 s for the program) right before it
  * changes anything. When it does not, it is never run, is forgotten as checked, and (the mod's own download) is emptied.
  */
-async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
+export async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
   const checked = ((await $.store.get(CHECKED_KEY).catch(() => undefined)) ?? {}) as Checked
   const sha = checked[file]?.sha
   if (sha && (await sha256Of($, file).catch(() => '')) === sha) return true
@@ -249,9 +249,9 @@ async function markChecked($: EngineInterface, file: string, sha: string) {
 }
 
 /** Where things are: the core's installed program (init's ~/.project-pm/bin), and where the mod downloads its own. */
-type Places = { version: string; asset: string; installed: string; downloaded: string; curl: string | null; platform: string | undefined }
+export type Places = { version: string; asset: string; installed: string; downloaded: string; curl: string | null; platform: string | undefined }
 
-async function placesOf($: EngineInterface): Promise<Places | SetupError> {
+export async function placesOf($: EngineInterface): Promise<Places | SetupError> {
   const version = await modVersion($)
   // Called inside `then`: a Claude Code without `$.session.info` (2.1.317) throws before `.catch`, and is then an
   // unknown platform (the manual route) instead of a failed check.
@@ -278,7 +278,7 @@ async function placesOf($: EngineInterface): Promise<Places | SetupError> {
  * The program to run, checked: the installed one when it is there, else the downloaded one, downloaded now when it is
  * not there yet. Each is run only once its SHA-256 matches the release's SHA256SUMS.
  */
-async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<void> = async () => undefined): Promise<string | SetupError> {
+export async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<void> = async () => undefined): Promise<string | SetupError> {
   for (const file of [places.installed, places.downloaded]) if (await isStillChecked($, file)) return file
   if (!places.curl) return 'download'
   const base = `https://github.com/${REPO}/releases/download/v${places.version}`
@@ -320,11 +320,11 @@ async function programOf($: EngineInterface, places: Places, onDownload: (bytes:
 }
 
 /** Runs the core with `args`, in the project's folder and the mod's language. */
-async function runCore($: EngineInterface, program: string, args: string[], projectPath: string) {
-  return $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INIT_MS }).catch(() => null)
+export async function runCore($: EngineInterface, program: string, args: string[], projectPath: string, timeoutMs = INIT_MS) {
+  return $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs }).catch(() => null)
 }
 
-const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'removing'])
+export const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'removing'])
 
 /**
  * A check under way. Set before the first await: the phase in the state says 'fetching' only some awaits later, so two
@@ -336,7 +336,7 @@ let isChecking = false
  * The core's log of what init changed; null where there is none, or why it cannot be read, in words (T-126): that is no
  * project without a setup (the core's readLog, which init and uninstall stop at).
  */
-async function readInstallLog($: EngineInterface): Promise<{ log: object | null } | { unread: string }> {
+export async function readInstallLog($: EngineInterface): Promise<{ log: object | null } | { unread: string }> {
   const file = `${await coreHome($)}/install-log.json`
   const copy = await readCopy($, file)
   if (copy.state === 'none') return { log: null }
@@ -375,7 +375,7 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
 
         return
       }
-      await update($, setup, (): Setup => ({ phase: 'set', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
+      await update($, setup, (): Setup => ({ phase: 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}) }))
 
       return
     }

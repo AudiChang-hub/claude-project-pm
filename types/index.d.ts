@@ -359,6 +359,31 @@ export type Setup = {
   checked?: { version: string; bytes: number | null }
   /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
   upgrade?: { from: string; to: string }
+  /** `upgrade` was made by the automatic update (T-125), not by a press. */
+  isAuto?: boolean
+  /** Once set up before: the core's version its settings start. */
+  version?: string
+}
+
+/**
+ * An automatic update of this session's project (T-125, hooks/autoupdate.ts): downloading; waiting (checked, until the
+ * project is idle: `lines` say who is at work); applying; ask (the person has to agree to `lines` first); failed.
+ * applying, ask and failed are kept in the mod's store, for every window.
+ */
+export type AutoUpdate = {
+  project: string
+  from: string
+  to: string
+  state: 'downloading' | 'waiting' | 'applying' | 'ask' | 'failed'
+  /** When it began, ms. */
+  at: number
+  error: SetupError | null
+  lines: string[]
+  /** How many tries of this version did not work, and when the next is due. */
+  tries: number
+  nextAt: number
+  /** The download's size, as the release lists it (null: not known). */
+  bytes: number | null
 }
 
 declare module 'claude-code' {
@@ -395,6 +420,8 @@ declare module 'claude-code' {
       liveContext: Record<string, { tokens: number; at: number }>
       /** One-click setup of the core for this project (T-51). */
       setup: Setup
+      /** Its automatic update, where one is under way or stopped (T-125). */
+      autoUpdate: AutoUpdate | null
     }
   }
 }
