@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-27
+
 ### Added
 - Automatic updates of the core, off until you turn them on (**Turn on automatic updates** on the setup card, `/pm auto-update on`, or `/config`). Every project already set up on this computer then gets the core of the mod's version by itself: downloaded in the background, checked against `SHA256SUMS`, and applied while no session or agent is at work in the project. One that fails is put back and says why; one that would change a setting you have not agreed to for the project, or one you edited (the `CLAUDE.md` section, the git alias, the `project-pm` MCP server or a hook of ours in Claude Code, the line of `pre-push` that runs the check), asks first and names what was changed; and no new project is ever set up (T-125).
 - `project-pm update`, which the desktop app runs for that. `init --yes`, `update` and `uninstall --yes` now take turns on one computer, so that several windows never change the settings at the same time (T-125).

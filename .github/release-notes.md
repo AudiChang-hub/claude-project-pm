@@ -1,8 +1,10 @@
 ## project-pm {{VERSION}}
 
-Project PM now works in Claude Code's command line too: one program serves the PM's board, ledger and QA gate over MCP, holds a push whose commits nobody checked, and can add a QA workflow for GitHub Actions to your project. What changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md). The desktop app's mod shares this version number and is otherwise unchanged since v0.9.1; update it from the marketplace as before.
+**New: automatic updates of the core.** They are off until you turn them on: press **Turn on automatic updates** on the setup card above the board once, and every project already set up on this computer gets the core of the mod's version by itself, while nothing is at work there. An update that would replace a setting you changed asks first, and one that fails is put back. Update the mod from the marketplace as before. Everything that changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
 
-Project PM 現在也能在 Claude Code 的命令列版使用：一個程式用 MCP 提供 PM 的看板、交辦清單和 QA 關卡，擋下沒人驗收過的 push，也能幫你的專案加上 GitHub Actions 的品質檢查。桌面版的 mod 版號跟著改成這一版，內容和 v0.9.1 相同，照原本的方式從 marketplace 更新。
+**新增：核心自動更新。** 預設關閉：在看板上方的設定卡片按一次**開啟自動更新**，這台電腦上已設定的專案就會在沒有工作進行時，自己換成和 mod 同一版的核心。要換掉你改過的設定時會先問，更新失敗會還原。mod 照原本的方式從 marketplace 更新。
+
+You only need the files below to set the core up by hand (the CLI without the desktop app). 只有要自己手動安裝核心時（只用 CLI、沒有桌面版），才需要下面的檔案。
 
 Download the file for your computer below, then follow the install guide: [English](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/core/README.md) · [中文](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/core/README.zh-TW.md).
 
@@ -12,6 +14,8 @@ Download the file for your computer below, then follow the install guide: [Engli
 | Mac, Apple chip | `project-pm-macos-arm64` |
 | Mac, Intel chip | `project-pm-macos-x64` |
 | Linux | `project-pm-linux-x64`, `project-pm-linux-arm64` |
+
+`node-v…-LICENSE.txt` is the license of Node.js, which is inside the programs. 這是程式裡附帶的 Node.js 的授權條款。
 
 Check the file against `SHA256SUMS` before you run it. There is no npm version yet; it comes in a later release. 目前沒有 npm 版，之後的版本才提供。
 
