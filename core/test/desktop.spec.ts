@@ -747,6 +747,48 @@ for (const lang of LANGS) {
       })
     }
 
+    for (const where of ['listed', 'no longer listed'] as const) {
+      test(`the steps lost with the mod's damaged record of a desktop session hold its item until it reports, and are named on the board after (${where}, T-134)`, async () => {
+        const file = paths(w.env).legacySession('local_word')
+        const brokenAt = NOW - 3 * 3_600_000
+        const aside = `${file}.damaged-${brokenAt}-0a1b2c`
+        const anew = (more: object = {}) => write(file, track('local_word', w.repo, { title: 'Fix the typo in order emails', turnAt: NOW - 20 * 60_000, planAt: 0, ...more }))
+        write(join(legacy, 'rounds', 'local_pm.json'), { sessions: { list: list.filter(s => where === 'listed' || s.id !== 'local_word'), fetchedAt: NOW, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
+        writeFileSync(aside, '{"id": "local_')
+        const close = async () => (await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+        const isDone = async () => (await loadProject(ref, w.env)).ledger.find(i => i.id === 1)!.status === 'done'
+        const linesOf = async (key: 'ownerHeld' | 'stepsLost') => {
+          const start = t(`board.attention.${key}`, { code: 'T-01', text: 'Fix the typo in order emails' }).split(/\{(?:why|title)\}/)[0]!
+
+          return (await boardOf(w.ctx('local_pm'), ref, false)).text.split('\n').filter(line => line.startsWith(start)).join('\n')
+        }
+        const cannotTell = lang === 'en' ? /whether the owning session ".+" has finished cannot be told: its record was damaged and began anew/ : /無法確認負責的 Session「.+」做完了沒有：它的紀錄壞掉過，現在的是新開始的/
+        // It has said nothing since, or went on with a plan the new record does not hold.
+        for (const more of [{}, { planAt: NOW - 20 * 60_000 }]) {
+          anew(more)
+          for (const said of [await linesOf('ownerHeld'), await close()]) {
+            assert.match(said, cannotTell)
+            assert.ok(said.includes(aside), said)
+          }
+          assert.equal(await linesOf('stepsLost'), '')
+          assert.equal(await isDone(), false)
+        }
+        // What it reported to the core before the damage says nothing of the steps that were left then.
+        const actor = (at: number) => write(paths(w.env).actor('local_word'), { id: 'local_word', tool: 'claude-code', title: 'Fix the typo in order emails', cwd: w.repo, state: 'idle', lastSeenAt: at, report: { status: 'done', summary: 'Fixed the typo in 3 templates.' }, reportAt: at })
+        actor(brokenAt - 3_600_000)
+        assert.match(await close(), cannotTell)
+        actor(NOW - 60_000)
+        assert.equal(await linesOf('ownerHeld'), '')
+        assert.ok((await linesOf('stepsLost')).includes(aside))
+        await close()
+        assert.equal(await isDone(), true)
+        // Its whole list, written again: nothing is missing any more.
+        await ledgerTool(w.ctx('local_pm'), { action: 'update', id: 1, status: 'open' })
+        anew({ plan: [{ content: 'Fix the templates', status: 'completed' }], planAt: NOW - 60_000 })
+        assert.deepEqual([await linesOf('ownerHeld'), await linesOf('stepsLost')], ['', ''])
+      })
+    }
+
     for (const owner of ['claude-code:abc', 'local_word'] as const) {
       test(`a work item is not closed, nor awaiting QA, where what its owner reported to the core cannot be read (${owner}, T-126)`, async () => {
         const file = paths(w.env).actor(owner)

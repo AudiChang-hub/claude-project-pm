@@ -18,6 +18,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - An agent of the PM's that Claude Code ran in the foreground (it does so with `web-fetch` agents, say) shows as its report leaves it, with the time it took. The board listed it as interrupted a moment after it had reported, and asked to hand the work out again (T-133).
 - The core, too, treats a desktop PM's record that names no session (`{}`, say) as damaged, as the mod does since T-127: an agent it may have held keeps its work item open, and the refusal and the board name the file. The core closed the item (T-134).
 - A desktop session's record that names no session (`{}`, say) no longer stops the PM's rounds, nor leaves the closing of its work item without an answer. The item is held and does not count as awaiting QA, and the refusal and the board name the file and say what to do, in the desktop app and in the core (T-134).
+- When a desktop session's own damaged record begins anew, its work item is no longer closed with the steps it had left lost in silence: it is held until the session reports where it stands or writes its whole task list again, and once it has only reported, the board says that steps may be missing and where the damaged file is kept. The same in the desktop app and in the core, as for the core's record since T-127 (T-134).
 
 ## [1.7.3] - 2026-12-27
 

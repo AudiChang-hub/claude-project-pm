@@ -88,7 +88,7 @@ import {
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
-import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn, stepsLost } from './projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, modStepsLost, projectIn, stepsLost } from './projectfile'
 import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
@@ -2420,13 +2420,12 @@ const FORMER_AGAIN_MS = 10 * 60_000
 /**
  * Why a session's own record cannot be read, in words for the name its owner goes by, or null: there is none, or it
  * reads (T-126, as the core's loadLegacyTrack and loadActors): the mod's, or the core's, with what the session reported
- * through the core's report tool. This session goes by the record it holds.
+ * through the core's report tool. This session goes by the record it holds, which may have begun anew too (stepsLostOf).
  */
 async function unreadOwner($: EngineInterface, id: string): Promise<((title: string) => string) | null> {
-  if (getMine()?.id === id) return null
   const mods = `${await dataDir($)}/sessions/${id}.json`
   const cores = `${await coreHome($)}/actors/${encodeURIComponent(id)}.json`
-  for (const file of SESSION_ID.test(id) ? [mods, cores] : [cores]) {
+  for (const file of getMine()?.id === id ? [] : SESSION_ID.test(id) ? [mods, cores] : [cores]) {
     const copy = await readCopy($, file)
     if (copy.state === 'closed') return title => t('blocker.sessionShut', { title, file, reason: copy.reason })
     if (file === mods && (copy.state === 'damaged' || (copy.state === 'sound' && !isRecord(copy.file)))) return title => t('blocker.sessionDamaged', { title, file })
@@ -2438,15 +2437,22 @@ async function unreadOwner($: EngineInterface, id: string): Promise<((title: str
 }
 
 /**
- * Where the core's record of a session is kept that was damaged and began anew, for the steps it had left are in that
- * one alone (stepsLost, T-127), or null. With this mod, a desktop session's task list is in the mod's own record of it.
+ * Where a session's record is kept that was damaged and began anew, for the steps it had left are in that one alone, or
+ * null. With this mod, a desktop session's task list is in the mod's own record of it (modStepsLost, T-134); any other's,
+ * or one's this mod has no record of, in the core's (stepsLost, T-127).
  */
 async function stepsLostOf($: EngineInterface, id: string): Promise<{ file: string; hasReported: boolean } | null> {
   const dir = `${await coreHome($)}/actors`
   const name = `${encodeURIComponent(id)}.json`
+  if (SESSION_ID.test(id)) {
+    const mods = `${await dataDir($)}/sessions`
+    const own = getMine()?.id === id ? getMine() : await readRecord($, id)
+    const lost = modStepsLost((await mtimesIn($, mods)).keys(), `${id}.json`, own, await readJson<CoreActor>($, `${dir}/${name}`))
+    if (lost) return { file: `${mods}/${lost.kept}`, hasReported: lost.hasReported }
+    if (own) return null
+  }
   const names = [...(await mtimesIn($, dir)).keys()]
   if (!stepsLost(names, name, null)) return null
-  if (SESSION_ID.test(id) && (await readRecord($, id))) return null
   const lost = stepsLost(names, name, await readJson<CoreActor>($, `${dir}/${name}`))
 
   return lost && { file: `${dir}/${lost.kept}`, hasReported: lost.hasReported }
