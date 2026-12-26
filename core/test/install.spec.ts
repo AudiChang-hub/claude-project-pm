@@ -1876,6 +1876,8 @@ for (const lang of LANGS) {
         await aWhile()
         await init(ref, ie(), { yes: true, ci: false }, say)
         const copy = join(w.root, 'acme-shop-copy')
+        // Nobody copies a project within 10 ms of init, as a fast machine does here: isMovedAside takes that for init's own move.
+        await new Promise(resolve => setTimeout(resolve, 100))
         cpSync(w.repo, copy, { recursive: true, preserveTimestamps: true })
         const dir = join(copy, '.git', 'hooks')
         // As cp -r writes them, whatever this system's own copy keeps: one after the other, each given its mode.
