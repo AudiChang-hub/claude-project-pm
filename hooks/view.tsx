@@ -973,7 +973,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               {line.split('\n')[0]}
             </Text>
           ))}
-        {(phase === 'ready' || phase === 'applying') && setupNow.notes.length > 0 && (
+        {(phase === 'ready' || phase === 'applying' || phase === 'done') && setupNow.notes.length > 0 && (
           <Text key="setup-notes" size="caption" dimColor wrap="wrap">
             {[t('setup.notes'), ...setupNow.notes].join('\n')}
           </Text>
