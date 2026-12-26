@@ -29,6 +29,8 @@ export const START = '<!-- project-pm:start v1 -->'
 export const END = '<!-- project-pm:end -->'
 /** The marker of the files init writes whole in a language with # comments (the git hook, the CI workflow). */
 export const SH_START = HOOK_MARKER
+/** The last line of init's workflow. */
+const SH_END = '# project-pm:end'
 /** Claude Code's events the core's hooks answer, and the tools each one is about ('' is every tool). */
 export const HOOK_EVENTS = { UserPromptSubmit: '', PreToolUse: 'Edit|MultiEdit|Write|NotebookEdit', PostToolUse: 'TodoWrite|TaskCreate|TaskUpdate|Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit', Stop: '' } as const
 /** The section's own budget (5.3). */
@@ -38,7 +40,8 @@ export type Change =
   | { kind: 'copy'; file: string; from: string }
   | { kind: 'mcp'; command: string[] }
   | { kind: 'text'; file: string; block: string; atTop?: boolean; link?: Link }
-  | { kind: 'whole'; file: string; text: string; link?: Link }
+  /** `wrote` (not kept): what init may have written there before, to tell its part from what a person added (T-126). */
+  | { kind: 'whole'; file: string; text: string; link?: Link; wrote?: string[] }
   | { kind: 'hooks'; file: string; command: string; link?: Link }
   /** `where` (for init's list alone, not kept): git's hooks folder is in the project's working tree, or outside the project. */
   | { kind: 'prepush'; file: string; command: string; where?: 'tree' | 'outside' }
@@ -302,11 +305,11 @@ export function separatorFor(text: string): string {
 }
 
 /** Where our section starts and its end mark stands, or null. A start mark whose end is gone does not take in what a person wrote up to the next section (T-126). */
-function blockIn(text: string): { at: number; end: number } | null {
-  const first = text.indexOf(START)
-  const end = first < 0 ? -1 : text.indexOf(END, first)
+function blockIn(text: string, [startMark, endMark] = [START, END]): { at: number; end: number } | null {
+  const first = text.indexOf(startMark)
+  const end = first < 0 ? -1 : text.indexOf(endMark, first)
 
-  return end < 0 ? null : { at: text.lastIndexOf(START, end), end }
+  return end < 0 ? null : { at: text.lastIndexOf(startMark, end), end }
 }
 
 /** A text with our section put in: an older one of ours replaced in place, else added at the top or after a blank line. */
@@ -330,6 +333,38 @@ export function withoutBlock(text: string, sep = ''): string {
   else if (text[to] === '\n') to += 1
 
   return text.slice(0, from) + text.slice(to)
+}
+
+// ── init's skill and workflow, where a person may have added to them (T-126) ──
+
+/** The marks init's part of a file it writes whole stands between: the skill's, or the workflow's. */
+const marksOf = (text: string): [string, string] => (text.includes(START) ? [START, END] : [SH_START, SH_END])
+const withLf = (text: string) => text.replace(/\r\n/g, '\n')
+
+/** Such a file in three: what stands above init's part (the skill's name and description), that part with its marks, and what is below. */
+function partsOf(text: string, marks: [string, string]): { above: string; part: string; below: string } | null {
+  const ours = blockIn(text, marks)
+
+  return ours && { above: text.slice(0, ours.at), part: text.slice(ours.at, ours.end + marks[1].length), below: text.slice(ours.end + marks[1].length) }
+}
+
+/**
+ * `now` with init's part as `next` has it, or taken out (`next` null), and every other byte as it is; null where init's
+ * part is none of what it `wrote`, so that a person's words may be in it. A file with nothing added gives `next`, or ''.
+ */
+function whereOursIs(now: string, wrote: string[], next: string | null): string | null {
+  if (wrote.some(one => withLf(one) === withLf(now))) return next ?? ''
+  const marks = marksOf(wrote[0]!)
+  const own = partsOf(now, marks)
+  const from = own && wrote.map(one => partsOf(one, marks)).find(one => one && one.part === withLf(own.part))
+  if (!own || !from) return null
+  const as = (text: string) => (own.part.includes('\r\n') ? text.replace(/\n/g, '\r\n') : text)
+  const to = next === null ? { above: '', part: '' } : partsOf(next, marks)!
+  const above = own.above.startsWith(as(from.above)) ? as(to.above) + own.above.slice(as(from.above).length) : own.above
+  if (next !== null) return above + as(to.part) + own.below
+  const rest = above + (own.below.startsWith(as(from.below)) ? own.below.slice(as(from.below).length) : own.below)
+
+  return rest.trim() ? rest : ''
 }
 
 const claudeOf = new WeakMap<InstallEnv, Promise<string | null>>()
@@ -418,11 +453,18 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const claudeLink = await linkOf(claudeFile)
   await textOf(claudeFile)
   changes.push({ kind: 'text', file: claudeFile, block: claudeSection(), ...claudeLink })
+  // Init's record of the skill or the workflow says what it wrote there; so does what it would write now.
+  const wroteTo = (file: string, text: string) => log.entries.flatMap(e => (e.kind === 'whole' && e.file === file && typeof e.text === 'string' ? [e.text, text] : []))
   const skill = join(claudeHome, 'skills', 'project-pm', 'SKILL.md')
   const skillLink = await linkOf(skill)
   const skillNow = await lookedInto(skill)
   if (skillNow !== null && !skillNow.includes(START)) notes.push(ct('init.skillTaken', { file: skill }))
-  else changes.push({ kind: 'whole', file: skill, text: skillText(), ...skillLink })
+  else {
+    const text = skillText()
+    const wrote = wroteTo(skill, text)
+    if (skillNow !== null && wrote.length && whereOursIs(skillNow, wrote, text) === null) notes.push(ct('init.partChanged', { file: skill, end: END }))
+    else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
+  }
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (hooksDir) {
     const hook = join(hooksDir, 'pre-push')
@@ -440,7 +482,12 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     const link = await linkOf(workflow)
     const now = await lookedInto(workflow)
     if (now !== null && !now.includes(SH_START)) notes.push(ct('init.ciTaken', { file: workflow }))
-    else changes.push({ kind: 'whole', file: workflow, text: ciTemplate(), ...link })
+    else {
+      const text = ciTemplate()
+      const wrote = [...wroteTo(workflow, text), text]
+      if (now !== null && whereOursIs(now, wrote, text) === null) notes.push(ct('init.partChanged', { file: workflow, end: SH_END }))
+      else changes.push({ kind: 'whole', file: workflow, text, ...link, wrote })
+    }
   }
 
   return { changes, notes, command }
@@ -592,8 +639,8 @@ export function withHooks(settings: Settings, ours: string, put: boolean): Setti
   return next
 }
 
-/** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now (neither is logged). */
-export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null; isMoved?: boolean }> {
+/** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
+export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
   const at = ie.now
   const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
@@ -625,12 +672,18 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef): Pr
       return { ...change, at, existed: prior !== null, backup, after, sep: change.atTop || isReplacing ? '' : separatorFor(prior ?? ''), root: ref.path, project: ref.key, prior }
     }
     case 'whole': {
+      const { wrote, ...kept } = change
       const prior = await textOf(change.file)
+      const isOurs = prior !== null && !!wrote
+      const after = isOurs ? whereOursIs(prior, wrote, change.text) : change.text
+      if (after === null) throw new Error(ct('init.partChanged', { file: change.file, end: marksOf(change.text)[1] }))
       const backup = await backupOf(ie, change.file)
-      await writeThrough(change.file, change.text)
+      await writeThrough(change.file, after)
       const isProject = change.file.startsWith(ref.path)
+      // Init's mark is in it, and no record of init's says which part is a person's.
+      const note = backup && prior !== null && !isOurs && withLf(prior) !== change.text ? ct('init.skillRewritten', { file: change.file, backup, end: END }) : undefined
 
-      return { ...change, at, existed: prior !== null, backup, after: change.text, root: isProject ? ref.path : ie.home, ...(isProject ? { project: ref.key } : {}), prior }
+      return { ...kept, isOurs, note, at, existed: prior !== null, backup, after, root: isProject ? ref.path : ie.home, ...(isProject ? { project: ref.key } : {}), prior }
     }
     case 'hooks': {
       const prior = await textOf(change.file)
@@ -707,6 +760,22 @@ function theirsIn(done: Done & { kind: 'text' | 'whole' | 'hooks' }, text: strin
   return rest.trim() ? rest : null
 }
 
+/** Takes init's part out of a skill or workflow it made: the file, unless a person added to it (T-126). */
+async function undoWhole(done: Done & { kind: 'whole' }): Promise<string | void> {
+  const now = await lookedInto(done.file)
+  const marks = marksOf(done.text)
+  if (now === null || !now.includes(marks[0])) return
+  // An update that could not be put back may have left what this version writes.
+  const rest = whereOursIs(now, [done.text, marks[0] === START ? skillText() : ciTemplate()], null)
+  if (rest === null) throw new ByHandError(ct('uninstall.partLeft', { start: marks[0], end: marks[1] }))
+  if (!rest) return removeMade(done.file, done.root)
+  // What is added to a workflow needs init's `on` and `jobs`, unless it has its own: alone it would fail at every push.
+  if (marks[0] === SH_START && !(/^["']?on["']?\s*:/m.test(rest) && /^jobs\s*:/m.test(rest))) throw new ByHandError(ct('uninstall.ciNeeded'))
+  await writeThrough(done.file, rest)
+
+  return ct('uninstall.addedKept', { file: done.file })
+}
+
 /** Undoes one change; a file nobody changed since init is left exactly as it was before init. */
 export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
   switch (done.kind) {
@@ -734,6 +803,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
     case 'whole':
     case 'hooks': {
       const linked = await linkedFile(done.file)
+      if (done.kind === 'whole' && !done.existed) return undoWhole(done)
       const now = await (done.kind === 'hooks' ? textOf : lookedInto)(done.file)
       if (now === null) return
       const copied = done.existed && done.backup ? await lookedInto(done.backup) : null
@@ -755,11 +825,11 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       // Changed since init, or the copy to put back is gone: take out only what init put in.
       if (done.kind === 'whole') {
         if (!now.includes(START) && !now.includes(SH_START)) return
-        if (done.existed && now !== done.after) return [ct('uninstall.leftChanged', { file: done.file }), ...(theirs === null ? [] : [ct('uninstall.heldBefore', { backup: done.backup! })])].join(' ')
-        if (linked && done.existed) await writeThrough(done.file, '')
+        if (now !== done.after || withLf(now) !== done.text) return [ct('uninstall.leftChanged', { file: done.file }), ...(theirs === null ? [] : [ct('uninstall.heldBefore', { backup: done.backup! })])].join(' ')
+        if (linked) await writeThrough(done.file, '')
         else await removeMade(done.file, done.root)
 
-        return done.existed ? ct('uninstall.backupGone', { file: done.file, backup: done.backup ?? '' }) : undefined
+        return ct('uninstall.backupGone', { file: done.file, backup: done.backup ?? '' })
       }
       if (done.kind === 'hooks') {
         const rest = withHooks(settingsIn(done.file, now), done.command, false)
@@ -968,14 +1038,19 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           retired += 1
           continue
         }
-        const { prior, isMoved, ...done } = await apply(change, ie, ref)
+        const { prior, isMoved, isOurs, note, ...done } = await apply(change, ie, ref)
         applied.push(done)
+        if (note) {
+          notes.push(note)
+          say(`! ${note}`)
+        }
         const older = log.entries.findIndex(e => sameTarget(e, done))
         if (older < 0) log.entries.push(done)
         else {
           // Made again: what was there before the first time still stands, unless the file was changed in between.
           const first = log.entries[older]!
-          const isUntouched = first.after === undefined || prior === first.after
+          // So it does where a person added to a file init made, and init changed only its own part (T-126).
+          const isUntouched = first.after === undefined || prior === first.after || (!!isOurs && !first.existed)
           // A hook moved aside only now goes back at uninstall too (T-126).
           log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
         }

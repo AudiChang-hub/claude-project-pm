@@ -11,6 +11,8 @@ import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { parse } from 'yaml'
+
 import { installedCoreVersion } from '../../hooks/coreversion'
 import { installSelf, isNpxCache } from '../src/commands'
 import type { InstallEnv } from '../src/install'
@@ -21,6 +23,7 @@ import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
 import { projectRefOf, resolveProject } from '../src/project'
 import { paths } from '../src/store'
+import { ciTemplate } from '../src/templates'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, PROBE_HOST, fakeClaude, git, hostWith, patchFs, serverCommand, watchFs, world } from './helpers'
@@ -735,6 +738,158 @@ for (const lang of LANGS) {
         assert.equal(existsSync(skill) && readFileSync(skill, 'utf8'), isKept && text)
         assert.equal(said.includes(`! ${ct('uninstall.putBackChanged', { file: skill })}`), isKept)
       }
+    })
+
+    // ── T-126 (10): what a person added to the skill and the workflow ──
+
+    const skillFile = () => join(claude(), 'skills', 'project-pm', 'SKILL.md')
+    const ciFile = () => join(w.repo, '.github', 'workflows', 'project-pm-qa.yml')
+    const SH_END = '# project-pm:end'
+    /** Set up by an older version, whose skill and workflow had other words, as its log records it. */
+    const setUpInOlderWords = async () => {
+      await init(ref, ie({ self: [older()] }), { yes: true, ci: true }, say)
+      const log = await readLog(w.env)
+      for (const e of log.entries) {
+        if (e.kind !== 'whole') continue
+        e.text = e.after = e.text.replace(/^description: .*$/m, 'description: older words').replace(START, `${START}\nOlder words.`).replace(/^name: Project PM QA$/m, 'name: Older QA')
+        assert.match(e.text, /older words|Older QA/)
+        writeFileSync(e.file, e.text)
+      }
+      await writeLog(w.env, log)
+    }
+    const again = async (now = 1000) => {
+      const out = await init(ref, ie({ now: Date.now() + now }), { yes: true, ci: true }, say)
+      assert.deepEqual(out.failed, [])
+
+      return out
+    }
+    const crlf = (text: string) => text.replace(/\n/g, '\r\n')
+
+    for (const ends of ['LF', 'CRLF'] as const) {
+      const as = (text: string) => (ends === 'CRLF' ? crlf(text) : text)
+
+      test(`an update brings the new skill and workflow where nobody changed the older ones, and uninstall takes them out (${ends}, T-126)`, async () => {
+        const before = snapshot(w.home, w.repo)
+        await setUpInOlderWords()
+        for (const file of [skillFile(), ciFile()]) writeFileSync(file, as(readFileSync(file, 'utf8')))
+        const out = await again()
+        assert.ok(!out.notes.some(note => note.includes(skillFile()) || note.includes(ciFile())), out.notes.join('\n'))
+        assert.deepEqual([readFileSync(skillFile(), 'utf8'), readFileSync(ciFile(), 'utf8')], [skillText(), ciTemplate()])
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual(snapshot(w.home, w.repo), before)
+      })
+
+      test(`what a person added to the skill survives updates, which bring the new words, and uninstall, which takes out only init's (${ends}, T-126)`, async () => {
+        await setUpInOlderWords()
+        const above = as('Ask Acme first.\n\n')
+        const below = as('\n## Acme notes\nShip on Fridays.\n')
+        writeFileSync(skillFile(), as(readFileSync(skillFile(), 'utf8')).replace(START, () => `${above}${START}`) + below)
+        const next = as(skillText()).replace(START, () => `${above}${START}`) + below
+        for (const now of [1000, 2000]) {
+          await again(now)
+          assert.equal(readFileSync(skillFile(), 'utf8'), next)
+        }
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.equal(readFileSync(skillFile(), 'utf8'), above + below)
+        assert.ok(said.includes(`! ${ct('uninstall.addedKept', { file: skillFile() })}`), said.join('\n'))
+        assert.deepEqual((await readLog(w.env)).entries, [])
+        // init again: a skill of the person's alone now, left as it is.
+        assert.ok((await again()).notes.includes(ct('init.skillTaken', { file: skillFile() })))
+        assert.equal(readFileSync(skillFile(), 'utf8'), above + below)
+      })
+
+      test(`a job a person added to the workflow survives updates, still runs, and uninstall keeps the file it needs, and says so (${ends}, T-126)`, async () => {
+        await setUpInOlderWords()
+        const job = as('  acme-lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run acme-lint\n')
+        writeFileSync(ciFile(), as(readFileSync(ciFile(), 'utf8')) + job)
+        const next = as(ciTemplate()) + job
+        for (const now of [1000, 2000]) {
+          await again(now)
+          assert.equal(readFileSync(ciFile(), 'utf8'), next)
+        }
+        assert.deepEqual(Object.keys((parse(next) as { jobs: object }).jobs).at(-1), 'acme-lint')
+        said = []
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.equal(readFileSync(ciFile(), 'utf8'), next)
+        assert.ok(said.some(line => line.includes(ciFile()) && line.includes(ct('uninstall.ciNeeded')) && line.includes('uninstall --yes')), said.join('\n'))
+        // Kept in the log, so that a further init knows its own part, and uninstall ends once the file is dealt with.
+        await again(3000)
+        assert.equal(readFileSync(ciFile(), 'utf8'), next)
+        rmSync(ciFile())
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.deepEqual((await readLog(w.env)).entries, [])
+      })
+    }
+
+    test('a skill or workflow changed inside init\'s part is left as it is by an update and by uninstall, with how to finish by hand (T-126)', async () => {
+      await setUpInOlderWords()
+      const skill = readFileSync(skillFile(), 'utf8').replace('Older words.', 'Older words.\n- Ship on Fridays.')
+      const flow = readFileSync(ciFile(), 'utf8').replace('  workflow_dispatch:', "  workflow_dispatch:\n  schedule:\n    - cron: '0 6 * * 5'")
+      writeFileSync(skillFile(), skill)
+      writeFileSync(ciFile(), flow)
+      const out = await again()
+      for (const [file, end] of [[skillFile(), END], [ciFile(), SH_END]] as const) assert.ok(out.notes.includes(ct('init.partChanged', { file, end })), out.notes.join('\n'))
+      assert.deepEqual([readFileSync(skillFile(), 'utf8'), readFileSync(ciFile(), 'utf8')], [skill, flow])
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      for (const [file, start, end] of [[skillFile(), START, END], [ciFile(), '# project-pm:start v1', SH_END]] as const) {
+        assert.ok(said.some(line => line.includes(file) && line.includes(ct('uninstall.partLeft', { start, end }))), said.join('\n'))
+      }
+      assert.deepEqual([readFileSync(skillFile(), 'utf8'), readFileSync(ciFile(), 'utf8')], [skill, flow])
+      // Done by hand, as said.
+      writeFileSync(skillFile(), '- Ship on Fridays.\n')
+      rmSync(ciFile())
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readFileSync(skillFile(), 'utf8'), '- Ship on Fridays.\n')
+      assert.deepEqual((await readLog(w.env)).entries, [])
+    })
+
+    test('a workflow of a person\'s that runs by itself stays, with init\'s taken out of the file (T-126)', async () => {
+      await init(ref, ie(), { yes: true, ci: true }, say)
+      const own = 'name: Acme\non: push\njobs:\n  acme-lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run acme-lint\n'
+      writeFileSync(ciFile(), readFileSync(ciFile(), 'utf8') + own)
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(readFileSync(ciFile(), 'utf8'), own)
+      assert.ok(said.includes(`! ${ct('uninstall.addedKept', { file: ciFile() })}`), said.join('\n'))
+    })
+
+    test('with the log lost, init keeps a job added to the workflow, and leaves one it cannot tell its part of (T-126)', async () => {
+      const job = '  acme-lint:\n    runs-on: ubuntu-latest\n'
+      for (const [text, isTold] of [[ciTemplate() + job, true], [ciTemplate().replace('name: Project PM QA', 'name: Acme QA') + job, false]] as const) {
+        write(ciFile(), text)
+        const out = await again()
+        assert.equal(readFileSync(ciFile(), 'utf8'), text)
+        assert.equal(out.notes.includes(ct('init.partChanged', { file: ciFile(), end: SH_END })), !isTold)
+        await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+        assert.equal(readFileSync(ciFile(), 'utf8'), text)
+      }
+    })
+
+    test('with the log lost and the backups gone, a job added to the workflow is still not deleted (T-126)', async () => {
+      const text = `${ciTemplate()}  acme-lint:\n    runs-on: ubuntu-latest\n`
+      write(ciFile(), text)
+      await again()
+      rmSync(join(paths(w.env).home, 'backups'), { recursive: true })
+      said = []
+      await uninstall(ref, ie(), { yes: true, hooksOnly: false }, say)
+      assert.equal(existsSync(ciFile()) && readFileSync(ciFile(), 'utf8'), text)
+      assert.ok(said.includes(`! ${ct('uninstall.leftChanged', { file: ciFile() })}`), said.join('\n'))
+    })
+
+    test('with the log lost, init says that it wrote the skill anew, and where what it held is (T-126)', async () => {
+      write(skillFile(), `${skillText()}\n## Acme notes\n`)
+      said = []
+      const out = await again()
+      const { backup } = out.applied.find(d => d.kind === 'whole' && d.file === skillFile())!
+      const note = ct('init.skillRewritten', { file: skillFile(), backup: backup!, end: END })
+      assert.ok(out.notes.includes(note) && said.includes(`! ${note}`), out.notes.join('\n'))
+      assert.equal(readFileSync(backup!, 'utf8'), `${skillText()}\n## Acme notes\n`)
+      // One that is init's to the letter needs no such word.
+      rmSync(paths(w.env).installLog)
+      write(skillFile(), skillText())
+      assert.ok(!(await again()).notes.some(text => text.includes(skillFile())))
     })
 
     /** What is left in the log, by kind. */
