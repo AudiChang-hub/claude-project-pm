@@ -86,7 +86,7 @@ import {
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
-import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn } from './projectfile'
+import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, keptNames, projectIn, stepsLost } from './projectfile'
 import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
@@ -2272,6 +2272,11 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
   const live = await read($, liveContext)
   const gone = await read($, goneOwners)
   const held = await read($, heldOwners)
+  const lost: Record<string, string> = {}
+  for (const id of new Set(Object.values(files).flatMap(file => file.ledger.flatMap(i => (i.status === 'open' && i.owner?.trim() && !isAgentId(i.owner) ? [i.owner.trim()] : []))))) {
+    const steps = await stepsLostOf($, id)
+    if (steps?.hasReported) lost[heldKey(id)] = steps.file
+  }
   const groups = groupProjects(state.list)
   const chosen: Project[] =
     input.scope === 'all' || !self
@@ -2300,6 +2305,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         // As the PM marked them (agent_done, T-74), also through the core before the next check takes the mark in.
         agents: self?.isPm && p.key === self.projectKey ? markedAgents(agentRecords(), files[p.key]?.agentMarks) : undefined,
         heldOwners: held,
+        stepsLost: lost,
         now,
         isIncludingDone,
         live,
@@ -2393,8 +2399,24 @@ async function unreadOwner($: EngineInterface, id: string): Promise<((title: str
     if (file === mods && copy.state === 'damaged') return title => t('blocker.sessionDamaged', { title, file })
     if (file === cores && (copy.state === 'damaged' || (copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string'))) return title => t('blocker.reportDamaged', { title, file })
   }
+  const lost = await stepsLostOf($, id)
 
-  return null
+  return lost && !lost.hasReported ? title => t('blocker.stepsLost', { title, file: lost.file }) : null
+}
+
+/**
+ * Where the core's record of a session is kept that was damaged and began anew, for the steps it had left are in that
+ * one alone (stepsLost, T-127), or null. With this mod, a desktop session's task list is in the mod's own record of it.
+ */
+async function stepsLostOf($: EngineInterface, id: string): Promise<{ file: string; hasReported: boolean } | null> {
+  const dir = `${await coreHome($)}/actors`
+  const name = `${encodeURIComponent(id)}.json`
+  const names = [...(await mtimesIn($, dir)).keys()]
+  if (!stepsLost(names, name, null)) return null
+  if (SESSION_ID.test(id) && (await readJson<Track>($, `${await dataDir($)}/sessions/${id}.json`))) return null
+  const lost = stepsLost(names, name, await readJson<CoreActor>($, `${dir}/${name}`))
+
+  return lost && { file: `${dir}/${lost.kept}`, hasReported: lost.hasReported }
 }
 
 /**

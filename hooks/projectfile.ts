@@ -74,6 +74,18 @@ export function keptNames(names: Iterable<string>, base: string, now: number): s
   return allKeptNames(names, base).filter(name => now - (Number.parseInt(name.slice(start.length), 10) || 0) < DAMAGED_SHOWN_MS)
 }
 
+/**
+ * What went with a session's record of the core's, the file `base`, that was damaged and began anew as `record` (T-127):
+ * the steps it had left are in the damaged one alone, `kept`. Null where none was, or the session has written its whole
+ * task list since (TodoWrite; the task tools add to a list by its ids). `hasReported`: it has said since where it stands.
+ */
+export function stepsLost(names: Iterable<string>, base: string, record: { planAt?: unknown; taskIds?: unknown; report?: unknown } | null): { kept: string; hasReported: boolean } | null {
+  const kept = allKeptNames(names, base).at(-1)
+  if (!kept || (record?.planAt && !record.taskIds)) return null
+
+  return { kept, hasReported: !!record?.report }
+}
+
 /** Of a folder's names, those the file `base` was ever put aside under, the oldest first (T-120). */
 export function allKeptNames(names: Iterable<string>, base: string): string[] {
   return [...names].filter(name => name.startsWith(`${base}${DAMAGED}`)).sort()

@@ -9069,6 +9069,66 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  // What a session still had to do was in the core's record of it: damaged, that began anew without its steps. With this mod,
+  // a desktop session's are in the mod's own record of it.
+  for (const owner of ['claude-code:abc', 'local_open', 'local_gone'] as const) {
+    const ACTOR = `${CORE_DIR}/actors/${encodeURIComponent(owner)}.json`
+    const KEPT = `${ACTOR}.damaged-${NOW - 40 * 24 * HOUR}-0a1b2c`
+    const actorOf = (more: object = {}) => JSON.stringify({ id: owner, tool: 'claude-code', title: 'Acme coupons', cwd: PROJECT, lastSeenAt: NOW - 60_000, turnAt: NOW - 60_000, state: 'idle', ...more })
+    const done = { report: { status: 'done', summary: 'Acme coupons are in.' }, reportAt: NOW - 60_000 }
+    const cannotTell = lang === 'zh' ? /無法確認負責的 Session「.+」做完了沒有：它的紀錄壞掉過，現在的是新開始的/ : /whether the owning session ".+" has finished cannot be told: its record was damaged and began anew/
+    const mayMiss = lang === 'zh' ? '- [步驟可能有漏] 工作項目 T-01「Acme coupon field」：' : '- [Steps may be missing] Work item T-01 "Acme coupon field": '
+    const filesOf = (record: string | null, more: object = {}): Files => new Map([[PROJECT_FILE, projectOf('local_pm', owner, more)], [MINE, JSON.stringify(track('local_pm', {}))], [KEPT, '{"id": "'], ...(record === null ? [] : [[ACTOR, record] as [string, string]])])
+
+    for (const [name, record] of [['began anew', actorOf()], ['is not there yet', null], ['holds a step added since', actorOf({ plan: [{ content: 'Say so', status: 'completed' }], planAt: NOW - 60_000, taskIds: ['7'] })]] as const) {
+      test(`T-127 (${lang}): the steps lost with a session's damaged record hold its item until it says where it stands, where the new one ${name} (${owner})`, opts, async ($, on) => {
+        const files = filesOf(record, { qa })
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const said = await tool('ledger', CLOSE)
+        expect(said).toMatch(cannotTell)
+        expect(said).toContain(KEPT)
+        expect(statusNow(files)).toBe('open')
+        const board = await tool('board', {})
+        expect(board.split('\n').filter(line => line.startsWith(tag)).join('\n')).toMatch(cannotTell)
+        expect(board).not.toContain(mayMiss)
+        files.set(ACTOR, actorOf(done))
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+        expect(files.get(KEPT)).toBe('{"id": "')
+      })
+    }
+
+    test(`T-127 (${lang}): once it reports, the board still says which steps that may leave out, until it writes its whole list again (${owner})`, opts, async ($, on) => {
+      const files = filesOf(actorOf(done))
+      const { clock, start, tool } = damagedWorld($, on, files)
+      await start()
+      await clock.advance(33_000)
+      const see = async () => (await tool('board', {})).split('\n').filter(line => line.startsWith(mayMiss) || line.startsWith(tag))
+      const [line, ...more] = await see()
+      expect(more).toEqual([])
+      expect(line!.startsWith(mayMiss)).toBe(true)
+      expect(line).toContain(KEPT)
+      files.set(ACTOR, actorOf({ ...done, plan: [{ content: 'Wire the field', status: 'completed' }], planAt: NOW }))
+      expect(await see()).toEqual([])
+    })
+
+    if (owner !== 'claude-code:abc') {
+      test(`T-127 (${lang}): a desktop session whose steps are in the mod's own record holds nothing for the core's (${owner})`, opts, async ($, on) => {
+        const files = filesOf(actorOf(), { qa })
+        files.set(`${DIR}/sessions/${owner}.json`, JSON.stringify(track(owner, { ...done, turnAt: NOW - 60_000, planAt: 0 })))
+        const { clock, start, tool } = damagedWorld($, on, files)
+        await start()
+        await clock.advance(33_000)
+        const board = await tool('board', {})
+        expect([board.includes(tag), board.includes(mayMiss)]).toEqual([false, false])
+        await tool('ledger', CLOSE)
+        expect(statusNow(files)).toBe('done')
+      })
+    }
+  }
+
   test(`T-126 (${lang}): a session that never had a record still holds nothing`, opts, async ($, on) => {
     const files: Files = new Map([[PROJECT_FILE, projectOf('local_pm', 'local_gone', { qa })], [MINE, JSON.stringify(track('local_pm', {}))]])
     const { clock, start, tool } = damagedWorld($, on, files)

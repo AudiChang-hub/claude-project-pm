@@ -15,7 +15,7 @@ import { ct } from '../src/messages'
 import type { HookInput } from '../src/hook'
 import type { Run } from '../src/host'
 import { resolveProject } from '../src/project'
-import { loadActor, paths } from '../src/store'
+import { loadActor, loadProject, paths } from '../src/store'
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, NOW, PROBE_HOST, git, hostWith, patchFs, quickClock, shortPath, watchFs, world } from './helpers'
@@ -984,6 +984,59 @@ for (const lang of LANGS) {
       await hook('Stop', { last_assistant_message: 'Tests are written.' })
       const board = await boardTool(w.ctx(), {})
       assert.deepEqual((board.structured.actors as { status: string }[]).map(a => a.status), ['open'])
+    })
+
+    test('the steps lost with a damaged record hold its session\'s item until it says where it stands, and are named on the board after (T-127)', async () => {
+      const pm = () => w.ctx('claude-code:pm1')
+      await pmTool(pm(), { action: 'claim' })
+      await ledgerTool(pm(), { action: 'add', text: 'Acme coupon field', owner: ID })
+      const close = async () => (await ledgerTool(pm(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })).text
+      const reopen = () => ledgerTool(pm(), { action: 'update', id: 1, status: 'open' })
+      const isDone = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).ledger[0]!.status === 'done'
+      const linesOf = async (key: 'ownerHeld' | 'stepsLost') => (await boardTool(pm(), {})).text.split('\n').filter(line => line.startsWith(tr(`board.attention.${key}`, { code: 'T-01', text: 'Acme coupon field' }).split(/\{(?:why|title)\}/)[0]!))
+      const kept = () => readdirSync(paths(w.env).actors).filter(name => name.includes('.damaged-')).map(name => join(paths(w.env).actors, name))
+      const steps = async (...todos: string[]) => void (await hook('PostToolUse', { tool_name: 'TodoWrite', tool_input: { todos: todos.map(content => ({ content, status: 'pending' })) } }))
+      await steps('Wire the field')
+      await hook('Stop', { last_assistant_message: 'The tests are in.' })
+      await close()
+      assert.equal(await isDone(), false)
+      // Cut off, and begun anew by the session's next turn: nothing in the new one says a step is left.
+      const file = paths(w.env).actor(ID)
+      const cut = readFileSync(file, 'utf8').slice(0, 60)
+      writeFileSync(file, cut)
+      await hook('UserPromptSubmit', { prompt: 'Thanks' })
+      await hook('Stop', { last_assistant_message: 'You are welcome.' })
+      assert.equal(kept().length, 1)
+      assert.equal(readFileSync(kept()[0]!, 'utf8'), cut)
+      const cannotTell = lang === 'en' ? /whether the owning session ".+" has finished cannot be told: its record was damaged and began anew.*report tool/ : /無法確認負責的 Session「.+」做完了沒有：它的紀錄壞掉過.*report 工具/
+      for (const said of [await close(), (await linesOf('ownerHeld')).join('\n')]) {
+        assert.match(said, cannotTell)
+        assert.ok(said.includes(kept()[0]!), said)
+      }
+      assert.equal(await isDone(), false)
+      assert.deepEqual(await linesOf('stepsLost'), [])
+      // A step added since is not the whole list.
+      await hook('PostToolUse', { tool_name: 'TaskCreate', tool_input: { subject: 'Say so' }, tool_response: { task: { id: '7', subject: 'Say so' } } })
+      await hook('PostToolUse', { tool_name: 'TaskUpdate', tool_input: { taskId: '7', status: 'completed' }, tool_response: { success: true } })
+      assert.match(await close(), cannotTell)
+      // It says it is done: that is its word on the item, and the board still says what it may leave out.
+      await reportTool(w.ctx(ID), { status: 'done', summary: 'The coupon field is in' })
+      assert.deepEqual(await linesOf('ownerHeld'), [])
+      const [line, ...more] = await linesOf('stepsLost')
+      assert.deepEqual(more, [])
+      assert.ok(line!.includes(kept()[0]!), line)
+      await close()
+      assert.equal(await isDone(), true)
+      assert.deepEqual(await linesOf('stepsLost'), [])
+      // Its whole list, written again in the new record: nothing is missing any more, and that list holds the item as ever.
+      await reopen()
+      writeFileSync(file, cut)
+      await steps('Wire the field')
+      assert.equal(kept().length, 2)
+      assert.deepEqual([await linesOf('ownerHeld'), await linesOf('stepsLost')], [[], []])
+      await steps()
+      await close()
+      assert.equal(await isDone(), true)
     })
 
     test('a folder outside git keeps nothing', async () => {
