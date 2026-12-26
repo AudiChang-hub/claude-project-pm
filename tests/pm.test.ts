@@ -8094,6 +8094,7 @@ for (const lang of ['zh', 'en'] as const) {
 for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]] as const) {
   const MINE = `${DIR}/sessions/local_pm.json`
   const own = JSON.stringify(track('local_pm', { agents: [{ id: 'a1', description: 'T-01 Acme coupon field', item: 1, type: 'general-purpose', isolated: true, state: 'done', startedAt: NOW - 600_000 }] }))
+  expect(resets('已達用量上限，將於 重置後恢復')).toBe(null)
   for (const [name, bytes] of [['empty', ''], ['cut off', own.slice(0, 150)], ['no record', '[]']] as const) {
     test(`T-118 (${lang}): this session's own record ${name}: it is kept under another name first, the session says so and goes on`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, SOUND], [MINE, bytes]])

@@ -90,7 +90,9 @@ export type UsageLimit = { said: string; resets: string | null }
 export function usageLimitOf(text: string): UsageLimit | null {
   if (!USAGE_LIMIT.test(text.trim().split(FIRST_CLAUSE)[0] ?? '')) return null
   const m = RESETS.exec(text)
-  const resets = /^(?:[.。\s]*[^.。\s]+)*/.exec((m?.[1] ?? m?.[2] ?? '').trim())![0]
+  // "於 重置後恢復" names the reset twice and no time (T-118).
+  const isBare = /^(?:將於|將在|於)\s+(?:重置|恢復|重新計算)[^\d點]*$/.test(m?.[0] ?? '')
+  const resets = isBare ? '' : /^(?:[.。\s]*[^.。\s]+)*/.exec((m?.[1] ?? m?.[2] ?? '').trim())![0]
 
   return { said: text.trim(), resets: resets ? clip(resets, 40) : null }
 }
