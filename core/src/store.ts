@@ -294,6 +294,23 @@ async function putAside(file: string) {
 }
 
 /**
+ * A list of the core's own, read under its lock to be written again with one more in it (T-120): null when there is
+ * none. A damaged one is kept under another name first; one that cannot be opened may be sound, so it is a StoreError
+ * and nothing is written. Looked at once more only, a moment later, as a session's own record is (changeActor).
+ */
+export async function readToAdd<T>(file: string): Promise<T | null> {
+  let copy = await readCopy(file, [])
+  if (copy.state === 'closed') {
+    await sleep(LOOK_AGAIN_MS[0]!)
+    copy = await readCopy(file, [])
+  }
+  if (copy.state === 'closed') throw new StoreError(ct('error.corrupt', { file, reason: copy.reason }))
+  if (copy.state === 'damaged') await putAside(file)
+
+  return copy.state === 'sound' ? (copy.file as T) : null
+}
+
+/**
  * The damaged files of a project's two copies, for the board (T-113): one still in its place (`kept` null: the next
  * change puts it aside), and those put aside in the last week.
  */

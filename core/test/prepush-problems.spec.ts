@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
@@ -18,7 +18,7 @@ import { resolveProject } from '../src/project'
 import { paths } from '../src/store'
 import { boardTool, ledgerTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, git, hostWith, serverCommand, world } from './helpers'
+import { LANGS, git, hostWith, patchFs, serverCommand, world } from './helpers'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -64,6 +64,41 @@ for (const lang of LANGS) {
       writeFileSync(file, JSON.stringify({ key: ref.key, name: ref.name, path: ref.path, pmId: null, isDismissed: false, ledger: [], nextId: 1 }))
       const board = await boardTool(w.ctx(), {})
       assert.ok((board.structured.attention as { text: string }[]).some(a => a.text.includes(file)), board.text)
+    })
+
+    /** Where the pushes the check could not check are kept. */
+    const listFile = () => join(w.env.PROJECT_PM_HOME!, 'push-checks', `${ref.file}.json`)
+    const kept = () => readdirSync(dirname(listFile())).filter(name => name.includes('.damaged-'))
+
+    test('a list of these pushes that cannot be opened right now is left as it is, and the push is still said (T-120)', async () => {
+      const now = w.ctx().now()
+      await prePushHook(ref, input, brokenRevList, w.env, now)
+      const before = readFileSync(listFile(), 'utf8')
+      const restore = patchFs(fsp => {
+        const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (args[0] === listFile() ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
+      })
+      try {
+        const out = await prePushHook(ref, input, brokenRevList, w.env, now + 1000)
+        assert.equal(out.code, 0)
+        assert.ok(out.stderr.includes(ct('push.notChecked', { reason: ct('push.gitFailed', { ref: 'refs/heads/main' }) })), out.stderr)
+      } finally {
+        restore()
+      }
+      assert.equal(readFileSync(listFile(), 'utf8'), before)
+      assert.deepEqual(kept(), [])
+      await prePushHook(ref, input, brokenRevList, w.env, now + 2000)
+      assert.deepEqual((await pushProblems(ref, w.env, now + 2000)).map(p => p.at), [now, now + 2000])
+    })
+
+    test('a damaged list of these pushes is kept under another name before a new one is written (T-120)', async () => {
+      const now = w.ctx().now()
+      mkdirSync(dirname(listFile()), { recursive: true })
+      writeFileSync(listFile(), '{ "problems": [')
+      await prePushHook(ref, input, brokenRevList, w.env, now)
+      assert.equal(kept().length, 1)
+      assert.equal(readFileSync(join(dirname(listFile()), kept()[0]!), 'utf8'), '{ "problems": [')
+      assert.deepEqual((await pushProblems(ref, w.env, now)).map(p => p.at), [now])
     })
 
     test('a problem a week old leaves the board', async () => {

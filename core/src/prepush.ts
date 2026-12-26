@@ -15,7 +15,7 @@ import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { changeProject, loadProject, paths, readJsonFile, withLock, writeAtomic } from './store'
+import { changeProject, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
 import type { CoreItem, CoreProject } from './types'
 import { uuidv7 } from './identity'
 
@@ -90,11 +90,11 @@ function problemsFile(ref: ProjectRef, env: NodeJS.ProcessEnv): string {
   return join(paths(env).home, 'push-checks', `${ref.file}.json`)
 }
 
-/** Keeps a push the check could not check (the last ten). */
+/** Keeps a push the check could not check (the last ten). Throws, with the list as it was, where that cannot be opened (T-120). */
 export async function recordPushProblem(ref: ProjectRef, reason: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<void> {
   const file = problemsFile(ref, env)
   await withLock(file, async () => {
-    const held = (await readJsonFile<{ problems?: PushProblem[] }>(file).catch(() => null))?.problems ?? []
+    const held = (await readToAdd<{ problems?: PushProblem[] }>(file))?.problems ?? []
     await writeAtomic(file, `${JSON.stringify({ problems: [...held, { at: now, reason }].slice(-10) }, null, 2)}\n`)
   })
 }
