@@ -675,7 +675,17 @@ for (const lang of LANGS) {
         await new Promise(resolve => setTimeout(resolve, 200))
         order.push('first')
       })
-      await Promise.all([slow, underInstallLock(w.env, () => uninstall(ref, ie(), { yes: true, hooksOnly: false }, () => undefined)).then(() => order.push('uninstall'))])
+      // Begun at once, either may get the lock first: the second begins once the first has it.
+      while (!existsSync(`${paths(w.env).installLog}.lock`)) {
+        assert.deepEqual(order, [], 'the first ran without the lock')
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      const undo = () => {
+        assert.deepEqual(order, ['first'], 'uninstall ran beside the first')
+
+        return uninstall(ref, ie(), { yes: true, hooksOnly: false }, () => undefined)
+      }
+      await Promise.all([slow, underInstallLock(w.env, undo).then(() => order.push('uninstall'))])
       assert.deepEqual(order, ['first', 'uninstall'])
       assert.equal((await update(ref, ie())).state, 'notSetUp')
     })
