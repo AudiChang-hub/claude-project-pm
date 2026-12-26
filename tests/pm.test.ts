@@ -8010,7 +8010,11 @@ for (const lang of ['zh', 'en'] as const) {
 
   for (const [said, words] of [
     ['done', zh ? '優惠欄位加好了，測試通過。\n交付狀態：完成' : 'Coupon field added, tests pass.\nDelivery: done'],
-    ['released', zh ? '優惠欄位加好了。\n交付：已部署 2.4.1' : 'Coupon field added.\nDelivery: deployed 2.4.1'],
+    ['released', zh ? '優惠欄位加好了。\n交付：已部署' : 'Coupon field added.\nDelivery: deployed'],
+    ['done, set off in bold', zh ? '優惠欄位加好了，見 https://acme.example/?id=1 。\n\n**交付狀態：** ✅ 已完成。' : 'Coupon field added, see https://acme.example/?id=1 for it.\n\n**Delivery:** ✅ done.'],
+    ['done, one line for each of two items', zh ? '交付狀態：T-12 完成\n交付狀態：T-13 完成' : 'Delivery: T-12 done\nDelivery: T-13 done'],
+    // An accepted limit: a plain done line that closes the message outweighs free words above it.
+    ['done, under free words that say otherwise', zh ? '壓測還沒結束，目前 40%，結束後我會回報數字。\n交付狀態：完成' : 'The load test is at 40%; I will report when it finishes.\nDelivery: done'],
   ] as const) for (const [name, record] of [['background work', byWork], ['a task list changed after its last recorded turn', planned]] as const) {
     test(`T-118 (${lang}): an archived owner whose last words declare the work ${said} is not held by what an older turn left (${name})`, options, async ($, on) => {
       const w = await goneWorld($, on, lang, { track: record, word: heard(words, ended) })
@@ -8036,6 +8040,41 @@ for (const lang of ['zh', 'en'] as const) {
     ['no declaration', { track: byWork, word: heard(zh ? '優惠欄位加好了，測試通過。' : 'Coupon field added, tests pass.', ended) }, tasks],
     ['only that no release is needed', { track: byWork, word: heard(zh ? '目前 40%。\n交付：不需要部署' : 'At 40%.\nDelivery: not needed', ended) }, tasks],
     ['words read by an older version, which kept no word of how they stood', { track: byWork, word: { said: done } }, tasks],
+    // A done line that is not plain, or does not close the message, or stands beside something open.
+    ...(zh
+      ? [
+          ['a note on the done line', '優惠欄位加好了。\n交付狀態：完成（壓測還在跑）'],
+          ['a note without brackets', '優惠欄位加好了。\n交付狀態：完成，壓測還在跑'],
+          ['a note on the line under the label', '優惠欄位加好了。\n交付狀態：\n完成（壓測還在跑）'],
+          ['a note on a released line', '優惠欄位加好了。\n交付：已部署（壓測還在跑）'],
+          ['a version on a released line', '優惠欄位加好了。\n交付：已部署 2.4.1'],
+          ['a note on the first of two done lines', '交付狀態：完成（壓測還在跑）\n\n交付狀態：完成'],
+          ['a question before the line', '要刪掉 v1 欄位嗎？\n交付狀態：完成'],
+          ['a question in the middle of a line', '要刪掉 v1 欄位嗎? 我先留著。\n交付狀態：完成'],
+          ['another item in progress', 'T-13\n交付狀態：進行中\n\nT-12\n交付狀態：完成'],
+          ['another item in progress, on an indented line', '- T-13\n    - 交付狀態：進行中\n\nT-12\n交付狀態：完成'],
+          ['another item that needs no release', '交付：不需要部署\n\n交付狀態：完成'],
+          ['another line that declares nothing known', '交付狀態：見下方\n\n交付狀態：完成'],
+          ['text after the line', '交付狀態：完成\n接著開始第二部分，做了一半。'],
+          ['a code block after the line', '交付狀態：完成\n\n```\nnpm run load\n```'],
+        ]
+      : [
+          ['a note on the done line', 'Coupon field added.\nDelivery: done (load test still running)'],
+          ['a note without brackets', 'Coupon field added.\nDelivery: done, load test still running'],
+          ['a note on the line under the label', 'Coupon field added.\nDelivery:\ndone (load test still running)'],
+          ['a note on a released line', 'Coupon field added.\nDelivery: deployed (load test still running)'],
+          ['a version on a released line', 'Coupon field added.\nDelivery: deployed 2.4.1'],
+          ['a note on the first of two done lines', 'Delivery: done (load test still running)\n\nDelivery: done'],
+          ['a question before the line', 'Should I drop the v1 columns?\nDelivery: done'],
+          ['a question in the middle of a line', '_Should I drop the v1 columns?_ I kept them for now.\nDelivery: done'],
+          ['another item in progress', 'T-13\nDelivery: in progress\n\nT-12\nDelivery: done'],
+          ['another item in progress, on an indented line', '- T-13\n    - Delivery: in progress\n\nT-12\nDelivery: done'],
+          ['another item that needs no release', 'Delivery: not needed\n\nDelivery: done'],
+          ['another line that declares nothing known', 'Delivery: see below\n\nDelivery: done'],
+          ['text after the line', 'Delivery: done\nThen I started the second part; half of it is in.'],
+          ['a code block after the line', 'Delivery: done\n\n```\nnpm run load\n```'],
+        ]
+    ).map(([name, words]): (typeof HELD)[number] => [`declared done, with ${name}`, { track: byWork, word: heard(words!, ended) }, tasks]),
     // Behind a report of done from before that work began.
     ['CI still running, behind an older report', { track: { ...byWork, ...older }, word: heard(zh ? '已推送 3fa1c2e，CI 還在跑。' : 'CI is still running for 3fa1c2e.', ended) }, tasks],
     ['CI still running beside a line that says done', { track: { ...byWork, ...older }, word: heard(zh ? '已推送 3fa1c2e，CI 還在跑。\n交付狀態：完成' : 'CI is still running for 3fa1c2e.\nDelivery: done', ended) }, tasks],

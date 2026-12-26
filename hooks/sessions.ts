@@ -1130,6 +1130,44 @@ export function declaredOf(text: string): Declared | null {
   return deliveryLine(text)?.state ?? null
 }
 
+/** A question mark that ends a question, not one inside an address or code (?id=1, a?.b). */
+const QUESTION = /？|\?(?![A-Za-z0-9=&%]|\.\w)/
+/** What may follow a done word for the line to say that and nothing more. */
+const NOTHING_MORE = /^了?[。.!！]?$/
+
+/**
+ * Whether a whole answer closes on a plain delivery line that says finished or released (T-118): nothing on the line
+ * after the word (a version or a place is a note too, as is what it still waits on), nothing after the line, no other
+ * delivery line that says less, and no question anywhere. Judged by how the answer is built, not by what its prose
+ * says: a plain done line that closes it outweighs free words above it such as "the load test is at 40%", an accepted
+ * limit, as no list of words would catch them all.
+ */
+function isClosedDone(text: string): boolean {
+  if (QUESTION.test(text)) return false
+  const rows = text.trimEnd().split(/\r?\n/)
+  const code = codeRows(rows)
+  let isClosing = false
+  for (let i = 0; i < rows.length; i++) {
+    let value = code.has(i) ? undefined : DECLARED.exec(flat(rows[i]!))?.[1]
+    if (value === undefined) {
+      if (rows[i]!.trim()) isClosing = false
+      continue
+    }
+    // The state on the next line, as deliveryLine reads it.
+    if (!value.replace(/[*_]/g, '').trim()) {
+      do i++
+      while (i < rows.length && !rows[i]!.trim())
+      value = rows[i] ?? ''
+    }
+    const state = flat(value.replace(/[`*「」『』"“”]|__/g, '')).replace(BEFORE_STATE, '')
+    const word = (DONE_WORK.exec(state) ?? RELEASED.exec(state))?.[0]
+    if (word === undefined || !NOTHING_MORE.test(state.slice(word.length))) return false
+    isClosing = true
+  }
+
+  return isClosing
+}
+
 /**
  * An answer is kept up to this many characters, wherever it is kept: what it says is left (a commit, a push, CI, a
  * release) often stands at its end (T-112), and a delivery line must not hide it (T-106). Kept for the checks to read:
@@ -1611,7 +1649,8 @@ export function parseLastWord(text: string, activity: string): LastWord {
     isWaiting: isLast && !isAsking && WAITING.test(reportedText(cutMiddle(said.body, ANSWER_KEPT))),
     activity,
     error: null,
-    ...(isLast ? { isLast } : {}),
+    // Read from the whole answer: what is kept of it has its lines run together.
+    ...(isLast && isClosedDone(said.body) ? { isDone: true } : {}),
     ...(isError ? { isError } : {}),
   }
 }
@@ -1939,14 +1978,15 @@ export function goneSessionOf(id: string, kept: Track | null | undefined, heard:
 }
 
 /**
- * Whether a session's last words say outright that its work is done (T-118): they end its transcript, and their
- * delivery line says finished or released, with nothing beside it still waited on. Any other words may come from the
- * middle of the work, however they sound, and a line that only says no release is needed does not say it is done.
+ * Whether a session's last words say outright that its work is done (T-118): they end its transcript and close on a
+ * plain delivery line that says finished or released (isClosedDone), with nothing beside it known to be waited on. Any
+ * other words may come from the middle of the work, however they sound, and a line that only says no release is needed
+ * does not say it is done.
  */
 function isToldDone(word: LastWord): boolean {
   const declared = declaredOf(word.said)
 
-  return !!word.isLast && !word.isError && !word.isAsking && !word.isWaiting && (declared === 'finished' || declared === 'done') && !isCiPending(word.said)
+  return !!word.isDone && !word.isError && !word.isAsking && !word.isWaiting && (declared === 'finished' || declared === 'done') && !isCiPending(word.said)
 }
 
 /**
