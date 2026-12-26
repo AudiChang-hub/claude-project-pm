@@ -637,16 +637,18 @@ export async function listIn<T extends object>(file: string, name: string, note:
 }
 
 /**
- * The agents a desktop PM keeps in its own record, and why that record may not hold them all, in words, or null: it
- * cannot be opened, is damaged, or was damaged once and began anew (the damaged one is kept beside it, T-118), however
- * long ago (T-120).
+ * The agents the PM keeps in its own record (a desktop PM's is the mod's, one's in a terminal the core's, T-126), and why
+ * that record may not hold them all, in words, or null: it cannot be opened, is damaged, or was damaged once and began
+ * anew (the damaged one is kept beside it, T-118), however long ago (T-120).
  */
 export async function agentsKept(pmId: string | null, env: NodeJS.ProcessEnv = process.env): Promise<{ agents: AgentRecord[]; unread: string | null }> {
-  if (!pmId || !/^local_[\w-]+$/.test(pmId)) return { agents: [], unread: null }
-  const file = paths(env).legacySession(pmId)
+  if (!pmId) return { agents: [], unread: null }
+  const isDesktop = /^local_[\w-]+$/.test(pmId)
+  const file = isDesktop ? paths(env).legacySession(pmId) : paths(env).actor(pmId)
   const copy = await readCopy(file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  if (copy.state === 'damaged') return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  // One of the core's without its id is no record either, as loadActors has it.
+  if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as Partial<Actor>).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
   const kept = allKeptNames(await readdir(dirname(file)).catch(() => [] as string[]), basename(file)).at(-1)
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: join(dirname(file), kept) }) : null }

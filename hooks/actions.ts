@@ -2326,16 +2326,20 @@ async function agentsUnread($: EngineInterface): Promise<string | null> {
   return kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null
 }
 
-/** The agents another session, the project's PM, keeps in its record, and why that may not hold them all (agentsUnread, T-122). */
+/**
+ * The agents another session, the project's PM, keeps in its record, and why that may not hold them all (agentsUnread,
+ * T-122): the mod's record of it, or the core's where that PM works in a terminal (claude-code:…, T-126).
+ */
 async function agentsOfPm($: EngineInterface, pmId: string | null): Promise<{ agents: AgentRecord[]; unread: string | null }> {
-  // One the core named (claude-code:…) has no record of the mod's.
-  if (!pmId || !SESSION_ID.test(pmId)) return { agents: [], unread: null }
-  const dir = `${await dataDir($)}/sessions`
-  const file = `${dir}/${pmId}.json`
+  if (!pmId) return { agents: [], unread: null }
+  const isDesktop = SESSION_ID.test(pmId)
+  const dir = isDesktop ? `${await dataDir($)}/sessions` : `${await coreHome($)}/actors`
+  const name = isDesktop ? `${pmId}.json` : `${encodeURIComponent(pmId)}.json`
+  const file = `${dir}/${name}`
   const copy = await readCopy($, file)
   if (copy.state === 'closed') return { agents: [], unread: t('blocker.recordShut', { file, reason: copy.reason }) }
-  if (copy.state === 'damaged') return { agents: [], unread: t('blocker.recordDamaged', { file }) }
-  const kept = allKeptNames((await mtimesIn($, dir)).keys(), `${pmId}.json`).at(-1)
+  if (copy.state === 'damaged' || (!isDesktop && copy.state === 'sound' && typeof (copy.file as CoreActor).id !== 'string')) return { agents: [], unread: t('blocker.recordDamaged', { file }) }
+  const kept = allKeptNames((await mtimesIn($, dir)).keys(), name).at(-1)
 
   return { agents: copy.state === 'sound' ? ((copy.file as Track).agents ?? []) : [], unread: kept ? t('blocker.recordDamaged', { file: `${dir}/${kept}` }) : null }
 }

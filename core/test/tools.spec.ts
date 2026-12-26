@@ -13,7 +13,7 @@ import { changeActor, loadProject, paths } from '../src/store'
 import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreProject } from '../src/types'
 import type { World } from './helpers'
-import { LANGS, PROBE_HOST, hostWith, watchFs, world } from './helpers'
+import { LANGS, NOW, PROBE_HOST, hostWith, patchFs, watchFs, world } from './helpers'
 
 /** Words each language must say, written out, so a test fails when a message loses its meaning, not only its key. */
 const SAYS = {
@@ -474,6 +474,86 @@ for (const lang of LANGS) {
       const wordOf = (code: string) => json.cosmos.wide.bodies.find(b => b.card.code === code)?.word
       const at = (pct: number, step: ProgressStep) => t('progress.at', { pct, step: stepWord(step) })
       assert.deepEqual(['T-01', 'T-02', 'T-03'].map(wordOf), [at(70, 'waitingQa'), at(85, 'qaPassed'), at(50, 'qaFailed')])
+    })
+
+    test('an agent\'s item is not closed, nor awaiting QA, while the record of a PM in a terminal cannot be read or was damaged, and why is said (T-126)', async () => {
+      const pm = 'claude-code:pm1'
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'agent:a1b2c3' })
+      const ref = (await resolveProject(w.repo))!
+      const file = paths(w.env).actor(pm)
+      const agent = (id: string, state: 'running' | 'done') => ({ id, description: 'T-01 Coupon field', item: 1, type: 'general-purpose', isolated: true, startedAt: NOW - 180_000, state, ...(state === 'done' ? { endedAt: NOW - 60_000 } : {}) })
+      const recordOf = (...agents: object[]) => JSON.stringify({ id: pm, tool: 'claude-code', title: 'Acme PM', cwd: w.repo, lastSeenAt: NOW, agents })
+      const close = async (more: object = {}) => (await ledgerTool(w.ctx(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1', ...more })).text
+      const reopen = () => ledgerTool(w.ctx(), { action: 'update', id: 1, status: 'open', owner: 'agent:a1b2c3' })
+      const isDone = async () => (await items())[0]!.status === 'done'
+      const board = async () => {
+        const { text, json } = await boardOf(w.ctx(), ref, false)
+        const tag = lang === 'en' ? '- [Agent to check] Work item T-01 "Coupon field": ' : '- [Agent 待確認] 工作項目 T-01「Coupon field」：'
+
+        return { qa: json.items[0]!.qaShown, said: text.split('\n').filter(line => line.startsWith(tag)).join('\n') }
+      }
+      const cannotTell = lang === 'en' ? /whether its agent \(a1b2c3\) has delivered cannot be told: / : /無法確認負責的 Agent（a1b2c3）交付了沒有：/
+      mkdirSync(paths(w.env).actors, { recursive: true })
+      const whole = recordOf(agent('a1b2c3', 'running'))
+      // Before any verdict: it does not count as awaiting QA.
+      writeFileSync(file, whole.slice(0, 60))
+      assert.equal((await board()).qa, null)
+      // Cut off, empty, and a record of nobody's.
+      for (const bytes of [whole.slice(0, 60), '', '{}']) {
+        writeFileSync(file, bytes)
+        const shown = (await board()).said
+        assert.ok(shown.includes(t('blocker.recordDamaged', { file })), shown)
+        const refused = await close()
+        assert.match(refused, cannotTell)
+        assert.ok(refused.includes(t('blocker.recordDamaged', { file })), refused)
+        assert.equal(await isDone(), false)
+        assert.equal(readFileSync(file, 'utf8'), bytes)
+      }
+      // Held open by another program.
+      writeFileSync(file, recordOf(agent('a1b2c3', 'done')))
+      const restore = patchFs(fsp => {
+        const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
+      })
+      const shut = await close().finally(restore)
+      assert.match(shut, cannotTell)
+      assert.ok(shut.includes(t('blocker.recordShut', { file, reason: 'EBUSY: resource busy' })), shut)
+      assert.equal(await isDone(), false)
+      // It opens again, and says done.
+      await close()
+      assert.equal(await isDone(), true)
+      // Put aside by the PM's next event, a new one in its place, however long ago; the user's word lets it go.
+      await reopen()
+      const aside = `${file}.damaged-${NOW - 30 * 24 * 3_600_000}-0a1b2c`
+      writeFileSync(aside, whole.slice(0, 60))
+      writeFileSync(file, recordOf())
+      assert.ok((await board()).said.includes(aside))
+      const kept = await close()
+      assert.match(kept, cannotTell)
+      assert.ok(kept.includes(aside), kept)
+      assert.equal(await isDone(), false)
+      await close({ force: true, note: 'Acme said it is merged' })
+      assert.equal(await isDone(), true)
+      // An agent there is a record of goes by it.
+      await reopen()
+      writeFileSync(file, recordOf(agent('a1b2c3', 'running')))
+      assert.ok((await close()).includes(t('blocker.agent', { name: 'T-01 Coupon field', why: t('agent.state.running') })))
+      assert.equal(await isDone(), false)
+      writeFileSync(file, recordOf(agent('a1b2c3', 'done')))
+      await close()
+      assert.equal(await isDone(), true)
+    })
+
+    test('an agent\'s item is held by no other record than the PM\'s own, nor where a PM in a terminal has none (T-126)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'agent:a1b2c3' })
+      mkdirSync(paths(w.env).actors, { recursive: true })
+      const other = paths(w.env).actor('claude-code:pm10')
+      writeFileSync(other, '{"id": "claude-code:pm')
+      writeFileSync(`${other}.damaged-${NOW}-0a1b2c`, '{"id": "claude-code:pm')
+      await ledgerTool(w.ctx(), { action: 'update', id: 1, status: 'done', qa: 'pass', qa_by: 'agent:q1' })
+      assert.equal((await items())[0]!.status, 'done')
     })
 
     test('board answers with the ledger when the session records cannot be read', async () => {
