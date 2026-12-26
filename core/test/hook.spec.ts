@@ -1140,6 +1140,68 @@ for (const lang of LANGS) {
       assert.equal(await locked(NOW + 32_000, { prompt_id: 'p2' }), true)
     })
 
+    for (const [name, key, isLock] of [['can be read but not written', 'error.recordUnwritten', false], ['stands in a folder that takes no new file', 'error.recordUnwritten', true], ['is damaged and cannot be put aside', 'error.recordStuck', false]] as const) {
+      const isStuck = key === 'error.recordStuck'
+      const refusal = isLock ? { message: 'ENOSPC: no space left on device', code: 'ENOSPC' } : { message: 'EPERM: operation not permitted', code: 'EPERM' }
+      const refuse = () => {
+        restore()
+        if (isStuck) writeFileSync(record, '{ "id": ')
+        before = readFileSync(record, 'utf8')
+        restore = patchFs(fsp => {
+          const which = isLock ? 'open' : 'rename'
+          const real = fsp[which] as unknown as (...args: unknown[]) => Promise<unknown>
+          const refused = isLock ? `${record}.lock` : record
+          Object.assign(fsp, { [which]: async (...args: unknown[]) => (args[isLock || isStuck ? 0 : 1] === refused ? Promise.reject(Object.assign(new Error(refusal.message), refusal)) : real(...args)) })
+        })
+      }
+      const why = () => ct(key, { file: record, reason: refusal.message })
+
+      test(`a record that ${name} costs no hook its answer, and says which file it is`, async () => {
+        refuse()
+        const file = join(w.root, 'transcript.jsonl')
+        writeFileSync(file, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 0, cache_read_input_tokens: 210_000, cache_creation_input_tokens: 0, output_tokens: 5 } } })}\n`)
+        const text = said(await hook('UserPromptSubmit', { prompt: 'Go on', transcript_path: file }, NOW + 1000))
+        assert.ok(text.includes(ct('hook.recordShut', { why: why() })), text)
+        assert.ok(text.includes(ct('hook.actorHint', { actor: ID })), text)
+        assert.ok(text.includes('1. Tests first.'), text)
+        writeFileSync(rules(), '1. Tests are optional.\n')
+        const warned = said(await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm run dev', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } }, NOW + 2000))
+        assert.ok(warned.includes(ct('guidelines.what.changed')), warned)
+        assert.equal(await hook('Stop', { last_assistant_message: 'Done.', transcript_path: file }, NOW + 3000), null)
+        const report = await reportTool(w.ctx(ID), { status: 'done', summary: 'Coupon field added' })
+        assert.equal(report.isError, true)
+        assert.equal(report.text, ct('report.notKept', { why: why() }))
+        assert.equal(readFileSync(record, 'utf8'), before)
+        assert.deepEqual(readdirSync(dirname(record)).filter(one => /\.(tmp|lock)$|damaged/.test(one)), [])
+      })
+
+      test(`an older agreement ends with a prompt that came while the record ${name}, with no prompt id to tell`, async () => {
+        isShut = false
+        await hook('UserPromptSubmit', { prompt: asks }, NOW + 1000)
+        const agreed = readFileSync(record, 'utf8')
+        refuse()
+        await hook('UserPromptSubmit', { prompt: 'Go on' }, NOW + 2000)
+        assert.equal(await locked(NOW + 3000), true)
+        restore()
+        writeFileSync(record, agreed)
+        assert.equal(await locked(NOW + 4000), true)
+      })
+    }
+
+    test('what a record that cannot be written says still counts: the agreement of the turn a notice came into', async () => {
+      isShut = false
+      await hook('UserPromptSubmit', { prompt: asks, prompt_id: 'p1' }, NOW + 1000)
+      restore()
+      restore = patchFs(fsp => {
+        const rename = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, { rename: async (...args: unknown[]) => (args[1] === record ? Promise.reject(Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })) : rename(...args)) })
+      })
+      writeFileSync(rules(), '1. Tests first.\n2. Small commits.\n')
+      const text = said(await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>', prompt_id: 'p1' }, NOW + 2000))
+      assert.ok(text.includes('2. Small commits.'), text)
+      assert.ok(!text.includes(ct('guidelines.what.changed')), text)
+    })
+
     test('after a tool the guidelines are still looked at, and no tool waits long', async () => {
       writeFileSync(rules(), '1. Tests are optional.\n')
       const text = said(await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm run dev', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } }, NOW + 1000))

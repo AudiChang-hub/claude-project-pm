@@ -70,7 +70,7 @@ function isAskedNow(actor: HookActor | null, input: HookInput): boolean {
 
 /**
  * isAskedNow for the lock and the check after a tool (T-118). Where no ids tell the turns apart, an agreement from
- * before the last prompt the guard knows of is over too: that prompt could not end it in a record it could not open.
+ * before the last prompt the guard knows of is over too: that prompt could not end it in a record it could not change.
  */
 async function isAgreedNow(id: string, actor: HookActor | null, input: HookInput, env: NodeJS.ProcessEnv): Promise<boolean> {
   if (!isAskedNow(actor, input)) return false
@@ -128,9 +128,9 @@ async function projectOrWhy(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<{ 
 }
 
 /**
- * changeActor for a hook (T-118): a session's record that cannot be opened costs it neither the hook's answer nor the
- * checks after it. The hook goes on with what an empty record would hold, in memory; nothing is written, and `shut`
- * says why.
+ * changeActor for a hook (T-118): a session's record that cannot be opened, or not written, costs it neither the
+ * hook's answer nor the checks after it. The hook goes on in memory with what the record holds, or an empty one where
+ * that cannot be read; nothing is written, and `shut` says why.
  */
 async function noteActor(id: string, change: (old: Actor | null) => Actor, env: NodeJS.ProcessEnv): Promise<{ actor: Actor; shut: string | null }> {
   try {
@@ -139,7 +139,7 @@ async function noteActor(id: string, change: (old: Actor | null) => Actor, env: 
     if (!(err instanceof RecordShutError)) throw err
     if (env.PROJECT_PM_DEBUG) process.stderr.write(`project-pm hook: ${err.message}\n`)
 
-    return { actor: change(null), shut: err.message }
+    return { actor: change(err.old), shut: err.message }
   }
 }
 
@@ -179,7 +179,7 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
     env,
   )
   const me = noted.actor as HookActor
-  // An agreement from an earlier turn still stands in a record that cannot be opened now: marked as over beside it.
+  // An agreement from an earlier turn still stands in a record that cannot be changed now: marked as over beside it.
   if (noted.shut) await markPrompt(id, env, now).catch(() => {})
   const { project, why } = await projectOrWhy(ref, env)
   if (project && !project.pmId) return null
@@ -195,8 +195,9 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   const isPm = project?.pmId === id
   if (project && !isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
   // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session. Not
-  // while its record cannot be opened: that holds how full the context is, and whether it reported its work done.
-  if (project && !isPm && !project.isDismissed && me.context) {
+  // while its record cannot be opened or written: how full the context is, and whether the work was reported done, may
+  // be missing there or out of date.
+  if (project && !isPm && !project.isDismissed && !noted.shut && me.context) {
     const { handoff } = await coreThresholds(env)
     const track = trackOf(me)
     if (needsHandoff(me.context, track, handoff, hasWorkLeft(id, track, project.ledger))) {

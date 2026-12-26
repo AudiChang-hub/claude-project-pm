@@ -83,7 +83,7 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
       const code = (err as NodeJS.ErrnoException).code
       // Windows answers EPERM (or EACCES, EBUSY) while another process is deleting the lock: it is still held.
       const isHeld = code === 'EEXIST' || code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
-      if (!isHeld || Date.now() - started > LOCK_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
+      if (!isHeld || Date.now() - started > LOCK_WAIT_MS) throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }), { cause: err })
       try {
         const age = Date.now() - (await stat(lock)).mtimeMs
         if (age > STALE_LOCK_MS) await clearStale(lock)
@@ -158,7 +158,7 @@ export async function writeAtomic(file: string, text: string | Uint8Array, { isP
     await renameOver(temp, file)
   } catch (err) {
     await unlink(temp).catch(() => {})
-    throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
+    throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }), { cause: err })
   }
 }
 
@@ -187,8 +187,18 @@ async function mtimeOf(file: string): Promise<number> {
   }
 }
 
-/** A session's own record that cannot be opened right now (T-118): it may be sound, so it is left as it is. */
-export class RecordShutError extends StoreError {}
+/**
+ * A session's own record that cannot be opened, or changed, right now (T-118): it is left as it is. `old` is what it
+ * holds, where that could be read.
+ */
+export class RecordShutError extends StoreError {
+  constructor(
+    message: string,
+    readonly old: Actor | null = null,
+  ) {
+    super(message)
+  }
+}
 
 /** A project file with every field it must have, whatever an old or partial file left out. */
 function filled(ref: ProjectRef, file: Partial<CoreProject> | null): CoreProject {
@@ -256,7 +266,7 @@ async function putAside(file: string) {
   try {
     await renameOver(file, damagedName(file, Date.now(), randomBytes(3).toString('hex')))
   } catch (err) {
-    throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }))
+    throw new StoreError(ct('error.cannotWrite', { reason: (err as Error).message }), { cause: err })
   }
 }
 
@@ -416,10 +426,16 @@ export async function loadActor(id: string, env: NodeJS.ProcessEnv = process.env
  * Changes an actor's record under its lock (a hook and the MCP server of one session may write at once). A damaged one
  * is kept under another name first, as a project's file is, and the session goes on with a new one; one that cannot be
  * opened may be sound, so it is left as it is, with a RecordShutError (T-118). It is looked at once more only, a moment
- * later: a hook waits on this, and each tool call of a session whose record stays shut would.
+ * later: a hook waits on this, and each tool call of a session whose record stays shut would. One that can be read but
+ * not written over, or a damaged one that cannot be put aside, is a RecordShutError too, with what it holds.
  */
 export async function changeActor(id: string, change: (actor: Actor | null) => Actor, env: NodeJS.ProcessEnv = process.env): Promise<Actor> {
   const file = paths(env).actor(id)
+  const refused = (key: 'error.recordUnwritten' | 'error.recordStuck', err: unknown, old: Actor | null) => {
+    const { cause, message } = err as Error
+
+    return new RecordShutError(ct(key, { file, reason: cause instanceof Error ? cause.message : message }), old)
+  }
 
   return withLock(file, async () => {
     let copy = await readCopy(file, [])
@@ -428,11 +444,22 @@ export async function changeActor(id: string, change: (actor: Actor | null) => A
       copy = await readCopy(file, [])
     }
     if (copy.state === 'closed') throw new RecordShutError(ct('error.recordShut', { file, reason: copy.reason }))
-    const next = change(copy.state === 'sound' ? (copy.file as Actor) : null)
-    if (copy.state === 'damaged') await putAside(file)
-    await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
+    const old = copy.state === 'sound' ? (copy.file as Actor) : null
+    const next = change(old)
+    if (copy.state === 'damaged') {
+      await putAside(file).catch((err: unknown) => {
+        throw refused('error.recordStuck', err, null)
+      })
+    }
+    await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`).catch((err: unknown) => {
+      throw refused('error.recordUnwritten', err, old)
+    })
 
     return next
+  }).catch(async (err: unknown) => {
+    // Its lock could not be made (a full disk, a folder that takes no new file): nothing was read or written yet.
+    if (err instanceof RecordShutError || !(err instanceof StoreError || (err as NodeJS.ErrnoException).code)) throw err
+    throw refused('error.recordUnwritten', err, await loadActor(id, env).catch(() => null))
   })
 }
 
