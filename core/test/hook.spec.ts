@@ -1229,6 +1229,28 @@ for (const lang of LANGS) {
       assert.deepEqual(await listed(), ['changed 1000'])
     })
 
+    test('a notice that comes while the guard file cannot be opened either leaves that file as it is, and what changed before it is still told (T-120)', async () => {
+      const kept = readFileSync(guardFile(), 'utf8')
+      writeFileSync(rules(), '1. Tests are optional.\n')
+      shutGuard = guardFile()
+      await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>' }, NOW + 1000)
+      shutGuard = null
+      assert.equal(readFileSync(guardFile(), 'utf8'), kept)
+      assert.ok(said(await bash(NOW + 2000)).includes(ct('guidelines.what.changed')))
+    })
+
+    test('a guard file that opens again a moment later still takes in that a prompt came (T-120)', async () => {
+      isShut = false
+      await hook('UserPromptSubmit', { prompt: asks }, NOW + 1000)
+      isShut = true
+      shutGuard = guardFile()
+      setTimeout(() => (shutGuard = null), 150)
+      await hook('UserPromptSubmit', { prompt: '<task-notification>done</task-notification>' }, NOW + 2000)
+      assert.equal(shutGuard, null)
+      isShut = false
+      assert.equal(await locked(NOW + 3000), true)
+    })
+
     test('where the whole data folder refuses new files, every hook answers well within the 30 seconds it is given', async () => {
       restore()
       const home = w.env.PROJECT_PM_HOME!

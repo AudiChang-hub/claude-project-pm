@@ -35,11 +35,12 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, readFile, readdir, readlink, rm, stat, utimes } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
+import { LOOK_AGAIN_MS } from '../../hooks/projectfile'
 import { NotPlainPathError, localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitPath } from './project'
-import { paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
+import { paths, readJsonFile, readToAdd, sleep, withLock, writeAtomic } from './store'
 
 /** Larger than this, a file's bytes are not read (its size and time are compared) nor copied. */
 export const MAX_GUIDELINES_BYTES = 1024 * 1024
@@ -330,11 +331,23 @@ async function listAlert(ref: ProjectRef, alert: GuidelinesAlert, since: number,
   })
 }
 
-/** Notes that a prompt came to `session` at `now`, whoever sent it, for one its own record could not take in (T-118). */
+/**
+ * Notes that a prompt came to `session` at `now`, whoever sent it, for one its own record could not take in (T-118).
+ * A file that cannot be opened may be sound: it is looked at again for half a second, then left as it is, with a
+ * StoreError (T-120). The person's own words start a new baseline all the same (watchGuidelines), this mark included.
+ */
 export async function markPrompt(session: string, env: NodeJS.ProcessEnv, now: number): Promise<void> {
   const file = baselineFile(session, env)
+  const look = (waits: readonly number[]): Promise<Baseline | null> =>
+    readJsonFile<Baseline>(file).catch(async (err: Error) => {
+      if (!err.cause) return null
+      if (!waits.length) throw err
+      await sleep(waits[0]!)
+
+      return look(waits.slice(1))
+    })
   await withLock(file, async () => {
-    const kept = await readJsonFile<Baseline>(file).catch(() => null)
+    const kept = await look(LOOK_AGAIN_MS)
     await writeAtomic(file, `${JSON.stringify({ ...kept, session, promptAt: now }, null, 2)}\n`)
   })
 }

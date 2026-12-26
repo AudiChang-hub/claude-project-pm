@@ -67,7 +67,7 @@ export async function closeHome(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Runs `fn` holding `<file>.lock`, made with the exclusive flag; a lock older than STALE_LOCK_MS is cleared. */
 export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
