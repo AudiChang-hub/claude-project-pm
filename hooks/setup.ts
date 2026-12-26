@@ -11,7 +11,7 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
-import type { Notice, Setup, SetupError } from '../types'
+import type { AutoUpdate, Notice, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
@@ -25,6 +25,18 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 /** Setup before it is checked. */
 export const NO_SETUP: Setup = { phase: 'unknown', project: '', changes: [], notes: [], error: null, failed: [] }
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
+const auto = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
+
+/** What stopped a version's automatic update for a project (autoupdate.ts), kept for every window and the next start: they all go by it. */
+export const recordKey = (project: string) => `autoUpdate:${project}`
+/** That a version was applied automatically, by any window, and when: kept so that a card that follows does not call a person's own update that. */
+export const appliedKey = (project: string) => `appliedByItself:${project}`
+
+/** Nothing is kept of automatic updates of a project that is not set up: set up anew, it would speak of what was before (T-125). */
+export async function forgetAuto($: EngineInterface, project: string) {
+  for (const key of [recordKey(project), appliedKey(project)]) await $.store.delete(key).catch(() => undefined)
+  await update($, auto, () => null)
+}
 
 /** The release the program comes from. */
 export const REPO = 'AudiChang-hub/claude-project-pm'
@@ -475,20 +487,23 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked }))
 }
 
-/** 設定: runs `init --yes`. The core's MCP server joins sessions started after it; this one keeps the mod's own tools. */
-export async function applySetup($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
+/**
+ * 設定: runs `init --yes`. The core's MCP server joins sessions started after it; this one keeps the mod's own tools.
+ * `upgrade`: the update a card offers below what an earlier press said (T-125).
+ */
+export async function applySetup($: EngineInterface, projectPath: string, projectKey: string, upgrade?: Setup['upgrade']): Promise<void> {
   const now = await read($, setup)
-  if (now.phase !== 'ready' || now.project !== projectKey || isPressedHere) return
+  if (!(now.phase === 'ready' || (now.phase === 'failed' && upgrade)) || now.project !== projectKey || isPressedHere) return
   isPressedHere = true
   try {
-    await applyRun($, projectPath, projectKey)
+    await applyRun($, projectPath, projectKey, upgrade)
   } finally {
     isPressedHere = false
   }
 }
 
-async function applyRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
-  const { mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'applying', error: null, failed: [] }))
+async function applyRun($: EngineInterface, projectPath: string, projectKey: string, upgrade?: Setup['upgrade']): Promise<void> {
+  const { mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // An update (T-74) gets the program only now: the card says so while curl downloads.
@@ -538,6 +553,7 @@ async function removeRun($: EngineInterface, projectPath: string, projectKey: st
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)
   if (!out || left.length) return stop('remove', notes.length ? notes : left)
+  await forgetAuto($, projectKey)
   if (!(await isMine())) return
   await update($, notice, () => ({ tone: 'good', text: notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed') }))
   // Not set up any more: what 設定 would change is shown again.

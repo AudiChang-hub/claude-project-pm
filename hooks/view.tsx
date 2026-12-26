@@ -17,6 +17,7 @@ import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
 import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
+import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
@@ -913,21 +914,31 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
     const upgrade = setupNow.upgrade
     // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
-    const own = isAuto && upgrade && autoNow?.project === key && autoNow.to === upgrade.to ? autoNow : null
+    // Where a press did not work, what it said stays, and this is below it.
+    const own = isAuto && autoNow?.project === key && (isFailed || (upgrade && autoNow.to === upgrade.to)) ? autoNow : null
     const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
+    const hasNews = isFailed && !!own && !isApplying && (own.state === 'ask' || own.state === 'failed' || own.state === 'applying')
     const autoLines = (): { text: string; isBad?: boolean }[] => {
-      if (!isAuto || !upgrade || phase !== 'ready') return []
+      if (!isAuto || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
       if (!own) return [{ text: t('auto.soon') }]
       const more = own.lines.map(text => ({ text }))
-      if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }]
+      if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }, ...more]
       if (own.state === 'waiting') return [{ text: t('auto.waiting') }, ...more]
-      if (isApplying) return [{ text: t('setup.upgrading') }]
+      if (isApplying) return [{ text: t('setup.upgrading') }, ...more]
       if (own.state === 'ask') return [{ text: t('auto.askFirst'), isBad: true }, ...more]
+      // It ran, and the project is older all the same (autoupdate.ts isStillOlder).
+      if (own.state === 'failed' && own.error === null) return [{ text: t('auto.stillOlder', { from: own.from, version: own.to }), isBad: true }, ...more, { text: t('auto.stopped') }]
       const why = own.state === 'applying' ? t('auto.noAnswer') : own.error === 'init' ? null : t(`setup.error.${own.error ?? 'download'}`)
       const next = own.tries >= MAX_TRIES ? t('auto.stopped') : t('auto.again', { hours: Math.max(1, Math.ceil((own.nextAt - now) / 3_600_000)) })
 
       return [{ text: t('auto.failed', { version: own.to }), isBad: true }, ...(why ? [{ text: why }] : []), ...more, { text: next }]
     }
+    const autoTexts = () =>
+      autoLines().map((line, i) => (
+        <Text key={`setup-auto:${i}`} size="caption" color={line.isBad ? 'error' : undefined} wrap="wrap">
+          {line.text}
+        </Text>
+      ))
     const readyText = () => {
       if (!upgrade) return t('setup.intro')
       if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
@@ -946,7 +957,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           </Text>
         ) : isFailed ? (
           <Text size="footnote" color="error" wrap="wrap">
-            {upgrade && setupNow.error === 'init' ? t('setup.error.upgradeInit') : t(`setup.error.${setupNow.error ?? 'download'}`)}
+            {upgrade && setupNow.error === 'init' ? t(isAllPutBack(setupNow.failed) ? 'setup.error.upgradeInit' : 'setup.error.upgradeLeft') : t(`setup.error.${setupNow.error ?? 'download'}`)}
           </Text>
         ) : phase === 'fetching' ? (
           <Text size="footnote" dimColor wrap="wrap">
@@ -957,11 +968,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
             {readyText()}
           </Text>
         )}
-        {autoLines().map((line, i) => (
-          <Text key={`setup-auto:${i}`} size="caption" color={line.isBad ? 'error' : undefined} wrap="wrap">
-            {line.text}
-          </Text>
-        ))}
+        {!isFailed && autoTexts()}
         {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
           <Text key="setup-checked" size="caption" dimColor wrap="wrap">
             {t('setup.checked', { version: setupNow.checked.version, mb: megabytes(setupNow.checked.bytes) })}
@@ -984,25 +991,28 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           </Text>
         )}
         {isFailed &&
-          setupNow.failed.map((line, i) => (
+          (setupNow.failed.length || !upgrade || setupNow.error !== 'init' ? setupNow.failed : [t('auto.noAnswer')]).map((line, i) => (
             <Text key={`setup-failed:${i}`} size="caption" wrap="wrap">
               {line}
             </Text>
           ))}
-        {(phase === 'ready' || phase === 'applying' || canRetry) && (
+        {isFailed && autoTexts()}
+        {(phase === 'ready' || phase === 'applying' || canRetry || hasNews) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-            {phase === 'ready' && !isApplying && <Button key="setup:apply" variant="primary" label={upgrade ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key)} />}
+            {(phase === 'ready' || hasNews) && !isApplying && (
+              <Button key="setup:apply" variant="primary" label={upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined)} />
+            )}
             {phase === 'applying' && (
               <Text size="footnote" dimColor>
                 {upgrade ? t('setup.upgrading') : t('setup.applying')}
               </Text>
             )}
-            {canRetry && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
-            {phase === 'ready' && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => ({ ...v, isHidden: true }))} />}
+            {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
+            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...v, isHidden: true }))} />}
           </Box>
         )}
         {phase === 'done' && !isAskingAuto && removeControls()}
-        {(phase === 'done' || (phase === 'ready' && upgrade)) && !isAskingRemove && autoControls()}
+        {(phase === 'done' || (phase === 'ready' && upgrade) || hasNews) && !isAskingRemove && autoControls()}
       </Box>
     )
   }

@@ -1150,4 +1150,192 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([updates(w), await isShown(ui, texts.done)]).toEqual([3, true])
     await ui.unmount()
   })
+
+  // ── What the third acceptance found (T-125) ──
+
+  const third = isEn
+    ? {
+        still: /^The update to v1\.2\.0 ran, but by the install record some of this project’s settings still use v1\.1\.0/,
+        stopped: /^This version is not tried again by itself/,
+        intro: /^Project PM isn’t set up for this project yet/,
+        allPutBack: /Every change it made was put back/,
+        left: 'The update didn’t finish. Here is why, and how things stand now; you can try again.',
+        noAnswer: /^The update never said how it went/,
+        how: /^What to do: if that session is still in use.+move the file to another folder/,
+        before: 'What this card said before:',
+        set: /^Project PM is set up\. The core is v1\.2\.0/,
+      }
+    : {
+        still: /^更新到 v1\.2\.0 已經執行過，但是安裝紀錄裡，這個專案還有設定用的是 v1\.1\.0/,
+        stopped: /^這一版不會再自動嘗試/,
+        intro: /^這個專案還沒設定 Project PM/,
+        allPutBack: /這次的改動都已還原/,
+        left: '更新沒有完成。原因和現在的狀況如下；可以再試一次。',
+        noAnswer: /^更新程式沒有回報結果/,
+        how: /^怎麼處理：那個 Session 如果還在用.+移到別的資料夾/,
+        before: '這張卡片之前寫的是：',
+        set: /^Project PM 已經設定好，核心是 v1\.2\.0/,
+      }
+  const hookOf = olderLog.entries[1]!
+  const [newMcp, newHook] = newerLog.entries as [object, object]
+  /** An install log as init writes it: each entry with its time. */
+  const logAt = (...entries: [object, number][]) => JSON.stringify({ version: '1.2.0', entries: entries.map(([one, at]) => ({ ...one, at })) })
+  const busyOne = () => [row('local_a', { isRunning: true })]
+  const [WHY, SAVED] = ['Acme: claude mcp list does not show project-pm', 'Acme: not put back; what it held is in backups/abc']
+  const said = (value: object, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value) })
+
+  for (const state of ['updated', 'current', 'notSetUp']) {
+    again(`where the core says "${state}" and the project is older by the log all the same, that is the only run: one toast, and the card says how it is`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, {
+        core: () => {
+          w.files.set(LOG, logAt([newMcp, NOW], [hookOf, NOW]))
+
+          return said({ state, from: '1.1.0', version: '1.2.0', lines: [], notes: [] })
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 30 * MINUTE)
+      expect([updates(w), w.toasts.length]).toEqual([1, 1])
+      const card = async () => [await isShown(ui, third.still), await isShown(ui, third.stopped), await isShown(ui, texts.done), !!(await ui.find({ key: 'setup:apply' }))]
+      expect(await card()).toEqual([true, true, false, true])
+      await afterWait(w, clock, 24 * HOUR)
+      expect([updates(w), w.toasts.length, await card()]).toEqual([1, 1, [true, true, false, true]])
+      await ui.unmount()
+    })
+  }
+
+  again('where a press of Update worked and the project is older by the log all the same, no automatic one is begun', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: busyOne(), core: () => said({ changes: [], notes: [], failed: [] }) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    w.sessions = [row('local_a')]
+    await pass(clock, 20 * MINUTE)
+    expect([w.runs.map(argv => argv[1]), w.toasts.length]).toEqual([['init'], 1])
+    expect(await isShown(ui, third.still)).toBe(true)
+    await ui.unmount()
+  })
+
+  again('a git hooks folder left since the setup keeps its older entry in the log: the project is not older for it', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[LOG, logAt([{ ...hookOf, file: 'C:/acme/.git/hooks/pre-push' }, NOW - 48 * HOUR], [newMcp, NOW - HOUR], [{ ...newHook, file: 'C:/acme/.husky/pre-push' }, NOW - HOUR])]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([w.curls, w.runs, w.toasts, await isShown(ui, third.set)]).toEqual([[], [], [], true])
+    await ui.unmount()
+  })
+
+  for (const [how, first] of [['it is set up', newerLog], ['it was updated', olderLog]] as const) {
+    again(`setup removed in another window: a card that said ${how} is that of a project not set up`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { files: new Map([[LOG, JSON.stringify(first)]]), core: argv => {
+        if (argv[0] !== 'update') return listed
+        w.files.set(LOG, JSON.stringify(newerLog))
+
+        return said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] })
+      } })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect((await stateOf(ui)).canRemove).toBe(true)
+      w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+      await pass(clock, 6 * MINUTE)
+      expect([await stateOf(ui), await isShown(ui, third.intro)]).toEqual([NOT_SET_UP, true])
+      expect(w.runs.filter(argv => argv.includes('--yes'))).toEqual([])
+      await ui.unmount()
+    })
+  }
+
+  again('setup removed, then done again by the person: nothing is left that calls it an automatic update', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const record = { project: KEY, from: '1.1.0', to: '1.2.0', state: 'applying', at: NOW - HOUR, error: null, lines: [], tries: 1, nextAt: NOW + 23 * HOUR, bytes: null }
+    const w = world(on, { store: new Map([[`autoUpdate:${KEY}`, record]]), files: new Map([[LOG, JSON.stringify(NOTHING_SET_UP)]]), core: () => listed })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(w.store.has(`autoUpdate:${KEY}`)).toBe(false)
+    w.files.set(LOG, JSON.stringify(newerLog))
+    await pass(clock, 6 * MINUTE)
+    expect([await isShown(ui, texts.done), await isShown(ui, third.set), w.toasts]).toEqual([false, true, []])
+    await ui.unmount()
+  })
+
+  for (const state of ['ask', 'failed'] as const) {
+    again(`what a press said of its failure stays, with where the original is kept, as an automatic update ${state === 'ask' ? 'asks' : 'fails'}; that is told once, below it`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      let answer: { exitCode: number; stdout: string } = said({ state, lines: ['Acme news'], notes: [] }, state === 'ask' ? 0 : 1)
+      const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : answer) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      expect(await isShown(ui, SAVED)).toBe(true)
+      w.sessions = [row('local_a')]
+      await pass(clock, 20 * MINUTE)
+      expect([updates(w), w.toasts.length]).toEqual([1, 1])
+      for (const text of [WHY, SAVED, 'Acme news', state === 'ask' ? texts.ask : texts.failed]) expect(await isShown(ui, text)).toBe(true)
+      expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(offered)
+      // The next one works: where the original is kept is still said.
+      answer = said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] })
+      w.core = () => {
+        w.files.set(LOG, JSON.stringify(newerLog))
+
+        return answer
+      }
+      await afterWait(w, clock, 24 * HOUR)
+      for (const text of [texts.done, new RegExp(third.before), /what it held is in backups\/abc/]) expect(await isShown(ui, text)).toBe(true)
+      await ui.unmount()
+    })
+  }
+
+  again('a session record of the mod\'s that stays unreadable: what to do is on the card', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[`${DIR}/sessions/local_a.json`, '{"id": "local_a", "pl']]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), await isShown(ui, third.how)]).toEqual([0, true])
+    w.files.delete(`${DIR}/sessions/local_a.json`)
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), await isShown(ui, third.how)]).toEqual([1, false])
+    await ui.unmount()
+  })
+
+  for (const [name, failed, shown] of [
+    ['says so where something was not put back', [WHY, SAVED], [WHY, SAVED]],
+    ['says that there was no answer', [], [third.noAnswer]],
+  ] as const) {
+    again(`a press of Update that did not finish does not say that all was put back, but ${name}`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      world(on, { core: () => (failed.length ? said({ changes: [], notes: [], failed }, 1) : { exitCode: 1, stdout: '' }) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      expect([await isShown(ui, third.allPutBack), await isShown(ui, third.left)]).toEqual([false, true])
+      for (const text of shown) expect(await isShown(ui, text)).toBe(true)
+      await ui.unmount()
+    })
+  }
+
+  for (const isBySelf of [false, true]) {
+    again(`another window's update is said to be automatic only where it was: ${isBySelf ? 'it was' : 'a press there, or init in a terminal'}`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { sessions: busyOne() })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      const at = NOW + 6 * MINUTE
+      if (isBySelf) w.store.set(`appliedByItself:${KEY}`, { to: '1.2.0', at: at - 5_000 })
+      w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
+      await pass(clock, 6 * MINUTE)
+      expect([await isShown(ui, texts.done), await isShown(ui, upgraded), updates(w)]).toEqual([isBySelf, !isBySelf, 0])
+      await ui.unmount()
+    })
+  }
 }

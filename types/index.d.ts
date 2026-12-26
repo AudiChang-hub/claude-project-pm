@@ -379,6 +379,7 @@ export type AutoUpdate = {
   state: 'downloading' | 'waiting' | 'applying' | 'ask' | 'failed'
   /** When it began, ms. */
   at: number
+  /** Why it failed; null for one that ran while the project is older by the log all the same: it is not run again for this version. */
   error: SetupError | null
   lines: string[]
   /** How many tries of this version did not work, and when the next is due. */

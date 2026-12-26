@@ -20,11 +20,11 @@ import { atom, read, update } from 'claude-code'
 import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
-import { installedCoreVersion, isOlderVersion } from './coreversion'
+import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { backgroundOf, parseSessions, projectKey } from './sessions'
-import { INSTALL_MS, NO_SETUP, busyPhases, downloadFolder, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, runCore, texts } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -111,13 +111,37 @@ export async function changeAutoUpdate($: EngineInterface, wanted: string): Prom
   return t(value ? 'auto.turnedOn' : 'auto.turnedOff')
 }
 
-/** What stopped a version's update for a project, kept for every window and the next start: they all go by it. */
-const recordKey = (project: string) => `autoUpdate:${project}`
-
 async function recordOf($: EngineInterface, project: string): Promise<AutoUpdate | null> {
   const kept = (await $.store.get(recordKey(project)).catch(() => null)) as AutoUpdate | null | undefined
 
   return kept && typeof kept === 'object' && kept.project === project && typeof kept.to === 'string' ? kept : null
+}
+
+/** When init last set the project up or updated it, as its log has it, ms; null where the log does not say. */
+function setUpAt(log: object | null, project: string): number | null {
+  const { entries } = (log ?? {}) as { entries?: { project?: unknown; at?: unknown }[] }
+  const times = (entries ?? []).flatMap(one => (one.project === project && typeof one.at === 'number' ? [one.at] : []))
+
+  return times.length ? Math.max(...times) : null
+}
+
+/**
+ * Whether it was an automatic update that brought the project to `to`, and no press in another window nor `init` in a
+ * terminal: one was begun right before the log's last change. A log without times says nothing against it.
+ */
+async function isByItself($: EngineInterface, log: object | null, project: string, to: string, held: AutoUpdate | null): Promise<boolean> {
+  const at = setUpAt(log, project)
+  if (at === null) return true
+  const applied = (await $.store.get(appliedKey(project)).catch(() => null)) as { to?: unknown; at?: unknown } | null | undefined
+
+  return [applied, held?.state === 'applying' ? held : null].some(one => one?.to === to && typeof one.at === 'number' && at >= one.at && at - one.at < INSTALL_MS)
+}
+
+/** Whether the person has set the project up again since a question or a failure: it is about what was before. That an update ran and the project is older still stays (`error` null). */
+function isOver(held: AutoUpdate, log: object | null): boolean {
+  const at = setUpAt(log, held.project)
+
+  return at !== null && at > held.at && (held.state === 'ask' || (held.state === 'failed' && held.error !== null))
 }
 
 /** What the card shows of it; the same again draws nothing. */
@@ -139,13 +163,15 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
   const names = mine.filter(one => one.isRunning || !(now - Date.parse(one.lastActivityAt) >= QUIET_MS)).map(one => one.title)
   if (names.length) return names.map(title => t('auto.atWork', { title }))
   const lines: string[] = []
+  let isUnread = false
   for (const one of [{ id: self.id!, title: '' }, ...mine]) {
     const file = `${await dataDir($)}/sessions/${one.id}.json`
     // One that names no session, or has no list of steps, may have held an agent: it is as good as damaged (T-127, T-135).
     const copy = await readCopy($, file, isTrack)
     if (copy.state === 'none') continue
     if (copy.state !== 'sound') {
-      lines.push(t('auto.unsure', { reason: copy.state === 'closed' ? copy.reason : file }))
+      lines.push(t('auto.unsure', { reason: copy.state === 'closed' ? `${file}: ${copy.reason}` : file }))
+      isUnread = true
       continue
     }
     const track = copy.file as Track
@@ -155,6 +181,8 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
     const isInTurn = one.id === self.id && ((track.turnStartedAt !== undefined && isLive(track.turnStartedAt)) || now - (track.turnAt ?? 0) < QUIET_MS)
     if (isInTurn || hasAgents || backgroundOf(track, now).length) lines.push(one.id === self.id ? t('auto.selfAtWork') : t('auto.atWork', { title: one.title }))
   }
+  // It may stay so for good: what to do about it, as the core says it of its own records.
+  if (isUnread) lines.push(t('auto.unsureHow'))
 
   return lines
 }
@@ -254,34 +282,92 @@ async function sweep($: EngineInterface, self: Me, now: number, to: string, isUp
   await clearDownloads($, one => (isUpToDate || one.version !== to) && (one.name.startsWith(own) || now - one.mtimeMs >= LEFT_MS))
 }
 
-/** This version is what the project runs now: the card says so, to reopen what is open, and what else the core had to say. */
-async function settle($: EngineInterface, project: string, from: string, to: string, notes: string[] = []) {
+/** Whether the card says of a press that it did not work: that is the press's until the person acts, or it is no longer so (T-125). */
+const isPressFailure = (s: Setup) => s.phase === 'failed' && s.error !== 'log'
+
+/** `lines` as something said before, below what is said now. */
+const asBefore = (lines: string[]) => (lines.length ? [t('auto.saidBefore'), ...lines] : [])
+
+/**
+ * What a card that says a press did not work still has to say once the project is updated: that a removal did not
+ * finish, and init's own words unless all was put back, for they alone say where something of the person's is kept.
+ */
+function leftOfPress(s: Setup, project: string): string[] {
+  if (s.project !== project || !isPressFailure(s)) return []
+
+  return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
+}
+
+/** The same of an automatic update that failed, for the next one's question or failure, or its success, takes that one's place. */
+function leftOf(held: AutoUpdate | null): string[] {
+  if (!held) return []
+  if (held.error === 'init') return held.lines.some(line => isAllPutBack([line])) ? [] : asBefore(held.lines.filter(line => line !== t('auto.noAnswer')))
+  const at = held.lines.indexOf(t('auto.saidBefore'))
+
+  return at < 0 ? [] : held.lines.slice(at)
+}
+
+/**
+ * `to` is what the project runs now: the card says so, to reopen what is open, and what else the core had to say.
+ * `isAuto`: it was updated automatically, by this window or another.
+ */
+async function settle($: EngineInterface, project: string, from: string, to: string, isAuto: boolean, held: AutoUpdate | null, said: string[] = []) {
+  const notes = [...said, ...leftOf(held)]
   sweptAt = 0
   await $.store.delete(recordKey(project)).catch(() => undefined)
   await show($, null)
   // One that says so already, by a press, stays; what the core had to say goes on it too.
   const isSaid = (s: Setup) => s.phase === 'done' && s.project === project && s.upgrade?.to === to
-  await update($, setup, (s): Setup => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes } : s) : { phase: 'done', project, changes: [], notes, error: null, failed: [], upgrade: { from, to }, isAuto: true }))
+  await update($, setup, (s): Setup => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes } : s) : { phase: 'done', project, changes: [], notes: [...notes, ...leftOfPress(s, project)], error: null, failed: [], upgrade: { from, to }, ...(isAuto ? { isAuto } : {}) }))
 }
 
 /**
  * Has the setup card offer this version, which is where an automatic update says how it stands: the card outlives a
- * reload of the mod, and may still say that all is set up, or offer an older version (T-125). A failure of a press stays
- * until there is `isNews`, which shows a hidden card again too: the toast points there.
+ * reload of the mod, and may still say that all is set up, or offer an older version (T-125). `isNews` shows a hidden
+ * card again too: the toast points there. What a press said stays, and the card has the news below it.
  */
 async function offer($: EngineInterface, project: string, upgrade: { from: string; to: string }, isNews = false) {
   await update($, setup, (s): Setup => {
-    if (s.project !== project || s.phase === 'unknown' || busyPhases.has(s.phase) || (s.phase === 'failed' && !isNews)) return s
-    if (s.phase === 'ready' && s.upgrade?.to === upgrade.to) return isNews && s.isHidden ? { ...s, isHidden: false } : s
+    if (s.project !== project || s.phase === 'unknown' || busyPhases.has(s.phase) || isPressFailure(s)) return s
+    if (s.phase === 'ready' && s.upgrade?.to === upgrade.to) {
+      const isHidden = !!s.isHidden && !isNews
+
+      return s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...s, upgrade, isHidden }
+    }
 
     return { phase: 'ready', project, changes: [], notes: [], error: null, failed: [], upgrade }
   })
 }
 
-/** Set up no more, as uninstall does it in another window or a terminal: the card offers no update, and is looked at anew. */
+/**
+ * Set up no more, as uninstall does it in another window or a terminal: a card that says it is, offers an update, or
+ * says that one did not work, is looked at anew. A removal that did not finish still says what is left.
+ */
 async function dropOffer($: EngineInterface, project: string) {
+  await forgetAuto($, project)
+  const isOfSetup = (s: Setup) => s.phase === 'set' || s.phase === 'done' || (s.phase === 'ready' && !!s.upgrade) || (s.phase === 'failed' && (s.error === 'log' || (!!s.upgrade && s.error !== 'remove')))
+  await update($, setup, (s): Setup => (s.project === project && isOfSetup(s) ? NO_SETUP : s))
+}
+
+/**
+ * The project runs `version`, no older than this mod: another window updated it, a person did in a terminal, or this
+ * window before it was loaded anew. A card that says otherwise, or a record left behind, is brought in line.
+ */
+async function follow($: EngineInterface, project: string, version: string, held: AutoUpdate | null, log: object | null) {
+  const card = await read($, setup)
+  const isIts = card.project === project
+  const said = !isIts ? undefined : card.phase === 'set' ? card.version : card.phase === 'done' ? card.upgrade?.to : card.phase === 'ready' || (isPressFailure(card) && card.error !== 'remove') ? card.upgrade?.from : undefined
+  const isOldNews = said !== undefined && (card.phase === 'ready' || card.phase === 'failed' || isOlderVersion(said, version))
+  const isAuto = await isByItself($, log, project, version, held)
+  // One that was cut off as it was applied, and worked: this is where it is said.
+  const isCutOff = held?.state === 'applying' && held.to === version && isAuto
+  if (isOldNews || isCutOff) await settle($, project, said ?? held!.from, version, isAuto, held)
+  else if (isIts && (card.phase === 'ready' || (card.phase === 'failed' && card.error === 'log'))) {
+    // It says that the project is not set up, or that this cannot be told.
+    await update($, setup, (s): Setup => (s.phase === card.phase && s.project === project ? { phase: 'set', project, changes: [], notes: [], error: null, failed: [], version } : s))
+  }
+  await $.store.delete(recordKey(project)).catch(() => undefined)
   await show($, null)
-  await update($, setup, (s): Setup => (s.project === project && s.phase === 'ready' && s.upgrade ? NO_SETUP : s))
 }
 
 /** Why the core could not tell whether anyone is at work, and until when it is not asked again: it is the same each time. */
@@ -301,33 +387,26 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   }
   const from = installedCoreVersion(kept.log, project)
   if (!from) return LOOK_MS
-  const held = await recordOf($, project)
+  const record = await recordOf($, project)
+  const held = record && isOver(record, kept.log) ? null : record
   if (!isOlderVersion(from, to)) {
-    // Another window did it, or this one before it was loaded again: its card still offers the update, or it left a record.
-    const card = await read($, setup)
-    const said = card.project !== project ? null : card.phase === 'set' ? card.version : card.phase === 'done' ? card.upgrade?.to : null
-    const old = held?.to === to ? held.from : card.project === project && card.phase === 'ready' && card.upgrade?.to === to ? card.upgrade.from : from === to && said && isOlderVersion(said, to) ? said : null
-    if (old !== null) await settle($, project, old, to)
-    else if (held) await $.store.delete(recordKey(project)).catch(() => undefined)
+    await follow($, project, from, held, kept.log)
     await sweep($, self, now, to, true)
 
     return LOOK_MS
   }
   await sweep($, self, now, to, false)
-  await offer($, project, { from, to })
   const before = held?.to === to ? held : null
-  if (before && (now < before.nextAt || before.tries >= MAX_TRIES)) {
-    await show($, before)
-
-    return LOOK_MS
-  }
-  if (busyPhases.has((await read($, setup)).phase)) return 0
-
   const tries = before?.tries ?? 0
-  const base: AutoUpdate = { project, from, to, state: 'downloading', at: now, error: null, lines: [], tries, nextAt: 0, bytes: null }
+  const base: AutoUpdate = { project, from, to, state: 'downloading', at: now, error: null, lines: leftOf(before), tries, nextAt: 0, bytes: null }
+  /** Whether the core was started on it: from then on what it said is kept, whatever the log has. */
+  let hasRun = false
   /** Stops for now, and says so: kept for every window. A toast only for news, never for the same thing again. */
   const stop = async (change: Partial<AutoUpdate>, toast: string | null) => {
-    const record = { ...base, ...change }
+    // A download takes minutes: the person may have updated the project, or removed its setup, meanwhile.
+    const stands = hasRun ? kept : await readInstallLog($)
+    if (!('unread' in stands) && !(isProjectSetUp(stands.log, project) && isOlderVersion(installedCoreVersion(stands.log, project) ?? '', to))) return 0
+    const record = { ...base, ...change, lines: [...(change.lines ?? []), ...base.lines] }
     await $.store.set(recordKey(project), record)
     await show($, record)
     const isNews = before?.state !== record.state || before.error !== record.error || (record.state === 'ask' && JSON.stringify(before.lines) !== JSON.stringify(record.lines))
@@ -339,6 +418,21 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
     return LOOK_MS
   }
+  /**
+   * An update to this version ran, and the project is older by the log all the same (a setting it cannot reach, say):
+   * whatever the reason, the next one would do no better, so it stops there for this version (T-125).
+   */
+  const isStillOlder = (stands = from, notes: string[] = [], at = now) => stop({ state: 'failed', from: stands, at, lines: notes.length ? [t('setup.notes'), ...notes] : [], tries: MAX_TRIES, nextAt: at + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
+  const card = await read($, setup)
+  // By a press, or before this window was loaded anew: the card says that it is done.
+  if (card.phase === 'done' && card.project === project && card.upgrade?.to === to && !(before?.state === 'failed' && before.error === null)) return isStillOlder()
+  await offer($, project, { from, to })
+  if (before && (now < before.nextAt || tries >= MAX_TRIES)) {
+    await show($, before)
+
+    return LOOK_MS
+  }
+  if (busyPhases.has(card.phase)) return 0
   /** Turned off meanwhile, in another window: nothing more is begun, and nothing is said of it. */
   const turnedOff = async () => {
     await show($, null)
@@ -347,10 +441,16 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   }
   /** The program's own download began: before that, a release that is not there yet (this mod may be newer) costs nothing. */
   let hasBegun = false
-  const failed = (error: SetupError, lines: string[] = []) =>
-    error === 'offline' || (error === 'download' && !hasBegun)
-      ? stop({ state: 'failed', error, lines, nextAt: now + OFFLINE_MS }, null)
-      : stop({ state: 'failed', error, lines, tries: error === 'platform' ? MAX_TRIES : tries + 1, nextAt: now + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
+  const failed = async (error: SetupError, lines: string[] = []) => {
+    if (error !== 'offline' && (error !== 'download' || hasBegun)) return stop({ state: 'failed', error, lines, tries: error === 'platform' ? MAX_TRIES : tries + 1, nextAt: now + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
+    if (!before || (before.state === 'failed' && !tries)) return stop({ state: 'failed', error, lines, nextAt: now + OFFLINE_MS }, null)
+    // What was asked, or did not work, before still stands: once this is over it is no news either.
+    const waiting = { ...before, nextAt: now + OFFLINE_MS }
+    await $.store.set(recordKey(project), waiting)
+    await show($, waiting)
+
+    return LOOK_MS
+  }
 
   // ── The program, in the background ──
   const found = await placesOf($)
@@ -375,7 +475,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
   // ── Only while the project is idle ──
   const waits = async (lines: string[]) => {
-    await show($, { ...base, state: 'waiting', at: 0, lines })
+    await show($, { ...base, state: 'waiting', at: 0, lines: [...lines, ...base.lines] })
 
     return 0
   }
@@ -392,27 +492,47 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const still = await workIn($, self, await $.clock.now())
   if (still.length) return waits(still)
   if (!(await isStillOn($))) return turnedOff()
+  // A press here, or another window, may have got to it meanwhile: how it stands now is looked at anew.
+  if (busyPhases.has((await read($, setup)).phase) || JSON.stringify(await recordOf($, project)) !== JSON.stringify(record)) return 0
 
   // ── Applied, by the core ──
   // Counted before it starts: one cut off (the app closed) is not tried again and again.
   const applying: AutoUpdate = { ...base, state: 'applying', at: await $.clock.now(), tries: tries + 1, nextAt: now + AGAIN_MS }
   await $.store.set(recordKey(project), applying)
   await show($, applying)
+  hasRun = true
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
   const lines = texts(out?.lines)
   const notes = texts(out?.notes)
-  if (out?.state === 'updated' || out?.state === 'current') {
-    await settle($, project, from, to, notes)
-    if (out.state === 'updated') $.ui.toast(t(notes.length ? 'auto.toastDoneNotes' : 'auto.toastDone', { project: self.projectName, version: to }))
+  // What the core said is held against the log: that is what the next look goes by.
+  const after = await readInstallLog($)
+  const isUnread = 'unread' in after
+  const log = isUnread ? null : after.log
+  const isSetUp = isProjectSetUp(log, project)
+  const version = isSetUp ? installedCoreVersion(log, project) : null
+  // One that gave no answer (its time was up, say) may have worked all the same.
+  const isDone = out?.state === 'updated' || out?.state === 'current' || (!out && version !== null && !isOlderVersion(version, to))
+  if (version !== null && isOlderVersion(version, to) && (isDone || out?.state === 'notSetUp')) {
+    await letGo()
+
+    return isStillOlder(version, notes, await $.clock.now())
+  }
+  if (isDone && (isUnread || isSetUp)) {
+    // `current`: someone else did it, right before.
+    const isOwn = out?.state !== 'current'
+    if (isOwn) await $.store.set(appliedKey(project), { to, at: applying.at })
+    await settle($, project, from, to, isOwn || (await isByItself($, log, project, to, null)), before, notes)
+    // While the log cannot be read there is no telling whether that holds: it is not begun again at once.
+    if (isUnread) await $.store.set(recordKey(project), applying)
+    if (isOwn) $.ui.toast(t(notes.length ? 'auto.toastDoneNotes' : 'auto.toastDone', { project: self.projectName, version: to }))
 
     return LOOK_MS
   }
-  if (out?.state === 'notSetUp') {
+  if (isDone || out?.state === 'notSetUp') {
     // Setup was removed while this was under way: there is nothing to update, and nothing went wrong.
-    await $.store.delete(recordKey(project)).catch(() => undefined)
     await dropOffer($, project)
     await letGo()
 
