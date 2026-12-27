@@ -101,6 +101,19 @@ When the project has a PM, only the PM records a QA verdict (pass, fail or skip)
 
 **The PM hears at once.** When a session enters a state the PM has to act on (work done and waiting for QA, stuck or waiting on the user's decision, hand-over notes written), its mod sends the PM a one-line update (`$.session.send`), once per entry. Every other change waits for the board's next round. The PM's mod takes the update in (`session.receive`) before it reaches the PM's conversation: the board is redrawn within a moment, without starting a turn or spending tokens. Only a PM whose mod can take the update in is sent one, and a PM whose mod let one through to its conversation is sent no more until its mod runs again; the 30-second poll stays as the fallback.
 
+**Usage and power.** The PM's board shows what the work costs, in two cards. A figure that cannot be read is left out, never shown as 0.
+
+- *Your Claude quota*, for the whole account: the 5-hour and the 7-day window, with when each resets, as Claude Code reports them. *This computer*: the battery's charge, whether it is plugged in, and how much of the whole processor Claude's own processes used since the last look (every two minutes). No system tells how many watts one program draws, so the board does not say.
+- *Where the last 7 days went*: the three work items that used the most, the PM's own conversation, and everything else, in percent. This is an **estimate** from the session records on this computer, not a share of your quota. Each message counts once, also where a resumed or forked session's record repeats it, and is weighed by Anthropic's listed prices for its model: output 5 times input, writing the cache 1.25 times (2 times for an hour), reading it a tenth to a fortieth depending on the model. An agent's use goes to the work item its description leads with (`T-12 QA`; several codes share evenly), a session's to the work items it owned at the time, and what fits neither is *Other work*.
+- *Why is it the largest?* appears only when the records prove something: failed QA rounds, or half or more of the use spent on reading the conversation again.
+
+**Power-saving mode** is off until you turn it on: on the board, with `/pm power on`, or at `project-pm.powerSaving` in `/config`. Once on, the PM starts no new agent or session while the computer is not plugged in and its battery is below 50%. Work already running goes on. New work may start again once the battery is at 75%; if anything was held meanwhile, a notice tells you.
+
+- Plugged in, a hold never begins, whatever the charge. One that has begun ends only at 75%, also when you plug in, so that work does not start and stop around 50%. If your computer is set to stop charging below 75%, let work through by hand or turn the mode off.
+- **Start this one anyway** on the board, or `/pm power once`, lets one new agent or session start. If it did not start, the pass is still good.
+- A computer without a battery, or one whose battery cannot be read, is never held. The PM handing itself over to a new session is not new work and is never held.
+- With the board closed, the battery is looked at only when the PM starts something, and nothing else is read. None of this asks a model anything.
+
 **Housekeeping.** Archive a finished session from its card (hover to reveal, then confirm; the confirm warns about open steps, an open PR or a pin). In a project with no PM yet, a band above the prompt offers to start a PM session or make the current one the PM.
 
 
@@ -152,6 +165,7 @@ What this lets through: a plain "沒有 commit" of changes that really are uncom
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `/pm lang zh-TW` · `/pm lang auto` | Switches the language of the board, the PM and its tools at once, and saves it as the `language` option. `auto` follows the system. |
 | `/pm auto-update on` · `/pm auto-update off` | Turns automatic updates of the core on or off for this computer (the `autoUpdate` option); alone, it says how it stands. |
+| `/pm power on` · `/pm power off` · `/pm power once` | Turns power-saving mode on or off for this computer (the `powerSaving` option), or lets one new piece of work start while it holds; alone, it says how it stands. |
 | `/pm guidelines <file>` · `/pm guidelines off` | Sets or clears your development guidelines (see below). `/pm guidelines` alone shows the file in use and whether it reads. |
 
 The PM has two tools of its own, which you do not call directly:
@@ -208,6 +222,7 @@ Every string lives in [`hooks/messages.ts`](../hooks/messages.ts), one table per
   - When neither can be read, or a file cannot be opened right now, nothing is written: the band, the pane, `/pm` and the tools say which file it is and what to do. A file that does not read is looked at again for half a second first, as another session may be in the middle of writing it.
 - The PM's band keeps what it last showed of each project's creature (its stage, and when the last done item flowed back) in `~/.claude/project-pm/organisms/<project>-<hash>.json`, so its evolution moment plays once.
 - A board keeps its last round (the sessions listed, their last messages, what git and GitHub said) in `~/.claude/project-pm/rounds/<session id>.json`, and `~/.claude/project-pm/transcripts.json` says which session each transcript belongs to, so a resumed session draws its board at once.
+- For *Usage and power*, the PM's session reads the project's session records (Claude Code's own, in `~/.claude/projects/`) while its board is open: every five minutes, only what is new since the last time. It keeps `~/.claude/project-pm/usage/<project>-<hash>.json`: figures by the hour, message ids, session and agent ids, the names of the record files and work item numbers for the last 7 days, and none of what was said.
 - The mod itself sends nothing anywhere. Listing, reading and archiving sessions go through the desktop app's built-in tools. To check CI and delivery it runs `git` and `gh` in the session's folder, read-only (`git status` without refreshing the index, `branch -r --contains`, `rev-parse`; no fetch), so `gh` contacts GitHub with your own login, as it would if you ran it yourself.
 - In a project with a PM, the other sessions get one short instruction each turn and the `report` tool: report where the work stands, or end the recap with a delivery line (see *How delivery is judged*). They send the PM a one-line update naming themselves when they report or end a turn. Sessions of other projects get nothing.
 - Sessions opened before the install keep no record; the board shows their last message, read from the transcript.

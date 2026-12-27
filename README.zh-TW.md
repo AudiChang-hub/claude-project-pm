@@ -98,6 +98,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 - **CI 要 GitHub 說通過才算**：桌面版的 PM 用 `gh` 查實際結果；CLI 只檢查 git，不查 CI 結果。
 - **沒上線就不算完成**：有沒有 commit、push 由 git 判斷，有沒有發布看 Session 的回報。
 - **沒做完、沒驗收的工作不能結案**，除非你明確同意。
+- **花了多少看得到**：PM 的看板顯示 Claude 額度、電腦的電量和處理器，以及最近 7 天的 Token 大約花在哪裡。省電模式（預設關閉）會在電量低時先不派新工作。
 
 <details>
 <summary><b>看看板長什麼樣</b>（示範資料）</summary>
@@ -121,6 +122,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 | `/board` | 在任何 Session 打開或收合看板 |
 | `/pm lang en`・`zh-TW`・`auto` | 看板和 PM 的語言；`auto` 跟隨系統 |
 | `/pm auto-update on`・`off` | 核心的自動更新，這台電腦上已設定的專案都適用 |
+| `/pm power on`・`off`・`once` | 省電模式：沒接電源而且電量低於 50% 時，PM 先不派新工作，充到 75% 恢復；`once` 放行一件 |
 | `/pm guidelines <檔案>`・`off` | 讓 PM 和各 Session 遵守你的開發準則 |
 
 **兩種看板。** Claude Code 桌面版：看板在右側面板（最上面那張）。網頁看板在瀏覽器裡顯示同一份工作，給 CLI 或第二個螢幕用：

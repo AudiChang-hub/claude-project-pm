@@ -98,6 +98,7 @@ As of v1.9.1. Updated with every release.
 - **CI isn't done until GitHub says so**: in the desktop app the PM checks the run with `gh`. The CLI checks git but not CI results.
 - **Not shipped isn't done**: git decides what is committed and pushed, and a session's report says what is released.
 - **The ledger won't close unfinished or unchecked work** unless you say so.
+- **You see what it costs**: the PM's board shows your Claude quota, the computer's battery and processor, and an estimate of where the last 7 days of tokens went. Power-saving mode (off until you turn it on) holds new work while the battery is low.
 
 <details>
 <summary><b>See the board</b> (demo data)</summary>
@@ -121,6 +122,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `zh-TW` · `auto` | Board and PM language; `auto` follows your system. |
 | `/pm auto-update on` · `off` | Automatic updates of the core, for every project set up on this computer. |
+| `/pm power on` · `off` · `once` | Power-saving mode: on battery power below 50%, the PM starts no new work until 75%. `once` lets one through. |
 | `/pm guidelines <file>` · `off` | Gives the PM and its sessions your development rules. |
 
 **Two boards.** Claude Code desktop: the board is the pane on the right (the image at the top). The web board shows the same work in your browser, for the CLI or a second screen:
