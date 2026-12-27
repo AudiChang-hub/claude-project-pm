@@ -2021,7 +2021,11 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
       log.projectHooks = log.projectHooks.map(isBack)
       continue
     }
-    const heirs = users.map(user => ({ ...user, existed: !!(user.existed || entry.existed) }))
+    // The hook starts what the last to be set up wrote there, which may be this project (T-140): theirs is that now. A
+    // line none of them wrote is a person's, and stays unrecorded, so that the next update asks (T-125).
+    const text = await lookedInto(entry.file).catch(() => null)
+    const line = inPlace.get(entry)!.find(one => text !== null && isCheckOf(text, [one.command]))?.command
+    const heirs = users.map(user => ({ ...user, command: line ?? user.command, existed: !!(user.existed || entry.existed) }))
     log.projectHooks = [...log.projectHooks.filter(own => !isOf(own) || !heirs.some(heir => heir.project === own.project)), ...heirs]
     // The file has its entry still: one of a project that uses it.
     if (!log.entries.some(isOf)) log.entries.push(heirs[0]!)

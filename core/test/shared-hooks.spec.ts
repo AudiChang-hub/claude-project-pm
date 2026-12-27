@@ -195,6 +195,21 @@ for (const lang of LANGS) {
       assert.ok((await boardOf(shop)).includes(ct('board.pushCheckUnsure', { file: hook() })), await boardOf(shop))
     })
 
+    // ── What the record says of the hook ──
+
+    test('a project left with the hook has the program the hook starts now in its record: its next update asks nothing of it', async () => {
+      const at = (version: string) => ({ self: [join(w.root, `project-pm-${version}.exe`)] })
+      await setUp(shop, at('1.9.1'))
+      await setUp(blog, at('1.9.2'))
+      await takeOut(blog, {}, at('1.9.2'))
+      const { asks } = await init(shop, ie(at('1.9.3')), { yes: false, ci: false }, () => undefined)
+      assert.deepEqual(asks, [])
+      // What a person changed there is asked after still.
+      writeFileSync(hook(), readFileSync(hook(), 'utf8').replace('project-pm-1.9.2.exe', 'acme-check.exe'))
+      const changed = await init(shop, ie(at('1.9.3')), { yes: false, ci: false }, () => undefined)
+      assert.equal(changed.asks?.length, 1)
+    })
+
     for (const isFirstOut of [true, false]) {
       test(`a hooks folder moved, with a link where it was, is one folder still: the hook stays for the other, and the person's own comes back last (${isFirstOut ? 'the one from before' : 'the one from after'} first)`, async () => {
         await setUp(shop)
