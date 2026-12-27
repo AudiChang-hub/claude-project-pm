@@ -15,7 +15,7 @@ import type { AutoUpdate, Notice, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
-import { installedCoreVersion, isOlderVersion } from './coreversion'
+import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
 import { Sha256, fromBase64 } from './sha256'
 import { isPlainProgram } from './webboard'
 
@@ -36,6 +36,35 @@ export const appliedKey = (project: string) => `appliedByItself:${project}`
 export async function forgetAuto($: EngineInterface, project: string) {
   for (const key of [recordKey(project), appliedKey(project)]) await $.store.delete(key).catch(() => undefined)
   await update($, auto, () => null)
+}
+
+/** Whether the card says of a press that it did not work: that is the press's until the person acts, or it is no longer so (T-125). */
+export const isPressFailure = (s: Setup) => s.phase === 'failed' && s.error !== 'log'
+
+/** `lines` as something said before, below what is said now: each once. */
+const asBefore = (lines: string[]) => (lines.length ? [t('auto.saidBefore'), ...new Set(lines)] : [])
+
+/**
+ * What a card that says a press did not work still has to say once the project is updated: that a removal did not
+ * finish, and init's own words unless all was put back, for they alone say where something of the person's is kept.
+ */
+export function leftOfPress(s: Setup, project: string): string[] {
+  if (s.project !== project || !isPressFailure(s)) return []
+
+  return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
+}
+
+/**
+ * The same of an automatic update that failed, for the next one's question or failure, or a success, takes that one's
+ * place. That it put back all of its own says nothing of what an earlier one had left: that stays (T-138).
+ */
+export function leftOf(held: AutoUpdate | null): string[] {
+  if (!held) return []
+  const at = held.lines.indexOf(t('auto.saidBefore'))
+  const own = at < 0 ? held.lines : held.lines.slice(0, at)
+  const isLeft = held.error === 'init' && !own.some(line => isAllPutBack([line]))
+
+  return asBefore([...(isLeft ? own.filter(line => line !== t('auto.noAnswer')) : []), ...(at < 0 ? [] : held.lines.slice(at + 1))])
 }
 
 /** The release the program comes from. */
@@ -496,13 +525,16 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
   if (!(now.phase === 'ready' || (now.phase === 'failed' && upgrade)) || now.project !== projectKey || isPressedHere) return
   isPressedHere = true
   try {
-    await applyRun($, projectPath, projectKey, upgrade)
+    const held = await read($, auto)
+    // What the card said until now of where something is kept: a success is no reason to take it away (T-138).
+    const said = [...new Set([...leftOf(held?.project === projectKey ? held : null), ...leftOfPress(now, projectKey)])]
+    await applyRun($, projectPath, projectKey, said, upgrade)
   } finally {
     isPressedHere = false
   }
 }
 
-async function applyRun($: EngineInterface, projectPath: string, projectKey: string, upgrade?: Setup['upgrade']): Promise<void> {
+async function applyRun($: EngineInterface, projectPath: string, projectKey: string, said: string[], upgrade?: Setup['upgrade']): Promise<void> {
   const { mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
@@ -519,7 +551,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
   forgetCore()
   const failed = texts(out?.failed)
   if (!out || failed.length || ran?.exitCode !== 0) return stop('init', failed)
-  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: said, error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }

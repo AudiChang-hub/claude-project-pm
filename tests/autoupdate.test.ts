@@ -1423,4 +1423,47 @@ for (const lang of ['zh-TW', 'en'] as const) {
     for (const text of [atWorkInTerminal, /actors\/claude-code%3Aacme2\.json/, third.how]) expect(await isShown(ui, text)).toBe(true)
     await ui.unmount()
   })
+
+  // Where something of the person's is kept, as a failed update says it, stays on the card until it is updated and after.
+  const PUT_BACK = 'Every change of this run was put back'
+  const saysOnce = async (ui: Ui, text: string) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n').split(text).length - 1
+
+  after('what a first failure could not put back is still said once the second one put all of its own back, and once the third one works', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'failed', lines: [WHY, SAVED] }, { state: 'failed', lines: ['Acme: a second reason', PUT_BACK] }, { state: 'updated' }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), await isShown(ui, SAVED)]).toEqual([1, true])
+    await afterWait(w, clock, 24 * HOUR)
+    for (const text of ['Acme: a second reason', third.before, SAVED]) expect(await isShown(ui, text)).toBe(true)
+    await afterWait(w, clock, 24 * HOUR)
+    expect([updates(w), await isShown(ui, texts.done)]).toEqual([3, true])
+    expect([await saysOnce(ui, SAVED), await saysOnce(ui, third.before), await saysOnce(ui, 'Acme: a second reason')]).toEqual([1, 1, 0])
+    await ui.unmount()
+  })
+
+  for (const [name, lines, isKept] of [['could not put all back', [WHY, SAVED], true], ['put all back', [WHY, PUT_BACK], false]] as const) {
+    after(`after an automatic update that ${name}, a press of Update that works ${isKept ? 'still says where the original is kept' : 'has nothing of it left to say'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, {
+        core: argv => {
+          if (argv[0] === 'update') return said({ state: 'failed', lines, notes: [] }, 1)
+          w.files.set(LOG, logAt([newMcp, NOW + 7 * MINUTE], [newHook, NOW + 7 * MINUTE]))
+
+          return said({ changes: [], notes: [], failed: [] })
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      const card = async () => [await isShown(ui, upgraded), await saysOnce(ui, SAVED), await saysOnce(ui, third.before), await isShown(ui, texts.failed)]
+      expect(await card()).toEqual([true, isKept ? 1 : 0, isKept ? 1 : 0, false])
+      // As it is looked at again, and the record of the failure goes.
+      await pass(clock, 6 * MINUTE)
+      expect([await card(), w.store.has(`autoUpdate:${KEY}`)]).toEqual([[true, isKept ? 1 : 0, isKept ? 1 : 0, false], false])
+      await ui.unmount()
+    })
+  }
 }

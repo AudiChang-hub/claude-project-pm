@@ -10,6 +10,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ### Changed
 - With automatic updates on, waiting for someone at work in a terminal takes next to no battery. Each minute the core was started, and its program of about 100 MB read whole to be checked before that, only to hear that someone is at work. The mod now looks at the sessions' records itself, and starts the core once nobody is at work by them; where the core still says someone is, it is asked again after a minute, then every five. The program is checked against its SHA256 before every start, as before (T-138).
 
+### Fixed
+- Where an automatic update could not put something back, the setup card goes on saying where the original is kept after a second one that failed put all of its own back, and after you press **Update** and it works. The line went from the card in both cases, though the copy was still there (T-138).
+
 ## [1.8.0] - 2026-12-27
 
 ### Added

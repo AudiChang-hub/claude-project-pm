@@ -23,11 +23,11 @@ import type { Actor } from '../core/src/types'
 import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
-import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
+import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -309,31 +309,6 @@ async function sweep($: EngineInterface, self: Me, now: number, to: string, isUp
   sweptAt = now
   const own = downloadOf(self.id!, '')
   await clearDownloads($, one => (isUpToDate || one.version !== to) && (one.name.startsWith(own) || now - one.mtimeMs >= LEFT_MS))
-}
-
-/** Whether the card says of a press that it did not work: that is the press's until the person acts, or it is no longer so (T-125). */
-const isPressFailure = (s: Setup) => s.phase === 'failed' && s.error !== 'log'
-
-/** `lines` as something said before, below what is said now. */
-const asBefore = (lines: string[]) => (lines.length ? [t('auto.saidBefore'), ...lines] : [])
-
-/**
- * What a card that says a press did not work still has to say once the project is updated: that a removal did not
- * finish, and init's own words unless all was put back, for they alone say where something of the person's is kept.
- */
-function leftOfPress(s: Setup, project: string): string[] {
-  if (s.project !== project || !isPressFailure(s)) return []
-
-  return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
-}
-
-/** The same of an automatic update that failed, for the next one's question or failure, or its success, takes that one's place. */
-function leftOf(held: AutoUpdate | null): string[] {
-  if (!held) return []
-  if (held.error === 'init') return held.lines.some(line => isAllPutBack([line])) ? [] : asBefore(held.lines.filter(line => line !== t('auto.noAnswer')))
-  const at = held.lines.indexOf(t('auto.saidBefore'))
-
-  return at < 0 ? [] : held.lines.slice(at)
 }
 
 /**
