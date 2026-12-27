@@ -5919,6 +5919,24 @@ test('the PM is told to pick up a session the usage limit stopped once it resets
   }
 })
 
+test('the PM\'s rules stay within the length they had before T-124, for they are in its system prompt on every turn', () => {
+  expect(MESSAGES['zh-TW']['role.text'].length).toBeLessThanOrEqual(3_108)
+  expect(MESSAGES.en['role.text'].length).toBeLessThanOrEqual(7_596)
+})
+
+test('the QA checklist names no rule of one guidelines file by its number: another project numbers its own (T-124)', () => {
+  expect(MESSAGES['zh-TW']['agent.briefQa']).not.toMatch(/準則第|鐵律/)
+  expect(MESSAGES.en['agent.briefQa']).not.toMatch(/guideline \d|iron rule/)
+})
+
+test('the PM may hand new work to an agent as well, and the ledger tool says how to name one (T-124)', () => {
+  const said = { 'zh-TW': /\n2\. .*新 Session（start_session）或 Agent/, en: /\n2\. .*a new one \(start_session\) or an agent/ } as const
+  for (const lang of ['zh-TW', 'en'] as const) {
+    expect(MESSAGES[lang]['role.text']).toMatch(said[lang])
+    expect(MESSAGES[lang]['tool.ledger.owner']).toContain('agent:<agentId>')
+  }
+})
+
 // ── The model's own words about a limit, in a turn another error ended (T-38 QA follow-up) ──
 
 /** What the model itself said last, naming the weekly and the usage limit in passing. */

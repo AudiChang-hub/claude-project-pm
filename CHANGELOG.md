@@ -7,7 +7,11 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- The PM's rules are shorter: what the ledger says itself when it refuses is no longer in them too. They say in one place that work may go to an agent as well as to a session, and the ledger tool how to name one as owner (T-124).
+
 ### Fixed
+- The checklist a QA agent is given no longer cites rules by the numbers of one guidelines file, which are others in yours (T-124).
 - In the desktop app, a work item held for the steps lost with its session's damaged record is no longer held once the session has written its whole task list anew and that list is empty, as in the core. The session's record says so in a new optional field, `isListWritten`; older versions keep it and read the record as before (T-136).
 - Where a work item is not closed because the PM's record of its agents was damaged, the reason now also says what to do once you have looked at the agent's work: name another owner, or force the close once you agree (T-136).
 
