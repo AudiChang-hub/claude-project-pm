@@ -32,7 +32,7 @@ import {
   withoutAutoCompact,
 } from './context'
 import type { ContextMark, UsageLike } from './context'
-import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName, withPendingHandoff, withoutStartedHandoff } from './sessions'
+import { clip, handoverSourceOf, hasAlikeTitles, isHandoffSettled, projectKey, sessionName, startedAlikeText, withPendingHandoff, withoutStartedHandoff } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
 import { fromBase64 } from './sha256'
@@ -230,8 +230,8 @@ export async function quotaSections($: EngineInterface): Promise<Section[]> {
   await prunePendingHandoffs($, self)
   const pending = getMine()?.pendingHandoffs ?? []
   if (pending.length) {
-    const list = pending.map(one => t('context.pendingItem', { title: one.title, prompt: clip(one.prompt, 600) })).join('\n')
-    out.push({ id: 'project-pm:pending-handoffs', text: t('context.pending', { list }), scope: 'session' })
+    const list = pending.map(one => t('context.pendingItem', { title: one.title, prompt: clip(one.prompt, 600) }) + startedAlikeText(one)).join('\n')
+    out.push({ id: 'project-pm:pending-handoffs', text: t('context.pending', { list }) + (hasAlikeTitles(pending) ? `\n${t('context.pendingAlike')}` : ''), scope: 'session' })
   }
 
   return out
@@ -381,7 +381,9 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   // Started, with a local id or without one (a cloud session; T-60): not a hand-over to start again.
   if (!isUnstarted(result)) {
     await changeMine($, track => {
-      const pending = withoutStartedHandoff(track.pendingHandoffs ?? [], brief, id)
+      // A cloud session is noted by its own id; one whose answer names none, as unknown.
+      const started = id ?? /\bsession_[0-9a-z]+/i.exec(answer)?.[0] ?? '?'
+      const pending = withoutStartedHandoff(track.pendingHandoffs ?? [], brief, started)
       const next: Track = { ...track, pendingHandoffs: pending }
       if (!pending.length) delete next.pendingHandoffs
       if (isOwn && id) next.selfHandoff = { ...(track.selfHandoff ?? { at: now, tokens: track.context?.tokens ?? 0 }), to: id }

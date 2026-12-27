@@ -44,9 +44,10 @@ export type Step = { content: string; status: StepStatus }
 
 /**
  * A hand-over the PM holds as one to start (Track.pendingHandoffs): `from`, the session it comes from; `others`, the
- * sessions of another hand-over of the same title that was started, so that they are not taken for this one's (T-159).
+ * sessions started under its title for what seemed another hand-over, and `sources`, where those come from: none of them
+ * is taken for this one's, and the PM is told of `others` (T-159).
  */
-export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[] }
+export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[]; sources?: string[] }
 
 /** What a session writes about itself after each change: its task list, its last recap and question. */
 export type Track = {

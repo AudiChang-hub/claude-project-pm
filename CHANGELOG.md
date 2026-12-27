@@ -12,7 +12,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - **Power-saving mode**, off until you turn it on (on the board, `/pm power on`, or `project-pm.powerSaving` in `/config`): on battery power below 50% the PM starts no new agent or session until the battery is back at 75%; a hold last confirmed more than 30 minutes ago is forgotten, and the charge at that moment decides. Work already running goes on, and **Start this one anyway** (`/pm power once`) lets one through (T-159).
 
 ### Fixed
-- A hand-over the PM could not start and tried again under the same title is listed once as one to start, with the fuller brief: one cut short or put in other words was listed again, and could have been started twice. Two of one title that come from different sessions, or have different work items or notes, stay two, and starting one no longer takes the other off the list (T-159).
+- A hand-over the PM could not start and tried again is listed once as one to start when it surely is the same one; in doubt both stay, and the PM is told to compare those of the same title. Starting one no longer takes others of its title off the list (T-159).
 
 ## [1.9.1] - 2026-12-27
 
