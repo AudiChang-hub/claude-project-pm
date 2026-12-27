@@ -24,6 +24,8 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   (T-141, T-140): a first Set up asks before it writes over what you changed, and projects that share a git
   hooks folder each keep their push check. The
   sketch also has v1.7's progress (T-116): rings round the buds and four bars under the creature, without numbers.
+  Under those are the three figures of the creature's body (T-160), a bar each, with a note beside the sketch. That note
+  carries no version yet: give it one when it is released.
   It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.
@@ -37,14 +39,17 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   `isSameId` and `isAgentId` as copied from `hooks/qa.ts`. The page feeds it as `renderPane()`'s model feeds
   `cosmosScene()`. Since T-88 the pane draws no galaxy, no timeline, no legend and no button per body, and
   since T-92 the PM's band above the prompt draws the project as a creature, `organismBand()` in
-  `hooks/organism.ts` (the history, `hooks/cosmic.ts`, `hooks/sky.ts` and organism.ts are compiled into the
-  same block), fed the same sessions, agents and items, and the history below with the genome of the key
+  `hooks/organism.ts` (the history, `hooks/cosmic.ts`, `hooks/sky.ts`, organism.ts and, since T-160,
+  `hooks/condition.ts` are compiled into the same block), fed the same sessions, agents and items, and the history below with the genome of the key
   `acme-storefront`. `view=band` shows the band in a conversation column `&col=` px wide (1000 when not
   given), the picture drawn as the desktop app draws a live Svg (`leafFrame`: a sandboxed frame at the leaf's
-  width and height); `&evolve=1` and `&pulse=1` play its evolution moment and T-15's pulse once. The web
+  width and height); `&evolve=1` and `&pulse=1` play its evolution moment and T-15's pulse once.
+  Under the creature are the items' progress (T-116, the page's `PROGRESS`) and its body (T-160: battery 86%, 62% of the
+  5-hour quota left, refilled at 14:30, Claude at 12% of the processor, all made up); `&asleep=1` shows it asleep, with the
+  battery at 42%. The web
   board keeps the galaxy and the timeline, and its bodies still open their cards.
-  Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*` and `organism.*` key,
-  `list.joiner` and `qa.awaiting` word for word between the `words:en` and `words:zh-TW` markers), and its layout
+  Its words are from `hooks/messages.ts` (only the keys the pane uses; every `galaxy.*`, `organism.*`, `progress.*` and `body.*` key,
+  `list.joiner`, `qa.awaiting`, `usage.pluggedIn` and `usage.onBattery` word for word between the `words:en` and `words:zh-TW` markers), and its layout
   follows `renderPane()`. `&w=360` draws the pane at that width (500 when not given). The history is fed a made-up history, the same as `webboard.mts`'s so the pane and the web board show the
   same stage: the project began 240 days ago, its six done items closed on days 10, 35, 90, 150, 215 and 236 (the last, T-15),
   and a release every 30 days from day 20 (`v0.1.0` to `v0.8.0`), which puts it at Cosmic Noon (z 2.55,

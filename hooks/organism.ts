@@ -28,6 +28,8 @@ import { getLang, t } from './messages'
 import type { MessageKey } from './messages'
 import { isHeldBack, needRank, stepWord } from './progress'
 import type { Progress, ProgressStep } from './progress'
+import { conditionAlt } from './condition'
+import type { BodyCell, Condition } from './condition'
 import type { AgentState } from '../types'
 
 const TAU = Math.PI * 2
@@ -71,6 +73,12 @@ const SLACK = '#6b789a'
 const GLYPH = '#6fd3e3'
 /** Each form's hue: running cyan, in the background blue, asking amber, a lesion red, a cocoon violet, a pod lime, dormant grey; unassigned spores gold. */
 export const HUE = { run: '#3fe0ff', bg: '#8fb4ff', ask: '#f5b44a', fail: '#ff8a8a', ci: '#bba6ff', pod: '#c4f550', dorm: '#7d89a6', spore: '#e7d27a' } as const
+
+/** Its body's figures (T-160) while all is well: stamina and heat green, food blue. One that is low, or hot, is HUE.ask. */
+export const BODY_HUE: Record<BodyCell['key'], string> = { energy: '#4cc27a', food: '#6aa1ff', heat: '#4cc27a' }
+/** Asleep: how much of the space covers the creature, and how bright the organs' words stay on it (4.5:1 still). */
+export const SLEEP_DIM = 0.5
+export const SLEEP_WORDS = 0.8
 
 // ── Growth: the Kardashev scale ──
 
@@ -377,6 +385,24 @@ const phase = (k: number, n: number, d: number) => ` style="animation-delay:${n2
 /** How long the evolution moment plays, and the pulse of a finished item flowing back, seconds. */
 export const EVOLVE_S = 2.2
 export const PULSE_S = 2.5
+const DRIFTING_Z = '@keyframes og-zz{from{transform:translate(0,0);opacity:1}to{transform:translate(3px,-6px);opacity:.3}}'
+/** What plays once, and what reduce motion stops: awake and asleep alike. */
+const ONCE_CSS = [
+  // A finished item's energy flowing back (two laps, then gone), and the evolution moment (the old body shrinks away, a
+  // burst, the new one grows in). Each from --og-age, how far in it already is.
+  '@keyframes og-gone{0%,99%{opacity:1}100%{opacity:0}}',
+  `.og-pulse{animation:og-gone ${PULSE_S}s step-end calc(0s - var(--og-age,0s)) both}`,
+  '.og-old,.og-burst{opacity:0}',
+  '@keyframes og-old{0%{transform:scale(1);opacity:1}100%{transform:scale(.4);opacity:0}}',
+  '.og-evolve .og-old{animation:og-old 1.2s ease-in calc(0s - var(--og-age,0s)) both}',
+  '@keyframes og-burst{0%{transform:scale(.6);opacity:1}100%{transform:scale(2.6);opacity:0}}',
+  '.og-evolve .og-burst{animation:og-burst 1.4s ease-out calc(.6s - var(--og-age,0s)) both}.og-evolve .og-b2{animation-delay:calc(.8s - var(--og-age,0s))}',
+  '@keyframes og-new{0%{transform:scale(.2);opacity:0}100%{transform:none;opacity:1}}',
+  '.og-evolve .og-new{animation:og-new 1.4s cubic-bezier(.2,.9,.3,1.2) calc(.7s - var(--og-age,0s)) both}',
+  '@media (prefers-reduced-motion: reduce){.og *{animation:none!important}.og-old,.og-burst{opacity:0!important}}',
+]
+/** Asleep (T-160), its loops stand still: only its z's drift, a step a second, and what plays once still does. */
+const ASLEEP_CSS = [DRIFTING_Z, '.og-zz{animation:og-zz 4s steps(4) infinite}', '@keyframes og-flow{0%{opacity:1}20%,100%{opacity:.12}}', '.og-pulse .og-flow{animation:og-flow 1.25s step-end 2}', ...ONCE_CSS].join('')
 function motionCss(beat: number): string {
   return [
     // The heartbeat (lub-dub), the core and every running organ on it: held values, five to a beat.
@@ -415,20 +441,9 @@ function motionCss(beat: number): string {
     '.og-drift{animation:og-drift 4s steps(8) infinite alternate}',
     '@keyframes og-dart{0%{transform:translate(0,0)}25%{transform:translate(1.2px,0)}50%{transform:translate(-1.2px,.4px)}75%{transform:translate(.6px,-.4px)}}',
     '.og-dart{animation:og-dart 2s step-end infinite}',
-    '@keyframes og-zz{from{transform:translate(0,0);opacity:1}to{transform:translate(3px,-6px);opacity:.3}}',
+    DRIFTING_Z,
     '.og-zz{animation:og-zz 3s steps(6) infinite}',
-    // Once: a finished item's energy flowing back (two laps, then gone), and the evolution moment (the old body
-    // shrinks away, a burst, the new one grows in). Each from --og-age, how far in it already is.
-    '@keyframes og-gone{0%,99%{opacity:1}100%{opacity:0}}',
-    `.og-pulse{animation:og-gone ${PULSE_S}s step-end calc(0s - var(--og-age,0s)) both}`,
-    '.og-old,.og-burst{opacity:0}',
-    '@keyframes og-old{0%{transform:scale(1);opacity:1}100%{transform:scale(.4);opacity:0}}',
-    '.og-evolve .og-old{animation:og-old 1.2s ease-in calc(0s - var(--og-age,0s)) both}',
-    '@keyframes og-burst{0%{transform:scale(.6);opacity:1}100%{transform:scale(2.6);opacity:0}}',
-    '.og-evolve .og-burst{animation:og-burst 1.4s ease-out calc(.6s - var(--og-age,0s)) both}.og-evolve .og-b2{animation-delay:calc(.8s - var(--og-age,0s))}',
-    '@keyframes og-new{0%{transform:scale(.2);opacity:0}100%{transform:none;opacity:1}}',
-    '.og-evolve .og-new{animation:og-new 1.4s cubic-bezier(.2,.9,.3,1.2) calc(.7s - var(--og-age,0s)) both}',
-    '@media (prefers-reduced-motion: reduce){.og *{animation:none!important}.og-old,.og-burst{opacity:0!important}}',
+    ...ONCE_CSS,
   ].join('')
 }
 
@@ -577,7 +592,7 @@ const LIST_STEP = lineStep(11, 11)
 /** How tall `rows` rows make the band's picture: the creature's own height with none. */
 export const bandHeight = (rows: number) => (rows ? ORGANISM_H + 18 + (rows - 1) * LIST_STEP : ORGANISM_H)
 /** The list's columns for a picture `width` px wide: two where every row then keeps some of its title, else one. */
-function listLayout(width: number, listed: readonly Listed[]) {
+function listLayout(width: number, listed: readonly Listed[], most = LIST_ROWS) {
   const steps: ProgressStep[] = ['unassigned', 'assigned', 'started', 'committed', 'waitingQa', 'qaPassed', 'qaSkipped', 'waitingCi', 'ciPassed', 'qaFailed', 'ciFailed', 'stopped', 'limit', 'asking']
   const x0 = 16
   const between = 20
@@ -590,7 +605,7 @@ function listLayout(width: number, listed: readonly Listed[]) {
   const cell = (cols: number) => (width - 2 * x0 - (cols - 1) * between) / cols
   const fixed = codeW + 36 + pctW + stepW + 4 * gap
   const cols = cell(2) - fixed - moreW(88) >= 40 ? 2 : 1
-  const shown = listed.slice(0, LIST_ROWS * cols)
+  const shown = listed.slice(0, most * cols)
   const rest = listed.slice(shown.length)
   // Where some are folded, "+N more" ends the last row, and its column leaves the room for it in every row.
   const reserve = rest.length ? moreW(rest.length) : 0
@@ -599,6 +614,15 @@ function listLayout(width: number, listed: readonly Listed[]) {
 
   return { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW: cell(cols), rows: Math.ceil(shown.length / cols) }
 }
+
+// ── Its body's figures under the creature (T-160): the picture stays as tall as the list alone ever made it ──
+
+/** The figures, the line that says why it sleeps, and the list together: three rows at most, ending at 252 px as two rows of the list do. */
+export const UNDER_ROWS = 3
+/** The third row's room is the creature's own margin: with figures under it, it stands this much higher. */
+const LIFT = 9
+/** The first row's baseline, in the creature's own measure (LIFT included). */
+const UNDER_Y = 221
 
 // ── Bodies, one per stage, centred on 0 0 ──
 
@@ -922,6 +946,8 @@ export type OrganismOptions = {
   evolve?: { from: number; age: number }
   /** Finished items' energy flowing back to the PM, `age` s in (PULSE_S). */
   pulse?: { codes: string[]; age: number }
+  /** Its body (T-160): the computer's and the quota's figures, and whether it sleeps; null, or left out, for none. */
+  condition?: Condition | null
 }
 export type OrganismLeaf = { key: string; source: string; alt: string; width: number; height: number }
 export type Organism = {
@@ -958,8 +984,9 @@ const sameId = (a: string | null | undefined, b: string) => !!a && a.trim().toLo
 /**
  * The band's picture, `width` px wide (hooks/sky.ts bandWidth), ORGANISM_H tall: the creature between its two panels,
  * raising at the left and the monitor at the right (from 700 px), or beside one column of both (narrower). Under them,
- * while items with a progress are open, their list (bandHeight tall in all). `key` and `name` are the project's: its
- * genome is drawn from the key.
+ * while items with a progress are open, their list (bandHeight tall in all). With `condition`, its body's figures and why
+ * it sleeps come between the two, and the list gives them a row where all three do not fit. `key` and `name` are the
+ * project's: its genome is drawn from the key.
  */
 export function organismBand(input: CosmosInput, growth: Growth, key: string, name: string, width: number, o: OrganismOptions = {}): Organism {
   const g = genomeOf(key)
@@ -972,8 +999,17 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const height = ORGANISM_H
   const isWide = width >= 700
   const listed = listedOf(input.items)
-  const list = listed.length ? listLayout(width, listed) : null
-  const total = bandHeight(list?.rows ?? 0)
+  const cells = o.condition?.cells ?? []
+  const sleep = o.condition?.sleep ?? null
+  const isLifted = cells.length > 0 || !!sleep
+  const sleepRows = sleep ? 1 : 0
+  const list = listed.length ? listLayout(width, listed, isLifted ? Math.min(LIST_ROWS, UNDER_ROWS - sleepRows - (cells.length ? 1 : 0)) : LIST_ROWS) : null
+  // The figures take a second row, for their words, where one is left.
+  const cellRows = cells.length ? Math.min(2, UNDER_ROWS - sleepRows - (list?.rows ?? 0)) : 0
+  const lift = isLifted ? LIFT : 0
+  /** The list's first baseline. */
+  const listY = isLifted ? UNDER_Y + (cellRows + sleepRows) * LIST_STEP : ORGANISM_H + 8
+  const total = isLifted ? ORGANISM_H + (cellRows + sleepRows + (list?.rows ?? 0) - 1) * LIST_STEP : bandHeight(list?.rows ?? 0)
   const boxes: LaidBox[] = []
   const dropped: string[] = []
   const text = (x: number, y: number, words: string, size: number, fill: string, op: { anchor?: 'middle' | 'end'; bold?: boolean } = {}) => {
@@ -996,7 +1032,9 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const fw = fx1 - fx0
   const fh = fy1 - fy0
   const s = (isWide ? 1 : 0.9) * tr.scale
-  const body0 = bodyOf(growth.stage, tr, g, mood, s, isFever)
+  // Asleep, its eyes are shut whatever its mood.
+  const eyes = sleep ? 'sleepy' : mood
+  const body0 = bodyOf(growth.stage, tr, g, eyes, s, isFever)
   const cx = fx0 + fw / 2
   const cy = fy0 + fh / 2
   const bodyRx = body0.r * (body0.rx ?? 1)
@@ -1083,6 +1121,22 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     mark(n.x - (n.art.wide ?? n.art.half), n.y - n.art.half, n.x + (n.art.wide ?? n.art.half), n.y + n.art.half, n.word)
   }
   mark(cx - bodyRx, cy - body0.r, cx + bodyRx, cy + body0.r, 'body')
+
+  // ── Asleep: its z's, over the body's shoulder or the free place nearest to it, before any word takes that ──
+  let zzz = ''
+  if (sleep) {
+    const [w, h] = [38, 30]
+    const want: Pt = [cx + bodyRx * 0.6, cy - body0.r - 3]
+    let at: Pt = [Math.max(fx0 + 2, Math.min(fx1 - w, want[0])), Math.max(fy0 + h, want[1])]
+    let near = Infinity
+    for (let y = fy0 + h; y <= fy1 - 2; y += 4)
+      for (let x = fx0 + 2; x <= fx1 - w; x += 4) {
+        const d = Math.hypot(x - want[0], y - want[1])
+        if (d < near && !hit([x - 1, y - h, x + w, y + 2])) [near, at] = [d, [x, y]]
+      }
+    zzz = `<g data-part="asleep" transform="translate(${n2(at[0])} ${n2(at[1])})"><g class="og-zz" fill="none" stroke="#9fc4ff" stroke-linejoin="round" stroke-linecap="round"><path d="M0 -6h6l-6 6h6" stroke-width="1.5"/><path d="M9 -13h8l-8 9h8" stroke-width="1.9"/><path d="M20 -22h11l-11 13h11" stroke-width="2.4"/></g></g>`
+    mark(at[0] - 1, at[1] - h, at[0] + w, at[1] + 2, 'zzZ')
+  }
 
   // ── The organs' words, before the buds: those that need you first; then (below) the unassigned spores', then the calm organs' ──
   let words = ''
@@ -1293,7 +1347,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
 
   // ── Sleepy: z's rising from the body ──
   let zz = ''
-  if (mood === 'sleepy') {
+  if (mood === 'sleepy' && !sleep) {
     const zx = Math.min(fx1 - 14, cx + bodyRx * 0.6)
     const zy = Math.max(fy0 + 10, cy - body0.r - 8)
     zz = `<g transform="translate(${n2(zx)} ${n2(zy)})"><g class="og-zz"><path d="M0 0h5l-5 5h5M7 -8h4l-4 4h4" fill="none" stroke="${INK2}" stroke-width="1.2" stroke-linejoin="round"/></g></g>`
@@ -1331,7 +1385,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const body = `<g data-part="body" transform="translate(${n2(cx)} ${n2(cy)})"><title>${escapeText(`PM · ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`
   let evolve = ''
   if (o.evolve && o.evolve.age < EVOLVE_S && o.evolve.from < growth.stage) {
-    const old = bodyOf(o.evolve.from, tr, g, mood, s, isFever)
+    const old = bodyOf(o.evolve.from, tr, g, eyes, s, isFever)
     evolve = `<g transform="translate(${n2(cx)} ${n2(cy)})"><g class="og-old">${old.svg.replace(/id="og-world"/g, 'id="og-world-old"').replace(/url\(#og-world\)/g, 'url(#og-world-old)')}</g><circle class="og-burst" r="${n2(body0.r)}" fill="none" stroke="${P.core}" stroke-width="2"/><circle class="og-burst og-b2" r="${n2(body0.r)}" fill="none" stroke="${INK}" stroke-width="1"/></g>`
   }
 
@@ -1390,15 +1444,84 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
 
   // ── The panels, and the list under them ──
   const panels = panelsOf()
+  const under = underRows()
   const progress = progressList()
+  /** Its body's figures, side by side, each with as much of its words as it has room for; then why it sleeps. */
+  function underRows(): string {
+    if (!isLifted) return ''
+    const x0 = 16
+    const line = (y: number) => `<path d="M${PAD} ${n2(y)}H${width - PAD}" stroke="#1f2c44"/>`
+    let svg = line(UNDER_Y - 14.2)
+    if (cells.length) {
+      const gap = isWide ? 28 : 14
+      const BIG = 18
+      const said = (words: string) => wideMost(words, 11)
+      const sum = (list: number[]) => list.reduce((n, one) => n + one, 0)
+      const room = width - 2 * x0 - (cells.length - 1) * gap
+      const equal = room / cells.length
+      const headAt = (one: BodyCell, size: number) => wideMost(one.name, size) + 6 + wideMost(one.value, size, true)
+      // The narrowest band in English, all three at 100%, has no room for 12 px.
+      const VAL = sum(cells.map(one => headAt(one, 12))) <= room ? 12 : 11
+      const headW = (one: BodyCell) => headAt(one, VAL)
+      const shortest = (one: BodyCell) => said(one.details.at(-1)!)
+      // Each as wide as the next; where one could then not say that it is low, each by what it needs.
+      const needs = cells.map(one => (cellRows === 2 ? Math.max(headW(one), shortest(one)) : headW(one) + (one.isLow ? 8 + shortest(one) : 0)))
+      const base = needs.every(one => one <= equal) ? cells.map(() => 0) : sum(needs) <= room ? needs : cells.map(headW)
+      const spare = (room - sum(base)) / cells.length
+      const widths = base.map(one => Math.min(380, one + spare))
+      const isBig = cellRows === 2 && cells.every((one, i) => Math.max(wideMost(one.name, VAL) + 38, said(one.details[0]!)) + 12 + wideMost(one.value, BIG, true) <= widths[i]!)
+      let x = x0
+      cells.forEach((one, i) => {
+        const w = widths[i]!
+        const hue = one.isLow ? HUE.ask : BODY_HUE[one.key]
+        const nameW = wideMost(one.name, VAL)
+        const bigW = isBig ? wideMost(one.value, BIG, true) : 0
+        const valueW = isBig ? 0 : wideMost(one.value, VAL, true)
+        const barAt = x + nameW + 8
+        let row = text(x, UNDER_Y, one.name, VAL, INK)
+        let words: string | undefined
+        let barW: number
+        if (cellRows === 2) {
+          words = isBig ? one.details[0] : one.details.find(d => said(d) <= w)
+          barW = isBig ? w - nameW - 8 - 12 - bigW : w - nameW - 8 - 6 - valueW
+          row += isBig ? text(x + w, UNDER_Y + 11.5, one.value, BIG, hue, { anchor: 'end', bold: true }) : text(x + w, UNDER_Y, one.value, VAL, hue, { anchor: 'end', bold: true })
+          if (words) row += text(x, UNDER_Y + LIST_STEP, words, 11, INK2)
+        } else {
+          const left = w - nameW - 6 - valueW
+          // A bar beside the words where both fit; what is low says so first.
+          words = one.details.find(d => said(d) + 8 + 32 <= left) ?? (one.isLow ? one.details.find(d => said(d) + 8 <= left) : undefined)
+          barW = Math.min(140, left - 8 - (words ? said(words) + 8 : 0))
+          const valueAt = barW >= 24 ? barAt + barW + 6 : x + nameW + 6
+          row += text(valueAt, UNDER_Y, one.value, VAL, hue, { bold: true })
+          if (words) row += text(valueAt + valueW + 8, UNDER_Y, words, 11, INK2)
+        }
+        if (barW >= 24) {
+          const lit = ((barW - 3) * Math.max(0, Math.min(100, one.fill))) / 100
+          row += `<rect x="${n2(barAt)}" y="${n2(UNDER_Y - 7.5)}" width="${n2(barW)}" height="7" rx="3.5" fill="none" stroke="${SLACK}"/>${lit > 0 ? `<rect x="${n2(barAt + 1.5)}" y="${n2(UNDER_Y - 6)}" width="${n2(Math.max(3, lit))}" height="4" rx="2" fill="${hue}"/>` : ''}`
+          mark(barAt, UNDER_Y - 7.5, barAt + barW, UNDER_Y - 0.5, `bar ${one.key}`)
+        }
+        if (i) svg += `<path d="M${n2(x - gap / 2)} ${n2(UNDER_Y - 10)}V${n2(UNDER_Y + (cellRows - 1) * LIST_STEP + 1)}" stroke="#1f2c44"/>`
+        svg += `<g data-cell="${one.key}"><title>${escapeText(t('body.said', { name: one.name, value: one.value, detail: one.details[0]! }))}</title>${row}</g>`
+        x += w + gap
+      })
+    }
+    if (sleep) {
+      const y = UNDER_Y + cellRows * LIST_STEP
+      const words = wideMost(sleep.text, 11) <= width - 2 * x0 ? sleep.text : sleep.short
+      if (cellRows) svg += line(y - 13)
+      svg += `<g data-part="sleep"><title>${escapeText(sleep.text)}</title>${text(x0, y, words, 11, HUE.ask)}</g>`
+    }
+
+    return `<g data-part="body-figures">${svg}</g>`
+  }
   function progressList(): string {
     if (!list) return ''
     const { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW } = list
-    let svg = `<title>${escapeText(t('progress.meaning'))}</title><path d="M${PAD} ${height - 5.5}H${width - PAD}" stroke="#1f2c44"/>`
+    let svg = `<title>${escapeText(t('progress.meaning'))}</title><path d="M${PAD} ${isLifted ? listY - 13 : height - 5.5}H${width - PAD}" stroke="#1f2c44"/>`
     shown.forEach((it, i) => {
       const col = i % cols
       const x = x0 + col * (cellW + between)
-      const y = height + 8 + Math.floor(i / cols) * LIST_STEP
+      const y = listY + Math.floor(i / cols) * LIST_STEP
       const right = x + cellW - (col === cols - 1 ? reserve : 0)
       const { percent, step } = it.progress
       const hue = stepHue(step)
@@ -1421,7 +1544,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     })
     if (rest.length) {
       const said = rest.slice(0, 30).map(it => progressLine(it, it.progress, 60))
-      const y = height + 8 + (list.rows - 1) * LIST_STEP
+      const y = listY + (list.rows - 1) * LIST_STEP
       svg += `<g data-part="more"><title>${escapeText(said.join('; ') + (rest.length > said.length ? '; …' : ''))}</title>${text(width - x0, y, t('progress.more', { n: rest.length }), 11, INK, { anchor: 'end', bold: true })}</g>`
     }
 
@@ -1497,8 +1620,10 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     // Raising: the stage, the way to the next and K, the last mutation, the mood, its age; wide, its genome.
     const bx = isWide ? PAD : ax
     const bw = panelB
-    y = isWide ? PAD + Math.ceil(ASC * VAL) : aBottom + 6 + Math.ceil(ASC * VAL) + 2
-    if (!isWide) svg += `<path d="M${n2(bx)} ${n2(aBottom + 5)}H${n2(bx + bw)}" stroke="#2c3a57"/>`
+    // In one column, English fills it to its foot: the two parts stand 4 px closer where the body's figures come under it.
+    const apart = isLifted ? 4 : 8
+    y = isWide ? PAD + Math.ceil(ASC * VAL) : aBottom + apart + Math.ceil(ASC * VAL)
+    if (!isWide) svg += `<path d="M${n2(bx)} ${n2(aBottom + (isLifted ? 2.5 : 5))}H${n2(bx + bw)}" stroke="#2c3a57"/>`
     const st = growth.stage
     const icons = [st - 1, st, st + 1].filter(i => i >= 0)
     icons.forEach((i, k) => (svg += stageIcon(i, bx + 7 + k * 15, y - 5, i < st ? 'past' : i === st ? 'now' : 'next', P)))
@@ -1582,14 +1707,19 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     '</defs>'
   const aura = `<ellipse cx="${n2(cx)}" cy="${n2(cy)}" rx="${n2(Math.min(fw / 2, bodyRx * 2.1))}" ry="${n2(Math.min(fh / 2, body0.r * 2.1))}" fill="url(#og-aura)"/>`
   const hex = (x: number, y: number) => `${Array.from({ length: 6 }, (_, i) => `${i ? 'L' : 'M'}${n2(x + Math.cos((i / 6) * TAU) * 3.2)} ${n2(y + Math.sin((i / 6) * TAU) * 3.2)}`).join('')}Z`
-  const frame = `<path d="M14 .5H${width - 0.5}V${total - 14}L${width - 14} ${total - 0.5}H.5V14Z" fill="${SPACE}" stroke="#2c3a57"/><path d="${hex(width - 9, 9)}${hex(9, total - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`
+  const frame = `<path d="M14 .5H${width - 0.5}V${total - 14}L${width - 14} ${total - 0.5}H.5V14Z" fill="${SPACE}" stroke="#2c3a57"/>${isLifted ? '' : `<path d="${hex(width - 9, 9)}${hex(9, total - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`}`
+  // Asleep, the space dims the creature and its organs; the z's and the words lie over that.
+  // In a narrow band that reaches the frame's cut corner, and leaves it out.
+  const dimFrom = isWide ? `M${n2(PAD + panelB + 7.5)} ${height - PAD}V${PAD}H${n2(width - PAD - panelA - 7.5)}` : `M1 ${height - PAD}V${PAD + 14}L15 ${PAD}H${n2(width - PAD - panelB - 6.5)}`
+  const dim = sleep ? `<path data-part="dim" d="${dimFrom}V${height - PAD}Z" fill="${SPACE}" fill-opacity="${SLEEP_DIM}"/>` : ''
   const isEvolving = !!evolve
   const age = isEvolving ? o.evolve!.age : o.pulse?.age ?? 0
   const title = t('organism.title', { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) })
   const source =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
-    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${progress}${words}</svg>`
-  const alt = altOf(input, growth, v, mood, moodN, name, nodes)
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}${sleep ? ' og-asleep' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
+    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ''}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${lift ? '</g>' : ''}</svg>`
+  const alt = altOf(input, growth, v, mood, moodN, name, nodes) + (o.condition ? conditionAlt(o.condition) : '')
+  if (lift) for (const box of boxes) [box[1], box[3]] = [box[1] - lift, box[3] - lift]
 
   return { leaf: { key: 'band:organism', source, alt, width, height: total }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth }
 }
