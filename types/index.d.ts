@@ -44,8 +44,8 @@ export type Step = { content: string; status: StepStatus }
 
 /**
  * A hand-over the PM holds as one to start (Track.pendingHandoffs): `from`, the session it comes from; `others`, the
- * sessions started under its title for what seemed another hand-over, and `sources`, where those come from: none of them
- * is taken for this one's, and the PM is told of `others` (T-159).
+ * sessions started since that may be for it, which the PM is told of; and `sources`, the sessions known not to be: those
+ * of its title there when it was held, and where others of its title come from. Neither settles it by its activity (T-159).
  */
 export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[]; sources?: string[] }
 
@@ -467,6 +467,8 @@ declare module 'claude-code' {
       webHelp: boolean
       /** The desktop app's live context of running sessions (get_usage), by session id (T-48). */
       liveContext: Record<string, { tokens: number; at: number }>
+      /** The sessions this one started of late, for the hand-overs it holds of the same titles (T-159). */
+      startedLately: { title: string; id: string }[]
       /** One-click setup of the core for this project (T-51). */
       setup: Setup
       /** Its automatic update, where one is under way or stopped (T-125). */

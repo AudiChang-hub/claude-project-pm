@@ -2,7 +2,9 @@ import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { keyFile, projectKey, withPendingHandoff, withoutStartedHandoff } from '../hooks/sessions'
+import { hasAlikeHandoffs, isHandoffSettled, keyFile, projectKey, startedAlikeText, withPendingHandoff, withoutStartedHandoff } from '../hooks/sessions'
+import type { BoardInput } from '../hooks/sessions'
+import type { PendingHandoff } from '../types'
 import { setLang, t } from '../hooks/messages'
 import { resetWords } from '../hooks/view'
 
@@ -835,7 +837,7 @@ test('a hand-over started in its very words is its own, wherever it now seems to
   expect(withPendingHandoff(withPendingHandoff(both, more), { ...more, at: 4 })).toEqual([a, b, { ...more, at: 4 }])
 })
 
-type Kept = { title: string; prompt: string; from?: string }
+type Kept = PendingHandoff
 const pendingOf = (w: World) => ((JSON.parse(w.files.get(`${DIR}/sessions/local_pm.json`) ?? '{}') as { pendingHandoffs?: Kept[] }).pendingHandoffs ?? [])
 const REST = '再做剩下的橫幅：手機版的倒數、關閉按鈕、和活動結束後自動下架。'.repeat(30)
 const BRIEF = { title: 'T-11 首頁節慶橫幅', prompt: `交接：先讀 C:/acme/notes/t11-handover.md，${REST}` }
@@ -854,32 +856,26 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
     await clock.advance(60_000)
   }
 
-  test(`a hand-over tried again in other words, or cut short, is still one to start (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+  test(`a hand-over tried again in the same words, or cut short, is listed once; in other words, it is listed too (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on, { isOpen: false })
     await $.session.start(START)
     await clock.advance(1_000)
     refuse(w)
-    const tries: [title: string, prompt: string][] = [
-      [BRIEF.title, BRIEF.prompt],
-      // As the PM is shown it: cut at 600 characters.
-      [BRIEF.title, `${BRIEF.prompt.slice(0, 599)}…`],
-      [BRIEF.title, '這是交接。筆記在 C:\\acme\\notes\\t11-handover.md，讀完接著做橫幅。'],
-      [BRIEF.title, '交接筆記：/c/acme/notes/t11-handover.md，把橫幅做完。'],
-      [BRIEF.title, '接手 T-11 的交接：t11-handover.md，把橫幅做完。'],
-      [BRIEF.title, '交接：讀 notes/t11-handover.md 後繼續。'],
-    ]
-    for (const [title, prompt] of tries) {
-      await session($, title, prompt)
+    // As it was, on other lines, and as the PM is shown it: cut at 600 characters.
+    for (const prompt of [`${BRIEF.prompt.slice(0, 599)}…`, BRIEF.prompt, ` ${BRIEF.prompt.replace(' ', '\n\n ')}\n`, `${BRIEF.prompt.slice(0, 599)}...`]) {
+      await session($, BRIEF.title, prompt)
       expect(pendingOf(w).length).toBe(1)
-      // What says where its notes are is not lost to a shorter one.
-      expect(pendingOf(w)[0]!.prompt).toMatch(/t11-handover\.md/)
     }
-    // Started in still other words, nothing is left to start again.
+    expect(pendingOf(w)[0]!.prompt).toBe(BRIEF.prompt)
+    const other = '交接：讀 notes/t11-handover.md 後繼續。'
+    await session($, BRIEF.title, other)
+    expect(pendingOf(w).map(one => one.prompt)).toEqual([BRIEF.prompt, other])
+    // Started in its words, it goes; the other stays, and notes the session.
     await allow(w, clock)
-    await session($, BRIEF.title, '交接：讀 C:/acme/notes/t11-handover.md。')
+    await session($, BRIEF.title, BRIEF.prompt)
     expect(w.started).toEqual([BRIEF.title])
-    expect(pendingOf(w)).toEqual([])
+    expect(pendingOf(w).map(one => [one.prompt, one.others])).toEqual([[other, ['local_new0']]])
   })
 
   test(`hand-overs of other notes or another session stay apart, though named alike, until each is started (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
@@ -942,7 +938,7 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
     for (const [title, prompt] of started) await session($, title, prompt)
     expect(w.started).toEqual(started.map(one => one[0]))
 
-    return { held, left: list() }
+    return { held, left: list(), rows: pendingOf(w) }
   }
   const lines = (briefs: [string, string][]) => briefs.map(one => one.join('|'))
 
@@ -963,15 +959,22 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
     zh: [['第二輪', '交接：讀 notes/a.md，規格 docs/spec.md，做前端。'], ['第二輪', '交接：讀 notes/b.md，規格 docs/spec.md，做後端。']],
     en: [['Round 2', 'Hand-over: follow docs/plan.md, notes in notes/checkout.md.'], ['Round 2', 'Hand-over: follow docs/plan.md, notes in notes/search.md.']],
     'items in common': [['第二輪', '交接 T-01，之後接 T-90。'], ['第二輪', '交接 T-02，之後接 T-90。']],
-    // Nothing but the words tells them apart, the first shorter: no file says that they are one.
+    // Nothing but the words tells them apart, the first shorter.
     'no file, zh': [['第二輪', '交接：做前端'], ['第二輪', '交接：做後端的匯出和報表']],
     'no file, en': [['Round 2', 'Hand-over: do the front end'], ['Round 2', 'Hand-over: do the exports and the reports of the back end']],
     'no file, one item, zh': [['T-11 第二輪', '交接：做前端'], ['T-11 第二輪', '交接：做 T-11 後端的匯出和報表']],
     'no file, one item, en': [['T-11 round 2', 'Hand-over: do the front end'], ['T-11 round 2', 'Hand-over: do the exports and the reports of T-11']],
     'a file in the longer one alone': [['第二輪', '交接：做前端'], ['第二輪', '交接：讀 notes/b.md，做後端的匯出和報表']],
+    // Two files that differ in a folder's name alone.
+    'folders in Chinese': [['第二輪', '交接：讀 前端/notes/handoff.md，做購物車。'], ['第二輪', '交接：讀 後端/notes/handoff.md，做匯出和報表。']],
+    'folders in Chinese, no space before': [['第二輪', '交接：先讀第1輪/notes/h.md，做購物車。'], ['第二輪', '交接：先讀第2輪/notes/h.md，做匯出和報表。']],
+    'file names that begin in Chinese': [['第二輪', '交接：讀 前端handoff.md，做購物車。'], ['第二輪', '交接：讀 後端handoff.md，做匯出和報表。']],
+    'folders with a space': [['第二輪', '交接：讀 `/Users/dev/Front End/handoff.md`，做購物車。'], ['第二輪', '交接：讀 `/Users/dev/Back End/handoff.md`，做匯出和報表。']],
+    'folders in brackets': [['第二輪', '交接：讀 app/(shop)/notes/a.md，做購物車。'], ['第二輪', '交接：讀 app/(admin)/notes/a.md，做匯出和報表。']],
+    'one file, more said of it': [['第二輪', '交接：讀 notes/a.md，做前端。'], ['第二輪', '交接：讀 notes/a.md，做後端的匯出和報表。']],
   }
   for (const [what, briefs] of Object.entries(shared)) {
-    test(`hand-overs of one title that no shared file shows to be one are two (${what}, refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    test(`hand-overs of one title in two briefs are two (${what}, refused by ${why}) (T-159)`, SAVING, async ($, on) => {
       const { held, left } = await leftAfter($, on, briefs, [briefs[1]!])
       expect(held).toEqual(lines(briefs))
       expect(left).toEqual(lines([briefs[0]!]))
@@ -988,30 +991,43 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
   })
 
   const reworded: Record<string, [was: string, now: string]> = {
-    'other documents beside the notes, from the same session': ['交接自 local_a：讀 C:/n/t11.md，規格 docs/a.md。', '交接自 local_a：讀 C:/n/t11.md，驗收 docs/b.md。'],
-    'one more document beside the notes': ['交接：讀 C:/n/t11.md 再繼續。', '交接：讀 C:/n/t11.md，驗收 docs/b.md。'],
-    'no space before the path': ['交接：先讀 notes/t11.md 再繼續。', '交接，先讀notes/t11.md，把橫幅做完。'],
-    'no space before a path from the root': ['交接：先讀/Users/dev/notes/t11.md 再繼續。', '交接：請看 /Users/dev/notes/t11.md，把橫幅做完。'],
-    'the words before the path name the item': ['交接：先讀 notes/t11.md 再繼續。', '交接：先讀T-11的notes/t11.md,docs/b.md 再把橫幅做完。'],
-    'no notes named, from the same session': ['交接自 local_a：先讀 notes/t11.md 再繼續。', '交接自 local_a：把橫幅做完。'],
+    'other documents beside the notes': ['交接自 local_a：讀 C:/n/t11.md，規格 docs/a.md。', '交接自 local_a：讀 C:/n/t11.md，驗收 docs/b.md。'],
+    'no notes named': ['交接自 local_a：先讀 notes/t11.md 再繼續。', '交接自 local_a：把橫幅做完。'],
   }
   for (const [what, [was, now]] of Object.entries(reworded)) {
-    test(`a hand-over started in other words is not left to start again: ${what} (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    test(`a hand-over started in other words, from the same session, is not left to start again: ${what} (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
       const { held, left } = await leftAfter($, on, [['首頁橫幅', was], ['首頁橫幅', was]], [['首頁橫幅', now]], [{ id: 'local_a', title: '橫幅 A' }])
       expect(held).toEqual([`首頁橫幅|${was}`])
       expect(left).toEqual([])
     })
   }
 
-  test(`tried again in fewer words, a hand-over keeps the fuller brief (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const full: [string, string][] = [['首頁橫幅', `交接：讀 C:/n/t11.md，${REST}`], ['結帳稅額', `交接：讀 notes/tax.md，${REST}`], ['匯出', '交接：讀 C:/n/export.md，再把剩下的格式做完。']]
-    const short: [string, string][] = [['首頁橫幅', '交接：讀 C:/n/t11.md 後繼續。'], [' 結帳稅額', '交接：讀 tax.md 繼續做完。'], ['匯出', '交接：把 export.md 做完。']]
-    expect((await leftAfter($, on, [...full, ...short], [])).held).toEqual(lines(full))
+  test(`started in other words, with nothing to say where they come from, hand-overs stay and note the session (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const briefs: [string, string][] = [['第二輪', '交接：讀 notes/a.md。'], ['第二輪', '交接：讀 notes/b.md。'], ['首頁橫幅', '交接：讀 C:/n/t11.md 再繼續。']]
+    const { held, left, rows } = await leftAfter($, on, briefs, [['第二輪', '交接：接著把 notes/b.md 的做完。'], ['首頁橫幅', '交接：讀 C:/n/t11.md，驗收 docs/b.md。']])
+    expect(held).toEqual(lines(briefs))
+    expect(left).toEqual(lines(briefs))
+    expect(rows.map(one => one.others)).toEqual([['local_new0'], ['local_new0'], ['local_new1']])
   })
 
-  test(`a fuller brief takes the place of a shorter one (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const full: [string, string] = ['首頁橫幅', `交接：讀 C:/n/t11.md，${REST}`]
-    expect((await leftAfter($, on, [['首頁橫幅', '交接：讀 C:/n/t11.md 後繼續。'], full], [])).held).toEqual(lines([full]))
+  test(`of two hand-overs of one title and one session, one started in other words takes neither (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const briefs: [string, string][] = [['第二輪', '交接自 local_a：做前端'], ['第二輪', '交接自 local_a：做後端的匯出和報表']]
+    const { held, left, rows } = await leftAfter($, on, briefs, [['第二輪', '交接自 local_a：做後端的匯出和報表，然後回報']], [{ id: 'local_a', title: '橫幅 A' }])
+    expect(held).toEqual(lines(briefs))
+    expect(left).toEqual(lines(briefs))
+    expect(rows.map(one => one.others)).toEqual([['local_new0'], ['local_new0']])
+  })
+
+  test(`started under another title, a hand-over from the same session stays and notes the session (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const was: [string, string] = ['T-11 橫幅', '交接自 local_a：讀 C:/n/t11.md。']
+    const { left, rows } = await leftAfter($, on, [was], [['T-11 橫幅第二輪', '交接自 local_a：讀 C:/n/t11.md，接著做。']], [{ id: 'local_a', title: '橫幅 A' }])
+    expect(left).toEqual(lines([was]))
+    expect(rows[0]!.others).toEqual(['local_new0'])
+  })
+
+  test(`a brief in other words takes the place of none, fuller or not (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const briefs: [string, string][] = [['首頁橫幅', `交接：讀 C:/n/t11.md，${REST}`], ['首頁橫幅', '交接：讀 C:/n/t11.md 後繼續。'], ['匯出', '交接：把 export.md 做完。'], ['匯出', '交接：讀 C:/n/export.md，再把剩下的格式做完。']]
+    expect((await leftAfter($, on, briefs, [])).held).toEqual(lines(briefs))
   })
 
   test(`of two hand-overs of one title from two sessions, the one started leaves alone (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
@@ -1019,14 +1035,6 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
     const { held, left } = await leftAfter($, on, briefs, [['第二輪', '這是 local_b 的交接，請接著做。']], [{ id: 'local_a', title: '橫幅 A' }, { id: 'local_b', title: '橫幅 B' }])
     expect(held).toEqual(lines(briefs))
     expect(left).toEqual(lines([briefs[0]!]))
-  })
-
-  test(`one start takes one hand-over off the list, the most alike, else the oldest (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const briefs: [string, string][] = [['第二輪', '交接：讀 notes/a.md。'], ['第二輪', '交接：讀 notes/b.md。'], ['第二輪', '交接：讀 notes/c.md。']]
-    const { held, left } = await leftAfter($, on, briefs, [['第二輪', '交接：接著把 notes/b.md 的做完。'], ['第二輪', '交接：把 notes/a.md 和 notes/c.md 都做完。'], ['第二輪', '交接：請接著做完。']])
-    expect(held).toEqual(lines(briefs))
-    // The last names no file: nothing says that it is the one left.
-    expect(left).toEqual(lines([briefs[2]!]))
   })
 
   test(`starting a hand-over that was never held leaves one of its title with other notes (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
@@ -1075,18 +1083,128 @@ for (const language of ['zh-TW', 'en'] as const) {
   })
 }
 
-test('hand-overs are compared at once, however long a run of letters without a stop (T-159)', ZH, () => {
-  for (const run of ['接'.repeat(20_000), 'QUJD'.repeat(10_000), `C:/${'a '.repeat(15_000)}`]) {
-    const brief = (name: string) => ({ title: '第二輪', prompt: `交接：先讀notes/${name}.md。${run}。` })
-    const began = Date.now()
-    const held = withPendingHandoff(withPendingHandoff([], { ...brief('a'), at: 1 }), { ...brief('b'), at: 2 })
-    expect(held.length).toBe(2)
-    expect(withoutStartedHandoff(held, { ...brief('b'), prompt: `${brief('b').prompt}做完。` }, null).map(one => one.at)).toEqual([1])
-    expect(Date.now() - began).toBeLessThan(1_000)
+/** A PM's session on the board, as isHandoffSettled is asked of it. */
+const boardOf = (held: Kept[], list: { id: string; title: string; at: number }[]): BoardInput => ({
+  project: { name: 'Acme Storefront', path: PROJECT },
+  sessions: list.map(one => ({ id: one.id, title: one.title, cwd: PROJECT, isRunning: false, lastActivityAt: new Date(one.at).toISOString(), isPinned: false, hasOpenPr: false })),
+  tracks: { local_pm: { id: 'local_pm', title: 'PM', pendingHandoffs: held } as never },
+  words: {},
+  ledger: [],
+  now: NOW,
+  isIncludingDone: false,
+  pmId: 'local_pm',
+})
+
+test('a session of its title there before a hand-over was held does not settle it, whether the app lists it yet or not (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, sessions: [{ id: 'local_new_old', title: '結帳' }] })
+  await $.session.start(START)
+  await clock.advance(1_000)
+  // Started a moment ago: the app's list, read every so often, does not have it.
+  await session($, '第二輪', '交接：做前端')
+  w.answer = { result: 'Not started: only a proposal is possible.', isError: true }
+  await session($, '第二輪', '交接自 local_b：做後端')
+  await session($, '結帳', '交接：把稅額做完')
+  w.sessions = [...w.sessions!, { id: 'local_new0', title: '第二輪' }]
+  await clock.advance(POLL + 1_000)
+  expect(pendingOf(w).map(one => one.title)).toEqual(['第二輪', '結帳'])
+  // Their own, started from the proposal by the person: settled.
+  w.sessions = [...w.sessions!, { id: 'local_new7', title: '第二輪' }, { id: 'local_new8', title: '結帳' }]
+  await clock.advance(POLL + 1_000)
+  expect(pendingOf(w)).toEqual([])
+})
+
+test('with two hand-overs of one title held, a session the person started of it settles neither, and both note it (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, sessions: [], answer: { result: 'Not started: only a proposal is possible.', isError: true } })
+  await $.session.start(START)
+  await clock.advance(1_000)
+  const [a, b] = ['交接：做前端', '交接：做後端']
+  for (const prompt of [a, b]) await session($, '第二輪', prompt)
+  w.sessions = [{ id: 'local_new9', title: '第二輪' }]
+  await clock.advance(POLL + 1_000)
+  expect(pendingOf(w).map(one => [one.prompt, one.others])).toEqual([[a, ['local_new9']], [b, ['local_new9']]])
+  setLang('zh-TW')
+  const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  expect(board.split(t('context.pendingStarted', { ids: 'local_new9' })).length).toBe(3)
+  // The other started by the PM: the one left is still not taken for the session it notes.
+  w.answer = undefined
+  await session($, '第二輪', b)
+  await clock.advance(POLL + 1_000)
+  expect(pendingOf(w).map(one => [one.prompt, one.others])).toEqual([[a, ['local_new9', 'local_new0']]])
+})
+
+test('a hand-over held later is not settled by what was started for another of its title before (T-159)', ZH, () => {
+  const [b, c] = [{ title: '第二輪', prompt: '交接：做 B', at: 2, others: ['local_new1'] }, { title: '第二輪', prompt: '交接：做 C', at: 3 }]
+  const left = withoutStartedHandoff(withPendingHandoff([b], c), { title: b.title, prompt: b.prompt }, 'local_new2')
+  expect(left.map(one => one.prompt)).toEqual([c.prompt])
+  const list = (id: string) => [{ id, title: '第二輪', at: 9 }]
+  for (const id of ['local_new1', 'local_new2']) expect(isHandoffSettled(left[0]!, boardOf(left, list(id)))).toBe(false)
+  expect(isHandoffSettled(left[0]!, boardOf(left, list('local_new3')))).toBe(true)
+})
+
+test('a brief is one held already by its words alone, and nothing known tells the two apart (T-159)', ZH, () => {
+  const long = `交接：先讀 notes/a.md，${REST}`
+  const short = `${long.slice(0, 100)}…`
+  const add = (...briefs: Omit<Kept, 'at'>[]) => briefs.reduce<Kept[]>((held, one, i) => withPendingHandoff(held, { ...one, at: i + 1 }), [])
+  // One, whichever comes first; the whole one is kept, and where it comes from.
+  expect(add({ title: 'A', prompt: short, from: 'local_a' }, { title: ' a', prompt: long })).toEqual([{ title: 'A', prompt: long, from: 'local_a', at: 2 }])
+  expect(add({ title: 'A', prompt: long }, { title: 'A', prompt: short })).toEqual([{ title: 'A', prompt: long, at: 2 }])
+  expect(add({ title: '橫幅', prompt: long }, { title: '橫幅第二輪', prompt: long }).length).toBe(1)
+  // Two: another title for one cut short, other sources, and other work items, one more among them.
+  expect(add({ title: 'A', prompt: long }, { title: 'B', prompt: short }).length).toBe(2)
+  for (const prompt of [long, short]) expect(add({ title: 'A', prompt: long, from: 'local_a' }, { title: 'A', prompt, from: 'local_b' }).length).toBe(2)
+  for (const title of ['T-07', 'T-06 T-07']) expect(add({ title: 'T-06', prompt: long }, { title, prompt: long }).length).toBe(2)
+  // One that may be either of two: in the list as it is, and beside them where neither has all of it.
+  const two = add({ title: 'A', prompt: `${long}甲` }, { title: 'A', prompt: `${long}乙` })
+  expect(withPendingHandoff(two, { title: 'A', prompt: short, at: 3 })).toEqual(two)
+  const cuts = add({ title: 'A', prompt: short, from: 'local_a' }, { title: 'A', prompt: short, from: 'local_b' })
+  expect(withPendingHandoff(cuts, { title: 'A', prompt: long, at: 3 }).map(one => one.at)).toEqual([1, 2, 3])
+  // Started, it takes neither off, and both note it.
+  expect(withoutStartedHandoff(two, { title: 'A', prompt: short }, 'local_new0').map(one => one.others)).toEqual([['local_new0'], ['local_new0']])
+})
+
+test('hand-overs an earlier version kept are read as they are (T-159)', ZH, () => {
+  const old: Kept = { title: '第二輪', prompt: '交接：做前端', at: 1 }
+  // `others` once held the sources too.
+  const mixed: Kept = { title: '結帳', prompt: '交接：做稅額', at: 1, others: ['local_a', 'local_new1'] }
+  const held = withPendingHandoff([old, mixed], { title: '匯出', prompt: '交接：做匯出', at: 2 })
+  expect(held.slice(0, 2)).toEqual([old, mixed])
+  expect(withoutStartedHandoff(held, { title: '第二輪', prompt: old.prompt }, 'local_new2')).toEqual(held.slice(1))
+  const started = (title: string, id: string) => [{ id, title, at: 9 }]
+  expect(isHandoffSettled(old, boardOf(held, started('第二輪', 'local_new3')))).toBe(true)
+  expect(isHandoffSettled(mixed, boardOf(held, started('結帳', 'local_new1')))).toBe(false)
+  expect(isHandoffSettled(mixed, boardOf(held, started('結帳', 'local_new3')))).toBe(true)
+})
+
+for (const language of ['zh-TW', 'en'] as const) {
+  test(`a session started whose id nobody said is told of in words, and hand-overs of one session are to be compared (T-159, ${language})`, { options: { language } }, () => {
+    setLang(language)
+    const one: Kept = { title: '第二輪', prompt: '交接：做前端', at: 1, from: 'local_a' }
+    const [left] = withoutStartedHandoff([one], { title: '第二輪', prompt: '交接：做後端' }, null)
+    expect(startedAlikeText(left!)).toBe(t('context.pendingStarted', { ids: t('context.pendingNoId') }))
+    expect(startedAlikeText(left!)).not.toContain('?')
+    expect(hasAlikeHandoffs([one, { ...one, title: '第三輪' }])).toBe(true)
+    expect(hasAlikeHandoffs([one, { title: ' 第二輪', prompt: '交接', at: 2 }])).toBe(true)
+    expect(hasAlikeHandoffs([one, { title: '第三輪', prompt: '交接', at: 2 }, { title: '第四輪', prompt: '交接', at: 2 }])).toBe(false)
+  })
+}
+
+test('long hand-overs are compared at once (T-159)', ZH, () => {
+  const many = (one: (i: number) => string) => Array.from({ length: 4_000 }, (_, i) => one(i)).join(' ').slice(0, 40_000)
+  const runs = ['接'.repeat(20_000), 'QUJD'.repeat(10_000), `C:/${'a '.repeat(15_000)}`, '/'.repeat(40_000), '…'.repeat(40_000), '.'.repeat(40_000), ' \n'.repeat(20_000), many(i => `n${i}.md`), many(i => `T-${i}`), `${'接a'.repeat(128)}).md`.repeat(155)]
+  for (const run of runs) {
+    const brief = (name: string) => ({ title: '第二輪', prompt: `交接：先讀notes/${name}.md。${run}。`, at: 1 })
+    const held = [brief('a'), { ...brief('b'), at: 2 }]
+    const began = performance.now()
+    expect(withPendingHandoff([held[0]!], held[1]!).length).toBe(2)
+    expect(withoutStartedHandoff(held, { ...brief('b'), prompt: `${run}…` }, null).length).toBe(2)
+    // Within 50 ms on a computer at rest; 200, for one that is busy (CI).
+    expect(performance.now() - began).toBeLessThan(200)
   }
 })
 
-test('whatever hand-overs come, none loses what it alone says, and a start takes one at most (T-159)', ZH, () => {
+test('whatever hand-overs come, none is lost, and a start takes one at most, a sure one (T-159)', ZH, () => {
   let seed = 159
   const below = (n: number) => {
     seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0
@@ -1095,51 +1213,55 @@ test('whatever hand-overs come, none loses what it alone says, and a start takes
   }
   const pick = <T,>(from: readonly T[]): T => from[below(from.length)]!
   const some = (from: readonly string[]) => from.filter(() => below(3) === 0)
-  const [paths, items] = [['notes/a.md', 'C:/n/b.md', 'docs/spec.md', 'HANDOFF.md'], ['T-01', 'T-02', 'T-90']]
-  const names = (one: { title: string; prompt: string }) => [...paths.filter(path => one.prompt.includes(path)), ...items.filter(item => `${one.title} ${one.prompt}`.includes(item))]
-  const files = (one: { prompt: string }) => paths.filter(path => one.prompt.includes(path))
-  type Entry = Parameters<typeof withPendingHandoff>[1]
-  const isTitled = (a: Entry, b: Entry) => a.title.trim() === b.title.trim()
-  const isCut = (a: Entry, b: Entry) => isTitled(a, b) && a.prompt.endsWith('…') && a.prompt.length > 40 && b.prompt.startsWith(a.prompt.slice(0, -1))
-  // Surely in a row: in its very words; or a file it names, and all else it names, under its title, and no fewer words.
-  const isIn = (one: Entry, held: Entry[]) =>
-    held.some(row => {
-      if (one.from && row.from && row.from !== one.from) return false
-      const isAllIn = names(one).every(name => names(row).includes(name))
-
-      return isAllIn && (row.prompt === one.prompt || isCut(one, row) || (isTitled(one, row) && files(one).length > 0 && row.prompt.length >= one.prompt.length))
-    })
-  const made = (at: number, before: Entry[]): Entry => {
+  const paths = ['notes/a.md', 'C:/n/b.md', 'docs/spec.md', '前端/notes/h.md', '後端/notes/h.md', '第1輪/notes/h.md', '`/Users/dev/Front End/h.md`', '`/Users/dev/Back End/h.md`', 'app/(shop)/a.md', 'app/(admin)/a.md', '前端h.md', '後端h.md']
+  const items = ['T-01', 'T-02', 'T-90']
+  const plain = (text: string) => text.trim().replace(/\s+/g, ' ')
+  const isTitled = (a: Brief, b: Brief) => a.title.trim() === b.title.trim()
+  const isSourced = (a: Brief, b: Brief) => !!a.from && a.from === b.from
+  const isApart = (a: Brief, b: Brief) => !!a.from && !!b.from && a.from !== b.from
+  const isCut = (a: Brief, b: Brief) => isTitled(a, b) && plain(a.prompt).endsWith('…') && plain(a.prompt).length > 40 && plain(b.prompt).startsWith(plain(a.prompt).slice(0, -1))
+  type Brief = Omit<Kept, 'at'>
+  const made = (at: number, before: Kept[]): Kept => {
     const from = pick([undefined, undefined, 'local_a', 'local_b'])
-    const old = before.length && below(4) === 0 ? pick(before) : null
-    // Now and then one tried before: as it was, cut short, or under another title.
-    const prompt = old ? (below(2) ? old.prompt : `${old.prompt.slice(0, 45)}…`) : `交接：讀 ${some(paths).join(' 和 ')} ，做 ${some(items).join(' 和 ')} 。${pick(['', '前端。', '後端。'])}${'剩下的清單，'.repeat(below(12))}`
+    const old = before.length && below(3) === 0 ? pick(before) : null
+    // Now and then one tried before: as it was, on other lines, cut short, or under another title.
+    const prompt = old ? pick([old.prompt, `${old.prompt}\n`, `${old.prompt.slice(0, 45)}…`]) : `交接：${pick(['先讀', '讀 '])}${some(paths).join(pick(['、', ' 和 ']))}，做 ${some(items).join(' 和 ')} 。${pick(['', '前端。', '後端。'])}${'剩下的清單，'.repeat(below(12))}`
 
-    return { title: old && below(3) ? old.title : pick(['第二輪', '第二輪 ', 'T-01 第二輪', '結帳']), prompt, at, ...(from ? { from } : {}) }
+    return { title: old && below(3) ? old.title : pick(['第二輪', '第二輪 ', 'T-01 第二輪', 'T-01 T-02 第二輪', '結帳']), prompt, at, ...(from ? { from } : {}) }
   }
-  for (let round = 0; round < 400; round++) {
-    let held: Entry[] = []
-    const tried: Entry[] = []
+  const lost = (what: string, facts: object): never => {
+    throw new Error(`${what}: ${JSON.stringify(facts)}`)
+  }
+  const taken = [0, 0, 0]
+  for (let round = 0; round < 1_500; round++) {
+    let held: Kept[] = []
+    const tried: Kept[] = []
     for (let at = 1; at <= 5; at++) {
       const entry = made(at, tried)
       tried.push(entry)
       held = withPendingHandoff(held, entry)
-      for (const one of tried) {
-        // One cut short is in what it was cut from, wherever that is.
-        const isKept = isIn(one, held) || tried.some(whole => !whole.prompt.endsWith('…') && isCut(one, whole) && isIn(whole, held))
-        if (!isKept) throw new Error(`lost: ${JSON.stringify({ one, tried, held })}`)
-      }
+      // Every brief in other words is in a row of its own; one cut short may be in the one it was cut from.
+      for (const one of tried) if (!held.some(row => !isApart(one, row) && (plain(row.prompt) === plain(one.prompt) || isCut(one, row)))) lost('lost', { one, tried, held })
     }
     for (let at = 6; at <= 8; at++) {
       const started = made(at, tried)
       const left = withoutStartedHandoff(held, started, `local_new${at}`)
-      expect(held.length - left.length).toBeLessThanOrEqual(1)
-      const gone = held.find(one => !left.some(row => row.at === one.at))
-      const isSure = !gone || gone.prompt === started.prompt || isCut(gone, started) || isCut(started, gone) || (isTitled(gone, started) && ((!!gone.from && gone.from === started.from) || files(gone).some(path => files(started).includes(path))))
-      if (!isSure) throw new Error(`lost at a start: ${JSON.stringify({ gone, started })}`)
-      const kept = left.map(one => `${one.at}|${one.title}|${one.prompt}`)
-      expect(held.map(one => `${one.at}|${one.title}|${one.prompt}`).filter(one => kept.includes(one))).toEqual(kept)
+      const gone = held.filter(one => !left.some(row => row.at === one.at))
+      if (gone.length > 1 || left.length + gone.length !== held.length) lost('more than one', { gone, held, started })
+      const [one] = gone
+      if (one) {
+        const isWords = plain(one.prompt) === plain(started.prompt)
+        const by = isTitled(one, started) && isWords ? 0 : !isApart(one, started) && (isWords || isCut(one, started) || isCut(started, one)) ? 1 : isTitled(one, started) && isSourced(one, started) && held.filter(row => isTitled(row, started) && isSourced(row, started)).length === 1 ? 2 : lost('lost at a start', { one, held, started })
+        taken[by]! += 1
+      }
+      for (const row of left) {
+        const was = held.find(other => other.at === row.at)!
+        if (row.prompt !== was.prompt || row.title !== was.title) lost('changed', { row, was })
+        if ((isTitled(row, started) || isSourced(row, started)) && !row.others?.includes(`local_new${at}`)) lost('not told', { row, started })
+      }
       held = left
     }
   }
+  // Each of the three ways came up.
+  for (const times of taken) expect(times).toBeGreaterThan(20)
 })

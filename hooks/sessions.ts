@@ -1851,44 +1851,73 @@ export function quotaAttention(input: BoardInput, rows: { one: Session; track: T
     lines.push(t('board.attention.handingOver', { name: nameOf(one, track), tokens: tokensText(effectiveTokens(mark, track)) }))
   }
   const pm = input.pmId ? input.tracks[input.pmId] : undefined
-  for (const one of pm?.pendingHandoffs ?? []) if (!isHandoffSettled(one, input)) lines.push(t('board.attention.handoffPending', { title: one.title }) + startedAlikeText(one, whoOf(input)))
+  for (const one of pm?.pendingHandoffs ?? []) if (!isHandoffSettled(one, input)) lines.push(t('board.attention.handoffPending', { title: one.title }) + startedAlikeText(withStarted(one, startedLike(one, input)), whoOf(input)))
 
   return lines
 }
 
-/** What the PM is told of a hand-over to start whose title a session was already started under (T-159): it may be this very one. */
+/** A session that was started, where the answer named no id (`PendingHandoff.others`). */
+const UNKNOWN_ID = '?'
+
+/** What the PM is told of a hand-over to start that a session started already may be for (T-159): it compares the two. */
 export function startedAlikeText(one: PendingHandoff, who: (id: string) => string = id => id): string {
-  return one.others?.length ? t('context.pendingStarted', { ids: one.others.map(who).join(t('context.idComma')) }) : ''
+  const names = (one.others ?? []).map(id => (id === UNKNOWN_ID ? t('context.pendingNoId') : who(id)))
+
+  return names.length ? t('context.pendingStarted', { ids: names.join(t('context.idComma')) }) : ''
 }
 
-/** Whether two of the hand-overs to start have one title: the PM is asked to compare them. */
-export function hasAlikeTitles(held: readonly PendingHandoff[]): boolean {
-  return new Set(held.map(one => one.title.trim().toLowerCase())).size < held.length
+const isOfOneTitle = (a: { title: string }, b: { title: string }) => a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
+
+/** Whether two of the hand-overs to start have one title, or come from one session: the PM is asked to compare them. */
+export function hasAlikeHandoffs(held: readonly PendingHandoff[]): boolean {
+  return held.some((one, i) => held.slice(i + 1).some(other => isOfOneTitle(one, other) || isSameId(one.from, other.from)))
+}
+
+const joined = (was: string[] | undefined, ids: (string | undefined)[]) => [...new Set([...(was ?? []), ...ids.filter(id => id !== undefined)])]
+
+/** `one`, noting the sessions started that may be for it. */
+export function withStarted(one: PendingHandoff, ids: string[]): PendingHandoff {
+  return ids.length ? { ...one, others: joined(one.others, ids) } : one
+}
+
+const isNamed = (title: string, names: (string | undefined)[]) => names.some(name => name?.trim() === title.trim())
+
+/** The sessions known by a hand-over's title as it is held: what they do later does not say that it was started (T-159). */
+export function sessionsTitled(title: string, list: Session[], tracks: Record<string, Track>, pmId: string | null): string[] {
+  const ids = [...list.filter(s => isNamed(title, [s.title, tracks[s.id]?.title])).map(s => s.id), ...Object.keys(tracks).filter(id => isNamed(title, [tracks[id]?.title]))]
+
+  return [...new Set(ids)].filter(id => !isSameId(id, pmId))
+}
+
+/** The PM's hand-overs to start of `one`'s title, itself among them. */
+const alikeOf = (one: PendingHandoff, input: BoardInput) => ((input.pmId ? input.tracks[input.pmId] : undefined)?.pendingHandoffs ?? []).filter(other => isOfOneTitle(one, other))
+
+/**
+ * The sessions of a hand-over's title, other than the PM, that did something after it was held, perhaps archived since:
+ * not the one it comes from (recorded with it, T-60, or named by a PM's brief), nor those known not to be for it (T-159).
+ */
+export function startedLike(one: PendingHandoff, input: BoardInput): string[] {
+  const sessions = [...(input.everyone ?? input.sessions), ...input.sessions, ...(input.archived ?? [])]
+  const known = [input.pmId, one.from ?? handoverFromOf(one.prompt), ...(one.others ?? []), ...(one.sources ?? []), ...alikeOf(one, input).map(other => other.from)]
+  const found = sessions.filter(s => {
+    if (known.some(id => isSameId(id, s.id))) return false
+    const track = input.tracks[s.id]
+    const activeAt = Math.max(Date.parse(s.lastActivityAt) || 0, track?.turnAt ?? 0, track?.reportAt ?? 0)
+
+    return isNamed(one.title, [s.title, track?.title]) && activeAt > one.at
+  })
+
+  return [...new Set(found.map(s => s.id))]
 }
 
 /**
- * Whether a hand-over the PM still holds as one to start no longer is (T-59): a session of its title, other than the
- * PM, did something after it was held (the new session was started, perhaps archived since); or the work items its
- * title and brief name (T-12) are all done or dropped, the last of them after it was held. Otherwise, as when nothing
- * says either, it still waits to start.
+ * Whether a hand-over the PM still holds as one to start no longer is (T-59): a session of its title did something
+ * after it was held (`startedLike`: the new session was started), and no other held has that title, whose session it
+ * may as well be (T-159); or the work items its title and brief name (T-12) are all done or dropped, the last of them
+ * after it was held. Otherwise, as when nothing says either, it still waits to start.
  */
 export function isHandoffSettled(one: PendingHandoff, input: BoardInput): boolean {
-  const title = one.title.trim()
-  const sessions = [...(input.everyone ?? input.sessions), ...input.sessions, ...(input.archived ?? [])]
-  // The session the hand-over comes from (recorded with it, T-60, or named by a PM's brief) is not the new one; nor are
-  // those of another hand-over of the same title: where that comes from, and what was started for it (T-159).
-  const pm = input.pmId ? input.tracks[input.pmId] : undefined
-  const alike = (pm?.pendingHandoffs ?? []).filter(other => other.title.trim() === title)
-  const known = [one.from ?? handoverFromOf(one.prompt), ...(one.others ?? []), ...(one.sources ?? []), ...alike.map(other => other.from)]
-  const isStarted = sessions.some(s => {
-    if ((input.pmId && isSameId(s.id, input.pmId)) || known.some(id => !!id && isSameId(id, s.id))) return false
-    const track = input.tracks[s.id]
-    const named = [s.title, track?.title].some(name => name?.trim() === title)
-    const activeAt = Math.max(Date.parse(s.lastActivityAt) || 0, track?.turnAt ?? 0, track?.reportAt ?? 0)
-
-    return named && activeAt > one.at
-  })
-  if (isStarted) return true
+  if (alikeOf(one, input).length < 2 && startedLike(one, input).length > 0) return true
   const codes = itemCodesIn(`${one.title} ${one.prompt}`)
   const items = input.ledger.filter(item => codes.includes(item.id))
 
@@ -1935,133 +1964,73 @@ export function handoverSourceOf(
   )
 }
 
-/** Files a brief may name that are the project's rules, not the notes of one hand-over. */
-const PROJECT_DOC = /(?:^|[/ ])(?:claude|agents|contributing|changelog|readme(?:\.[\w-]+)?)\.md$|(?:guideline|準則)[^/]*$/
-
-/** Chinese written right before a path, with no space between: `先讀notes/t11.md`, `先讀/Users/dev/t11.md`, `先讀t11.md`. */
-const GLUED = /^[^/]*[^\x00-\x7f/](?=[a-z0-9_~.][^/]*\/|\/[^/]+\/)|^[^\x00-\x7f]+(?=[a-z][\x21-\x7e]*$)/
-
-/** A path to its end, with what is written right before it. Only one from a drive on may hold spaces. */
-const PATH = /(?:[a-z]:\/[^\n"'`<>|*?:，。；、「」]*|[^\s"'`<>|*?:,;，。；：、「」『』（）()]+)\.(?:md|txt)$/i
-const PATH_MAX = 260
-
-/** The files a brief names, as paths alike however they are written: `C:\notes\t12.md` and `c:/notes/t12.md`. */
-function notesIn(prompt: string): string[] {
-  const text = prompt.replace(/\\+/g, '/')
-  const paths: string[] = []
-  let after = 0
-  // Back from where each ends, no further than a path is long: a long run of letters is not read over and over.
-  for (const { index, 0: ending } of text.matchAll(/\.(?:md|txt)\b/gi)) {
-    const end = index + ending.length
-    const path = PATH.exec(text.slice(Math.max(after, end - PATH_MAX), end))?.[0]
-    if (path) paths.push(path)
-    after = end
-  }
-  const plain = (path: string) => path.toLowerCase().replace(GLUED, '').replace(/^(?:(?:~|\.\.?)\/)+/, '').replace(/^(?:\/mnt)?\/([a-z])\//, '$1:/')
-
-  return [...new Set(paths.map(plain))].filter(path => !PROJECT_DOC.test(path))
-}
-
 type Brief = Pick<PendingHandoff, 'title' | 'prompt' | 'from'>
 
-/** A brief with what tells it from another, read once however many it is compared with. */
-type ReadBrief<T extends Brief = Brief> = { one: T; title: string; text: string; notes: string[]; titleItems: number[]; items: number[] }
+/** A brief as it is compared with others: read once, however many they are. */
+type ReadBrief<T extends Brief = Brief> = { one: T; text: string; codes: number[] }
 
-const readBrief = <T extends Brief>(one: T): ReadBrief<T> => ({
-  one,
-  title: one.title.trim().toLowerCase(),
-  text: flat(one.prompt),
-  notes: notesIn(one.prompt),
-  titleItems: itemCodesIn(one.title),
-  items: itemCodesIn(`${one.title} ${one.prompt}`),
-})
-
-/** Whether `path` says which file `short` is: itself, or where it is as well (`c:/notes/t12.md` for `t12.md`). */
-const isPathOf = (path: string, short: string) => path === short || path.endsWith(`/${short}`) || path.endsWith(` ${short}`)
-const isSamePath = (a: string, b: string) => isPathOf(a, b) || isPathOf(b, a)
-const isSameItem = (a: number, b: number) => a === b
-
-/** Whether each of the two has what the other lacks: then they are of two hand-overs, whatever they share. */
-function areApart<T>(a: T[], b: T[], isSame: (a: T, b: T) => boolean): boolean {
-  const hasOwn = (some: T[], others: T[]) => some.some(one => !others.some(other => isSame(one, other)))
-
-  return hasOwn(a, b) && hasOwn(b, a)
-}
+const readBrief = <T extends Brief>(one: T): ReadBrief<T> => ({ one, text: flat(one.prompt), codes: itemCodesIn(one.title) })
 
 const isOfOneSource = (a: ReadBrief, b: ReadBrief) => isSameId(a.one.from, b.one.from)
-/** Whether two briefs are known to come from two sessions, or to be of other work items. */
-const areOthers = (a: ReadBrief, b: ReadBrief) =>
-  (!!a.one.from && !!b.one.from && !isOfOneSource(a, b)) || areApart(a.titleItems, b.titleItems, isSameItem) || areApart(a.items, b.items, isSameItem)
+const areOfTwoSources = (a: ReadBrief, b: ReadBrief) => !!a.one.from && !!b.one.from && !isOfOneSource(a, b)
+/** Whether both titles name work items, and not the same ones. */
+const areOfOtherItems = (a: ReadBrief, b: ReadBrief) => a.codes.length > 0 && b.codes.length > 0 && (a.codes.length !== b.codes.length || a.codes.some(code => !b.codes.includes(code)))
 
 /** Whether `a` is the beginning of `b`, cut short with an ellipsis, as the PM is shown a long brief. */
 function isCutOf(a: ReadBrief, b: ReadBrief): boolean {
   const bare = a.text.replace(/(?:…|\.{3})$/, '')
 
-  return a.title === b.title && bare !== a.text && bare.length >= 40 && b.text.startsWith(bare)
-}
-
-/** The same words under any title, or one of the two cut short. */
-const isSameText = (a: ReadBrief, b: ReadBrief) => a.text === b.text || isCutOf(a, b) || isCutOf(b, a)
-
-/** Whether nothing `b` has is missing in `a`: each file and work item it names is there, and no fewer words are. */
-const covers = (a: ReadBrief, b: ReadBrief) =>
-  a.text.length >= b.text.length && b.notes.every(note => a.notes.some(path => isPathOf(path, note))) && b.items.every(item => a.items.includes(item))
-
-/** Whether `b`, in other words, surely is of the hand-over `a` is: of one title, and `a` has all of it, a file at the least. */
-const surelyCovers = (a: ReadBrief, b: ReadBrief) => a.title === b.title && b.notes.length > 0 && covers(a, b)
-
-/** The one of `held` most like `brief`: by its words (cut short, perhaps), else where it comes from, else its files; the oldest of those alike. */
-function mostAlike<T extends Brief>(brief: ReadBrief, held: ReadBrief<T>[]): ReadBrief<T> | undefined {
-  const likeness = (one: ReadBrief) =>
-    (one.text === brief.text ? 8 : isSameText(one, brief) ? 4 : 0) + (isOfOneSource(one, brief) ? 2 : 0) + (one.notes.some(a => brief.notes.some(b => isSamePath(a, b))) ? 1 : 0)
-
-  return held.map(one => ({ one, by: likeness(one) })).sort((a, b) => b.by - a.by)[0]?.one
+  return isOfOneTitle(a.one, b.one) && bare !== a.text && bare.length >= 40 && b.text.startsWith(bare)
 }
 
 /**
- * The PM's hand-overs to start, with one more that was not started (T-159). To lose one is worse than to list one twice,
- * so it is listed unless it surely is one held already: the same words, perhaps cut short; or the same title, where one
- * of the two names a file and the other has all it has (`surelyCovers`), and is kept. Where it may take the place of any
- * of several, it takes none.
+ * Whether two briefs are of one hand-over (T-159): the very same words, or one of the two cut short under the same
+ * title, and nothing known tells them apart. Nothing is read out of other words: to lose a hand-over is worse than to
+ * list one twice.
+ */
+const isSameBrief = (a: ReadBrief, b: ReadBrief) => !areOfTwoSources(a, b) && !areOfOtherItems(a, b) && (a.text === b.text || isCutOf(a, b) || isCutOf(b, a))
+
+/**
+ * The PM's hand-overs to start, with one more that was not started: listed too, unless it is one held already
+ * (`isSameBrief`), of which the whole brief is kept. Where it may be any of several, it takes the place of none.
  */
 export function withPendingHandoff(held: readonly PendingHandoff[], entry: PendingHandoff): PendingHandoff[] {
   const brief = readBrief(entry)
-  const same = held.map(readBrief).filter(one => !areOthers(one, brief) && (isSameText(one, brief) || surelyCovers(one, brief) || surelyCovers(brief, one)))
-  const was = mostAlike(brief, same)
-  if (!was) return [...held, entry]
-  if (same.length > 1 && !isSameText(was, brief)) return same.some(one => surelyCovers(one, brief)) ? [...held] : [...held, entry]
-  const isMore = isCutOf(was, brief) || (!isCutOf(brief, was) && covers(brief, was) && !covers(was, brief))
+  const same = held.map(readBrief).filter(one => isSameBrief(one, brief))
+  if (same.length > 1 && same.some(one => one.text === brief.text || isCutOf(brief, one))) return [...held]
+  if (same.length !== 1) {
+    // What was started before for one of its title is not this one's either (isHandoffSettled).
+    const sources = joined(entry.sources, held.filter(one => isOfOneTitle(one, entry)).flatMap(one => [...(one.others ?? []), ...(one.sources ?? [])]))
+
+    return [...held, { ...entry, ...(sources.length ? { sources } : {}) }]
+  }
+  const was = same[0]!
   const from = entry.from ?? was.one.from
 
-  return held.map(one => (one === was.one ? { ...one, ...(isMore ? { title: entry.title, prompt: entry.prompt } : {}), at: entry.at, ...(from ? { from } : {}) } : one))
+  return held.map(one => (one === was.one ? { ...one, ...(isCutOf(was, brief) ? { prompt: entry.prompt } : {}), at: entry.at, ...(from ? { from } : {}) } : one))
 }
 
 /**
- * The PM's hand-overs left to start once `brief` was started as session `id`: less one at most, the most alike. Its very
- * title and words are its own, wherever it now seems to come from. In other words, one of its title is the same only where
- * both come from one session, or all files one of them names are in the other. Any other of its title stays, and notes
- * what was started: the PM compares.
+ * The PM's hand-overs left to start once `brief` was started as session `id` (null, where the answer named none): less
+ * one at most. That is the one of its title and words, wherever it now seems to come from; else the only one that is
+ * the same (`isSameBrief`); else, in other words, the only one of its title known to come from the same session. Any
+ * other that may be the one started stays, and notes the session: the PM compares.
  */
 export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Brief, id: string | null): PendingHandoff[] {
   const its = readBrief(brief)
-  const isIts = (one: ReadBrief) => {
-    if (one.title === its.title && one.text === its.text) return true
-    if (areOthers(one, its)) return false
+  const rows = held.map(readBrief)
+  const only = (found: ReadBrief<PendingHandoff>[]) => (found.length === 1 ? found[0] : undefined)
+  const own = rows.filter(one => isOfOneTitle(one.one, brief) && one.text === its.text)
+  const same = rows.filter(one => isSameBrief(one, its))
+  const started = own.length ? (own.find(one => isOfOneSource(one, its)) ?? own[0]) : same.length ? only(same) : only(rows.filter(one => isOfOneTitle(one.one, brief) && isOfOneSource(one, its)))
 
-    const isOfTheseFiles = one.notes.length > 0 && its.notes.length > 0 && !areApart(one.notes, its.notes, isSamePath)
-
-    return isSameText(one, its) || (one.title === its.title && (isOfOneSource(one, its) || isOfTheseFiles))
-  }
-  const started = mostAlike(its, held.map(readBrief).filter(isIts))?.one
-  const add = (was: string[] | undefined, ids: (string | null | undefined)[]) => [...new Set([...(was ?? []), ...ids.filter(one => typeof one === 'string')])]
-
-  return held
+  return rows
     .filter(one => one !== started)
-    .map(one => {
-      if (one.title.trim().toLowerCase() !== its.title) return one
-      const [others, sources] = [add(one.others, [id]), add(one.sources, [brief.from, started?.from])]
+    .map(row => {
+      if (!isOfOneTitle(row.one, brief) && !isOfOneSource(row, its) && !same.includes(row)) return row.one
+      const sources = joined(row.one.sources, [brief.from, started?.one.from])
 
-      return { ...one, ...(others.length ? { others } : {}), ...(sources.length ? { sources } : {}) }
+      return { ...withStarted(row.one, [id ?? UNKNOWN_ID]), ...(sources.length ? { sources } : {}) }
     })
 }
 

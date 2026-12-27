@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Me, ProjectFile, Session, Sessions, Track } from '../types'
+import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
 import { MGMT, askMine, changeMine, claim, dataDir, getMine, identify, openProject, readCopy, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
@@ -32,7 +32,7 @@ import {
   withoutAutoCompact,
 } from './context'
 import type { ContextMark, UsageLike } from './context'
-import { clip, handoverSourceOf, hasAlikeTitles, isHandoffSettled, projectKey, sessionName, startedAlikeText, withPendingHandoff, withoutStartedHandoff } from './sessions'
+import { clip, handoverSourceOf, hasAlikeHandoffs, isHandoffSettled, projectKey, sessionName, sessionsTitled, startedAlikeText, startedLike, withPendingHandoff, withStarted, withoutStartedHandoff } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
 import { fromBase64 } from './sha256'
@@ -45,6 +45,8 @@ const sessions = atom({ plugin: 'project-pm', key: 'sessions' } as const, { list
 const tracks = atom({ plugin: 'project-pm', key: 'tracks' } as const, {} as Record<string, Track>)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, ContextMark>)
+/** The sessions this one started of late, by title: the app may not list them yet when a hand-over of the title is held (T-159). */
+const startedLately = atom({ plugin: 'project-pm', key: 'startedLately' } as const, [] as { title: string; id: string }[])
 
 /** The window the pane's last-resort button sets in the project's settings.local.json: Claude Code then compacts there itself. */
 export const BUTTON_WINDOW = 300_000
@@ -231,7 +233,7 @@ export async function quotaSections($: EngineInterface): Promise<Section[]> {
   const pending = getMine()?.pendingHandoffs ?? []
   if (pending.length) {
     const list = pending.map(one => t('context.pendingItem', { title: one.title, prompt: clip(one.prompt, 600) }) + startedAlikeText(one)).join('\n')
-    out.push({ id: 'project-pm:pending-handoffs', text: t('context.pending', { list }) + (hasAlikeTitles(pending) ? `\n${t('context.pendingAlike')}` : ''), scope: 'session' })
+    out.push({ id: 'project-pm:pending-handoffs', text: t('context.pending', { list }) + (hasAlikeHandoffs(pending) ? `\n${t('context.pendingAlike')}` : ''), scope: 'session' })
   }
 
   return out
@@ -374,15 +376,17 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   const isOwn = handoverFromOf(prompt) === self.id
   const now = await $.clock.now()
   // The session it comes from, recorded so that its own activity is never taken for the new one's (T-60).
-  const list = (await read($, sessions)).list.filter(one => projectKey(one.cwd) === self.projectKey)
+  const everyone = (await read($, sessions)).list
+  const list = everyone.filter(one => projectKey(one.cwd) === self.projectKey)
   const project = (await read($, projects))[self.projectKey]
   const from = handoverSourceOf({ title, prompt }, list, await read($, tracks), project?.ledger ?? [], getMine()?.handoffAsked, self.id)
   const brief = { title, prompt, ...(from ? { from } : {}) }
   // Started, with a local id or without one (a cloud session; T-60): not a hand-over to start again.
   if (!isUnstarted(result)) {
+    // A cloud session is noted by its own id.
+    const started = id ?? /\bsession_[0-9a-z]+/i.exec(answer)?.[0] ?? null
+    if (started) await update($, startedLately, was => [...was, { title, id: started }].slice(-50))
     await changeMine($, track => {
-      // A cloud session is noted by its own id; one whose answer names none, as unknown.
-      const started = id ?? /\bsession_[0-9a-z]+/i.exec(answer)?.[0] ?? '?'
       const pending = withoutStartedHandoff(track.pendingHandoffs ?? [], brief, started)
       const next: Track = { ...track, pendingHandoffs: pending }
       if (!pending.length) delete next.pendingHandoffs
@@ -394,7 +398,11 @@ export async function afterStartSession($: EngineInterface, input: Record<string
     return
   }
   if (isOwn || !isHandoverBrief(prompt)) return
-  await changeMine($, track => ({ ...track, pendingHandoffs: withPendingHandoff(track.pendingHandoffs ?? [], { ...brief, at: now }) }))
+  // A session of its title that is there already is not the one it is to start (T-159).
+  const lately = (await read($, startedLately)).filter(one => one.title === title).map(one => one.id)
+  const sources = [...new Set([...sessionsTitled(title, everyone, await read($, tracks), self.id), ...lately])]
+  const entry = { ...brief, at: now, ...(sources.length ? { sources } : {}) }
+  await changeMine($, track => ({ ...track, pendingHandoffs: withPendingHandoff(track.pendingHandoffs ?? [], entry) }))
 }
 
 /** How long a hand-over may wait to start before it is dropped as stale (T-60): its work items stay on the ledger. */
@@ -402,7 +410,8 @@ export const PENDING_HANDOFF_MS = 7 * 24 * 3_600_000
 
 /**
  * The PM's hand-overs to start, less those settled (isHandoffSettled: the new session was started some other way, or
- * the work items it names are closed) and those held longer than PENDING_HANDOFF_MS (T-60). Written only on a change.
+ * the work items it names are closed) and those held longer than PENDING_HANDOFF_MS (T-60). One that stays notes the
+ * sessions of its title at work since, which may be for it or for another of that title (T-159). Written only on a change.
  */
 async function prunePendingHandoffs($: EngineInterface, self: Me) {
   const pending = getMine()?.pendingHandoffs ?? []
@@ -421,11 +430,18 @@ async function prunePendingHandoffs($: EngineInterface, self: Me) {
     isIncludingDone: false,
     pmId: self.id,
   }
-  const dropped = pending.filter(one => input.now - one.at >= PENDING_HANDOFF_MS || isHandoffSettled(one, input))
-  if (!dropped.length) return
+  const isOver = (one: PendingHandoff) => input.now - one.at >= PENDING_HANDOFF_MS || isHandoffSettled(one, input)
+  // Judged as they were read: one held or noted since is left as it is.
+  const judged = pending.map(one => ({ one, isOver: isOver(one), started: startedLike(one, input) }))
+  if (!judged.some(row => row.isOver || row.started.length)) return
   await changeMine($, track => {
-    const next: Track = { ...track, pendingHandoffs: (track.pendingHandoffs ?? []).filter(one => !dropped.some(d => d.prompt === one.prompt && d.at === one.at)) }
-    if (!next.pendingHandoffs!.length) delete next.pendingHandoffs
+    const left = (track.pendingHandoffs ?? []).flatMap(one => {
+      const row = judged.find(({ one: was }) => was.at === one.at && was.prompt === one.prompt && was.title === one.title && was.from === one.from)
+
+      return row?.isOver ? [] : [withStarted(one, row?.started ?? [])]
+    })
+    const next: Track = { ...track, pendingHandoffs: left }
+    if (!left.length) delete next.pendingHandoffs
 
     return next
   })

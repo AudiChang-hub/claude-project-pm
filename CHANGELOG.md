@@ -15,7 +15,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - **The creature's body** in the PM's band (T-160): stamina is the battery, food what is left of your 5-hour quota, heat the processor Claude uses, each turning amber, with a word where there is room, when it is low, nearly out or high. A figure that cannot be read, or is over 30 minutes old, is left out. While power-saving mode holds new work the creature sleeps: dimmed, its eyes shut, with a line on why and that it wakes at 75%. The terminal, which draws no picture, has the same in words. With the board closed, the PM's session reads the quota as each of its turns ends and looks at the computer then at most once in 10 minutes; an idle PM reads neither.
 
 ### Fixed
-- A hand-over the PM could not start and tried again is listed once as one to start when it surely is the same one; in doubt both stay, and the PM is told to compare those of the same title. Starting one no longer takes others of its title off the list (T-159).
+- A hand-over the PM could not start and tried again is listed once only when its text is the same, or one is the other cut short; in other words, both stay listed. Starting one takes at most one off the list. The PM is told to compare those with the same title or from the same session, and which sessions were started that may be for one of them. With two of one title waiting, a session of that title no longer makes both disappear (T-159).
 
 ## [1.9.1] - 2026-12-27
 
