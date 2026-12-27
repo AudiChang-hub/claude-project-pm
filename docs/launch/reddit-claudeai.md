@@ -1,123 +1,171 @@
 # r/ClaudeAI draft
 
-A first-person share of what it is like to run many sessions at once, not a pitch. Fill in the two
-`[In your own words: …]` spots before posting, and delete the brackets.
+A first-person share by a solo maker, not a pitch. Written for v1.9.0 on 2026-12-27; every claim is
+backed by the README, its platform table, the CHANGELOG or [the PM's role](../pm-role.md).
 
-**Check the subreddit's current rules and flair before posting.** Reddit could not be read from the
-session that wrote this, so they were not verified. On https://www.reddit.com/r/ClaudeAI/about/rules
-look for: which flair fits a project you built (it has had a "Built with Claude" style flair),
-whether a self-promotion disclosure is required, and whether links must be free to try (this one
-is: MIT, no sign-up).
+**Before posting:**
 
-Attach `docs/images/overview.png` (the one-page overview) if the post type allows an image; otherwise
-the repository link shows it.
+- Post only after v1.9.0 is on the [Releases page](https://github.com/AudiChang-hub/claude-project-pm/releases).
+- **[Last check after the release]** `docs/images/overview.png` still says "v1.8.0" at the top. Use
+  the picture the release updates, and check that the *Limits* below still match the README's
+  platform table.
+- **Start with the short comment.** On 2026-12-27 the owner's Reddit account was new, with a karma of
+  1, so the full post waits until it has more than 100 (next section).
+
+## What the rules say
+
+Read on 2026-12-27 from the text of the subreddit's rules page and its pinned weekly thread, which
+the owner copied. If the rules have changed by the time of posting, the rules win.
+
+| Rule | This draft |
+| --- | --- |
+| Showing your own project is encouraged when you built it with Claude, or for Claude | First paragraph |
+| Describe what was built, what it does, and in detail how Claude helped | "What it does", "How Claude helped" |
+| Free to try, and the post says so | First paragraph |
+| Little promotional language, no referral links (a link to the project is fine) | One plain link, a *Limits* section |
+| **A post on the feed needs an account with more than 100 karma** | The owner checks this |
+| Use the flair that fits | "Built with Claude" |
+| Never ask for or arrange upvotes: an immediate permanent ban | See the steps |
+
+The rules don't mention text drafted with an AI, a minimum account age, or images.
+
+**With 100 karma or less:** don't post on the feed. Leave the short comment below in the pinned
+weekly thread "Show us what you've created with Claude!", which is meant for this. The karma line
+speaks of posts on the feed; whether comments have a limit of their own is not stated.
 
 ---
 
-## Title
+## Title (pick one)
 
 ```
-I kept losing track of my parallel Claude Code sessions, so I had Claude Code build a PM session to watch the others
+I had Claude Code build a PM session that watches my other Claude Code sessions and checks whether "done" is really done
+```
+
+```
+Running several Claude Code sessions at once? I made a free, open-source PM that keeps track of them
 ```
 
 ## Body
 
 ```
-Upfront: this was built with Claude Code, and the repo has been developed the same way it works.
-One "PM" session takes my requests, hands each one to a sub-session, and checks the work before
-calling it done. I mostly talked to the PM.
+I'm a solo maker, and I built this with Claude Code. It's free, open source (MIT), and there's no sign-up.
 
-[In your own words: one sentence on why you started running many sessions at once, or what made you
-want this.]
+**The problem.** With several Claude Code sessions open on one project, work slips. One asks a question and sits there. One stops with steps left. One says "CI is running, I'll deploy after," and nobody checks. Each ticks off its own checklist whether the work is finished or not, so if you're not an engineer, it's hard to tell what "done" means.
 
-What kept slipping with several sessions open on one project (mostly a business app I'm building):
+I wanted someone to check the work for me.
 
-- A session asked me a question, and I didn't notice for an hour.
-- A session stopped with steps of its plan left, and nothing said so.
-- A session said "CI is running, I'll deploy once it passes," and nobody came back to check.
-- Every session ticks its whole checklist when its turn ends, so the sidebar looked done when the
-  work wasn't.
+**What it does.** Project PM turns one session into the PM, and you talk to that one. It:
 
-So the PM keeps a board of every session in the project (what's waiting on me first) and a ledger
-of what I asked for. Progress is counted from the ledger, not from the sessions' own checklists.
+- keeps a list of everything you ask for and hands the work to other sessions or background agents
+- shows a board with whatever is waiting on you first
+- sends a separate QA agent to check changes before a release (it checks very small fixes itself), and won't close unchecked work unless you agree
+- shows each item's progress in percent, counted from steps it has passed, not a guess at time left
 
-The part I didn't expect: most of the fixes came from actually using it, on itself and on that app.
+**How Claude helped.** Claude Code wrote the code, the tests and the docs. I decide what to build, choose between the options it gives me, and try the result in the desktop app. The project also runs on itself: one session is its PM, other sessions and agents make the changes, and a separate agent checks them before a release.
 
-- "CI is still running" was being treated as done. Now that session stays "waiting on CI" until
-  GitHub says the run passed, and the PM won't close the work item before then.
-- Work that was committed but not pushed or deployed showed as "ended." Now it has its own "not
-  released" status and stays open.
-- A session waiting on its own background tests showed as "stopped halfway."
-- A report that merely quoted a status name like "waiting on CI" was read as if CI were still
-  running.
+**Two things real use taught me**
 
-Each time, the PM handed the fix to a sub-session, then checked the board again before closing the
-item.
+- "CI is still running" used to count as done. Now it has to pass first.
+- A session cut off by its usage limit used to show as "ended," so nobody went back to it. Now it's listed as needing attention.
 
-The latest version (v0.9.0) changed two things for me. Work isn't done on the developer's word any
-more: before a change is pushed, the PM sends an independent QA agent that sees only the diff and the
-acceptance criteria, and the ledger won't close the item without a pass. And the PM picks where work
-goes by measured cost: an open session only while it is warm and small, otherwise a new session or a
-background agent (v0.8.0 added those, each in its own git worktree).
+**Limits**
 
-[In your own words: one honest sentence about what it's been like, e.g. what changed in how you
-work, or what still bugs you.]
+- It's for Claude Code only, and the desktop app gets the most. The terminal version has the list, the QA gate and a board in your browser, but you set it up by hand, it doesn't check CI results, and it sees less of what sessions are doing.
+- Automatic updates are off by default, and you turn them on in the desktop app.
+- The terminal download isn't code-signed, so Windows or macOS may warn you.
+- The PM and its agents use your own Claude usage, and QA by an agent can still miss things.
 
-The board, the PM and its tools come in English and Traditional Chinese. It follows your system
-language, `/pm lang en` or `/pm lang zh-TW` switches, and it reads sessions' reports in either
-language whichever one it shows.
+Repo: https://github.com/AudiChang-hub/claude-project-pm
 
-Caveats: it needs the Claude Code desktop app (Code tab). Everything stays in local JSON files; the
-only network call is `gh` asking GitHub about CI with your own login.
+If you run several sessions, how do you check that "done" is really done?
+```
 
-It's open source (MIT) if you want to look or borrow the idea:
+## Short comment for the weekly thread
+
+```
+I built Project PM with Claude Code, for people who run several Claude Code sessions on one project. It's free and open source (MIT).
+
+One session becomes the PM, and you talk to that one. It keeps a list of everything you ask for, hands the work to other sessions, shows what's waiting on you, and has a separate agent check changes before a release. I made it because I wanted someone to check the work for me.
+
+Claude Code wrote the code, the tests and the docs. I decide what to build and try the result.
+
+It's for Claude Code only, works best in the desktop app, and uses your own Claude usage.
+
 https://github.com/AudiChang-hub/claude-project-pm
 
-How do you keep track when you run several sessions at once? Separate terminals, a notes file, a
-rule of only N at a time? Curious what works for other people.
+If you run several sessions, how do you check that "done" is really done?
 ```
 
 ---
 
 ## 繁中對照（給自己看，不發）
 
-### 標題
+### 標題（選一個）
 
-我常常搞不清楚同時開的多個 Claude Code Session 進度，所以讓 Claude Code 做了一個 PM Session 來盯其他 Session
+- 我請 Claude Code 做了一個 PM Session，幫我盯其他 Claude Code Session，確認「完成」是不是真的完成
+- 同時開好幾個 Claude Code Session 嗎？我做了一個免費、開源的 PM 來掌握它們
 
 ### 內文
 
-先說清楚：這是用 Claude Code 做的，而且這個 repo 本身的開發方式就是它的用法：由一個「PM」Session 接我的需求、把每件事交給子 Session，驗收過才算完成。我大多只跟 PM 說話。
+我是獨立製作者，這個工具是我用 Claude Code 做的。免費、開源（MIT），不用註冊。
 
-[用你自己的話：一句話說你為什麼開始同時開很多 Session，或是什麼讓你想做這個。]
+**問題。** 同一個專案開了好幾個 Claude Code Session，工作就會漏掉。有的問了問題就停在那裡；有的還剩幾步就停了；有的說「CI 在跑，之後我再部署」，卻沒有人回頭確認。每個 Session 都會把自己的清單勾完，不管工作做完了沒，所以如果你不是工程師，很難判斷「完成」是什麼意思。
 
-同一個專案開了好幾個 Session（大多是我在做的一個商業應用程式）時，常漏掉的事：
+我想有人幫我檢查。
 
-- 某個 Session 問了我問題，我一個小時後才發現。
-- 某個 Session 計畫還剩幾步就停了，沒有任何提示。
-- 某個 Session 說「CI 在跑，通過後我再部署」，然後沒人回頭確認。
-- 每個 Session 收尾時都會把自己的清單全部勾掉，所以側欄看起來做完了，其實沒有。
+**它做什麼。** Project PM 讓其中一個 Session 當 PM，你只跟它說話。它會：
 
-所以 PM 會維護一個看板，列出專案裡每個 Session（等我回覆的排最前面），以及一份我交辦事項的清單。進度以這份清單計算，不看各 Session 自己的勾選清單。
+- 把你交代的每件事記成清單，再把工作交給其他 Session 或背景 Agent
+- 顯示一個看板，正在等你的事排最前面
+- 發布前派另一個驗收 Agent 檢查改動（很小的修正由它自己檢查）；沒檢查過的工作，除非你同意，否則不會結案
+- 用百分比顯示每一項的進度，依已經走完的步驟計算，不是猜還要多久
 
-沒想到的是：大部分的修正都是實際使用時發現的，用在它自己身上，也用在那個應用程式上。
+**Claude 怎麼幫忙。** 程式、測試和文件都是 Claude Code 寫的。我決定要做什麼、在它給的選項裡選一個，再到桌面版實際試用。這個專案也用自己管理自己：一個 Session 當 PM，其他 Session 和 Agent 動手改，發布前再由另一個 Agent 檢查。
 
-- 「CI 還在跑」曾被當成完成。現在那個 Session 會維持「等待 CI」，直到 GitHub 確認那次執行通過；在那之前 PM 不會讓工作項目結案。
-- 已經 commit、但還沒 push 或部署的工作，曾顯示「已結束」。現在有獨立的「待發布」狀態，會一直維持未完成。
-- 在等自己背景測試的 Session，曾被顯示成「中途停下」。
-- 回報裡只是引用了「等待 CI」這個狀態名稱，就被當成 CI 還在跑。
+**實際使用後學到的兩件事**
 
-每次都是 PM 把修正交給子 Session，修完再回看板確認，才把那一項結案。
+- 「CI 還在跑」以前會被算成完成。現在一定要先通過。
+- 被用量上限中斷的 Session 以前會顯示成「已結束」，所以沒有人回去接手。現在會列在需要處理的事項裡。
 
-最新版（v0.9.0）對我來說有兩個改變。一是工作不再只憑開發者一句話就算完成：push 前 PM 會派一個獨立的驗收 agent，只給它 diff 和驗收條件，沒通過的項目交辦清單不讓結案。二是 PM 照實測的成本決定派給誰：既有 Session 要還熱、還不大才交給它，不然就開新 Session 或背景 agent（agent 是 v0.8.0 加入的，各在自己的 git worktree 裡作業）。
+**限制**
 
-[用你自己的話：一句誠實的話講使用感受，例如工作方式有什麼改變，或還有什麼讓你困擾。]
+- 只支援 Claude Code，而且桌面版的功能最完整。終端機版有清單、驗收關卡和瀏覽器裡的看板，但要自己動手設定、不會查 CI 結果，對各 Session 在做什麼也看得比較少。
+- 自動更新預設關閉，要在桌面版打開。
+- 終端機版的下載檔沒有程式碼簽章，Windows 或 macOS 可能會跳出警告。
+- PM 和它的 Agent 用的是你自己的 Claude 用量，而且 Agent 做的驗收還是可能有漏。
 
-看板、PM 和它的工具都有英文與繁體中文介面：預設跟隨系統語言，可以用 `/pm lang en` 或 `/pm lang zh-TW` 切換；不論顯示哪種語言，都讀得懂子 Session 用中文或英文寫的回報。
+專案網址：https://github.com/AudiChang-hub/claude-project-pm
 
-限制：需要 Claude Code 桌面版（Code 分頁）。資料都存在本機的 JSON 檔，唯一的網路呼叫是 `gh` 用你自己的登入向 GitHub 查 CI。
+如果你也同時開好幾個 Session，你怎麼確認「完成」是真的完成？
 
-開源（MIT），想看看或借用這個做法的話：
-https://github.com/AudiChang-hub/claude-project-pm
+### 每週置頂文用的短版留言
 
-你們同時開好幾個 Session 時，都怎麼掌握進度？分開的終端機、一份筆記、限制同時只開幾個？想聽聽大家的做法。
+我用 Claude Code 做了 Project PM，給同一個專案同時開好幾個 Claude Code Session 的人用。免費、開源（MIT）。
+
+其中一個 Session 當 PM，你只跟它說話。它把你交代的每件事記成清單、把工作交給其他 Session、顯示哪些事在等你，並在發布前請另一個 Agent 檢查改動。我做這個，是因為想有人幫我檢查。
+
+程式、測試和文件都是 Claude Code 寫的。我決定要做什麼，並實際試用。
+
+只支援 Claude Code，桌面版最完整，用的是你自己的 Claude 用量。
+
+（專案網址，和一句提問：你怎麼確認「完成」是真的完成？）
+
+---
+
+## 怎麼發
+
+1. 先確認 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)最上面是 v1.9.0。還不是就先不要發。
+2. 登入 Reddit，點右上角的頭像，進自己的個人檔案看 Karma。
+   - **超過 100**：照第 3 步以後發一篇貼文。
+   - **100 以下**：不要發貼文。打開 r/ClaudeAI 置頂的「Show us what you've created with Claude!」（每週會換一篇新的），把「Short comment for the weekly thread」方框裡的英文貼成留言，然後跳到第 9 步。
+3. 把「Body」從頭讀一遍，確認每一句都符合你的實際情況，不符合就改掉。
+4. 打開 https://www.reddit.com/r/ClaudeAI/submit ，選文字貼文。（Reddit 的畫面沒辦法事先確認，按鈕名稱可能和這裡寫的不同。）
+5. 標題欄（Title）：從「Title」的兩個標題選一個貼上。
+6. 內文欄（Body）：貼上「Body」方框裡的英文。如果畫面上直接出現 `**` 這種符號，把編輯器切換成 Markdown 模式再貼一次。
+7. 圖片：附上 `docs/images/overview.png`（要用 1.9.0 發布後的那一張）。文字貼文不能放圖就不放，專案網址裡看得到。
+8. 標籤（flair）選「Built with Claude」，從頭讀一遍，再按發布（Post）。
+9. 發出後：
+   - **機器人留言**：照它說的做，例如補標籤。貼文被自動移除時，不要馬上重發，先看它寫的原因。
+   - **版主說違規**：照他說的修改或刪文。不清楚就用「Message the mods」禮貌詢問一次，不要換標題再發。
+   - **有人提問**：用自己的話回答。不知道就說不知道；回報問題的，請他到專案的 Issues 頁面留言。
+   - 不要請人按讚或投票，也不要用別的帳號留言。這個版的規則寫明，操縱投票會立刻永久停權。
