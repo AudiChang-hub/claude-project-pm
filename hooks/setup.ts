@@ -538,6 +538,21 @@ export async function readInstallLog($: EngineInterface): Promise<{ log: object 
   return { log: copy.file }
 }
 
+/** What git last said of a project's hooks folder, and when. */
+const foldersSaid = new Map<string, { folder: string | null; at: number }>()
+
+/** The folder git takes a project's hooks from, or null where it does not say. An answer no older than `maxAge` ms is taken as it is. */
+export async function hooksFolder($: EngineInterface, projectPath: string, maxAge = 0): Promise<string | null> {
+  const now = await $.clock.now()
+  const said = foldersSaid.get(projectPath)
+  if (said && now - said.at < maxAge) return said.folder
+  const asked = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null)
+  const folder = (asked?.exitCode === 0 && asked.stdout.trim()) || null
+  foldersSaid.set(projectPath, { folder, at: now })
+
+  return folder
+}
+
 /**
  * The core's version this project's settings start now: the log's (installedCoreVersion), by the hooks folder git uses and
  * the settings folder Claude Code does, as the core judges it (core/src/install.ts installedVersion, T-143). Git is asked
@@ -545,8 +560,7 @@ export async function readInstallLog($: EngineInterface): Promise<{ log: object 
  */
 export async function coreVersionNow($: EngineInterface, log: unknown, projectPath: string, projectKey: string): Promise<string | null> {
   const folder = ((await $.env.get('CLAUDE_CONFIG_DIR'))?.trim() || `${await homeOf($)}/.claude`).replace(/[\\/]+$/, '')
-  const asked = hookMayTell(log, projectKey) ? await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null) : null
-  const hooksDir = asked?.exitCode === 0 ? asked.stdout.trim() : ''
+  const hooksDir = hookMayTell(log, projectKey) ? await hooksFolder($, projectPath) : null
 
   return installedCoreVersion(log, projectKey, { hook: hooksDir ? `${hooksDir}/pre-push` : null, settings: `${folder}/settings.json` })
 }

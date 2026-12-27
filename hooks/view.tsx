@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
@@ -14,6 +14,7 @@ import type { GoneOwner, Project, Status } from './sessions'
 import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJson, refresh, startPmSession } from './actions'
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
+import { lostCheckText } from './pushhook'
 import { openWebBoard } from './webboard'
 import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
@@ -36,6 +37,7 @@ const ciChecks = atom({ plugin: 'project-pm', key: 'ciChecks' } as const, {} as 
 const pushChecks = atom({ plugin: 'project-pm', key: 'pushChecks' } as const, {} as Record<string, PushCheck>)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
 const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
+const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
@@ -214,6 +216,7 @@ async function readPaneInputs($: EngineInterface) {
   const push = await read($, pushChecks)
   const files = await read($, projects)
   const wrong = await read($, troubles)
+  const lost = await read($, lostChecks)
   // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
   const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
   const liveFigures = await read($, liveContext)
@@ -221,7 +224,7 @@ async function readPaneInputs($: EngineInterface) {
   const held = await read($, heldOwners)
   const now = await $.clock.now()
 
-  return { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now }
+  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now }
 }
 type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -370,7 +373,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const { Box, Text, Button } = els
   const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
   const inputs = await readPaneInputs($)
-  const { self, state, words, all, files, wrong, myAgents, liveFigures, gone, now } = inputs
+  const { self, state, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
   const view = await read($, scope)
   const asking = await read($, confirm)
   const working = await read($, busy)
@@ -1049,11 +1052,14 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const endedTotal = shown.reduce((n, p) => n + ended(p.sessions).length, 0)
   const liveTotal = everyone.length - endedTotal
   const canClaim = !!self?.id && !self.isScratch && !self.isPm && !isAll && !pmFile?.pmId && !wrong[self.projectKey]?.blocked
-  // What is wrong with the shown projects' data files (T-113): one that cannot be read, and the damaged ones a sound copy stood in for.
+  // Whether git still runs the push check in the shown projects (T-150), then what is wrong with their data files
+  // (T-113): one that cannot be read, and the damaged ones a sound copy stood in for.
   const troubleLines = shown.flatMap(p => {
     const trouble = wrong[p.key]
+    const check = lost[p.key]
+    const checkLine = check ? [{ key: `${p.key}:push-check`, isBlocked: false, text: lostCheckText(check) }] : []
 
-    return trouble ? [...(trouble.blocked ? [{ key: `${p.key}:blocked`, isBlocked: true, text: blockedText(p.name, trouble.blocked) }] : []), ...trouble.damaged.map(one => ({ key: one.kept ?? one.file, isBlocked: false, text: damagedText(one) }))] : []
+    return !trouble ? checkLine : [...checkLine, ...(trouble.blocked ? [{ key: `${p.key}:blocked`, isBlocked: true, text: blockedText(p.name, trouble.blocked) }] : []), ...trouble.damaged.map(one => ({ key: one.kept ?? one.file, isBlocked: false, text: damagedText(one) }))]
   })
   // Every agent that is not done, and the done ones of the last hour.
   const listedAgents = shownAgents(myAgents, now, false)

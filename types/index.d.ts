@@ -399,6 +399,9 @@ export type AutoUpdate = {
   bytes: number | null
 }
 
+/** Git no longer runs the push check init put in (T-107): no hook where it takes them from, or another program's, of which that cannot be told. */
+export type LostCheck = { state: 'missing'; folder: string } | { state: 'unsure'; file: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'project-pm': {
@@ -411,6 +414,8 @@ declare module 'claude-code' {
       projects: Record<string, ProjectFile>
       /** What is wrong with a project's data files, by project (T-113); none for a sound one. */
       troubles: Record<string, ProjectTrouble>
+      /** The projects where git no longer runs the push check, or that cannot be told (T-150); none where it does. */
+      lostChecks: Record<string, LostCheck>
       /** The owners of open work items the app no longer lists, as they last stood (T-114). */
       goneOwners: Record<string, GoneOwner>
       scope: Scope

@@ -1,11 +1,12 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
 import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
 import { damagedText } from './projectfile'
+import { lostCheckText } from './pushhook'
 import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
@@ -1835,6 +1836,8 @@ export type BoardInput = {
   pmId?: string | null
   /** The project's damaged data files that a sound copy stood in for (T-113), on the mod's own board. */
   damaged?: DamagedFile[]
+  /** Git no longer runs the project's push check, or that cannot be told (T-150), on the mod's own board: the core adds its own. */
+  lostCheck?: LostCheck
 }
 
 /** The sessions past the hand-over threshold with work left, as "Needs attention" lists them, and the hand-overs to start (T-48). */
@@ -2208,7 +2211,7 @@ export function boardText(input: BoardInput): string {
   const breakdownAt = lines.length
 
   // A damaged copy of its data, first: a sound one stood in for it, and the last changes may be missing (T-113).
-  const attention: string[] = (input.damaged ?? []).map(damagedText)
+  const attention: string[] = [...(input.lostCheck ? [lostCheckText(input.lostCheck)] : []), ...(input.damaged ?? []).map(damagedText)]
   // Every project's work items, as each session's status reads them (boardStatusOf).
   const everyItem = ledgerViewsOf(input).all
   for (const r of rows) {

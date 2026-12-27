@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
 
-import type { AgentRecord, CiCheck, HeldOwner, KeyState, LastWord, LedgerItem, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import type { AgentRecord, CiCheck, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
@@ -105,6 +105,7 @@ const ciChecks = atom({ plugin: 'project-pm', key: 'ciChecks' } as const, {} as 
 const pushChecks = atom({ plugin: 'project-pm', key: 'pushChecks' } as const, {} as Record<string, PushCheck>)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
 const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
+const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
 const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
@@ -2290,6 +2291,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
   const self = await identify($)
   await refresh($, true, input.scope === 'all')
   const wrong = await read($, troubles)
+  const lostPushChecks = await read($, lostChecks)
   const state = await read($, sessions)
   if (state.error && state.list.length === 0) return t('board.cannotRead', { error: state.error })
   // The PM's own track as this copy holds it: its hand-overs waiting to start, its last compaction (T-48).
@@ -2343,6 +2345,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         thresholds: getThresholds(),
         pmId: files[p.key]?.pmId ?? null,
         damaged: trouble?.damaged,
+        lostCheck: lostPushChecks[p.key],
       })
     })
     .join('\n\n---\n\n')

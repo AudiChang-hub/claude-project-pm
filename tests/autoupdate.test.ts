@@ -70,10 +70,15 @@ type World = {
   config?: string
   /** When a file last changed, where that matters (T-135). */
   mtimes: Map<string, number>
+  /** Every file or folder that was looked up, and those that are links (T-150). */
+  looks: string[]
+  links: string[]
+  /** Off Windows: whether a file may be executed, as the shell says it (T-150). */
+  isExecutable?: boolean
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), looks: [], links: [], ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -119,8 +124,13 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return { value: undefined }
   })
-  on('fs.exists', ($, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  on('fs.exists', ($, e) => {
+    w.looks.push(e.path)
+
+    return { value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }
+  })
   on('fs.read', ($, e) => {
+    w.looks.push(e.path)
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -135,15 +145,18 @@ function world(on: On, given: Partial<World> = {}): World {
     return { value: undefined }
   })
   on('fs.stat', ($, e) => {
+    w.looks.push(e.path)
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
 
     return { value: { kind: 'file' as const, size: text.length, mtimeMs: w.mtimes.get(norm(e.path)) ?? 1, isLink: false } }
   })
   on('fs.list', ($, e) => {
+    w.looks.push(e.path)
     const dir = `${norm(e.path)}/`
+    const links = w.links.filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'other' as const, size: 0, mtimeMs: 0, isLink: true }))
 
-    return { value: [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const, size: files.get(k)!.length, mtimeMs: w.mtimes.get(k) ?? files.get(k)!.length, isLink: false })) }
+    return { value: [...links, ...[...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const, size: files.get(k)!.length, mtimeMs: w.mtimes.get(k) ?? files.get(k)!.length, isLink: false }))] }
   })
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
@@ -176,6 +189,7 @@ function world(on: On, given: Partial<World> = {}): World {
 
       return answer(said.state === 'failed' ? 1 : 0, JSON.stringify({ from: '1.1.0', version: '1.2.0', lines: [], notes: [], failed: [], ...said }))
     }
+    if (e.argv[0] === '/bin/sh') return answer(w.isExecutable ? 0 : 1, '')
     if (e.argv[0] === 'git' && e.argv.includes('--git-path')) {
       w.gits.push([e.init?.cwd ?? '', e.argv.slice(1).join(' ')])
 
@@ -2558,4 +2572,100 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([await isShown(ui, `${HOOK}\n${WHERE}\n${LINK}`), await isShown(ui, `• CLAUDE.md:\n${LINK}`), await saysOnce(ui, 'Acme section')]).toEqual([true, true, 0])
     await ui.unmount()
   })
+
+  // ── The push check git no longer runs, on the desktop board (T-150): the same rules as the core's, core/test/prepush.spec.ts ──
+
+  const pushCheck = (name: string, body: TestBody) => kitTest(`T-150 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: false } }, body)
+  const HOOKS_DIR = 'C:/acme-hooks'
+  const [HOOK_FILE, FOLDER] = [`${HOOKS_DIR}/pre-push`, 'C:\\acme-hooks']
+  const OURS = '#!/bin/sh\n# project-pm:start v1\n'
+  const THEIRS = '#!/bin/sh\nacme-lint\n'
+  const missing = isEn ? '[push check not in place] The folder git takes its hooks from now (C:\\acme-hooks) has no' : '[push 的檢查沒有裝好] git 現在用的 hook 資料夾（C:\\acme-hooks）裡沒有'
+  const unsure = (file: string) => (isEn ? `[push check may not be in place] git's pre-push hook (${file}) is not` : `[push 的檢查可能沒有裝好] git 的 pre-push hook（${file}）不是`)
+  const HEADING = isEn ? '## Needs attention' : '## 需要處理'
+  const checkedLog = (project = KEY, extra: object = {}) => JSON.stringify({ version: '1.2.0', entries: [{ ...newMcp, at: NOW }, { ...newHook, project, file: `${FOLDER}\\pre-push`, at: NOW }], ...extra })
+  const boardOf = async ($: Parameters<TestBody>[0]) => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  /** The warning on the pane, and right below the heading on the board the PM reads. */
+  const warns = async ($: Parameters<TestBody>[0], ui: Ui, text: string) => [await saysOnce(ui, text), (await boardOf($)).split(HEADING)[1]?.trimStart().startsWith(`- ${text}`) || (await boardOf($)).split(HEADING)[1]?.trimStart().startsWith(text)]
+  const says0 = async ($: Parameters<TestBody>[0], ui: Ui) => [await saysOnce(ui, isEn ? '[push check' : '[push 的檢查'), (await boardOf($)).includes(isEn ? '[push check' : '[push 的檢查')]
+
+  pushCheck('no hook where git takes them from: the desktop board says it first, and no more once it is back; git is asked every five minutes', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[LOG, checkedLog()]]), hooksDir: HOOKS_DIR })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    expect(await warns($, ui, missing)).toEqual([1, true])
+    await pass(clock, 9 * MINUTE)
+    expect(w.gits.length).toBe(2)
+    w.files.set(HOOK_FILE, OURS)
+    await pass(clock, 5 * MINUTE)
+    expect(await says0($, ui)).toEqual([0, false])
+    // Set up anew: looked at as soon as the record says so.
+    w.files.delete(HOOK_FILE)
+    w.mtimes.set(LOG, 2)
+    await pass(clock, MINUTE)
+    expect(await warns($, ui, missing)).toEqual([1, true])
+    await ui.unmount()
+  })
+
+  for (const [what, text, isSaid] of [
+    ['another program\'s that does not run the check', THEIRS, true],
+    ['another program\'s that runs the check', `${THEIRS}git pm check pre-push "$@"\n`, false],
+    ['init\'s', OURS, false],
+  ] as const) {
+    pushCheck(`the hook there is ${what}: ${isSaid ? 'it is said that this cannot be told' : 'nothing is said'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      world(on, { files: new Map([[LOG, checkedLog()], [HOOK_FILE, text]]), hooksDir: HOOKS_DIR })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect(isSaid ? await warns($, ui, unsure(`${FOLDER}\\pre-push`)) : await says0($, ui)).toEqual(isSaid ? [1, true] : [0, false])
+      await ui.unmount()
+    })
+  }
+
+  for (const isExecutable of [false, true]) {
+    pushCheck(`off Windows, init's hook that ${isExecutable ? 'may be executed says nothing' : 'may not be executed is one git skips'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      // Where this test itself runs on Windows, the engine reads the path from the drive it is on.
+      world(on, { files: new Map([[LOG, checkedLog()], ['/acme-hooks/pre-push', OURS], [HOOK_FILE, OURS]]), hooksDir: '/acme-hooks', isExecutable })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect(isExecutable ? await says0($, ui) : await warns($, ui, missing.replaceAll('C:\\acme-hooks', '/acme-hooks'))).toEqual(isExecutable ? [0, false] : [1, true])
+      await ui.unmount()
+    })
+  }
+
+  for (const isOwn of [true, false]) {
+    pushCheck(`several projects share the hooks folder, and another was set up last: ${isOwn ? 'this one goes by its own record' : 'one that was never set up says nothing'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const other = 'c:/users/dev/projects/acme blog'
+      const log = JSON.parse(checkedLog(other)) as { entries: object[] }
+      const own = { ...newHook, project: KEY, file: `${FOLDER}\\pre-push`, at: NOW }
+      const full = isOwn ? { ...log, entries: [...log.entries, { kind: 'alias', project: KEY, at: NOW }], projectHooks: [own] } : log
+      world(on, { files: new Map([[LOG, JSON.stringify(full)]]), hooksDir: HOOKS_DIR, core: () => listed })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect(isOwn ? await warns($, ui, missing) : await says0($, ui)).toEqual(isOwn ? [1, true] : [0, false])
+      await ui.unmount()
+    })
+  }
+
+  for (const [what, hooksDir] of [
+    ['on another computer', '//acme-host/hooks'],
+    ['behind a link in the project\'s own folder', `${PROJECT.replace(/\\/g, '/')}/.husky`],
+  ] as const) {
+    pushCheck(`a hook ${what} is never looked up: it is said that this cannot be told`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { files: new Map([[LOG, checkedLog()], [`${hooksDir}/pre-push`, OURS]]), hooksDir, links: [hooksDir] })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect([await warns($, ui, unsure(`${hooksDir.replace(/\//g, '\\')}\\pre-push`)), w.looks.filter(path => path.replace(/\\/g, '/').startsWith(hooksDir))]).toEqual([[1, true], []])
+      await ui.unmount()
+    })
+  }
 }

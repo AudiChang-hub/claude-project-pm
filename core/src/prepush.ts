@@ -9,7 +9,10 @@
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import type { HookRecord } from '../../hooks/pushhook'
+import { HOOK_MARKER, hookRecords, lostCheckIn } from '../../hooks/pushhook'
 import { itemCode } from '../../hooks/sessions'
+import type { LostCheck } from '../../types'
 import type { Run } from './host'
 import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
@@ -22,8 +25,7 @@ import { uuidv7 } from './identity'
 
 const ZERO = /^0+$/
 
-/** The line that marks a git hook as init's (install.ts writes it, SH_START). */
-export const HOOK_MARKER = '# project-pm:start v1'
+export { HOOK_MARKER, hookRecords }
 
 /** The commits of verdicts that let work out: a pass, or a skip with its reason; only those this repository holds. */
 export async function qaCommits(project: CoreProject, cwd: string, run: Run): Promise<string[]> {
@@ -217,29 +219,6 @@ export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
   return ((await run(['git', 'for-each-ref', '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
 }
 
-/** A project's own record of its pre-push hook, as init keeps it. */
-type HookRecord = { kind?: string; project?: string; file?: string; at?: number; existed?: boolean; baseline?: string[] }
-
-/**
- * The pre-push hooks init put in, each project's own (T-140). Several projects may share a hooks folder (core.hooksPath),
- * and `entries` holds one entry of each file, that of the project set up last: older cores write it so, over any other
- * project's. `kept` (the log's projectHooks) has one of each project besides, which those cores leave as it is; one of a
- * project they have taken out since, with no entry left, counts no more.
- */
-export function hookRecords<T extends HookRecord>(entries: T[], kept: T[] = []): T[] {
-  const isSame = (a: T, b: T) => a.project === b.project && a.file === b.file
-  const own = kept.filter(one => one.kind === 'prepush' && entries.some(e => !!one.project && e.project === one.project))
-  const rows = entries.filter(e => e.kind === 'prepush' && e.project)
-  // An older core gives its entry the remote branches another project had; that someone's hook was moved aside is so for all.
-  const whole = rows.map(row => {
-    const one = own.find(k => isSame(k, row))
-
-    return one ? { ...row, baseline: one.baseline, existed: !!(row.existed || one.existed) } : row
-  })
-
-  return [...whole, ...own.filter(one => !rows.some(row => isSame(one, row)))]
-}
-
 /**
  * When init put this project's pre-push hook in, where, and the remote branches then (install-log.json); null without
  * one. `note` is told where that log cannot be read (T-122).
@@ -265,12 +244,6 @@ async function hookText(file: string): Promise<string | null> {
   return readFile(real, 'utf8')
 }
 
-/** Whether a hook's text is init's, or calls the check itself (the program by its path, or the alias). */
-const runsCheck = (text: string | null) => !!text && (text.includes(HOOK_MARKER) || /(?:project-pm|\bgit\s+pm\b)[^\n]*\bcheck\s+pre-push\b/.test(commandsOf(text)))
-
-/** A script's lines without its comments. */
-const commandsOf = (text: string) => text.split('\n').filter(line => !/^\s*#/.test(line)).join('\n')
-
 /**
  * Whether git still runs the push check init put in (T-107): null when it does, or when git does not say where its
  * hooks are; `missing` when the folder git takes its hooks from (core.hooksPath may have been set since) has no
@@ -278,28 +251,13 @@ const commandsOf = (text: string) => text.split('\n').filter(line => !/^\s*#/.te
  * call, in the repository's main folder, so a linked worktree reads as the repository does. `installed`: where init
  * wrote the hook.
  */
-export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<{ state: 'missing'; folder: string } | { state: 'unsure'; file: string } | null> {
+export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<LostCheck | null> {
   const said = await run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path, GIT_TIMEOUT_MS)
   if (!said) return null
   const folder = resolve(said)
-  const file = join(folder, 'pre-push')
-  const isOurs = (other: string) => hookText(other).then(runsCheck, () => false)
-  try {
-    const text = await hookText(file)
-    if (text === null) return { state: 'missing', folder }
-    if (runsCheck(text)) return null
-    const commands = commandsOf(text)
-    // The hooks this one goes on to: one beside it by its name; pre-commit's, which it runs without naming; husky's, one
-    // folder up from its own; the repository's own from a folder elsewhere.
-    if (commands.includes('pre-push.local') && (await isOurs(`${file}.local`))) return null
-    if ((commands.includes('pre-push.legacy') || /\bpre-commit\b/.test(commands)) && (await isOurs(`${file}.legacy`))) return null
-    if (basename(folder) === '_' && (await isOurs(join(dirname(folder), 'pre-push')))) return null
-    if (installed && /(?:^|[\s/"'])hooks\/pre-push(?![\w.-])/m.test(commands) && (await isOurs(installed))) return null
-  } catch {
-    // There, but not to be read.
-  }
+  const above = basename(folder) === '_' ? join(dirname(folder), 'pre-push') : null
 
-  return { state: 'unsure', file }
+  return lostCheckIn({ folder, file: join(folder, 'pre-push'), above, installed }, hookText)
 }
 
 /** The board's text with one more line in its attention section (in place of its "none"). */

@@ -538,6 +538,7 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 3. 否則擋下，列出沒驗收的 commit 和對應的工作項目（從 `commits` 欄位找；找不到就寫「沒有對應的工作項目」）。
 4. 明確略過：`git pm skip "<理由>"`（就是 `project-pm skip`，見下面）。它把「這個 HEAD 略過 QA，理由是…」記進交辦清單（找得到對應項目就記在那一項，找不到就新增一項「未登記的 push」），然後 `git push` 就會通過。看板上會出現「略過 QA：理由」，事後看得到。這筆記成使用者的決定，所以只能由使用者在自己的終端機執行：環境變數有 `CLAUDECODE` 或 `CLAUDE_CODE_SESSION_ID`（Claude Code 開的 shell）時拒絕，不寫入，離開碼 1；Session 改請使用者執行，或請 PM 用 ledger 記錄略過（T-108）。
 5. `git push --no-verify` 會跳過所有 hook，沒辦法禁止。核心在下次看板更新時用 git 事實（第 1 層）發現「遠端有沒驗收的 commit」，列在需要處理，註明「push 時跳過了檢查」。
+6. git 後來改用別的 hook 資料夾，或那裡的 `pre-push` 看不出會不會執行檢查時，看板會提醒（T-107）。桌面版的面板和 mod 自己的 `board` 工具也會（T-150）：判斷規則和核心共用（`hooks/pushhook.ts`），由 mod 自己讀檔、問 git，不為此啟動約 100 MB 的核心；每 5 分鐘看一次，設定紀錄一有改動就在下一輪看。不在這台電腦磁碟上的路徑不去查；在 Windows 上，專案資料夾裡的連結也不跟過去，直接當作「看不出來」。
 
 用指令而不是環境變數，因為 Windows PowerShell 和 bash 設環境變數的寫法不同，Vibe Coder 照抄容易錯；一個指令在哪個終端機都一樣。
 

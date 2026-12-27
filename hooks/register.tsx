@@ -57,6 +57,7 @@ import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
+import { pushCheckRound } from './pushcheck'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { renderBand, renderPane } from './view'
@@ -252,6 +253,7 @@ async function start($: EngineInterface) {
     .catch(() => undefined))
   // On its own clock, and not waited for: getting the program may take minutes. Off, it does nothing (T-125).
   $.clock.every(POLL_MS, () => void autoUpdateRound($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`)))
+  $.clock.every(POLL_MS, () => void pushCheckRound($).catch(err => $.ui.log(`project-pm: push check: ${reason(err)}`)))
   refreshSoon($, 300)
   $.clock.after(1_000, () => void reloadIfUpdated($).catch(() => undefined))
   // The quota's first round (quota.ts) once the first round has the sessions; the poll's after that.
