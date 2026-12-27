@@ -20,6 +20,7 @@ import type { Done } from '../src/install'
 import { END, apply, binPath, claudeSection, deleteAfterExit, mcpLauncher, SECTION_LIMIT, START, init, readLog, shCommand, skillText, uninstall, withBlock, withoutBlock, writeLog } from '../src/install'
 import { NotPlainPathError } from '../src/localpath'
 import { ct } from '../src/messages'
+import { checkPrePush } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
 import { projectRefOf, resolveProject } from '../src/project'
 import { paths } from '../src/store'
@@ -2173,6 +2174,28 @@ for (const lang of LANGS) {
       assert.ok(out.notes.includes(ct('init.noClaude')))
       assert.ok(!out.applied.some(d => d.kind === 'mcp'))
       assert.ok(out.applied.some(d => d.kind === 'prepush'))
+    })
+
+    test('without a claude command, the note holds for a terminal and for the desktop app alone, and what the desktop mod records counts at a push (T-164)', async () => {
+      write(join(claude(), 'local-mods', 'project-pm', '.claude-plugin', 'plugin.json'), '{"name":"project-pm","version":"1.10.0"}\n')
+      const noClaude = fakeClaude(w.home, hostWith(), { installed: false })
+      const out = await init(ref, ie({ run: noClaude }), { yes: true, ci: false }, say)
+      assert.deepEqual(out.failed, [])
+      assert.ok(!out.applied.some(d => d.kind === 'mcp'))
+      // Nothing was added for the mod to use: init does not say that it uses it.
+      assert.ok(!out.notes.includes(ct('init.modOnCore')))
+      const note = out.notes.find(one => one === ct('init.noClaude'))
+      assert.ok(note)
+      for (const words of lang === 'en' ? ['desktop app', 'nothing to do', 'reads the same data', 'git pm open', 'in a terminal', 'run init again'] : ['桌面版', '不用處理', '同一份資料', 'git pm open', '終端機', '再執行一次 init']) assert.ok(note.includes(words), words)
+      // The mod goes on with tools of its own, which write its own copy of the project: the push check reads that one too.
+      const sha = w.commit('coupon.js', 'export const ACME10 = 0.1\n', 'Add the coupon field')
+      const item = { id: 1, text: 'Add the Acme coupon field', owner: null, status: 'open', note: '', createdAt: 1000, updatedAt: 2000 }
+      const byMod = (one: object) => write(paths(w.env).legacyProject(ref), JSON.stringify({ key: ref.key, name: ref.name, path: ref.path, pmId: 'local_pm', isDismissed: false, nextId: 2, ledger: [one] }))
+      const push = () => checkPrePush(ref, `refs/heads/main ${sha} refs/heads/main ${'0'.repeat(40)}\n`, hostWith(), w.env)
+      byMod(item)
+      assert.equal((await push()).ok, false)
+      byMod({ ...item, qa: { result: 'pass', by: 'agent:qa1', at: 2000, note: '', commit: sha } })
+      assert.equal((await push()).ok, true)
     })
 
     test('without claude on PATH, the Claude Code the desktop app bundles adds the MCP server (T-50)', { skip: process.platform === 'win32' ? false : 'the desktop app folder is a Windows one' }, async () => {

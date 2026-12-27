@@ -678,7 +678,8 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   if (!hasClaude) notes.push(ct('init.noClaude'))
   if (isOldMod) notes.push(ct('init.modInstalled'))
   else {
-    if (isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
+    // Without a claude command nothing is added for the mod to use: init.noClaude says how it goes on (T-164).
+    if (hasClaude && isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
     if (claude) {
       const existing = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
       if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
