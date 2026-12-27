@@ -50,11 +50,17 @@ Project PM 讓專案裡的一個 Session 擔任 PM。它即時掌握每個 Sessi
 /plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 ```
 
-或點提示框旁的 **+** → **Plugins** → **Add marketplace** → 輸入 `AudiChang-hub/claude-project-pm` → **Add plugin**。
+如果桌面版不接受這個指令，改在終端機執行下面這一行（終端機的 Claude Code 要 2.1.292 以上），再到桌面版開一個新的 Session；兩邊讀的是同一份外掛設定：
+
+```
+claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
+```
+
+之後要在桌面版查看、停用或移除：點提示框旁的 **+** → **Plugins** → **Manage plugins**。選單裡如果是 **Add plugins**，就選它。
 
 接著在專案裡新開一個 Session，讓它當 PM（按提示框上方的按鈕，或輸入 `/pm`），在看板最上面按**設定**，就完成了。改任何東西之前，看板會先列出會改哪些地方；按**移除設定**可以全部還原。沒有網路或下載失敗時，看板會說明原因，並提供**重試**按鈕。在還沒設定的專案打開看板時，會自動開始下載核心（約 100 MB）；按**設定**之前不會改任何東西。如果你之前在別的專案設定過、後來又改過 Project PM 的設定，看板會先列出會被蓋掉的改動，等你按**仍要設定**。
 
-保持更新：`claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**。核心比 mod 舊時，看板的設定卡片會顯示**更新**，按下才下載。如果更新會蓋掉你自己改過的東西，卡片會先列出來，等你按**仍要更新**。不想每次都按，可以在同一張卡片選**開啟自動更新**：之後這台電腦上每個已經設定好的專案都會自己換成新核心，在背景下載、核對 SHA256，等專案閒置時套用；失敗會還原，要改你沒同意過、或你自己改過的設定時，會先問你。預設是關閉的。不論哪一種更新，完成後請重新開啟已經開著的 Session（包括 PM），`/reload-plugins` 不會換掉核心；在那之前，看板（從這一版起）會在「需要處理」最上面提醒。
+保持更新：這類外掛要你自己打開自動更新，Claude Code 才會替你更新。在終端機執行 `claude`，輸入 `/plugin`，切到 **Marketplaces** 分頁，選 `claude-project-pm`，把自動更新（auto-update）打開，然後完全關閉桌面版再重新開啟。只想手動更新一次的話，在終端機執行 `claude plugin update project-pm@claude-project-pm`，再開新的 Session。核心比 mod 舊時，看板的設定卡片會顯示**更新**，按下才下載。如果更新會蓋掉你自己改過的東西，卡片會先列出來，等你按**仍要更新**。不想每次都按，可以在同一張卡片選**開啟自動更新**：之後這台電腦上每個已經設定好的專案都會自己換成新核心，在背景下載、核對 SHA256，等專案閒置時套用；失敗會還原，要改你沒同意過、或你自己改過的設定時，會先問你。預設是關閉的。不論哪一種更新，完成後請重新開啟已經開著的 Session（包括 PM），`/reload-plugins` 不會換掉核心；在那之前，看板（從這一版起）會在「需要處理」最上面提醒。
 
 **Claude Code CLI**（沒有桌面版時）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載你電腦用的檔，在專案資料夾裡加上 `init` 執行。沒加 `--yes` 之前不會改任何東西。也可以把檔案放進專案資料夾後按兩下：它會列出會改哪些地方，按 Enter 才設定；設定好之後再按兩下會打開看板。設定時程式會複製到 `~/.project-pm/bin`，之後就可以把專案資料夾裡的這個檔案刪掉。npm 版（`npx`）之後的版本才提供。
 
