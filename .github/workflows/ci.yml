@@ -59,9 +59,7 @@ jobs:
         run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
       - name: Validate the plugin
         run: claude plugin validate .
-      - name: Run the tests
-        # The command ends before a pipe has taken all it said, and a step's output is one: the last lines, with the
-        # totals, were lost. A file takes all of it. The step's result is the command's own exit code.
+      - name: Keep the tests of this part
         # `claude plugin test` takes no file names: a part runs in this checkout with the other parts' files removed.
         env:
           PART: ${{ matrix.part }}
@@ -75,6 +73,10 @@ jobs:
             [ "$part" = "$PART" ] || rm "$file"
           done
           echo "Part $PART:" tests/*.test.ts
+      - name: Run the tests
+        # The command ends before a pipe has taken all it said, and a step's output is one: the last lines, with the
+        # totals, were lost. A file takes all of it. The step's result is the command's own exit code.
+        run: |
           out="$RUNNER_TEMP/plugin-test.txt"
           code=0
           claude plugin test . > "$out" 2>&1 || code=$?
