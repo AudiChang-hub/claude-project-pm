@@ -8,6 +8,8 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 
 ## 安裝
 
+開始之前：電腦要裝好 [git](https://git-scm.com)，專案的資料夾也要是 git 專案（git repo）。還不是的話，在那個資料夾裡跟 Claude Code 說：「請把這個資料夾變成 git 專案。」
+
 ### 1. 下載
 
 到專案的 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)，下載符合你電腦的檔案：
@@ -38,7 +40,7 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 
 ### 3. 設定專案
 
-在終端機進到專案的資料夾（要是 git repo），執行：
+把下載的檔案放進專案的資料夾（要是 git repo），在那個資料夾打開終端機，執行：
 
 ```
 ./project-pm-windows-x64.exe init

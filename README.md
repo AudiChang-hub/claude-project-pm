@@ -50,6 +50,12 @@ The web board keeps the galaxy and the cosmic timeline. v1.5 (the cosmic timelin
 
 ## Install
 
+**First, git.** Your computer needs [git](https://git-scm.com), and your project's folder has to be a git project (git keeps the history of your files).
+
+- **Not sure?** Open a session in your project's folder and ask Claude: "Is git installed on this computer, and is this folder a git project?"
+- **No git:** get it from [git-scm.com](https://git-scm.com), install it, then quit Claude completely and open it again. Without it, installing stops with `Command 'git' not found`.
+- **Not a git project yet:** ask Claude in that session: "Make this folder a git project." Until then the board tells you so, and downloads nothing.
+
 **Claude Code desktop app** (Code tab):
 
 ```
@@ -64,7 +70,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 To see it, turn it off or remove it later in the app: **+** next to the prompt box → **Plugins** → **Manage plugins**. If the menu has **Add plugins** instead, choose that.
 
-Then open a new session in your project and make it the PM (the button above the prompt box, or `/pm`). At the top of the board, press **Set up** (設定). That's all: the board lists what will change first, and **Remove setup** (移除設定) undoes it. If you're offline, or the download fails, the board says so and offers **Try again**. Opening the board in a project that isn't set up starts the core's download (about 100 MB) on its own; nothing changes until you press **Set up**. If you had set up another project before and changed Project PM's settings since, the board lists what would be written over and asks for **Set up anyway** (仍要設定).
+Then open a new session in your project and make it the PM (the button above the prompt box, or `/pm`). At the top of the board, press **Set up** (設定). That's all: the board lists what will change first, and **Remove setup** (移除設定) undoes it. If you're offline, or the download fails, the board says so and offers **Try again**. Opening the board in a git project that isn't set up starts the core's download (about 100 MB) on its own; nothing changes until you press **Set up**. If you had set up another project before and changed Project PM's settings since, the board lists what would be written over and asks for **Set up anyway** (仍要設定).
 
 To keep it updated: Claude Code does not update a plugin like this one by itself until you turn that on. In a terminal, start `claude`, type `/plugin`, go to the **Marketplaces** tab, select `claude-project-pm` and turn auto-update on; then quit and reopen the desktop app. To update once by hand, run `claude plugin update project-pm@claude-project-pm` in a terminal and open a new session. When the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. If the update would write over something you changed yourself, the card lists it and waits for **Update anyway** (仍要更新). To skip that press, choose **Turn on automatic updates** (開啟自動更新) on the same card: from then on, every project already set up on this computer gets the new core by itself. It is downloaded in the background, checked by SHA256 and applied while the project is idle; one that fails is put back, and you are asked first before it changes a setting you never agreed to, or one you edited yourself. It is off by default. After any update, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
 
@@ -156,6 +162,7 @@ In a terminal, the PM reads the board and tells you what needs you:
 
 ## Requirements
 
+- [git](https://git-scm.com), and a project folder that is a git project (see [Install](#install)).
 - The Claude Code desktop app (mod, tested with 2.1.328; v1.2's one-click setup needs 2.1.328 or later), or Claude Code's CLI (core, tested with 2.1.326).
 - One-click setup downloads with your system's own `curl` (in Windows 10 and 11, macOS and most Linux).
 - It uses the OS `curl` because a mod's API can't write binary files. It asks GitHub for `SHA256SUMS` through Claude Code first, so your organization's network rules still apply, and it runs the program only after its SHA256 matches.

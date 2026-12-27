@@ -7,6 +7,12 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- The setup card finds out before it downloads anything (about 100 MB) whether the folder is a git project and whether the computer has git, and says which is missing and what to do: a sentence to paste to Claude, or where to get git. It downloaded first, and then said only that the folder is no git project, also where git had not answered at all; that now has a message of its own. **Try again** goes on once it is fixed. Nothing is made of your folder for you (T-164).
+- Where the program is downloaded and checked, but the computer does not let it run (Windows' Smart App Control, an antivirus, a company's rules), the card says that, and what still works. It said only to try again, which does not help there. **Set up**, **Update** and **Remove setup** say the same (T-164).
+- `init`'s note that there is no `claude` command also holds where only the desktop app is installed: nothing has to be done there, as the plugin has its own board, work list and QA, and the push check reads the same data. It said to install Claude Code, and beside it that the plugin uses tools that had not been added (T-164).
+- The READMEs say before the install steps that you need git and a git project, and how to get both; the step-by-step guide says to put the downloaded file in your project's folder, where its command looks for it (T-164).
+
 ## [1.10.0] - 2026-12-28
 
 ### Added

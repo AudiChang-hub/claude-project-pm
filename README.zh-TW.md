@@ -50,6 +50,12 @@ Project PM 讓專案裡的一個 Session 擔任 PM。它即時掌握每個 Sessi
 
 ## 安裝
 
+**先準備 git。** 電腦要裝好 [git](https://git-scm.com)，專案的資料夾也要是 git 專案（git 會保存檔案的修改紀錄）。
+
+- **不確定有沒有？** 在專案的資料夾開一個 Session，問 Claude：「這台電腦有裝 git 嗎？這個資料夾是 git 專案嗎？」
+- **沒有 git：** 到 [git-scm.com](https://git-scm.com) 下載並安裝，然後完全關閉 Claude 再重新開啟。沒有 git 的話，安裝會停在 `Command 'git' not found`。
+- **還不是 git 專案：** 在那個 Session 跟 Claude 說：「請把這個資料夾變成 git 專案。」在那之前，看板會告訴你，也不會下載任何東西。
+
 **Claude Code 桌面版**（Code 分頁）：
 
 ```
@@ -64,7 +70,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 之後要在桌面版查看、停用或移除：點提示框旁的 **+** → **Plugins** → **Manage plugins**。選單裡如果是 **Add plugins**，就選它。
 
-接著在專案裡新開一個 Session，讓它當 PM（按提示框上方的按鈕，或輸入 `/pm`），在看板最上面按**設定**，就完成了。改任何東西之前，看板會先列出會改哪些地方；按**移除設定**可以全部還原。沒有網路或下載失敗時，看板會說明原因，並提供**重試**按鈕。在還沒設定的專案打開看板時，會自動開始下載核心（約 100 MB）；按**設定**之前不會改任何東西。如果你之前在別的專案設定過、後來又改過 Project PM 的設定，看板會先列出會被蓋掉的改動，等你按**仍要設定**。
+接著在專案裡新開一個 Session，讓它當 PM（按提示框上方的按鈕，或輸入 `/pm`），在看板最上面按**設定**，就完成了。改任何東西之前，看板會先列出會改哪些地方；按**移除設定**可以全部還原。沒有網路或下載失敗時，看板會說明原因，並提供**重試**按鈕。在還沒設定的 git 專案打開看板時，會自動開始下載核心（約 100 MB）；按**設定**之前不會改任何東西。如果你之前在別的專案設定過、後來又改過 Project PM 的設定，看板會先列出會被蓋掉的改動，等你按**仍要設定**。
 
 保持更新：這類外掛要你自己打開自動更新，Claude Code 才會替你更新。在終端機執行 `claude`，輸入 `/plugin`，切到 **Marketplaces** 分頁，選 `claude-project-pm`，把自動更新（auto-update）打開，然後完全關閉桌面版再重新開啟。只想手動更新一次的話，在終端機執行 `claude plugin update project-pm@claude-project-pm`，再開新的 Session。核心比 mod 舊時，看板的設定卡片會顯示**更新**，按下才下載。如果更新會蓋掉你自己改過的東西，卡片會先列出來，等你按**仍要更新**。不想每次都按，可以在同一張卡片選**開啟自動更新**：之後這台電腦上每個已經設定好的專案都會自己換成新核心，在背景下載、核對 SHA256，等專案閒置時套用；失敗會還原，要改你沒同意過、或你自己改過的設定時，會先問你。預設是關閉的。不論哪一種更新，完成後請重新開啟已經開著的 Session（包括 PM），`/reload-plugins` 不會換掉核心；在那之前，看板（從這一版起）會在「需要處理」最上面提醒。
 
@@ -156,6 +162,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 ## 需求
 
+- [git](https://git-scm.com)，而且專案的資料夾是 git 專案（見[安裝](#安裝)）。
 - Claude Code 桌面版（Mod，已在 2.1.328 測試；v1.2 的一鍵設定需要 2.1.328 以上），或 Claude Code 的 CLI（核心，已在 2.1.326 測試）。
 - 一鍵設定用系統內建的 `curl` 下載（Windows 10 和 11、macOS、大部分的 Linux 都有）。
 - 用系統的 `curl` 是因為 Mod 的 API 不能寫二進位檔。它會先透過 Claude Code 向 GitHub 取 `SHA256SUMS`，所以公司的網路規定一樣有效；SHA256 核對相符後才會執行程式。

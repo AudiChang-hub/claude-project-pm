@@ -8,6 +8,8 @@ Project PM is for **Claude Code only**; it sets itself up for Claude Code's comm
 
 ## Install
 
+Before you start: your computer needs [git](https://git-scm.com), and your project's folder has to be a git project (a git repository). If it is not one yet, ask Claude Code in that folder: "Make this folder a git project."
+
 ### 1. Download
 
 From the project's [Releases page](https://github.com/AudiChang-hub/claude-project-pm/releases), download the file for your computer:
@@ -38,7 +40,7 @@ The program contains Node.js; Node.js's license is on the same page, in `node-v<
 
 ### 3. Set up your project
 
-In a terminal, go to your project's folder (a git repository) and run:
+Put the downloaded file in your project's folder (a git repository), open a terminal in that folder and run:
 
 ```
 ./project-pm-windows-x64.exe init
