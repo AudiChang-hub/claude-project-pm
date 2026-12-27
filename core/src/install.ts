@@ -723,7 +723,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
-  if (alias && alias !== aliasValue && !isOurAlias) notes.push(ct('init.aliasTaken', { value: alias, command: `${command} skip "…"` }))
+  if (alias && alias !== aliasValue && !isOurAlias) notes.push(ct('init.aliasTaken', { command: `${command} skip "…"` }))
   else changes.push({ kind: 'alias', repo: ref.path, value: aliasValue })
   if (options.ci) {
     const workflow = join(ref.path, '.github', 'workflows', 'project-pm-qa.yml')
@@ -1147,6 +1147,13 @@ async function keepText(name: string, text: string, ie: InstallEnv): Promise<str
   return copy
 }
 
+/** How to set the git alias back to `value`, which is kept in a file and not said: it may hold a key (T-149). */
+const howToSetAlias = (value: string, ie: InstallEnv) =>
+  keepText(ALIAS_COPY, value, ie).then(
+    copy => ct('init.howAlias', { copy }),
+    () => ct('init.howNoCopy'),
+  )
+
 const keepMcp = (entry: Record<string, unknown>, ie: InstallEnv) => keepText(MCP_COPY, JSON.stringify(entry, null, 2), ie)
 
 /**
@@ -1441,10 +1448,12 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], done.repo)
       if (now !== done.value) return
       // One that is init's own was there because the record of it was lost (T-126).
-      const change = done.before !== undefined && done.before !== done.value ? ['alias.pm', done.before] : ['--unset', 'alias.pm']
-      if ((await ie.run(['git', 'config', '--local', ...change], done.repo)) === null) throw new ByHandError(ct('uninstall.aliasLeft', { command: `git config --local ${change[0]} ${shCommand([change[1]!])}` }))
-
-      return
+      const before = done.before !== done.value ? done.before : undefined
+      const change = before !== undefined ? ['alias.pm', before] : ['--unset', 'alias.pm']
+      if ((await ie.run(['git', 'config', '--local', ...change], done.repo)) !== null) return
+      if (before === undefined) throw new ByHandError(ct('uninstall.aliasLeft', { command: `git config --local ${change.join(' ')}` }))
+      // The value may hold a key: where it is kept is said, never the value (T-151).
+      throw new ByHandError(ct('uninstall.aliasNotBack', { how: await howToSetAlias(before, ie) }))
     }
     case 'retire':
       return
@@ -1601,10 +1610,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         how: async () =>
           isOwn
             ? ct('init.howRun', { command: `git config --local ${args[0]} ${shCommand([args[1]!])}` })
-            : keepText(ALIAS_COPY, was, ie).then(
-                copy => ct('init.howAlias', { copy }),
-                () => ct('init.howNoCopy'),
-              ),
+            : howToSetAlias(was, ie),
       }
     }
     default: {

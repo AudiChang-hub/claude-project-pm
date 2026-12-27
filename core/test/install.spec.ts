@@ -184,6 +184,26 @@ for (const lang of LANGS) {
       assert.equal(git(w.repo, 'config', '--local', '--get', 'alias.pm'), 'push origin main')
     })
 
+    test('the value of the person\'s own git alias pm is never said: the note names it and how to look at it, and an uninstall that cannot put it back says where its copy is (T-151)', async () => {
+      const [value, look] = ['!acme-wrap acme-key-of-mine', 'git config --local --get alias.pm']
+      git(w.repo, 'config', '--local', 'alias.pm', value)
+      const listed = await init(ref, ie(), { yes: false, ci: false }, say)
+      const out = await init(ref, ie(), { yes: true, ci: false }, say)
+      for (const { notes } of [listed, out]) assert.equal(notes.filter(note => note.includes(look) && note.includes('skip "…"')).length, 1, notes.join('\n'))
+      // The one init replaced (its record says so), which git then does not take back.
+      git(w.repo, 'config', '--local', '--unset', 'alias.pm')
+      await init(ref, ie({ now: Date.now() + 1000 }), { yes: true, ci: false }, say)
+      const log = await readLog(w.env)
+      Object.assign(log.entries.find(e => e.kind === 'alias')!, { existed: true, before: value })
+      writeFileSync(paths(w.env).installLog, JSON.stringify(log))
+      const run = fakeClaude(w.home, hostWith())
+      await uninstall(ref, ie({ run: async (argv, cwd, ms) => (argv.includes(value) ? null : run(argv, cwd, ms)) }), { yes: true, hooksOnly: false }, say)
+      const backups = join(paths(w.env).home, 'backups')
+      const copy = readdirSync(backups, { recursive: true }).map(one => join(backups, String(one))).find(file => file.endsWith('-git-alias-pm.txt') && said.join('\n').includes(ct('init.howAlias', { copy: file })))
+      assert.ok(copy && readFileSync(copy, 'utf8') === `${value}\n`, said.join('\n'))
+      assert.ok(!JSON.stringify([said, listed, out]).includes('acme-key-of-mine'), said.join('\n'))
+    })
+
     test('init run twice adds nothing twice, and uninstall still gives back the first state', async () => {
       write(join(w.repo, 'CLAUDE.md'), '# Acme\n')
       const before = snapshot(w.home, w.repo)
