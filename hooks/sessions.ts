@@ -1928,44 +1928,45 @@ export function handoverSourceOf(
 /** Files a brief may name that are the project's rules, not the notes of one hand-over. */
 const PROJECT_DOC = /(?:^|[/ ])(?:claude|agents|contributing|changelog|readme(?:\.[\w-]+)?)\.md$|(?:guideline|準則)[^/]*$/
 
+/** Chinese written right before a path, with no space between: `先讀notes/t11.md`, `先讀/Users/dev/t11.md`, `先讀t11.md`. */
+const GLUED = /^[^/]*[^\x00-\x7f/](?=[a-z0-9_~.][^/]*\/|\/[^/]+\/)|^[^\x00-\x7f]+(?=[a-z][\x21-\x7e]*$)/
+
 /** The notes a brief names, as paths alike however they are written: `C:\notes\t12.md` and `c:/notes/t12.md`. */
 function notesIn(prompt: string): string[] {
-  const paths = prompt.replace(/\\+/g, '/').match(/(?:[a-z]:\/[^\n"'`<>|*?:，。；、「」]*?|[^\s"'`<>|*?:，。；：、「」『』（）()]+?)\.(?:md|txt)\b/gi) ?? []
+  const paths = prompt.replace(/\\+/g, '/').match(/(?:[a-z]:\/[^\n"'`<>|*?:，。；、「」]*?|[^\s"'`<>|*?:,;，。；：、「」『』（）()]+?)\.(?:md|txt)\b/gi) ?? []
+  const plain = (path: string) => path.toLowerCase().replace(GLUED, '').replace(/^(?:(?:~|\.\.?)\/)+/, '').replace(/^(?:\/mnt)?\/([a-z])\//, '$1:/')
 
-  return [...new Set(paths.map(path => path.toLowerCase().replace(/^[~.]\//, '').replace(/^(?:\/mnt)?\/([a-z])\//, '$1:/')))].filter(path => !PROJECT_DOC.test(path))
+  return paths.map(plain).filter(path => !PROJECT_DOC.test(path))
 }
 
 /** One of them written short (`notes/t12.md`) is the same file. */
 const isSamePath = (a: string, b: string) => a === b || [` ${a}`, `/${a}`].some(end => b.endsWith(end)) || [` ${b}`, `/${b}`].some(end => a.endsWith(end))
-const holdsAll = (a: string[], b: string[]) => b.every(path => a.some(other => isSamePath(path, other)))
-/** Work items both name, but none in common. */
+
+type Brief = Pick<PendingHandoff, 'title' | 'prompt' | 'from'>
+
+const isTitledAlike = (a: Brief, b: Brief) => a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
+const isWordedAlike = (a: Brief, b: Brief) => flat(a.prompt) === flat(b.prompt)
+const isOfOneSource = (a: Brief, b: Brief) => !!a.from && !!b.from && isSameId(a.from, b.from)
+const sharesNotes = (a: Brief, b: Brief) => notesIn(a.prompt).some(path => notesIn(b.prompt).some(other => isSamePath(path, other)))
+/** Both name notes, and none in common. */
+const hasOtherNotes = (a: Brief, b: Brief) => notesIn(a.prompt).length > 0 && notesIn(b.prompt).length > 0 && !sharesNotes(a, b)
+/** Both name work items, and none in common. */
 const areOtherItems = (a: string, b: string) => {
   const [some, others] = [itemCodesIn(a), itemCodesIn(b)]
 
   return some.length > 0 && others.length > 0 && !some.some(code => others.includes(code))
 }
 
-type Brief = Pick<PendingHandoff, 'title' | 'prompt' | 'from'>
-
 /**
- * Whether two briefs are of one hand-over, one of them perhaps cut short or put in other words (T-159). What tells two
- * apart is where they come from: another session, other notes, or other work items make them two, whatever their titles.
- * Else one title makes them one; and under two titles, the same notes do, or notes they share where both titles name
- * the same work item.
+ * Whether nothing speaks against two briefs being of one hand-over (T-159): they have one title, or the very same words,
+ * and are not known to come from two sessions or to be of two work items. To lose a hand-over is worse than to list one
+ * twice: two titles are two hand-overs, whatever notes they share.
  */
-function isSameHandoff(a: Brief, b: Brief): boolean {
-  const isTitled = a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
-  if (isTitled && flat(a.prompt) === flat(b.prompt)) return true
-  if (a.from && b.from && !isSameId(a.from, b.from)) return false
-  if (areOtherItems(a.title, b.title) || areOtherItems(`${a.title} ${a.prompt}`, `${b.title} ${b.prompt}`)) return false
-  const [notes, others] = [notesIn(a.prompt), notesIn(b.prompt)]
-  const [isIn, isAround] = [holdsAll(others, notes), holdsAll(notes, others)]
-  if (notes.length && others.length && !isIn && !isAround) return false
+function maybeSame(a: Brief, b: Brief): boolean {
+  if (!isTitledAlike(a, b) && !isWordedAlike(a, b)) return false
+  if (a.from && b.from && !isOfOneSource(a, b)) return false
 
-  if (isTitled) return true
-  const isOneItem = itemCodesIn(a.title).some(code => itemCodesIn(b.title).includes(code))
-
-  return notes.length > 0 && others.length > 0 && (isOneItem || (isIn && isAround))
+  return !areOtherItems(a.title, b.title) && !areOtherItems(`${a.title} ${a.prompt}`, `${b.title} ${b.prompt}`)
 }
 
 /** Whether `text` is the beginning of `whole`, cut short with an ellipsis, as the PM is shown a long brief. */
@@ -1975,36 +1976,51 @@ function isCutOf(text: string, whole: string): boolean {
   return bare !== flat(text) && bare.length >= 40 && flat(whole).startsWith(bare)
 }
 
-/** Which of the hand-overs the PM holds `brief` is of; `isUnsure` where it may be any of several that are not one. */
-export function heldHandoffsOf(brief: Brief, held: readonly PendingHandoff[]): { same: PendingHandoff[]; isUnsure: boolean } {
-  const same = held.filter(one => isSameHandoff(brief, one))
-  if (same.every(one => same.every(other => isSameHandoff(one, other)))) return { same, isUnsure: false }
-  const whole = same.filter(one => flat(one.prompt) === flat(brief.prompt) || isCutOf(brief.prompt, one.prompt))
+/** The same words, one of the two perhaps cut short. */
+const isSameText = (a: Brief, b: Brief) => isWordedAlike(a, b) || isCutOf(a.prompt, b.prompt) || isCutOf(b.prompt, a.prompt)
 
-  return whole.length === 1 ? { same: whole, isUnsure: false } : { same: [], isUnsure: true }
+/** The one of `held` most like `brief`: by its words (cut short, perhaps), else where it comes from, else its notes; the oldest of those alike. */
+function mostAlike(brief: Brief, held: readonly PendingHandoff[]): PendingHandoff | undefined {
+  const likeness = (one: PendingHandoff) => (isWordedAlike(brief, one) ? 8 : isSameText(brief, one) ? 4 : 0) + (isOfOneSource(brief, one) ? 2 : 0) + (sharesNotes(brief, one) ? 1 : 0)
+
+  return [...held].sort((a, b) => likeness(b) - likeness(a))[0]
+}
+
+/** Whether `a` says more than `b`: where the notes are before all, then the longer one. */
+function isFuller(a: Brief, b: Brief): boolean {
+  const [some, others] = [notesIn(a.prompt).length > 0, notesIn(b.prompt).length > 0]
+
+  return some === others ? flat(a.prompt).length > flat(b.prompt).length : some
 }
 
 /**
- * The PM's hand-overs to start, with one more that was not started. One held already is replaced, not listed twice; the
- * fuller brief of the two is kept, so that where the notes are is not lost. Where it may be any of several, those say it.
+ * The PM's hand-overs to start, with one more that was not started. One held already is not listed twice, and keeps the
+ * fuller brief of the two. Where it may be any of several, none of them gives way to it: it is listed too if it says more.
  */
 export function withPendingHandoff(held: readonly PendingHandoff[], entry: PendingHandoff): PendingHandoff[] {
-  const { same, isUnsure } = heldHandoffsOf(entry, held)
-  if (isUnsure) return [...held]
-  const fuller = same.find(one => isCutOf(entry.prompt, one.prompt) || !holdsAll(notesIn(entry.prompt), notesIn(one.prompt)))
-  const from = entry.from ?? same.find(one => one.from)?.from
-  const others = [...new Set(same.flatMap(one => one.others ?? []))]
+  const same = held.filter(one => maybeSame(one, entry) && !hasOtherNotes(one, entry))
+  const was = mostAlike(entry, same)
+  if (!was) return [...held, entry]
+  const isMore = isFuller(entry, was)
+  if (same.length > 1 && !isSameText(entry, was)) return isMore ? [...held, entry] : [...held]
 
-  return [...held.filter(one => !same.includes(one)), { ...entry, prompt: fuller?.prompt ?? entry.prompt, ...(from ? { from } : {}), ...(others.length ? { others } : {}) }]
+  return held.map(one => (one === was ? { ...was, ...entry, prompt: isMore ? entry.prompt : was.prompt } : one))
 }
 
-/** The PM's hand-overs left to start once `brief` was started, as session `id` where that is known: another of its title is still to start. */
+/**
+ * The PM's hand-overs left to start once `brief` was started, as session `id` where that is known: less one at most, the
+ * most alike. Its very title and words are its own, wherever it now seems to come from; other notes than those held make
+ * it another hand-over, unless it is known to come from the same session. What was started for it is noted in another of
+ * its title (`others`), which is still to start.
+ */
 export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Brief, id: string | null): PendingHandoff[] {
-  const { same } = heldHandoffsOf(brief, held)
-  const theirs = [id, brief.from, ...same.map(one => one.from)].filter(one => typeof one === 'string')
+  const isIts = (one: PendingHandoff) =>
+    (isTitledAlike(one, brief) && isWordedAlike(one, brief)) || (maybeSame(one, brief) && (isOfOneSource(one, brief) || !hasOtherNotes(one, brief)))
+  const started = mostAlike(brief, held.filter(isIts))
+  const theirs = [id, brief.from, started?.from].filter(one => typeof one === 'string')
 
   return held
-    .filter(one => !same.includes(one))
+    .filter(one => one !== started)
     .map(one => (theirs.length && one.title.trim() === brief.title.trim() ? { ...one, others: [...new Set([...(one.others ?? []), ...theirs])] } : one))
 }
 
