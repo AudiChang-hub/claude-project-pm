@@ -7,10 +7,10 @@
   ../hooks/scifi.ts --format=esm` from core/, between scifi:begin and scifi:end), the galaxy is hooks/galaxy.ts (T-73:
   `npx esbuild ../hooks/galaxy.ts --format=esm`, its two imports dropped, between galaxy:begin and galaxy:end; it
   takes t() from this page and isSameId and isAgentId as copied from hooks/qa.ts). Since T-80 the same block holds
-  hooks/cosmic.ts too, since T-88 hooks/sky.ts, and since T-92 hooks/organism.ts (an entry re-exporting the four, bundled
-  with esbuild, ./messages and ./qa external, the imports dropped, getLang() reading this page's lang, `t2(`, `t3(` and
-  `t4(` read as `t(` and `getLang2(` as `getLang(`, and the closing export list turned into the return, its `X as Y`
-  as `Y: X`). The pictures are drawn as
+  hooks/cosmic.ts too, since T-88 hooks/sky.ts, since T-92 hooks/organism.ts, and since T-160 hooks/condition.ts (an entry
+  re-exporting the five, bundled with esbuild, ./messages and ./qa external, the imports dropped, getLang() reading this
+  page's lang, a numbered `t2(`, `getLang2(` or `isSameId2(` read as the name without its number, and the closing export
+  list turned into the return, its `X as Y` as `Y: X`). The pictures are drawn as
   the desktop app draws a live Svg (leafFrame: a sandboxed frame at the leaf's width and height). The colors are copied from
   hooks/view.tsx and hooks/sessions.ts, the words from hooks/messages.ts (only the keys this pane uses; the galaxy's and
   the creature's, between the words markers, word for word); the layout follows renderPane(), its galaxy fed as view.tsx feeds
@@ -23,7 +23,8 @@
                                            under Needs attention, a usage limit and waiting on CI included
           board.html?lang=…&view=band&col=…    the PM's band above the prompt: the creature (T-92, hooks/organism.ts
                                            organismBand); add bare=1 for its box alone (hero.html's band),
-                                           evolve=1 or pulse=1 to play its evolution moment or T-15's pulse once
+                                           evolve=1 or pulse=1 to play its evolution moment or T-15's pulse once,
+                                           asleep=1 for the creature asleep while power-saving mode holds (T-160)
   Capture: pwsh docs/demo/capture.ps1 (see docs/demo/README.md)
 -->
 <html lang="en">
@@ -357,10 +358,20 @@ function isSameId(a, b) {
 function isAgentId(id) {
   return !!id && /^\s*agent:/i.test(id)
 }
-// ── hooks/galaxy.ts, compiled (T-73): the PM as a black hole, its sessions, agents and open items as bodies ──
+// ── hooks/galaxy.ts, cosmic.ts, sky.ts, organism.ts and condition.ts, compiled (T-73, T-80, T-88, T-92, T-160) ──
 // galaxy:begin
-const { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
+const { ASC, BIO_STAGES, BODY_CLASS, BODY_HUE, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FOOD_LOW, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HOT_AT, HUE, K_X, LIST_ROWS, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SLEEP_DIM, SLEEP_WORDS, SPACE, SPECS, T0, UNDER_ROWS, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandHeight, bandWidth, bodyKey, bodyName, bodyTip, classWord, clockTime, cmbTemperature, conditionAlt, conditionOf, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, limitsStill, lineStep, log10WattsOf, metallicityOf, meterNow, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost } = (() => {
 const getLang = () => lang;
+// ../hooks/galaxy.ts
+
+// ../hooks/agents.ts
+
+// ../hooks/progress.ts
+var isHeldBack = (step) => step === "qaFailed" || step === "ciFailed" || step === "stopped" || step === "limit";
+var stepWord = (step) => t(`progress.step.${step}`);
+var NEED = ["asking", "qaFailed", "ciFailed", "limit", "stopped", "waitingQa", "unassigned", "waitingCi"];
+var needRank = (step) => NEED.includes(step) ? NEED.indexOf(step) : NEED.length;
+
 // ../hooks/galaxy.ts
 var TAU = Math.PI * 2;
 var n2 = (v) => (Math.round(v * 100) / 100).toString();
@@ -489,7 +500,7 @@ function cosmosScene(input) {
   for (const it of input.items.filter((i) => i.kind !== "unassigned")) {
     const type = itemBody(it.kind);
     const host = it.owner && !isAgentId(it.owner) ? live.find((b) => isSameId(b.ref, it.owner)) : void 0;
-    const word = t(`galaxy.word.${it.kind}`);
+    const word = it.progress ? t("progress.at", { pct: it.progress.percent, step: stepWord(it.progress.step) }) : t(`galaxy.word.${it.kind}`);
     bodies.push({
       key: bodyKey("i", it.uid),
       ref: null,
@@ -594,7 +605,7 @@ var jitKeyframes = (fps) => {
 };
 var GALAXY_CSS = [RING_CSS, HOLD_CSS, ...KEYFRAMES_CSS, ...ONE_SHOT_CSS, APPEAR_CSS];
 var GALAXY_WEB_CSS = [
-  ".gx-body{cursor:pointer}",
+  ".gx-body,.gx-tag{cursor:pointer}",
   appearCss(APPEAR_AT),
   jitKeyframes(WEB_FPS),
   jitKeyframes(DENSE_WEB_FPS),
@@ -752,10 +763,12 @@ function galaxySvg(scene, specName, o) {
         return "";
     }
   };
-  const wrap = (b, inner2, isMoving) => {
-    const size = (SIZE[b.type] ?? 8) * k;
+  const nameOf = (b, y, isMoving) => spec.labels && b.type !== "planet" && (!isMoving || isFewMoving) ? plate(0, y, b.type === "cluster" || b.type === "nursery" || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join("")}\u2026`, { size: 12 }) : "";
+  const sizeOf = (b) => (SIZE[b.type] ?? 8) * k;
+  const wrap = (b, inner2, isMoving, isNamed = true) => {
+    const size = sizeOf(b);
     const r = Math.max(spec.hit, size + 3);
-    const label = spec.labels && b.type !== "planet" && (!isMoving || isFewMoving) ? plate(0, size + 15, b.type === "cluster" || b.type === "nursery" || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join("")}\u2026`, { size: 12 }) : "";
+    const label = isNamed ? nameOf(b, size + 15, isMoving) : "";
     const count = !spec.labels && (b.type === "cluster" || b.type === "nursery") ? plate(size + 6, 4, b.type === "nursery" ? String(b.count) : `\xD7${b.count}`, { size: 11, anchor: "start", fill: b.type === "nursery" ? C.ask : C.ink, weight: 600 }) : "";
     const more = b.more ? plate(11 * k, -8 * k, `+${b.more}`, { size: 10, anchor: "start", fill: C.planet, weight: 600 }) : "";
     const button = o.isInteractive ? ` tabindex="0" role="button" data-key="${escapeText(b.key)}"` : ` data-key="${escapeText(b.key)}"`;
@@ -768,14 +781,18 @@ function galaxySvg(scene, specName, o) {
     const list = planetsOf(b.key);
     const room = isDense ? 1 : 2;
     if (list.length > room) b.more = list.length - room;
+    const sx = 15 * k;
+    const sy = 6 * k;
     const local = list.slice(0, room).map((p, i) => {
-      const inner2 = wrap(p, bodySvg(p, k, false), isMoving);
-      const sx = 15 * k;
-      const sy = 6 * k;
+      const inner2 = wrap(p, bodySvg(p, k, false), isMoving, false);
       const T = !isMoving ? LAP.planetSlow : isDense ? LAP.planetDense : LAP.planet;
       return orbit(sx, sy, T, i * T / 2, inner2, false);
     }).join("");
-    return wrap(b, bodySvg(b, k, false), isMoving) + local;
+    const names = list.slice(0, room).filter((p) => p.type !== "planet").map((p, i) => {
+      const name = nameOf(p, i ? sizeOf(b) + 15 + 18 * i : -Math.max(sizeOf(b), sy + sizeOf(p)) - 8, isMoving);
+      return name && `<g class="gx-tag" data-key="${escapeText(p.key)}">${name}</g>`;
+    }).join("");
+    return wrap(b, bodySvg(b, k, false), isMoving) + local + names;
   };
   const inner = bodies.filter((b) => b.ring === "inner");
   inner.forEach((b, i) => parts.push({ z: 2, svg: orbit(spec.inner[0], spec.inner[1], LAP.inner, i / Math.max(1, inner.length) * LAP.inner + 7, withPlanets(b, true), false) }));
@@ -1009,9 +1026,9 @@ function alienGlyph(v, x, y, h, color) {
   const glyph = (d, gx2) => {
     const cx = gx2 + 9.5;
     const a = d / 12 * TAU2 - Math.PI / 2;
-    const ring = `<circle cx="${n22(cx)}" cy="10.5" r="8" fill="none" stroke="${color}" stroke-width="1.3"${d === 0 ? ' stroke-dasharray="2 2.2"' : ""}/><path d="M${n22(cx)} 1.2V3.6" stroke="${color}" stroke-width="1.3"/>`;
+    const ring2 = `<circle cx="${n22(cx)}" cy="10.5" r="8" fill="none" stroke="${color}" stroke-width="1.3"${d === 0 ? ' stroke-dasharray="2 2.2"' : ""}/><path d="M${n22(cx)} 1.2V3.6" stroke="${color}" stroke-width="1.3"/>`;
     const hand = d === 0 ? `<circle cx="${n22(cx)}" cy="10.5" r="1.6" fill="${color}"/>` : `<path d="M${n22(cx)} 10.5L${n22(cx + Math.cos(a) * 6.4)} ${n22(10.5 + Math.sin(a) * 6.4)}" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/><circle cx="${n22(cx)}" cy="10.5" r="1.3" fill="${color}"/>`;
-    return ring + hand;
+    return ring2 + hand;
   };
   let gx = 0;
   let out = "";
@@ -1267,6 +1284,88 @@ function cosmicJson(c) {
 var bandWidth = (bodyColumns) => Math.max(360, Math.min(1200, Math.floor(bodyColumns * 7.2)));
 
 // ../hooks/organism.ts
+
+// ../hooks/condition.ts
+
+// ../hooks/power.ts
+var HOLD_BELOW = 50;
+var HOLD_KEPT_MS = 30 * 6e4;
+var WINDOWS = [
+  "$ErrorActionPreference='SilentlyContinue'",
+  "Get-CimInstance Win32_Battery|%{'battery {0} {1}' -f $_.EstimatedChargeRemaining,$_.BatteryStatus}",
+  "'cores {0}' -f [Environment]::ProcessorCount",
+  "Get-Process claude|%{'cpu {0}@{1} {2}' -f $_.Id,$_.StartTime.Ticks,[int64]$_.TotalProcessorTime.TotalMilliseconds}"
+].join(";");
+var PS = (all) => `LC_ALL=C ps ${all} -o pid= -o lstart= -o time= -o comm= | grep -i claude`;
+var MACOS = `pmset -g batt; echo "cores $(sysctl -n hw.ncpu)"; ${PS("-A")}; true`;
+var LINUX = [
+  'for d in /sys/class/power_supply/*; do [ -r "$d/type" ] && echo "supply|$(cat "$d/type")|$(cat "$d/scope")|$(cat "$d/online")|$(cat "$d/capacity")|$(cat "$d/status")"; done 2>/dev/null',
+  'echo "cores $(getconf _NPROCESSORS_ONLN)"',
+  PS("-e"),
+  "true"
+].join("; ");
+var SKEW_MS = 6e4;
+var isRecent = (at, now) => at !== null && at - now <= SKEW_MS && now - at <= HOLD_KEPT_MS;
+
+// ../hooks/condition.ts
+var FOOD_LOW = 20;
+var HOT_AT = 50;
+var meterNow = (noted, now) => isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, cpu: null, isHeld: false };
+var limitsStill = (noted, now) => isRecent(noted.limitsAt, now) ? noted.limits.filter((one) => one.resetsAt === null || one.resetsAt > now) : [];
+function clockTime(at) {
+  const when = new Date(at);
+  return `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
+}
+var both = (a, b) => t("body.and", { a, b });
+var pick = (list) => list.filter((one) => one !== false);
+function conditionOf(noted, now) {
+  const { battery, cpu, isHeld, passedAt } = meterNow(noted, now);
+  const cells = [];
+  if (battery) {
+    const isLow = battery.percent < HOLD_BELOW;
+    const what = t(isLow ? "body.batteryLow" : "body.battery");
+    const plug = battery.isPluggedIn === null ? null : t(battery.isPluggedIn ? "usage.pluggedIn" : "usage.onBattery");
+    cells.push({
+      key: "energy",
+      name: t("body.energy"),
+      value: `${battery.percent}%`,
+      fill: battery.percent,
+      isLow,
+      details: pick([plug === null ? what : both(what, plug), isLow ? plug !== null && both(t("body.low"), plug) : plug ?? false, isLow && t("body.low")])
+    });
+  }
+  const quota = limitsStill(noted, now).find((one) => one.kind === "five_hour");
+  if (quota) {
+    const left = Math.max(0, Math.min(100, 100 - quota.percent));
+    const isLow = left <= FOOD_LOW;
+    const what = t(!isLow ? "body.quota" : left ? "body.quotaLow" : "body.quotaOut");
+    const word = t(left ? "body.nearlyOut" : "body.usedUp");
+    const refill = quota.resetsAt === null ? null : t("body.refill", { time: clockTime(quota.resetsAt) });
+    cells.push({
+      key: "food",
+      name: t("body.food"),
+      value: t("body.left", { percent: left }),
+      fill: left,
+      isLow,
+      details: pick([refill === null ? what : both(what, refill), isLow ? refill !== null && both(word, refill) : refill ?? false, isLow && word])
+    });
+  }
+  if (cpu !== null) {
+    const isLow = cpu >= HOT_AT;
+    const percent = cpu < 0.5 ? "<1" : String(Math.round(cpu));
+    cells.push({ key: "heat", name: t("body.heat"), value: t(isLow ? "body.hot" : "body.normal"), fill: cpu, isLow, details: [t("body.cpu", { percent }), t("body.cpuShort", { percent })] });
+  }
+  const isAsleep = isHeld && passedAt === null;
+  const isStill = !!battery && battery.percent >= HOLD_BELOW;
+  const sleep = isAsleep ? { text: t(isStill ? "body.sleepStill" : "body.sleep"), short: t(isStill ? "body.sleepStillShort" : "body.sleepShort") } : null;
+  return cells.length || sleep ? { cells, sleep } : null;
+}
+function conditionAlt({ cells, sleep }) {
+  const list = cells.map((one) => t("body.said", { name: one.name, value: one.value, detail: one.details[0] }));
+  return (list.length ? t("body.alt", { list: list.join(t("body.joiner")) }) : "") + (sleep ? ` ${sleep.text}` : "");
+}
+
+// ../hooks/organism.ts
 var TAU3 = Math.PI * 2;
 var n23 = (v) => (Math.round(v * 100) / 100).toString();
 var DAY_MS2 = 864e5;
@@ -1275,7 +1374,7 @@ var DESC = 0.3;
 var FULL_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u30fb]/;
 var wideMost = (text, size, bold = false) => [...text].reduce((sum, ch) => {
   const base = ch.charCodeAt(0) > 11903 ? FULL_PUNCT.test(ch) ? 1.25 : 1.03 : ch === " " ? 0.36 : /[A-Z]/.test(ch) ? bold ? 0.86 : 0.8 : /\d/.test(ch) ? bold ? 0.72 : 0.66 : bold ? 0.7 : 0.62;
-  const extra = ch === "%" ? 0.62 : ch === "\u2192" ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === "+" ? 0.2 : 0;
+  const extra = ch === "%" ? 0.62 : ch === "\u2192" ? 0.45 : /[mwMW]/.test(ch) ? 0.4 : ch === "+" ? 0.2 : /[…—@#&<>=~^]/.test(ch) ? 0.42 : ch.length > 1 ? 0.4 : 0;
   return sum + size * (base + extra);
 }, 0);
 var lineStep = (above, below) => Math.ceil(DESC * above + 2 + ASC * below);
@@ -1287,6 +1386,9 @@ var DIM2 = "#aab4c8";
 var SLACK = "#6b789a";
 var GLYPH = "#6fd3e3";
 var HUE = { run: "#3fe0ff", bg: "#8fb4ff", ask: "#f5b44a", fail: "#ff8a8a", ci: "#bba6ff", pod: "#c4f550", dorm: "#7d89a6", spore: "#e7d27a" };
+var BODY_HUE = { energy: "#4cc27a", food: "#6aa1ff", heat: "#4cc27a" };
+var SLEEP_DIM = 0.5;
+var SLEEP_WORDS = 0.8;
 var BIO_STAGES = [0, 12, 48, 144];
 var K_X = 216;
 var kardashevOf = (X) => Math.log1p(Math.max(0, X) / K_X) / Math.log(3);
@@ -1366,14 +1468,14 @@ function genomeOf(key) {
     x = Math.imul(x ^ x >>> 13, 3266489909) >>> 0;
     return (x ^ x >>> 16) >>> 0;
   };
-  const pick = (k, n) => Math.floor(mix2(k) / 4294967296 * n);
+  const pick2 = (k, n) => Math.floor(mix2(k) / 4294967296 * n);
   return {
     seed: h,
-    symmetry: ["radial", "bilateral", "spiral"][pick(0, 3)],
-    palette: PALETTES[pick(1, 3)],
-    pattern: ["dots", "stripes", "reticulate"][pick(2, 3)],
-    limbs: ["smooth", "segmented", "fronds"][pick(3, 3)],
-    eyes0: 1 + pick(4, 2),
+    symmetry: ["radial", "bilateral", "spiral"][pick2(0, 3)],
+    palette: PALETTES[pick2(1, 3)],
+    pattern: ["dots", "stripes", "reticulate"][pick2(2, 3)],
+    limbs: ["smooth", "segmented", "fronds"][pick2(3, 3)],
+    eyes0: 1 + pick2(4, 2),
     script: mix2(5) >>> 20
   };
 }
@@ -1487,6 +1589,22 @@ function alien(key, x, top, h, color) {
 var phase = (k, n, d) => ` style="animation-delay:${n23(-((n - k) % n * d) / n)}s"`;
 var EVOLVE_S = 2.2;
 var PULSE_S = 2.5;
+var DRIFTING_Z = "@keyframes og-zz{from{transform:translate(0,0);opacity:1}to{transform:translate(3px,-6px);opacity:.3}}";
+var ONCE_CSS = [
+  // A finished item's energy flowing back (two laps, then gone), and the evolution moment (the old body shrinks away, a
+  // burst, the new one grows in). Each from --og-age, how far in it already is.
+  "@keyframes og-gone{0%,99%{opacity:1}100%{opacity:0}}",
+  `.og-pulse{animation:og-gone ${PULSE_S}s step-end calc(0s - var(--og-age,0s)) both}`,
+  ".og-old,.og-burst{opacity:0}",
+  "@keyframes og-old{0%{transform:scale(1);opacity:1}100%{transform:scale(.4);opacity:0}}",
+  ".og-evolve .og-old{animation:og-old 1.2s ease-in calc(0s - var(--og-age,0s)) both}",
+  "@keyframes og-burst{0%{transform:scale(.6);opacity:1}100%{transform:scale(2.6);opacity:0}}",
+  ".og-evolve .og-burst{animation:og-burst 1.4s ease-out calc(.6s - var(--og-age,0s)) both}.og-evolve .og-b2{animation-delay:calc(.8s - var(--og-age,0s))}",
+  "@keyframes og-new{0%{transform:scale(.2);opacity:0}100%{transform:none;opacity:1}}",
+  ".og-evolve .og-new{animation:og-new 1.4s cubic-bezier(.2,.9,.3,1.2) calc(.7s - var(--og-age,0s)) both}",
+  "@media (prefers-reduced-motion: reduce){.og *{animation:none!important}.og-old,.og-burst{opacity:0!important}}"
+];
+var ASLEEP_CSS = [DRIFTING_Z, ".og-zz{animation:og-zz 4s steps(4) infinite}", "@keyframes og-flow{0%{opacity:1}20%,100%{opacity:.12}}", ".og-pulse .og-flow{animation:og-flow 1.25s step-end 2}", ...ONCE_CSS].join("");
 function motionCss(beat) {
   return [
     // The heartbeat (lub-dub), the core and every running organ on it: held values, five to a beat.
@@ -1525,20 +1643,9 @@ function motionCss(beat) {
     ".og-drift{animation:og-drift 4s steps(8) infinite alternate}",
     "@keyframes og-dart{0%{transform:translate(0,0)}25%{transform:translate(1.2px,0)}50%{transform:translate(-1.2px,.4px)}75%{transform:translate(.6px,-.4px)}}",
     ".og-dart{animation:og-dart 2s step-end infinite}",
-    "@keyframes og-zz{from{transform:translate(0,0);opacity:1}to{transform:translate(3px,-6px);opacity:.3}}",
+    DRIFTING_Z,
     ".og-zz{animation:og-zz 3s steps(6) infinite}",
-    // Once: a finished item's energy flowing back (two laps, then gone), and the evolution moment (the old body
-    // shrinks away, a burst, the new one grows in). Each from --og-age, how far in it already is.
-    "@keyframes og-gone{0%,99%{opacity:1}100%{opacity:0}}",
-    `.og-pulse{animation:og-gone ${PULSE_S}s step-end calc(0s - var(--og-age,0s)) both}`,
-    ".og-old,.og-burst{opacity:0}",
-    "@keyframes og-old{0%{transform:scale(1);opacity:1}100%{transform:scale(.4);opacity:0}}",
-    ".og-evolve .og-old{animation:og-old 1.2s ease-in calc(0s - var(--og-age,0s)) both}",
-    "@keyframes og-burst{0%{transform:scale(.6);opacity:1}100%{transform:scale(2.6);opacity:0}}",
-    ".og-evolve .og-burst{animation:og-burst 1.4s ease-out calc(.6s - var(--og-age,0s)) both}.og-evolve .og-b2{animation-delay:calc(.8s - var(--og-age,0s))}",
-    "@keyframes og-new{0%{transform:scale(.2);opacity:0}100%{transform:none;opacity:1}}",
-    ".og-evolve .og-new{animation:og-new 1.4s cubic-bezier(.2,.9,.3,1.2) calc(.7s - var(--og-age,0s)) both}",
-    "@media (prefers-reduced-motion: reduce){.og *{animation:none!important}.og-old,.og-burst{opacity:0!important}}"
+    ...ONCE_CSS
   ].join("");
 }
 function dendrites(r, color, n = 5) {
@@ -1612,6 +1719,62 @@ function bud(kind) {
   if (kind === "qaFailed") return `<circle r="5.2" fill="none" stroke="${HUE.fail}" stroke-width="1.2"/><circle r="3" fill="#3a0e16" stroke="${HUE.fail}" stroke-width="1.1"/><path d="M-2.4 -2.4L2.4 2.4M2.4 -2.4L-2.4 2.4" stroke="${HUE.fail}" stroke-width="1.3"/>`;
   return `<circle r="3" fill="${INK22}"/>`;
 }
+var RING_R = 7.4;
+var RING_HALF = 8.6;
+function stepHue(step) {
+  if (step === "qaFailed" || step === "ciFailed") return HUE.fail;
+  if (step === "stopped" || step === "limit") return DIM2;
+  if (step === "asking") return HUE.ask;
+  if (step === "waitingCi") return HUE.ci;
+  if (step === "waitingQa") return HUE.pod;
+  return step === "unassigned" ? HUE.spore : HUE.run;
+}
+function ring(p) {
+  const a = Math.min(99.9, p.percent) / 100 * TAU3;
+  const arc = `<path data-pct="${p.percent}" d="M0 ${-RING_R}A${RING_R} ${RING_R} 0 ${p.percent > 50 ? 1 : 0} 1 ${n23(Math.sin(a) * RING_R)} ${n23(-Math.cos(a) * RING_R)}" fill="none" stroke="${stepHue(p.step)}" stroke-width="2.4"${isHeldBack(p.step) ? ' stroke-dasharray="2.6 1.6"' : ""}/>`;
+  return `<circle r="${RING_R}" fill="none" stroke="${SLACK}" stroke-width="1"/>${p.percent > 0 ? arc : ""}`;
+}
+function lineOf(title, max) {
+  const all = [...String(title).replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim()];
+  return all.length > max ? `${all.slice(0, max - 1).join("")}\u2026` : all.join("");
+}
+function fitted(words, size, w) {
+  if (wideMost(words, size) <= w) return words;
+  let out = "";
+  for (const ch of words) {
+    if (wideMost(`${out}${ch}\u2026`, size) > w) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}\u2026`;
+}
+var progressLine = (it, p, max) => t("progress.item", { code: it.code, title: lineOf(it.title, max), at: t("progress.at", { pct: p.percent, step: stepWord(p.step) }) });
+var budTip = (it) => it.progress ? t("progress.tip", { item: progressLine(it, it.progress, 120) }) : it.code;
+var listedOf = (items) => items.filter((i) => !!i.progress).sort((a, b) => needRank(a.progress.step) - needRank(b.progress.step));
+var LIST_ROWS = 2;
+var LIST_STEP = lineStep(11, 11);
+var bandHeight = (rows) => rows ? ORGANISM_H + 18 + (rows - 1) * LIST_STEP : ORGANISM_H;
+function listLayout(width, listed, most = LIST_ROWS) {
+  const steps = ["unassigned", "assigned", "started", "committed", "waitingQa", "qaPassed", "qaSkipped", "waitingCi", "ciPassed", "qaFailed", "ciFailed", "stopped", "limit", "asking"];
+  const x0 = 16;
+  const between = 20;
+  const gap = 8;
+  const codeW = Math.max(...["T-88", ...listed.map((i) => i.code)].map((code) => wideMost(code, 11, true)));
+  const pctW = wideMost("95%", 11, true);
+  const stepW = Math.max(...steps.map((step) => wideMost(stepWord(step), 11)));
+  const moreW = (n) => wideMost(t("progress.more", { n }), 11, true) + 12;
+  const cell = (cols2) => (width - 2 * x0 - (cols2 - 1) * between) / cols2;
+  const fixed = codeW + 36 + pctW + stepW + 4 * gap;
+  const cols = cell(2) - fixed - moreW(88) >= 40 ? 2 : 1;
+  const shown = listed.slice(0, most * cols);
+  const rest = listed.slice(shown.length);
+  const reserve = rest.length ? moreW(rest.length) : 0;
+  const spare = cell(cols) - fixed - reserve;
+  const barW = 36 + Math.max(0, Math.min(36, (spare - 100) / 4));
+  return { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW: cell(cols), rows: Math.ceil(shown.length / cols) };
+}
+var UNDER_ROWS = 3;
+var LIFT = 9;
+var UNDER_Y = 221;
 function coreOf(r, g, isFever, word = true) {
   const P = g.palette;
   return `<g class="og-beat"><g class="og-glow"><circle r="${n23(r)}" fill="url(#og-core)"/></g><path d="${isFever ? blob(r, 8, 1.1) : blob(r, 0, 0)}" fill="none" stroke="${P.core}" stroke-width="1.5"/></g>` + (word ? `<text y="${n23(r * 0.36 + 0.5)}" text-anchor="middle" ${FONT2} font-size="${r >= 13 ? 13 : 11}" font-weight="700" fill="${INK3}" paint-order="stroke" stroke="${SPACE2}" stroke-width="2.6" stroke-linejoin="round">PM</text>` : "");
@@ -1687,9 +1850,9 @@ function bodyOf(stage, tr, g, mood, s, isFever) {
     }
     const env = 29 * s;
     const rings = Math.min(4, tr.plates);
-    let ring = "";
-    for (let i = 0; i < rings; i++) ring += `<path d="${blob(env + 3 + i * 2.6, 5, 1.2, i)}" fill="none" stroke="${P.core}" stroke-opacity=".55" stroke-width=".8"${i === rings - 1 ? "" : ' stroke-dasharray="2 2"'}/>`;
-    return { r: env + 4 + rings * 2.6, svg: `${ring}<path d="${blob(env, 5, 2, 0.5)}" fill="${P.mem}" fill-opacity=".08" stroke="${P.core}" stroke-width="1.2"/>${cells}${core(coreR)}${eyesOf(1, env - 3, mood, g, s)}` };
+    let ring2 = "";
+    for (let i = 0; i < rings; i++) ring2 += `<path d="${blob(env + 3 + i * 2.6, 5, 1.2, i)}" fill="none" stroke="${P.core}" stroke-opacity=".55" stroke-width=".8"${i === rings - 1 ? "" : ' stroke-dasharray="2 2"'}/>`;
+    return { r: env + 4 + rings * 2.6, svg: `${ring2}<path d="${blob(env, 5, 2, 0.5)}" fill="${P.mem}" fill-opacity=".08" stroke="${P.core}" stroke-width="1.2"/>${cells}${core(coreR)}${eyesOf(1, env - 3, mood, g, s)}` };
   }
   if (stage === 2) {
     const isBi = g.symmetry === "bilateral";
@@ -1881,6 +2044,16 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const PAD = 10;
   const height = ORGANISM_H;
   const isWide = width >= 700;
+  const listed = listedOf(input.items);
+  const cells = o.condition?.cells ?? [];
+  const sleep = o.condition?.sleep ?? null;
+  const isLifted = cells.length > 0 || !!sleep;
+  const sleepRows = sleep ? 1 : 0;
+  const list = listed.length ? listLayout(width, listed, isLifted ? Math.min(LIST_ROWS, UNDER_ROWS - sleepRows - (cells.length ? 1 : 0)) : LIST_ROWS) : null;
+  const cellRows = cells.length ? Math.min(2, UNDER_ROWS - sleepRows - (list?.rows ?? 0)) : 0;
+  const lift = isLifted ? LIFT : 0;
+  const listY = isLifted ? UNDER_Y + (cellRows + sleepRows) * LIST_STEP : ORGANISM_H + 8;
+  const total = isLifted ? ORGANISM_H + (cellRows + sleepRows + (list?.rows ?? 0) - 1) * LIST_STEP : bandHeight(list?.rows ?? 0);
   const boxes = [];
   const dropped = [];
   const text = (x, y, words2, size, fill, op = {}) => {
@@ -1900,7 +2073,8 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const fw = fx1 - fx0;
   const fh = fy1 - fy0;
   const s = (isWide ? 1 : 0.9) * tr.scale;
-  const body0 = bodyOf(growth.stage, tr, g, mood, s, isFever);
+  const eyes = sleep ? "sleepy" : mood;
+  const body0 = bodyOf(growth.stage, tr, g, eyes, s, isFever);
   const cx = fx0 + fw / 2;
   const cy = fy0 + fh / 2;
   const bodyRx = body0.r * (body0.rx ?? 1);
@@ -1982,6 +2156,20 @@ function organismBand(input, growth, key, name, width, o = {}) {
     mark(n.x - (n.art.wide ?? n.art.half), n.y - n.art.half, n.x + (n.art.wide ?? n.art.half), n.y + n.art.half, n.word);
   }
   mark(cx - bodyRx, cy - body0.r, cx + bodyRx, cy + body0.r, "body");
+  let zzz = "";
+  if (sleep) {
+    const [w, h] = [38, 30];
+    const want = [cx + bodyRx * 0.6, cy - body0.r - 3];
+    let at = [Math.max(fx0 + 2, Math.min(fx1 - w, want[0])), Math.max(fy0 + h, want[1])];
+    let near = Infinity;
+    for (let y = fy0 + h; y <= fy1 - 2; y += 4)
+      for (let x = fx0 + 2; x <= fx1 - w; x += 4) {
+        const d = Math.hypot(x - want[0], y - want[1]);
+        if (d < near && !hit([x - 1, y - h, x + w, y + 2])) [near, at] = [d, [x, y]];
+      }
+    zzz = `<g data-part="asleep" transform="translate(${n23(at[0])} ${n23(at[1])})"><g class="og-zz" fill="none" stroke="#9fc4ff" stroke-linejoin="round" stroke-linecap="round"><path d="M0 -6h6l-6 6h6" stroke-width="1.5"/><path d="M9 -13h8l-8 9h8" stroke-width="1.9"/><path d="M20 -22h11l-11 13h11" stroke-width="2.4"/></g></g>`;
+    mark(at[0] - 1, at[1] - h, at[0] + w, at[1] + 2, "zzZ");
+  }
   let words = "";
   const labelOf = (x, y, half, word, fill, bold, out) => {
     const tw = wideMost(word, 11, bold);
@@ -2057,6 +2245,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
   let limbs = "";
   let beads = "";
   let buds = "";
+  const ringed = [];
   const swirl = g.symmetry === "spiral" ? 0.42 : g.symmetry === "radial" ? 0.22 : 0.12;
   const limbTo = (tx, ty) => {
     const a = Math.atan2(ty - cy, tx - cx);
@@ -2131,24 +2320,29 @@ function organismBand(input, growth, key, name, width, o = {}) {
       const from = c.at(0.9);
       let tip = null;
       const pref = Math.sin(a) >= 0 ? 1 : -1;
+      const half = it.progress ? RING_HALF : 5.5;
+      const tryAt = (px, py, d) => {
+        const at = [Math.max(fx0 + half + 0.5, Math.min(fx1 - half - 0.5, n.x + px * d)), Math.max(fy0 + half + 0.5, Math.min(fy1 - half - 0.5, n.y + py * d))];
+        const bx = [at[0] - half, at[1] - half, at[0] + half, at[1] + half];
+        const isFree = !boxes.some((b) => bx[0] < b[2] + 1 && b[0] < bx[2] + 1 && bx[1] < b[3] + 1 && b[1] < bx[3] + 1) && !nodes.some((q) => q !== n && Math.abs(q.x - at[0]) < q.art.half + half + 1.5 && Math.abs(q.y - at[1]) < q.art.half + half + 1.5);
+        if (isFree) tip = at;
+      };
       for (const side of [pref, -pref])
         for (const [back, far] of [[0, 1], [0.5, 1], [1, 1], [0, 1.5], [0.5, 1.5], [-0.5, 1], [-0.5, 1.5]]) {
           if (tip) break;
           const px = -Math.sin(a) * side - Math.cos(a) * back;
           const py = Math.cos(a) * side - Math.sin(a) * back;
           const pl = Math.hypot(px, py);
-          const d = (n.art.half * 1.42 + 8 + i * 12) * far;
-          const at = [Math.max(fx0 + 6, Math.min(fx1 - 6, n.x + px / pl * d)), Math.max(fy0 + 6, Math.min(fy1 - 6, n.y + py / pl * d))];
-          const bx = [at[0] - 5.5, at[1] - 5.5, at[0] + 5.5, at[1] + 5.5];
-          const isFree = !boxes.some((b) => bx[0] < b[2] + 1 && b[0] < bx[2] + 1 && bx[1] < b[3] + 1 && b[1] < bx[3] + 1) && !nodes.some((q) => q !== n && Math.abs(q.x - at[0]) < q.art.half + 7 && Math.abs(q.y - at[1]) < q.art.half + 7);
-          if (isFree) tip = at;
+          tryAt(px / pl, py / pl, (n.art.half * 1.42 + half + 2.5 + i * (2 * half + 1)) * far);
         }
+      if (it.progress) for (let d = n.art.half + half + 3; !tip && d <= n.art.half + 60; d += 6) for (let k = 0; !tip && k < 24; k++) tryAt(Math.cos(a + k / 24 * TAU3), Math.sin(a + k / 24 * TAU3), d);
       if (!tip) {
         dropped.push(it.code);
         return;
       }
-      buds += `<path d="M${n23(from[0])} ${n23(from[1])}Q${n23((from[0] + tip[0]) / 2)} ${n23((from[1] + tip[1]) / 2 + 2)} ${n23(tip[0])} ${n23(tip[1])}" fill="none" stroke="${col}" stroke-width="1"/><g transform="translate(${n23(tip[0])} ${n23(tip[1])})" data-bud="${it.kind}"><title>${escapeText(it.code)}</title>${bud(it.kind)}</g>`;
-      mark(tip[0] - 5.5, tip[1] - 5.5, tip[0] + 5.5, tip[1] + 5.5, `bud ${it.code}`);
+      buds += `<path d="M${n23(from[0])} ${n23(from[1])}Q${n23((from[0] + tip[0]) / 2)} ${n23((from[1] + tip[1]) / 2 + 2)} ${n23(tip[0])} ${n23(tip[1])}" fill="none" stroke="${col}" stroke-width="1"/><g transform="translate(${n23(tip[0])} ${n23(tip[1])})" data-bud="${it.kind}"><title>${escapeText(budTip(it))}</title>${bud(it.kind)}${it.progress ? ring(it.progress) : ""}</g>`;
+      mark(tip[0] - half, tip[1] - half, tip[0] + half, tip[1] + half, `bud ${it.code}`);
+      if (it.progress) ringed.push({ it, x: tip[0], y: tip[1], out: Math.atan2(tip[1] - n.y, tip[0] - n.x), owner: n });
     });
   }
   let symb = "";
@@ -2159,7 +2353,7 @@ function organismBand(input, growth, key, name, width, o = {}) {
   }
   const symbiotes = symb ? `<g transform="translate(${n23(cx)} ${n23(cy)})"><g class="og-orbit og-slow">${symb}</g></g>` : "";
   let zz = "";
-  if (mood === "sleepy") {
+  if (mood === "sleepy" && !sleep) {
     const zx = Math.min(fx1 - 14, cx + bodyRx * 0.6);
     const zy = Math.max(fy0 + 10, cy - body0.r - 8);
     zz = `<g transform="translate(${n23(zx)} ${n23(zy)})"><g class="og-zz"><path d="M0 0h5l-5 5h5M7 -8h4l-4 4h4" fill="none" stroke="${INK22}" stroke-width="1.2" stroke-linejoin="round"/></g></g>`;
@@ -2192,45 +2386,154 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const body = `<g data-part="body" transform="translate(${n23(cx)} ${n23(cy)})"><title>${escapeText(`PM \xB7 ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`;
   let evolve = "";
   if (o.evolve && o.evolve.age < EVOLVE_S && o.evolve.from < growth.stage) {
-    const old = bodyOf(o.evolve.from, tr, g, mood, s, isFever);
+    const old = bodyOf(o.evolve.from, tr, g, eyes, s, isFever);
     evolve = `<g transform="translate(${n23(cx)} ${n23(cy)})"><g class="og-old">${old.svg.replace(/id="og-world"/g, 'id="og-world-old"').replace(/url\(#og-world\)/g, "url(#og-world-old)")}</g><circle class="og-burst" r="${n23(body0.r)}" fill="none" stroke="${P.core}" stroke-width="2"/><circle class="og-burst og-b2" r="${n23(body0.r)}" fill="none" stroke="${INK3}" stroke-width="1"/></g>`;
   }
   let spores = "";
   const unassigned = input.items.filter((i) => i.kind === "unassigned");
   if (unassigned.length) {
-    const k = Math.min(5, unassigned.length);
+    const isRinged = unassigned.every((u) => u.progress);
     const said = t("organism.unassigned", { n: unassigned.length });
-    const one = (px, py) => {
+    const one = (px, py, isRung) => {
       let d = "";
       for (let i = 0; i < 8; i++) {
         const aa = i / 8 * TAU3;
         d += `M${n23(px + Math.cos(aa) * 3.4)} ${n23(py + Math.sin(aa) * 3.4)}L${n23(px + Math.cos(aa) * 5.4)} ${n23(py + Math.sin(aa) * 5.4)}`;
       }
-      return `<circle cx="${n23(px)}" cy="${n23(py)}" r="3.4" fill="${HUE.spore}" fill-opacity=".2" stroke="${HUE.spore}" stroke-width="1.2"/><path d="${d}" stroke="${HUE.spore}" stroke-width="1"/>`;
+      return `<circle cx="${n23(px)}" cy="${n23(py)}" r="3.4" fill="${HUE.spore}" fill-opacity=".2" stroke="${HUE.spore}" stroke-width="1.2"/><path d="${d}" stroke="${HUE.spore}" stroke-width="1"/>${isRung ? `<g transform="translate(${n23(px)} ${n23(py)})">${ring(unassigned[0].progress)}</g>` : ""}`;
     };
+    const sayings = isRinged ? [...unassigned.length <= 3 ? [`${said} \xB7 ${unassigned.map((u) => u.code).join(", ")} \xB7 0%`] : [], `${said} \xB7 0%`, said] : [said];
     let isPlaced = false;
     const angles = [...free, ...Array.from({ length: 12 }, (_, i) => i / 12 * TAU3 - Math.PI)];
-    search: for (const a of angles)
+    const most = Math.min(5, unassigned.length);
+    const plans = [...isRinged ? Array.from({ length: most }, (_, i) => ({ k: most - i, half: RING_HALF, apart: 19, isRung: true })) : [], { k: most, half: 6, apart: 12, isRung: false }];
+    search: for (const { k, half, apart, isRung } of plans) for (const a of angles)
       for (const rr of [body0.r + 24, body0.r + 38, body0.r + 52, body0.r + 68]) {
-        const x = Math.max(fx0 + 12, Math.min(fx1 - 12 * k - 8, cx + Math.cos(a) * rr * 1.3));
-        const y = Math.max(fy0 + 12, Math.min(fy1 - 12, cy + Math.sin(a) * rr));
-        const sb = [x - 7, y - 12, x + 12 * (k - 1) + 10, y + 9];
+        const x = Math.max(fx0 + half + 6, Math.min(fx1 - apart * (k - 1) - half - 14, cx + Math.cos(a) * rr * 1.3));
+        const y = Math.max(fy0 + half + 6, Math.min(fy1 - half - 6, cy + Math.sin(a) * rr));
+        const sb = [x - half - 1, y - half - 6, x + apart * (k - 1) + half + 4, y + half + 3];
         if (sb[2] > fx1 || hit(sb)) continue;
         mark(sb[0], sb[1], sb[2], sb[3], "spores");
-        const got = labelOf(x + 6 * (k - 1), y, 10, said, HUE.spore, false, a);
+        const got = sayings.reduce((found, words2) => found ?? labelOf(x + apart / 2 * (k - 1), y, half + 4, words2, HUE.spore, false, a), null);
         if (!got) {
           boxes.pop();
           continue;
         }
         words += got;
-        spores = `<g class="og-drift" data-form="spores"><title>${escapeText(`${said}: ${unassigned.map((u) => u.code).join(", ")}`)}</title>${unassigned.slice(0, k).map((_, i) => one(x + i * 12, y + (i % 2 ? -4 : 3))).join("")}</g>`;
+        spores = `<g class="og-drift" data-form="spores"><title>${escapeText(`${said}: ${unassigned.map((u) => u.code).join(", ")}`)}</title>${unassigned.slice(0, k).map((_, i) => one(x + i * apart, y + (i % 2 ? -4 : 3), isRung)).join("")}</g>`;
         isPlaced = true;
         break search;
       }
     if (!isPlaced) dropped.push(said);
   }
   for (const n of labelled.filter((n4) => !n4.isAttention)) labelNode(n);
+  for (const { it, x, y, out, owner } of ringed) {
+    const isNamed = owner.isAgent && owner.word.startsWith(`${it.code} `) && !dropped.includes(it.code) && !dropped.includes(owner.word);
+    const pct = `${it.progress.percent}%`;
+    const hue = stepHue(it.progress.step);
+    const fill = hue === HUE.run ? INK22 : hue;
+    words += (isNamed ? null : labelOf(x, y, RING_HALF, `${it.code} ${pct}`, fill, false, out)) ?? labelOf(x, y, RING_HALF, pct, fill, false, out) ?? "";
+  }
   const panels = panelsOf();
+  const under = underRows();
+  const progress = progressList();
+  function underRows() {
+    if (!isLifted) return "";
+    const x0 = 16;
+    const line = (y) => `<path d="M${PAD} ${n23(y)}H${width - PAD}" stroke="#1f2c44"/>`;
+    let svg = line(UNDER_Y - 14.2);
+    if (cells.length) {
+      const gap = isWide ? 28 : 14;
+      const BIG = 18;
+      const said = (words2) => wideMost(words2, 11);
+      const sum = (list2) => list2.reduce((n, one) => n + one, 0);
+      const room = width - 2 * x0 - (cells.length - 1) * gap;
+      const equal = room / cells.length;
+      const headAt = (one, size) => wideMost(one.name, size) + 6 + wideMost(one.value, size, true);
+      const VAL = sum(cells.map((one) => headAt(one, 12))) <= room ? 12 : 11;
+      const headW = (one) => headAt(one, VAL);
+      const shortest = (one) => said(one.details.at(-1));
+      const needs = cells.map((one) => cellRows === 2 ? Math.max(headW(one), shortest(one)) : headW(one) + (one.isLow ? 8 + shortest(one) : 0));
+      const base = needs.every((one) => one <= equal) ? cells.map(() => 0) : sum(needs) <= room ? needs : cells.map(headW);
+      const spare = (room - sum(base)) / cells.length;
+      const widths = base.map((one) => Math.min(380, one + spare));
+      const isBig = cellRows === 2 && cells.every((one, i) => Math.max(wideMost(one.name, VAL) + 38, said(one.details[0])) + 12 + wideMost(one.value, BIG, true) <= widths[i]);
+      let x = x0;
+      cells.forEach((one, i) => {
+        const w = widths[i];
+        const hue = one.isLow ? HUE.ask : BODY_HUE[one.key];
+        const nameW = wideMost(one.name, VAL);
+        const bigW = isBig ? wideMost(one.value, BIG, true) : 0;
+        const valueW = isBig ? 0 : wideMost(one.value, VAL, true);
+        const barAt = x + nameW + 8;
+        let row = text(x, UNDER_Y, one.name, VAL, INK3);
+        let words2;
+        let barW;
+        if (cellRows === 2) {
+          words2 = isBig ? one.details[0] : one.details.find((d) => said(d) <= w);
+          barW = isBig ? w - nameW - 8 - 12 - bigW : w - nameW - 8 - 6 - valueW;
+          row += isBig ? text(x + w, UNDER_Y + 11.5, one.value, BIG, hue, { anchor: "end", bold: true }) : text(x + w, UNDER_Y, one.value, VAL, hue, { anchor: "end", bold: true });
+          if (words2) row += text(x, UNDER_Y + LIST_STEP, words2, 11, INK22);
+        } else {
+          const left = w - nameW - 6 - valueW;
+          words2 = one.details.find((d) => said(d) + 8 + 32 <= left) ?? (one.isLow ? one.details.find((d) => said(d) + 8 <= left) : void 0);
+          barW = Math.min(140, left - 8 - (words2 ? said(words2) + 8 : 0));
+          const valueAt = barW >= 24 ? barAt + barW + 6 : x + nameW + 6;
+          row += text(valueAt, UNDER_Y, one.value, VAL, hue, { bold: true });
+          if (words2) row += text(valueAt + valueW + 8, UNDER_Y, words2, 11, INK22);
+        }
+        if (barW >= 24) {
+          const lit = (barW - 3) * Math.max(0, Math.min(100, one.fill)) / 100;
+          row += `<rect x="${n23(barAt)}" y="${n23(UNDER_Y - 7.5)}" width="${n23(barW)}" height="7" rx="3.5" fill="none" stroke="${SLACK}"/>${lit > 0 ? `<rect x="${n23(barAt + 1.5)}" y="${n23(UNDER_Y - 6)}" width="${n23(Math.max(3, lit))}" height="4" rx="2" fill="${hue}"/>` : ""}`;
+          mark(barAt, UNDER_Y - 7.5, barAt + barW, UNDER_Y - 0.5, `bar ${one.key}`);
+        }
+        if (i) svg += `<path d="M${n23(x - gap / 2)} ${n23(UNDER_Y - 10)}V${n23(UNDER_Y + (cellRows - 1) * LIST_STEP + 1)}" stroke="#1f2c44"/>`;
+        svg += `<g data-cell="${one.key}"><title>${escapeText(t("body.said", { name: one.name, value: one.value, detail: one.details[0] }))}</title>${row}</g>`;
+        x += w + gap;
+      });
+    }
+    if (sleep) {
+      const y = UNDER_Y + cellRows * LIST_STEP;
+      const words2 = wideMost(sleep.text, 11) <= width - 2 * x0 ? sleep.text : sleep.short;
+      if (cellRows) svg += line(y - 13);
+      svg += `<g data-part="sleep"><title>${escapeText(sleep.text)}</title>${text(x0, y, words2, 11, HUE.ask)}</g>`;
+    }
+    return `<g data-part="body-figures">${svg}</g>`;
+  }
+  function progressList() {
+    if (!list) return "";
+    const { x0, between, gap, codeW, pctW, stepW, barW, cols, shown, rest, reserve, cellW } = list;
+    let svg = `<title>${escapeText(t("progress.meaning"))}</title><path d="M${PAD} ${isLifted ? listY - 13 : height - 5.5}H${width - PAD}" stroke="#1f2c44"/>`;
+    shown.forEach((it, i) => {
+      const col = i % cols;
+      const x = x0 + col * (cellW + between);
+      const y = listY + Math.floor(i / cols) * LIST_STEP;
+      const right = x + cellW - (col === cols - 1 ? reserve : 0);
+      const { percent, step } = it.progress;
+      const hue = stepHue(step);
+      const stepX = right - stepW;
+      const barX = stepX - gap - pctW - gap - barW;
+      let row = `<rect x="${n23(x)}" y="${n23(y - 12)}" width="${n23(right - x)}" height="16" fill="#000" fill-opacity="0"/>${text(x, y, it.code, 11, INK3, { bold: true })}`;
+      const titleX = x + codeW + gap;
+      const titleW = barX - gap - titleX;
+      if (titleW >= 28) {
+        const words2 = fitted(lineOf(it.title, 200), 11, titleW - 2);
+        if (words2) row += `<clipPath id="og-li-${i}"><rect x="${n23(titleX - 1)}" y="${n23(y - 13)}" width="${n23(titleW + 1)}" height="18"/></clipPath><g clip-path="url(#og-li-${i})">${text(titleX, y, words2, 11, INK22)}</g>`;
+      }
+      const lit = (barW - 3) * percent / 100;
+      row += `<rect x="${n23(barX)}" y="${n23(y - 7.5)}" width="${n23(barW)}" height="7" rx="3.5" fill="none" stroke="${SLACK}"/>`;
+      if (lit > 0) row += `<path data-pct="${percent}" d="M${n23(barX + 1.5)} ${n23(y - 4)}h${n23(lit)}" stroke="${hue}" stroke-width="4"${isHeldBack(step) ? ' stroke-dasharray="3 2"' : ""}/>`;
+      mark(barX, y - 7.5, barX + barW, y - 0.5, `bar ${it.code}`);
+      row += text(stepX - gap, y, `${percent}%`, 11, INK3, { anchor: "end", bold: true }) + text(stepX, y, stepWord(step), 11, hue === HUE.run ? INK22 : hue);
+      svg += `<g data-item="${escapeText(it.code)}"><title>${escapeText(budTip(it))}</title>${row}</g>`;
+    });
+    if (rest.length) {
+      const said = rest.slice(0, 30).map((it) => progressLine(it, it.progress, 60));
+      const y = listY + (list.rows - 1) * LIST_STEP;
+      svg += `<g data-part="more"><title>${escapeText(said.join("; ") + (rest.length > said.length ? "; \u2026" : ""))}</title>${text(width - x0, y, t("progress.more", { n: rest.length }), 11, INK3, { anchor: "end", bold: true })}</g>`;
+    }
+    return `<g data-part="progress">${svg}</g>`;
+  }
   function panelsOf() {
     const VAL = isWide ? 14 : 13;
     let svg = "";
@@ -2293,8 +2596,9 @@ function organismBand(input, growth, key, name, width, o = {}) {
     }
     const bx = isWide ? PAD : ax;
     const bw = panelB;
-    y = isWide ? PAD + Math.ceil(ASC * VAL) : aBottom + 6 + Math.ceil(ASC * VAL) + 2;
-    if (!isWide) svg += `<path d="M${n23(bx)} ${n23(aBottom + 5)}H${n23(bx + bw)}" stroke="#2c3a57"/>`;
+    const apart = isLifted ? 4 : 8;
+    y = isWide ? PAD + Math.ceil(ASC * VAL) : aBottom + apart + Math.ceil(ASC * VAL);
+    if (!isWide) svg += `<path d="M${n23(bx)} ${n23(aBottom + (isLifted ? 2.5 : 5))}H${n23(bx + bw)}" stroke="#2c3a57"/>`;
     const st = growth.stage;
     const icons = [st - 1, st, st + 1].filter((i) => i >= 0);
     icons.forEach((i, k) => svg += stageIcon(i, bx + 7 + k * 15, y - 5, i < st ? "past" : i === st ? "now" : "next", P));
@@ -2363,13 +2667,16 @@ function organismBand(input, growth, key, name, width, o = {}) {
   const defs = `<defs><radialGradient id="og-halo-run"><stop offset="0" stop-color="${HUE.run}" stop-opacity=".35"/><stop offset="1" stop-color="${HUE.run}" stop-opacity="0"/></radialGradient><radialGradient id="og-halo-fail"><stop offset="0" stop-color="${HUE.fail}" stop-opacity=".4"/><stop offset="1" stop-color="${HUE.fail}" stop-opacity="0"/></radialGradient><radialGradient id="og-core"><stop offset="0" stop-color="${SPACE2}"/><stop offset=".55" stop-color="${P.deep}"/><stop offset=".86" stop-color="${P.mem}" stop-opacity=".6"/><stop offset="1" stop-color="${P.core}" stop-opacity=".85"/></radialGradient><radialGradient id="og-aura"><stop offset="0" stop-color="${P.mem}" stop-opacity="${n23(0.12 + 0.3 * v.energy * (mood === "sick" ? 0.6 : 1))}"/><stop offset="1" stop-color="${P.mem}" stop-opacity="0"/></radialGradient><pattern id="og-hex" width="12" height="20.78" patternUnits="userSpaceOnUse"><path d="M3 0L9 0L12 5.2L9 10.39L3 10.39L0 5.2ZM0 15.59L3 10.39M12 15.59L9 10.39M0 15.59L3 20.78L9 20.78L12 15.59" fill="none" stroke="#14233a" stroke-width=".8"/></pattern></defs>`;
   const aura = `<ellipse cx="${n23(cx)}" cy="${n23(cy)}" rx="${n23(Math.min(fw / 2, bodyRx * 2.1))}" ry="${n23(Math.min(fh / 2, body0.r * 2.1))}" fill="url(#og-aura)"/>`;
   const hex = (x, y) => `${Array.from({ length: 6 }, (_, i) => `${i ? "L" : "M"}${n23(x + Math.cos(i / 6 * TAU3) * 3.2)} ${n23(y + Math.sin(i / 6 * TAU3) * 3.2)}`).join("")}Z`;
-  const frame = `<path d="M14 .5H${width - 0.5}V${height - 14}L${width - 14} ${height - 0.5}H.5V14Z" fill="${SPACE2}" stroke="#2c3a57"/><path d="${hex(width - 9, 9)}${hex(9, height - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`;
+  const frame = `<path d="M14 .5H${width - 0.5}V${total - 14}L${width - 14} ${total - 0.5}H.5V14Z" fill="${SPACE2}" stroke="#2c3a57"/>${isLifted ? "" : `<path d="${hex(width - 9, 9)}${hex(9, total - 9)}" fill="none" stroke="#3b5274"/><path d="M${width - 40} 4.5H${width - 16}" stroke="#3b5274"/>`}`;
+  const dimFrom = isWide ? `M${n23(PAD + panelB + 7.5)} ${height - PAD}V${PAD}H${n23(width - PAD - panelA - 7.5)}` : `M1 ${height - PAD}V${PAD + 14}L15 ${PAD}H${n23(width - PAD - panelB - 6.5)}`;
+  const dim = sleep ? `<path data-part="dim" d="${dimFrom}V${height - PAD}Z" fill="${SPACE2}" fill-opacity="${SLEEP_DIM}"/>` : "";
   const isEvolving = !!evolve;
   const age = isEvolving ? o.evolve.age : o.pulse?.age ?? 0;
   const title = t("organism.title", { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) });
-  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="og${isEvolving ? " og-evolve" : ""}"${age ? ` style="--og-age:${n23(age)}s"` : ""}><title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${motionCss(v.beat)}</style>${defs}${frame}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${leaders}${panels}${words}</svg>`;
-  const alt = altOf(input, growth, v, mood, moodN, name, nodes);
-  return { leaf: { key: "band:organism", source, alt, width, height }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth };
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? " og-evolve" : ""}${sleep ? " og-asleep" : ""}"${age ? ` style="--og-age:${n23(age)}s"` : ""}><title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ""}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${lift ? "</g>" : ""}</svg>`;
+  const alt = altOf(input, growth, v, mood, moodN, name, nodes) + (o.condition ? conditionAlt(o.condition) : "");
+  if (lift) for (const box of boxes) [box[1], box[3]] = [box[1] - lift, box[3] - lift];
+  return { leaf: { key: "band:organism", source, alt, width, height: total }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth };
 }
 var genomeWords = (g) => t("organism.genome", { symmetry: t(`organism.symmetry.${g.symmetry}`), pattern: t(`organism.pattern.${g.pattern}`), limbs: t(`organism.limbs.${g.limbs}`) });
 function mutationOf(g, tr) {
@@ -2406,7 +2713,11 @@ function altOf(input, growth, v, mood, moodN, name, nodes) {
     asking: v.asking,
     lesions: v.lesions,
     list: list || t("organism.altNone")
-  }) + (input.items.some((i) => i.kind === "unassigned") ? ` ${t("organism.unassigned", { n: input.items.filter((i) => i.kind === "unassigned").length })}.` : "");
+  }) + (input.items.some((i) => i.kind === "unassigned") ? ` ${t("organism.unassigned", { n: input.items.filter((i) => i.kind === "unassigned").length })}.` : "") + progressAlt(input.items);
+}
+function progressAlt(items) {
+  const said = listedOf(items).map((it) => progressLine(it, it.progress, 40));
+  return said.length ? ` ${t("progress.alt", { list: said.join(getLang() === "zh-TW" ? "\uFF1B" : "; ") })}` : "";
 }
 function seenOf(value) {
   const v = value;
@@ -2419,7 +2730,7 @@ function evolutionAfter(seen, stage, lastDoneAt) {
   const pulse = lastDoneAt > seen.pulsed;
   return { seen: { stage: Math.max(stage, seen.stage), pulsed: Math.max(lastDoneAt, seen.pulsed) }, evolve, pulse };
 }
-return { ASC, BIO_STAGES, BODY_CLASS, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HUE, K_X, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SPACE: SPACE2, SPECS, T0, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandWidth, bodyKey, bodyName, bodyTip, classWord, cmbTemperature, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, lineStep, log10WattsOf, metallicityOf, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost };
+return { ASC, BIO_STAGES, BODY_CLASS, BODY_HUE, BODY_PRIORITY, COSMIC_WEB_CSS, DESC, EPOCHS, EVOLVE_S, FOOD_LOW, FORMS, GALAXY_CSS, GALAXY_HUES, GALAXY_WEB_CSS, HOT_AT, HUE, K_X, LIST_ROWS, ONE_SHOT_S, ORGANISM_H, PALETTES, PLANCK, PULSE_S, SLEEP_DIM, SLEEP_WORDS, SPACE: SPACE2, SPECS, T0, UNDER_ROWS, Z_ACCEL, Z_FIRST, Z_LAMBDA, agentBody, agentForm, alienDigits, backdropPicture, bandHeight, bandWidth, bodyKey, bodyName, bodyTip, classWord, clockTime, cmbTemperature, conditionAlt, conditionOf, cosmicAlt, cosmicBackdrop, cosmicJson, cosmicOf, cosmicTime, cosmosAfter, cosmosOf, cosmosScene, epochOf, escapeText, evolutionAfter, experience, fmtA, fmtCount, fmtFeh, fmtK, fmtT, fmtYears, fmtZ, formArt, galaxyAlt, galaxySvg, genomeOf, growthOf, hash, itemBody, kardashevOf, limitsStill, lineStep, log10WattsOf, metallicityOf, meterNow, moodOf, mutationOf, nextOf, organismBand, overlapsOf, phaseOf, plainLine, populationOf, progressOf, readoutsOf, redshiftOf, releaseLine, releasesOf, saganK, seenOf, sessionBody, sessionForm, shellSeconds, stageKind, stageName, stageOf, stageStart, timelineHeight, timelinePicture, timelineSvg, traitsOf, vitalsOf, wideMost };
 })()
 // galaxy:end
 // ── Copied verbatim from hooks/messages.ts: only the keys this pane uses ──
@@ -2675,6 +2986,54 @@ const MESSAGES = {
     'organism.agent.decide': 'Decide',
     'organism.agent.failed': 'Failed',
     'organism.agent.lost': 'Lost',
+    'progress.step.unassigned': 'unassigned',
+    'progress.step.assigned': 'assigned',
+    'progress.step.started': 'in progress',
+    'progress.step.committed': 'committed',
+    'progress.step.waitingQa': 'waiting for QA',
+    'progress.step.qaPassed': 'QA passed',
+    'progress.step.qaSkipped': 'QA skipped',
+    'progress.step.waitingCi': 'waiting for CI',
+    'progress.step.ciPassed': 'CI passed',
+    'progress.step.closed': 'closed',
+    'progress.step.qaFailed': 'QA failed',
+    'progress.step.ciFailed': 'CI failed',
+    'progress.step.stopped': 'stopped',
+    'progress.step.limit': 'usage limit',
+    'progress.step.asking': 'asks you',
+    'progress.at': '{pct}% · {step}',
+    'progress.item': '{code} {title}: {at}',
+    'progress.meaning': 'The percent is how far along its steps an item is, not the time left.',
+    'progress.tip': '{item}. The percent is how far along its steps an item is, not the time left.',
+    'progress.more': '+{n} more',
+    'progress.alt': 'Work item progress: {list}.',
+    'usage.pluggedIn': 'plugged in',
+    'usage.onBattery': 'not plugged in',
+    'body.energy': 'Stamina',
+    'body.food': 'Food',
+    'body.heat': 'Heat',
+    'body.battery': 'Battery',
+    'body.batteryLow': 'Battery low',
+    'body.low': 'low',
+    'body.quota': '5-hour quota',
+    'body.quotaLow': '5-hour quota nearly out',
+    'body.quotaOut': '5-hour quota used up',
+    'body.nearlyOut': 'nearly out',
+    'body.usedUp': 'used up',
+    'body.left': '{percent}% left',
+    'body.refill': 'refills {time}',
+    'body.normal': 'normal',
+    'body.hot': 'high',
+    'body.cpu': 'Claude uses {percent}% of the processor',
+    'body.cpuShort': 'Claude {percent}%',
+    'body.and': '{a}, {b}',
+    'body.said': '{name} {value} ({detail})',
+    'body.joiner': '; ',
+    'body.alt': ' Body: {list}.',
+    'body.sleep': 'Asleep: battery below 50%, so no new work is started. It wakes by itself at 75%.',
+    'body.sleepShort': 'Asleep: battery below 50%, wakes at 75%',
+    'body.sleepStill': 'Asleep: battery not yet at 75%, so no new work is started. It wakes by itself at 75%.',
+    'body.sleepStillShort': 'Asleep until the battery is at 75%',
     // words:en:end
   },
   'zh-TW': {
@@ -2928,6 +3287,54 @@ const MESSAGES = {
     'organism.agent.decide': '待決定',
     'organism.agent.failed': '失敗',
     'organism.agent.lost': '已中斷',
+    'progress.step.unassigned': '未指派',
+    'progress.step.assigned': '已指派',
+    'progress.step.started': '進行中',
+    'progress.step.committed': '已提交',
+    'progress.step.waitingQa': '待 QA',
+    'progress.step.qaPassed': 'QA 已通過',
+    'progress.step.qaSkipped': 'QA 已略過',
+    'progress.step.waitingCi': '等待 CI',
+    'progress.step.ciPassed': 'CI 已通過',
+    'progress.step.closed': '已結案',
+    'progress.step.qaFailed': 'QA 不通過',
+    'progress.step.ciFailed': 'CI 失敗',
+    'progress.step.stopped': '已中斷',
+    'progress.step.limit': '額度用完',
+    'progress.step.asking': '等你回覆',
+    'progress.at': '{pct}%・{step}',
+    'progress.item': '{code} {title}：{at}',
+    'progress.meaning': '百分比是走完了幾個步驟，不是還要多久。',
+    'progress.tip': '{item}。百分比是走完了幾個步驟，不是還要多久。',
+    'progress.more': '+{n} 項',
+    'progress.alt': '工作項目進度：{list}。',
+    'usage.pluggedIn': '已接電源',
+    'usage.onBattery': '沒有接電源',
+    'body.energy': '體力',
+    'body.food': '糧食',
+    'body.heat': '體溫',
+    'body.battery': '電腦電量',
+    'body.batteryLow': '電腦電量偏低',
+    'body.low': '偏低',
+    'body.quota': '5 小時額度',
+    'body.quotaLow': '5 小時額度快用完',
+    'body.quotaOut': '5 小時額度用完了',
+    'body.nearlyOut': '快用完',
+    'body.usedUp': '用完了',
+    'body.left': '剩 {percent}%',
+    'body.refill': '{time} 補滿',
+    'body.normal': '正常',
+    'body.hot': '偏高',
+    'body.cpu': 'Claude 用掉 {percent}% 處理器',
+    'body.cpuShort': 'Claude {percent}%',
+    'body.and': '{a}，{b}',
+    'body.said': '{name} {value}（{detail}）',
+    'body.joiner': '、',
+    'body.alt': ' 身體：{list}。',
+    'body.sleep': '休眠中：電量低於 50%，先不派新工作，充到 75% 會自己醒來',
+    'body.sleepShort': '休眠中：電量低於 50%，充到 75% 會醒來',
+    'body.sleepStill': '休眠中：電量還沒充到 75%，先不派新工作，充到 75% 會自己醒來',
+    'body.sleepStillShort': '休眠中：電量充到 75% 會醒來',
     // words:zh-TW:end
   },
 }
@@ -3165,6 +3572,11 @@ const sessionRef = s => `s${sessions.indexOf(s) + 1}`
 const agentRef = a => `a${agents.indexOf(a) + 1}`
 const ownerOf = i => (i.agent !== undefined ? `agent:${agentRef(agents[i.agent])}` : sessionRef(sessions.find(s => s.title === i.owner)))
 const agentShownName = a => a.name
+// How far along each item is, as progressOf() in hooks/progress.ts reads it of this fixture (T-116).
+const PROGRESS = {
+  6: { percent: 50, step: 'ciFailed' }, 7: { percent: 50, step: 'asking' }, 11: { percent: 70, step: 'waitingQa' },
+  13: { percent: 25, step: 'started' }, 14: { percent: 70, step: 'waitingQa' },
+}
 const galaxyInput = {
   sessions: sessions.map(s => ({
     ref: sessionRef(s),
@@ -3181,7 +3593,7 @@ const galaxyInput = {
   items: ledger.map(i => {
     const kind = openKindOf(i)
     const owner = ownerOf(i)
-    return { uid: `acme:${i.id}`, code: code(i.id), title: i.text, kind, owner, ownerName: i.agent !== undefined ? agentShownName(agents[i.agent]) : i.owner, said: kind === 'qaAwaiting' ? t('qa.awaiting') : '' }
+    return { uid: `acme:${i.id}`, code: code(i.id), title: i.text, kind, owner, ownerName: i.agent !== undefined ? agentShownName(agents[i.agent]) : i.owner, said: kind === 'qaAwaiting' ? t('qa.awaiting') : '', progress: PROGRESS[i.id] }
   }),
   done: items.done,
   ratio,
@@ -3202,10 +3614,19 @@ const releases = [20, 50, 80, 110, 140, 170, 200, 230].map((d, i) => ({ tag: `v0
 // band's padding and [-], at 8 px a cell. view=band shows the band; `&evolve=1` plays the evolution moment (from the
 // stage before) and `&pulse=1` T-15's energy flowing back, each once, as the band does when it first sees them.
 const growth = growthOf(historyLedger, releases, agents.map(agentRef), [], Date.now())
+// Its body (T-160): made-up figures of a computer and a quota, read by conditionOf() as the band reads the real ones; with
+// `&asleep=1` the battery is at 42% and power-saving mode holds new work. The quota starts over at 14:30, whatever the day.
+const isAsleep = !!q.get('asleep')
+const refill = new Date(Date.now() + DAY).setHours(14, 30, 0, 0)
+const condition = conditionOf({
+  lookedAt: Date.now(), limitsAt: Date.now(), battery: { percent: isAsleep ? 42 : 86, isPluggedIn: false }, cpu: 12,
+  limits: [{ kind: 'five_hour', percent: 38, resetsAt: refill }], isHeld: isAsleep, passedAt: null,
+}, Date.now())
 const bandCol = Number(q.get('col')) >= 400 ? Number(q.get('col')) : 1000
 const band = organismBand(galaxyInput, growth, 'acme-storefront', PROJECT, bandWidth(Math.floor((bandCol - 56) / 8)), {
   evolve: q.get('evolve') && growth.stage > 0 ? { from: growth.stage - 1, age: 0 } : undefined,
   pulse: q.get('pulse') && growth.lastDone ? { codes: [growth.lastDone.code], age: 0 } : undefined,
+  condition,
 })
 // What the picture says in words, as the band's alt gives it (docs/demo/README.md: for the README's alt text).
 document.getElementById('app').dataset.alt = band.leaf.alt

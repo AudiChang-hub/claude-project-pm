@@ -42,6 +42,9 @@
   and what the PM asks you first. The QA step says "before a release" now, as the PM's rules do.
   v1.9.1 (T-141, T-140) replaces the line with two of its fixes: a first Set up asks before it writes over what you
   changed, and projects that share one git hooks folder each keep their push check.
+  T-160 (not released yet, so it carries no version) adds the creature's body to the window: three figures under it, the
+  battery as stamina, the 5-hour quota as food and the processor Claude uses as heat, and a note that it sleeps while
+  power-saving mode holds new work.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -166,7 +169,7 @@
   .win { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
   .win .bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 2px solid var(--line); }
   .win .bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 306px; }
+  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 334px; }
   .win .chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
   .win .msg { height: 10px; border-radius: 5px; background: #2a3350; }
   .win .msg.me { width: 46%; align-self: flex-end; background: #34406a; }
@@ -181,6 +184,11 @@
   .win .prog { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
   .win .prog span { height: 6px; border-radius: 3px; background: #242e4a; }
   .win .prog u { display: block; width: var(--w); height: 100%; border-radius: 3px; background: var(--h); }
+  .win .body { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding-top: 8px; border-top: 1.5px solid #242e4a; }
+  .win .body span { display: flex; align-items: center; gap: 5px; }
+  .win .body svg { flex: none; }
+  .win .body em { flex: 1; height: 7px; border-radius: 4px; border: 1.5px solid #3a4565; padding: 1px; }
+  .win .body u { display: block; width: var(--w); height: 100%; border-radius: 2px; background: var(--h); }
   .win .prompt { height: 30px; border: 2px solid var(--line); border-radius: 8px; }
   .win .pane { border-left: 2px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #141b30; }
   .win .pane b { font-size: 15px; color: var(--blue); }
@@ -243,6 +251,7 @@ const COPY = {
       ['The creature', 'lives in the PM’s band, right above the prompt, with its vital signs: heartbeat, energy, active, waiting on you, lesions.', 'violet'],
       ['The growth panel', 'shows its form, K, the next form and how much is left, and its mood.', 'green'],
       ['New in v1.7: progress in percent,', 'a ring round each work item and a list under the creature, counted from the steps it has really passed.', 'gold'],
+      ['New: how it feels.', 'Stamina is the computer’s battery, food your 5-hour quota, heat the processor Claude uses. It sleeps while power-saving mode holds new work.', 'red'],
       ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
@@ -284,6 +293,7 @@ const COPY = {
       ['生命體', '住在 PM 的輸入框正上方，旁邊是生命徵象：心跳、能量、活躍、等你、病灶。', 'violet'],
       ['養成欄', '寫出目前的形態、K、下一個形態、還差多少，以及心情。', 'green'],
       ['v1.7 新增：進度百分比，', '每個工作項目外圍有圓環，生命體下方有清單，依實際走完的步驟計算。', 'gold'],
+      ['新增：身體狀況。', '體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。省電模式暫停派工時，它會休眠。', 'red'],
       ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
@@ -323,6 +333,12 @@ const ICON = {
     '<circle cx="12" cy="12" r="5"></circle><circle cx="10.3" cy="11" r=".8"></circle><circle cx="13.7" cy="11" r=".8"></circle><path d="M8.5 8.5 5.2 5.2M15.5 8.5l3.3-3.3M12 17v2.6"></path><circle cx="4" cy="4" r="1.6"></circle><circle cx="20" cy="4" r="1.6"></circle><circle cx="12" cy="21.4" r="1.4"></circle>',
     '<path d="M3 20h5v-5h5v-5h5V4"></path><path d="m15.5 6.5 2.5-2.5 2.5 2.5"></path>',
     '<path d="M7 3c0 4 10 5 10 9s-10 5-10 9"></path><path d="M17 3c0 4-10 5-10 9s10 5 10 9"></path><path d="M8.6 6h6.8M10 9h4M10 15h4M8.6 18h6.8"></path>',
+  ],
+  // The creature's body (T-160): a battery (stamina), a bowl (food), a thermometer (heat), each with its bar and color.
+  body: [
+    ['<rect x="2" y="7" width="17" height="10" rx="2"></rect><path d="M22 10.5v3M6 10.5v3M10 10.5v3"></path>', 86, '#5ee0a8'],
+    ['<path d="M3 11h18a9 9 0 0 1-18 0zM9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"></path>', 62, '#6aa8ff'],
+    ['<path d="M9 13.5V5a3 3 0 0 1 6 0v8.5a5 5 0 1 1-6 0zM12 9v8"></path>', 12, '#5ee0a8'],
   ],
   stats: [
     '<circle cx="12" cy="12" r="3"></circle><circle cx="12" cy="12" r="8"></circle>',
@@ -380,6 +396,7 @@ document.getElementById('poster').innerHTML = `
               <i style="width:80%"></i><i style="width:56%"></i><i class="lime"></i>
               <div class="kbar"><b></b></div></div>
             <div class="prog"><span><u style="--w:85%;--h:#c4f550"></u></span><span><u style="--w:50%;--h:#f5b44a"></u></span><span><u style="--w:70%;--h:#3fe0ff"></u></span><span><u style="--w:25%;--h:#9fd8a8"></u></span></div>
+            <div class="body">${ICON.body.map(([d, w, h]) => `<span>${svg(16, h, 2.2, d)}<em><u style="--w:${w}%;--h:${h}"></u></em></span>`).join('')}</div>
           </div>
           <div class="prompt"></div>
         </div>
