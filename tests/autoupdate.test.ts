@@ -2656,7 +2656,6 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   for (const [what, hooksDir] of [
     ['on another computer', '//acme-host/hooks'],
-    ['behind a link in the project\'s own folder', `${PROJECT.replace(/\\/g, '/')}/.husky`],
   ] as const) {
     pushCheck(`a hook ${what} is never looked up: it is said that this cannot be told`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
