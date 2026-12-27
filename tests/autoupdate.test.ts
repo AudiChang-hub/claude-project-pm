@@ -1501,4 +1501,34 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // Whether a question or a failure kept in the store is over (isOver): only once the project was set up again after it.
+  const heldAt = NOW - HOUR
+  const WAITS = NOW + 23 * HOUR
+  const [olderMcp, olderHook] = olderLog.entries as [object, object]
+  const setUpAgain = (at: number) => logAt([olderMcp, at], [olderHook, at])
+  const since = setUpAgain(heldAt + 1)
+  for (const [what, held, log, isOver] of [
+    ['a question, and the project was set up again since', { state: 'ask' }, since, true],
+    ['a question, and the project was last set up before it', { state: 'ask' }, setUpAgain(heldAt - 1), false],
+    ['a question, and the project was last set up at that very moment', { state: 'ask' }, setUpAgain(heldAt), false],
+    ['a question, and the log says no time', { state: 'ask' }, JSON.stringify(olderLog), false],
+    ['a question, and only another project was set up since', { state: 'ask' }, logAt([olderMcp, heldAt - 1], [olderHook, heldAt - 1], [{ ...olderHook, project: 'c:/projects/acme-blog' }, heldAt + 1]), false],
+    ['a failure, and the project was set up again since', { state: 'failed', error: 'init', tries: 1 }, since, true],
+    ['a third failure, and the project was set up again since', { state: 'failed', error: 'init', tries: 3 }, since, true],
+    ['a failure, and the project was last set up before it', { state: 'failed', error: 'init', tries: 1 }, setUpAgain(heldAt - 1), false],
+    ['one that ran and left the project older, and the project was set up again since', { state: 'failed', error: null, tries: 3 }, since, false],
+    ['one that was cut off, and the project was set up again since', { state: 'applying', tries: 1 }, since, false],
+  ] as const) {
+    after(`what is kept is ${what}: ${isOver ? 'it is over, and the update is made at once' : 'it stands, and nothing is run before its time'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const record = { project: KEY, from: '1.1.0', to: '1.2.0', at: heldAt, error: null, lines: ['Acme: what it said'], tries: 0, nextAt: WAITS, bytes: null, ...held }
+      const w = world(on, { files: new Map([[LOG, log]]), store: new Map([[`autoUpdate:${KEY}`, record]]) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect([updates(w), w.store.has(`autoUpdate:${KEY}`), await isShown(ui, 'Acme: what it said')]).toEqual(isOver ? [1, false, false] : [0, true, true])
+      await ui.unmount()
+    })
+  }
 }
