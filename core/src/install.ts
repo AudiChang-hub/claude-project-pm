@@ -649,7 +649,7 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null; hookRead: string | null }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -714,8 +714,9 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   }
   const hooksDir = await gitHooksDir(ie, ref.path)
   const hook = hooksDir && join(hooksDir, 'pre-push')
+  const hookRead = hook && (await checkReadable(hook, lookedInto))
   if (hook) {
-    const taken = await hookTaken(hook, await checkReadable(hook, lookedInto), command)
+    const taken = await hookTaken(hook, hookRead, command)
     if (taken) notes.push(taken)
     else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
@@ -737,7 +738,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     }
   }
 
-  return { changes, notes, command, hook }
+  return { changes, notes, command, hook, hookRead }
 }
 
 /** The folder git takes the hooks of the repository at `cwd` from now; null where it does not say. */
@@ -1055,9 +1056,10 @@ export const recorded = <K extends Done['kind']>(log: InstallLog, ref: ProjectRe
 /**
  * What a person changed of a setting init made, and this change of init's would write over (T-125, T-141), in words that
  * hold no value of it, and the name of the copy kept of it first; null where they changed nothing, or init has no record of
- * the setting. Changed is what is neither as the log says it was set up, nor as this version would write it.
+ * the setting. Changed is what is neither as the log says it was set up, nor as this version would write it. `hookRead`:
+ * our pre-push, where the caller has read it already.
  */
-export async function changedSince(change: Change, ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ why: string; copy?: string } | null> {
+export async function changedSince(change: Change, ref: ProjectRef, ie: InstallEnv, log: InstallLog, hookRead?: string | null): Promise<{ why: string; copy?: string } | null> {
   const isAt = (file: string) => (e: { file: string }) => relative(e.file, file) === ''
   switch (change.kind) {
     case 'mcp': {
@@ -1085,7 +1087,7 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
       // Several projects may share a hooks folder (core.hooksPath), and `entries` has one record of the file: that of the
       // project set up last. Whichever it names, what is there was agreed to (T-137).
       const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isAt(change.file)(e) ? [e.command] : []))
-      const now = olds.length ? await lookedInto(change.file) : null
+      const now = !olds.length ? null : hookRead === undefined ? await lookedInto(change.file) : hookRead
 
       return !now?.includes(SH_START) || isCheckOf(now, [...olds, change.command]) ? null : { why: ct('update.askChanged', { what: ct('update.checkLine') }) }
     }
@@ -1640,7 +1642,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     plan = await planInstall(ref, ie, { ci: options.ci })
     log = await readLog(ie.env)
     for (const change of plan.changes) {
-      const found = await changedSince(change, ref, ie, log)
+      const found = await changedSince(change, ref, ie, log, plan.hookRead)
       if (found) asks.push(askLine(change, found.why))
       if (found?.copy) copies.push(found.copy)
     }
