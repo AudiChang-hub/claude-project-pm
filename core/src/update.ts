@@ -19,7 +19,7 @@ import { isOlderVersion } from '../../hooks/coreversion'
 import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
 import { isOfProject } from './actors'
 import type { Change, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, askLine, blockText, changedSince, hookEventsIn, init, installedVersion, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, SH_START, START, askLine, blockText, changedSince, hookEventsIn, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -157,7 +157,7 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
   // Looked at before the lock too: a project nobody set up gets no file of ours, not even for a moment.
   const standing = async (): Promise<{ log: InstallLog } | UpdateResult> => {
     const log = await readLog(ie.env)
-    if (!log.entries.some(e => e.project === ref.key)) return as('notSetUp')
+    if (!isSetUp(log, ref)) return as('notSetUp')
     from = await installedVersion(ref, ie, log)
 
     return from && isOlderVersion(from, VERSION) ? { log } : as('current')

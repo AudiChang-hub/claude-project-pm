@@ -10,7 +10,7 @@ import { run, systemProgram } from './host'
 import { boardAddress, runningServer, serve } from './http'
 import { isSessionShell } from './identity'
 import type { InitResult, InstallEnv } from './install'
-import { BusyInstallError, UnreadFileError, describe, init, readLog, underInstallLock, uninstall } from './install'
+import { BusyInstallError, UnreadFileError, describe, init, isSetUp, readLog, underInstallLock, uninstall } from './install'
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import type { ProjectRef } from './project'
@@ -193,8 +193,8 @@ export async function doubleClick(cwd: string, ie: InstallEnv, console: ClickCon
 /** What a double-click does, up to the wait before the window closes: its exit code, or null when the window was closed. */
 async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open: () => Promise<number>): Promise<number | null> {
   const ref = await resolveProject(cwd)
-  const { entries } = await readLog(ie.env)
-  if (ref ? entries.some(e => e.project === ref.key) : entries.length > 0) {
+  const log = await readLog(ie.env)
+  if (ref ? isSetUp(log, ref) : log.entries.length > 0) {
     console.write(ct('click.setUp'))
 
     return await open()

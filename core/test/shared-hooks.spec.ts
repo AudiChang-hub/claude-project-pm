@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { doubleClick } from '../src/commands'
 import type { Done, InstallEnv, InstallLog } from '../src/install'
 import { init, readLog, uninstall, writeLog } from '../src/install'
 import { ct } from '../src/messages'
@@ -15,6 +16,8 @@ import { prePushHook, prePushInstalled } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { boardTool, ledgerTool } from '../src/tools'
+import { update } from '../src/update'
+import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, fakeClaude, git, hostWith, serverCommand, world } from './helpers'
 
@@ -255,6 +258,39 @@ for (const lang of LANGS) {
         await olderInit(shop)
         assert.equal(await isStopped(shop), true)
         await olderInit(blog)
+        assert.equal(await isStopped(shop), true)
+      })
+    }
+
+    test('set up again where nothing on disk has to change (a `pm` alias of its own, its text and the hook there), it is checked again', async () => {
+      git(shop.path, 'config', 'alias.pm', '!acme-pm')
+      await setUp(shop)
+      await setUp(blog)
+      await addWork(shop)
+      await takeOut(shop, { hooksOnly: true })
+      const onDisk = () => [readFileSync(hook(), 'utf8'), readFileSync(join(shop.path, 'CLAUDE.md'), 'utf8'), git(shop.path, 'config', '--local', '--list')]
+      const before = onDisk()
+      assert.equal(await isStopped(shop), false)
+      await setUp(shop)
+      assert.deepEqual([await isStopped(shop), onDisk()], [true, before])
+    })
+
+    for (const version of [VERSION, '1.8.0']) {
+      test(`one whose hook alone was taken out (set up by ${version === VERSION ? 'this version' : 'an older one'}) is not called set up: an update leaves it so, and a double-click offers to set it up`, async () => {
+        const self = { self: [join(w.root, `project-pm-${version}.exe`)] }
+        git(shop.path, 'config', 'alias.pm', '!acme-pm')
+        await setUp(shop, self)
+        await setUp(blog, self)
+        await addWork(shop)
+        await takeOut(shop, { hooksOnly: true }, self)
+        const log = await readLog(w.env)
+        assert.equal((await update(shop, ie({ self: [join(w.root, `project-pm-${VERSION}.exe`)] }))).state, 'notSetUp')
+        assert.deepEqual([await readLog(w.env), await isStopped(shop)], [log, false])
+        const words: string[] = []
+        const answer = (isPressed: boolean) => ({ write: (text: string) => void words.push(text), enter: async () => isPressed })
+        assert.equal(await doubleClick(shop.path, ie(self), answer(false), async () => assert.fail('it opened the board')), 1)
+        assert.ok(words.includes(ct('click.ask')) && !words.includes(ct('click.setUp')), words.join('\n'))
+        assert.equal(await doubleClick(shop.path, ie(self), answer(true), async () => assert.fail('it opened the board')), 0)
         assert.equal(await isStopped(shop), true)
       })
     }

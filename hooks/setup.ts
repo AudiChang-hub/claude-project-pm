@@ -16,6 +16,7 @@ import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
 import { hookMayTell, installedCoreVersion, isAllPutBack, isNews, isOlderVersion } from './coreversion'
+import { isTakenOut } from './pushhook'
 import { Sha256, fromBase64 } from './sha256'
 import { isPlainProgram } from './webboard'
 
@@ -224,11 +225,15 @@ export function jsonOf(stdout: string): Record<string, unknown> | null {
 
 export const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [])
 
-/** Whether the core's install log records a change init made for this project (its key, as the core and the mod share it). */
+/**
+ * Whether the core's install log records a change init made for this project (its key, as the core and the mod share it).
+ * One whose push check was taken out, while the hook stays for others (T-140), is not set up, whatever else is left of
+ * it: only setting it up again has its pushes checked.
+ */
 export function isProjectSetUp(log: unknown, projectKey: string): boolean {
   const entries = log && typeof log === 'object' ? (log as { entries?: unknown }).entries : null
 
-  return Array.isArray(entries) && entries.some(entry => !!entry && typeof entry === 'object' && (entry as { project?: unknown }).project === projectKey)
+  return Array.isArray(entries) && entries.some(entry => !!entry && typeof entry === 'object' && (entry as { project?: unknown }).project === projectKey) && !isTakenOut(log, projectKey)
 }
 
 async function homeOf($: EngineInterface): Promise<string> {

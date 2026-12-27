@@ -1857,6 +1857,9 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
 
+/** Whether the project is set up, as the log has it: one taken out of a hook that stays for others is not, until init runs there again (T-140). The desktop mod judges it alike (hooks/setup.ts isProjectSetUp). */
+export const isSetUp = (log: InstallLog, ref: ProjectRef) => log.entries.some(e => e.project === ref.key) && !isTakenOut(log, ref.key)
+
 /** Has the log say of `project` that its setup was removed while the hook stayed, or, with null, no more. */
 function markRemoved(log: InstallLog, project: string, mark: RemovedProject | null) {
   const others = (Array.isArray(log.removedProjects) ? log.removedProjects : []).filter(one => one?.project !== project)

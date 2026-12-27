@@ -2558,6 +2558,23 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
+  // ── A project whose push check was taken out, while the hook stays for others that share it (T-140) ──
+
+  for (const isOlder of [false, true]) {
+    kitTest(`T-140 (${lang}): a project whose hook alone was taken out (set up by ${isOlder ? 'an older core' : 'this version'}) is offered Set up, is not updated by itself, and is set up by one press`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: true } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const log = JSON.parse(logAt([isOlder ? olderLog.entries[0]! : newMcp, NOW - HOUR], [{ kind: 'text', project: KEY }, NOW - HOUR])) as object
+      const w = notYet(on, () => [], { files: new Map([[LOG, JSON.stringify({ ...log, removedProjects: [{ project: KEY, at: NOW - MINUTE, left: [NOW - HOUR] }] })]]) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 10 * MINUTE)
+      expect([await label(ui), verbs(w)]).toEqual([SET_UP_FIRST, [LOOK]])
+      await ui.press({ key: 'setup:apply' })
+      expect([verbs(w), await isShown(ui, SET_UP_DONE)]).toEqual([[LOOK, LOOK, INIT], true])
+      await ui.unmount()
+    })
+  }
+
   // ── The card's list says all init says of a change (T-150) ──
 
   kitTest(`T-150 (${lang}): what init says below a change is on the card too, but not the text it adds to a file`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: false } }, async ($, on) => {
