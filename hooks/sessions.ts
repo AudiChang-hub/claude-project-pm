@@ -2007,6 +2007,9 @@ const isSameText = (a: ReadBrief, b: ReadBrief) => a.text === b.text || isCutOf(
 const covers = (a: ReadBrief, b: ReadBrief) =>
   a.text.length >= b.text.length && b.notes.every(note => a.notes.some(path => isPathOf(path, note))) && b.items.every(item => a.items.includes(item))
 
+/** Whether `b`, in other words, surely is of the hand-over `a` is: of one title, and `a` has all of it, a file at the least. */
+const surelyCovers = (a: ReadBrief, b: ReadBrief) => a.title === b.title && b.notes.length > 0 && covers(a, b)
+
 /** The one of `held` most like `brief`: by its words (cut short, perhaps), else where it comes from, else its files; the oldest of those alike. */
 function mostAlike<T extends Brief>(brief: ReadBrief, held: ReadBrief<T>[]): ReadBrief<T> | undefined {
   const likeness = (one: ReadBrief) =>
@@ -2018,15 +2021,16 @@ function mostAlike<T extends Brief>(brief: ReadBrief, held: ReadBrief<T>[]): Rea
 /**
  * The PM's hand-overs to start, with one more that was not started (T-159). To lose one is worse than to list one twice,
  * so it is listed unless it surely is one held already: the same words, perhaps cut short; or the same title, where one
- * of the two has all the other has (`covers`), and is kept. Where it may take the place of any of several, it takes none.
+ * of the two names a file and the other has all it has (`surelyCovers`), and is kept. Where it may take the place of any
+ * of several, it takes none.
  */
 export function withPendingHandoff(held: readonly PendingHandoff[], entry: PendingHandoff): PendingHandoff[] {
   const brief = readBrief(entry)
-  const same = held.map(readBrief).filter(one => !areOthers(one, brief) && (isSameText(one, brief) || (one.title === brief.title && (covers(one, brief) || covers(brief, one)))))
+  const same = held.map(readBrief).filter(one => !areOthers(one, brief) && (isSameText(one, brief) || surelyCovers(one, brief) || surelyCovers(brief, one)))
   const was = mostAlike(brief, same)
   if (!was) return [...held, entry]
-  if (same.length > 1 && !isSameText(was, brief)) return same.some(one => covers(one, brief)) ? [...held] : [...held, entry]
-  const isMore = isCutOf(was, brief) || (covers(brief, was) && !covers(was, brief))
+  if (same.length > 1 && !isSameText(was, brief)) return same.some(one => surelyCovers(one, brief)) ? [...held] : [...held, entry]
+  const isMore = isCutOf(was, brief) || (!isCutOf(brief, was) && covers(brief, was) && !covers(was, brief))
   const from = entry.from ?? was.one.from
 
   return held.map(one => (one === was.one ? { ...one, ...(isMore ? { title: entry.title, prompt: entry.prompt } : {}), at: entry.at, ...(from ? { from } : {}) } : one))
@@ -2034,8 +2038,9 @@ export function withPendingHandoff(held: readonly PendingHandoff[], entry: Pendi
 
 /**
  * The PM's hand-overs left to start once `brief` was started as session `id`: less one at most, the most alike. Its very
- * title and words are its own, wherever it now seems to come from. Another of its title stays where each names a file or
- * a work item the other does not (files, unless both come from one session), and notes what was started: the PM compares.
+ * title and words are its own, wherever it now seems to come from. In other words, one of its title is the same only where
+ * both come from one session, or all files one of them names are in the other. Any other of its title stays, and notes
+ * what was started: the PM compares.
  */
 export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Brief, id: string | null): PendingHandoff[] {
   const its = readBrief(brief)
@@ -2043,7 +2048,9 @@ export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Br
     if (one.title === its.title && one.text === its.text) return true
     if (areOthers(one, its)) return false
 
-    return one.text === its.text || (one.title === its.title && (isOfOneSource(one, its) || !areApart(one.notes, its.notes, isSamePath)))
+    const isOfTheseFiles = one.notes.length > 0 && its.notes.length > 0 && !areApart(one.notes, its.notes, isSamePath)
+
+    return isSameText(one, its) || (one.title === its.title && (isOfOneSource(one, its) || isOfTheseFiles))
   }
   const started = mostAlike(its, held.map(readBrief).filter(isIts))?.one
   const add = (was: string[] | undefined, ids: (string | null | undefined)[]) => [...new Set([...(was ?? []), ...ids.filter(one => typeof one === 'string')])]
