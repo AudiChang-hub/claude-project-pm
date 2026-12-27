@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -754,6 +754,74 @@ for (const lang of LANGS) {
         const lines = await holds('ask')
         assert.ok(lines.length === 1 && lines[0]!.includes(claudeMd()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
       })
+    })
+
+    /** The copies of the MCP entry in the core's backups folder. */
+    const mcpCopies = () => {
+      const folder = join(paths(w.env).home, 'backups')
+
+      return existsSync(folder) ? readdirSync(folder, { recursive: true }).map(name => join(folder, String(name))).filter(file => file.endsWith('-project-pm-mcp.json')) : []
+    }
+    const SECRET = 'a value of mine'
+
+    test('the MCP entry an update replaces is kept first, whole, where the other backups are; no word of its values is said or logged', async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, args: ['mcp', '--acme-key', SECRET], env: { ACME_KEEP: SECRET } }))
+      const entry = entryNow()
+      const asked = await update(ref, ie())
+      assert.equal(asked.state, 'ask')
+      assert.ok(!JSON.stringify(asked).includes(SECRET), JSON.stringify(asked))
+      // Only asked so far: nothing is replaced, so nothing is kept.
+      assert.deepEqual(mcpCopies(), [])
+      const said: string[] = []
+      const now = Date.now()
+      const out = await init(ref, ie({ now }), { yes: true, ci: false }, text => said.push(text))
+      assert.deepEqual(out.failed, [])
+      const [copy, ...more] = mcpCopies()
+      assert.deepEqual(more, [])
+      assert.ok(copy!.startsWith(join(paths(w.env).home, 'backups', String(now))), copy)
+      assert.deepEqual(JSON.parse(readFileSync(copy!, 'utf8')), entry)
+      if (process.platform !== 'win32') assert.deepEqual([statSync(copy!).mode & 0o777, statSync(join(copy!, '..')).mode & 0o777], [0o600, 0o700])
+      assert.equal(entryNow().command, program(VERSION))
+      assert.ok(!JSON.stringify([out, said]).includes(SECRET), JSON.stringify([out, said]))
+      assert.ok(!readFileSync(paths(w.env).installLog, 'utf8').includes(SECRET))
+      // As it is already: nothing is replaced.
+      assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, () => undefined)).failed, [])
+      assert.equal(mcpCopies().length, 1)
+    })
+
+    test('an MCP entry that cannot be kept is not replaced', async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      const entry = entryNow()
+      const settings = readFileSync(settingsFile(), 'utf8')
+      const now = Date.now()
+      // A file where this run's folder of backups would be.
+      mkdirSync(join(paths(w.env).home, 'backups'), { recursive: true })
+      writeFileSync(join(paths(w.env).home, 'backups', String(now)), '')
+      const out = await init(ref, ie({ now }), { yes: true, ci: false }, () => undefined)
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'), out.failed.join('\n'))
+      assert.ok(out.failed.some(line => line.includes('claude mcp add')), out.failed.join('\n'))
+      assert.deepEqual(entryNow(), entry)
+      assert.equal(readFileSync(settingsFile(), 'utf8'), settings)
+      assert.ok(!out.failed.join().includes(SECRET))
+    })
+
+    test('a question says what is kept, and where, before anything is written over; one that writes over nothing does not', async () => {
+      await setUpOlder()
+      const kept = (what: string[]) => [ct('update.keptFirst', { what: what.join(', '), backups: join(paths(w.env).home, 'backups') })]
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      setHook('Stop', inHook(() => ({ timeout: 120 })))
+      setHook('PreToolUse', group => ({ ...group, matcher: 'Write' }))
+      const out = await update(ref, ie())
+      assert.deepEqual([out.state, out.notes], ['ask', kept(['project-pm-mcp.json', 'settings.json'])])
+      assert.ok(!JSON.stringify(out).includes(SECRET))
+      await init(ref, ie({ self: [program(OLD)] }), { yes: true, ci: false }, () => undefined)
+      writeFileSync(claudeMd(), readFileSync(claudeMd(), 'utf8').replace(END, `- Acme: ask before a release\n${END}`))
+      assert.deepEqual((await update(ref, ie())).notes, kept(['CLAUDE.md']))
+      writeFileSync(claudeMd(), '# Acme Shop\n')
+      const gone = await update(ref, ie())
+      assert.deepEqual([gone.state, gone.notes], ['ask', []])
     })
 
     // ── The program itself, from an older version to this one ──

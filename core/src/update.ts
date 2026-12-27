@@ -18,7 +18,7 @@ import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
 import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
 import { isOfProject } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, MCP_COPY, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -75,11 +75,13 @@ const STARTS = ['mcp', 'hooks', 'alias']
  * What the person has to agree to before this version is set up, in words; none when they agreed to all of it. Agreed is
  * what the log holds for this project (or for the whole computer), at the same place, and what is still there: a
  * setting someone took out, or one someone changed, is not put back or written over without asking. Changed is what is
- * neither as the log says it was set up, nor as this version would write it.
+ * neither as the log says it was set up, nor as this version would write it. The notes say which of what was changed is
+ * copied to the backups before it is written over, and where that is (T-137).
  */
 async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ asks: string[]; notes: string[] }> {
   const { changes, notes, command } = await planInstall(ref, ie, { ci: false })
   const asks: string[] = []
+  const kept: string[] = []
   const agreed = <K extends Done['kind']>(kind: K, isIt: (e: Done & { kind: K }) => boolean) => log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
   const isSame = (a: string, b: string) => relative(a, b) === ''
   const why = async (change: Change): Promise<string | null> => {
@@ -95,8 +97,10 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const { entry } = now
         if (!entry) return ct('update.askGone')
         const edits = mcpEdits(entry, old.command)
+        if (!edits.length || !mcpEdits(entry, change.command).length) return null
+        kept.push(MCP_COPY)
 
-        return edits.length && mcpEdits(entry, change.command).length ? ct('update.askChanged', { what: edits.join(', ') }) : null
+        return ct('update.askChanged', { what: edits.join(', ') })
       }
       case 'hooks': {
         const old = agreed('hooks', e => isSame(e.file, change.file))
@@ -105,6 +109,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const there = hookEventsIn(change.file, text, command)
         const missing = Object.keys(HOOK_EVENTS).filter(event => !there.includes(event))
         const edits = hookEdits(change.file, text, [old.command, change.command])
+        if (edits.length) kept.push(basename(change.file))
         const reasons = [...(missing.length ? [ct('update.askEvents', { events: missing.join(', ') })] : []), ...(edits.length ? [ct('update.askChanged', { what: edits.join('; ') })] : [])]
 
         return reasons.join(' / ') || null
@@ -115,7 +120,10 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const now = blockText((await textOf(change.file)) ?? '')
         if (now === null) return ct('update.askGone')
 
-        return now === old.block || now === change.block ? null : ct('update.askEdited')
+        if (now === old.block || now === change.block) return null
+        kept.push(basename(change.file))
+
+        return ct('update.askEdited')
       }
       case 'whole':
         if (!agreed('whole', e => isSame(e.file, change.file))) return ct('update.askNew')
@@ -152,6 +160,8 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
   }
   const missing = await closedAtMissing(ref, ie.env)
   if (missing) asks.push(ct('init.fillClosedAt', { items: missing, backups: `${basename(paths(ie.env).home)}/backups` }).replace(/^• /, ''))
+
+  if (kept.length) notes.push(ct('update.keptFirst', { what: kept.join(', '), backups: join(paths(ie.env).home, 'backups') }))
 
   return { asks, notes }
 }

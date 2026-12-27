@@ -1044,16 +1044,24 @@ async function putMcpBack(entry: Record<string, unknown>, ie: InstallEnv, cwd: s
   if (!(await isBack())) throw new Error(ct('init.mcpNotBack'))
 }
 
+/** The name of a copy of the MCP entry, in the core's own backups folder. */
+export const MCP_COPY = 'project-pm-mcp.json'
+
+/** Keeps a copy of the MCP entry as the other backups are kept, for the person alone to read (`env` may hold a key), and says where. */
+async function keepMcp(entry: Record<string, unknown>, ie: InstallEnv): Promise<string> {
+  const copy = await backupPath(ie, MCP_COPY)
+  await writeAtomic(copy, `${JSON.stringify(entry, null, 2)}\n`)
+
+  return copy
+}
+
 /** What to do about an entry that could not be put back: the command that does it, or, where a person had set more in it, where it is kept (its values are not said). */
 async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv): Promise<string> {
   const add = mcpAddOf(entry)
   if (add?.[1] === '--') return ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(add.slice(2))}` })
   const file = claudeJson(ie)
   try {
-    const copy = await backupPath(ie, 'project-pm-mcp.json')
-    await writeAtomic(copy, `${JSON.stringify(entry, null, 2)}\n`)
-
-    return ct('init.howMcp', { copy, file })
+    return ct('init.howMcp', { copy: await keepMcp(entry, ie), file })
   } catch {
     return ct('init.howNoCopy')
   }
@@ -1079,7 +1087,12 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     case 'mcp': {
       const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
       const before = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
-      if (before !== null) await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
+      if (before !== null) {
+        // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). One that cannot be read has none.
+        const was = await mcpNow(ie, ref.path)
+        if ('entry' in was && was.entry && mcpEdits(was.entry, change.command).length) await keepMcp(was.entry, ie)
+        await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
+      }
       const added = await ie.run([claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, 20_000)
       if (added === null) throw new Error(ct('init.mcpFailed'))
 
