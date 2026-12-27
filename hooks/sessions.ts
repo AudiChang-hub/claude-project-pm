@@ -5,6 +5,7 @@ import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, Gon
 import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { damagedText } from './projectfile'
+import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
 import type { ContextMark, Thresholds } from './context'
@@ -676,6 +677,23 @@ export function finishedTasks(text: string): string[] {
 /** The background commands a session started and has not heard back from (within BACKGROUND_HOURS of their start). */
 export function backgroundOf(track: Track | undefined, now: number): BackgroundTask[] {
   return (track?.background ?? []).filter(t => now - t.at < BACKGROUND_HOURS * 3600000)
+}
+
+/** How long a turn just over still counts as at work: the next one may be about to start. */
+export const QUIET_MS = 2 * 60_000
+/** A session's turn, or its agent, without a sign for this long ended with its process, which says so to nobody. */
+export const GONE_MS = 24 * 3_600_000
+
+/**
+ * Whether a session is at work by the core's record of it. The core's update asks it right before it changes anything,
+ * and the mod before it starts the core (T-138): the same rule, or the mod could hold up what the core would do.
+ */
+export function isActorAtWork(actor: Actor, now: number): boolean {
+  const isLive = (at: number) => now - at < GONE_MS
+  const isRunning = actor.state === 'running' && isLive(Math.max(actor.lastSeenAt ?? 0, actor.turnAt ?? 0, actor.reportAt ?? 0, actor.planAt ?? 0, actor.promptAt ?? 0))
+  const hasAgents = (actor.agents ?? []).some(one => one.state === 'running' && isLive(Math.max(one.startedAt, one.resumedAt ?? 0)))
+
+  return isRunning || hasAgents || backgroundOf({ background: actor.background } as Track, now).length > 0 || now - (actor.turnAt ?? 0) < QUIET_MS
 }
 
 export function openSteps(track: Track | undefined): Step[] {

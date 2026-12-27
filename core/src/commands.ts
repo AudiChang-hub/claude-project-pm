@@ -141,7 +141,7 @@ COMMANDS.init = async args => {
   return out.failed.length ? 1 : 0
 }
 
-/** The desktop mod's automatic update (T-125): one JSON line, UpdateResult. Exit code 1 only for one that failed. */
+/** The desktop mod's automatic update (T-125), and what a press of Update runs first (T-137): one JSON line, UpdateResult. Exit code 1 only for one that failed. */
 COMMANDS.update = async () => {
   const ref = await resolveProject(process.cwd())
   if (!ref) {

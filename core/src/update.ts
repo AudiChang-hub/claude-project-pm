@@ -1,6 +1,7 @@
 /**
  * `project-pm update` (docs/design/v1-core.md 5.5, T-125): what the desktop mod runs when the person has turned on
- * automatic updates. It is init --yes over an older core's setup, and only where nobody has to be asked:
+ * automatic updates, and first of all when they press Update (T-137). It is init --yes over an older core's setup, and
+ * only where nobody has to be asked:
  *
  * - the project is set up already, by an older core than this program (never a new project, never an older version);
  * - nobody is at work in it that the core can see: Claude Code in a terminal, by its own record. The desktop app's
@@ -15,20 +16,17 @@ import { readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 
 import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
-import { backgroundOf } from '../../hooks/sessions'
-import { activeAt, isOfProject, trackOf } from './actors'
+import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
+import { isOfProject } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, MCP_COPY, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
 import type { Actor } from './types'
 import { VERSION } from './version'
 
-/** How long a turn just over still counts as at work: the next one may be about to start. */
-export const QUIET_MS = 2 * 60_000
-/** A terminal session's turn, or its agent, without a sign for this long ended with its process, which says so to nobody. */
-export const GONE_MS = 24 * 3_600_000
+export { GONE_MS, QUIET_MS }
 
 export type UpdateResult = {
   /**
@@ -41,6 +39,8 @@ export type UpdateResult = {
   version: string
   lines: string[]
   notes: string[]
+  /** `busy` for another init, update or uninstall alone: what the person would be asked about was not looked at (T-137). */
+  isLocked?: true
 }
 
 /** The session records that are sound JSON and name no session (`{}`, say): loadActors leaves them out without a word, and whose they are, or what runs in it, cannot be told. */
@@ -66,13 +66,7 @@ const unsure = async (env: NodeJS.ProcessEnv, errors: string[]) => [...errors, .
 export async function atWork(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<string[]> {
   const { actors, errors } = await loadActors(env)
   const lines = (await unsure(env, errors)).map(reason => ct('update.unsure', { reason }))
-  for (const actor of actors) {
-    if (!isOfProject(actor, ref)) continue
-    const isLive = (at: number) => now - at < GONE_MS
-    const isRunning = actor.state === 'running' && isLive(Math.max(activeAt(actor), actor.promptAt ?? 0))
-    const hasAgents = (actor.agents ?? []).some(one => one.state === 'running' && isLive(Math.max(one.startedAt, one.resumedAt ?? 0)))
-    if (isRunning || hasAgents || backgroundOf(trackOf(actor), now).length || now - (actor.turnAt ?? 0) < QUIET_MS) lines.push(ct('update.atWork', { title: actor.title || actor.id }))
-  }
+  for (const actor of actors) if (isOfProject(actor, ref) && isActorAtWork(actor, now)) lines.push(ct('update.atWork', { title: actor.title || actor.id }))
 
   return lines
 }
@@ -84,11 +78,13 @@ const STARTS = ['mcp', 'hooks', 'alias']
  * What the person has to agree to before this version is set up, in words; none when they agreed to all of it. Agreed is
  * what the log holds for this project (or for the whole computer), at the same place, and what is still there: a
  * setting someone took out, or one someone changed, is not put back or written over without asking. Changed is what is
- * neither as the log says it was set up, nor as this version would write it.
+ * neither as the log says it was set up, nor as this version would write it. The notes say which of what was changed is
+ * copied to the backups before it is written over, and where that is (T-137).
  */
 async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ asks: string[]; notes: string[] }> {
   const { changes, notes, command } = await planInstall(ref, ie, { ci: false })
   const asks: string[] = []
+  const kept: string[] = []
   const agreed = <K extends Done['kind']>(kind: K, isIt: (e: Done & { kind: K }) => boolean) => log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
   const isSame = (a: string, b: string) => relative(a, b) === ''
   const why = async (change: Change): Promise<string | null> => {
@@ -104,8 +100,10 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const { entry } = now
         if (!entry) return ct('update.askGone')
         const edits = mcpEdits(entry, old.command)
+        if (!edits.length || !mcpEdits(entry, change.command).length) return null
+        kept.push(MCP_COPY)
 
-        return edits.length && mcpEdits(entry, change.command).length ? ct('update.askChanged', { what: edits.join(', ') }) : null
+        return ct('update.askChanged', { what: edits.join(', ') })
       }
       case 'hooks': {
         const old = agreed('hooks', e => isSame(e.file, change.file))
@@ -114,6 +112,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const there = hookEventsIn(change.file, text, command)
         const missing = Object.keys(HOOK_EVENTS).filter(event => !there.includes(event))
         const edits = hookEdits(change.file, text, [old.command, change.command])
+        if (edits.length) kept.push(basename(change.file))
         const reasons = [...(missing.length ? [ct('update.askEvents', { events: missing.join(', ') })] : []), ...(edits.length ? [ct('update.askChanged', { what: edits.join('; ') })] : [])]
 
         return reasons.join(' / ') || null
@@ -124,19 +123,24 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         const now = blockText((await textOf(change.file)) ?? '')
         if (now === null) return ct('update.askGone')
 
-        return now === old.block || now === change.block ? null : ct('update.askEdited')
+        if (now === old.block || now === change.block) return null
+        kept.push(basename(change.file))
+
+        return ct('update.askEdited')
       }
       case 'whole':
         if (!agreed('whole', e => isSame(e.file, change.file))) return ct('update.askNew')
 
         return (await lookedInto(change.file))?.includes(START) ? null : ct('update.askGone')
       case 'prepush': {
-        const old = agreed('prepush', e => isSame(e.file, change.file))
-        if (!old) return ct('update.askNew')
+        // Several projects may share a hooks folder (core.hooksPath), and init keeps one record of the file: that of the
+        // project set up last. Whichever it names, what is there was agreed to (T-137).
+        const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isSame(e.file, change.file) ? [e.command] : []))
+        if (!olds.length) return ct('update.askNew')
         const now = await lookedInto(change.file)
         if (!now?.includes(SH_START)) return ct('update.askGone')
 
-        return isCheckOf(now, [old.command, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
+        return isCheckOf(now, [...olds, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
       }
       case 'alias': {
         const old = agreed('alias', e => e.repo === change.repo)
@@ -159,6 +163,8 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
   }
   const missing = await closedAtMissing(ref, ie.env)
   if (missing) asks.push(ct('init.fillClosedAt', { items: missing, backups: `${basename(paths(ie.env).home)}/backups` }).replace(/^• /, ''))
+
+  if (kept.length) notes.push(ct('update.keptFirst', { what: kept.join(', '), backups: join(paths(ie.env).home, 'backups') }))
 
   return { asks, notes }
 }
@@ -201,6 +207,8 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
     })
   } catch (err) {
-    return as(err instanceof BusyInstallError ? 'busy' : 'failed', [err instanceof Error ? err.message : String(err)])
+    const why = [err instanceof Error ? err.message : String(err)]
+
+    return err instanceof BusyInstallError ? { ...as('busy', why), isLocked: true } : as('failed', why)
   }
 }

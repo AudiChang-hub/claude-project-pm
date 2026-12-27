@@ -7,6 +7,16 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- With automatic updates on, waiting for someone at work in a terminal takes next to no battery. Each minute the core was started, and its program of about 100 MB read whole to be checked before that, only to hear that someone is at work. The mod now looks at the sessions' records itself, and starts the core once nobody is at work by them; where the core still says someone is, it is asked again after a minute, then every five. The program is checked against its SHA256 before every start, as before (T-138).
+- **Update** on the setup card looks first whether it would write over something you changed (`env`, an argument, a `timeout` or a `matcher` of the `project-pm` MCP server or a hook, say), or change something you never agreed to for the project. If so it lists each by name, never with its value, and changes nothing until you press **Update anyway**; **Not now** leaves all as it is. It wrote over them without a word before. With nothing to ask, one press still does it, also while a session is at work, and what the automatic update has listed already is not asked again (T-137).
+- An update keeps a copy of the `project-pm` MCP entry it replaces in `~/.project-pm/backups/`, as it did of the files it changes; the question says where (T-137).
+
+### Fixed
+- Where an automatic update could not put something back, the setup card goes on saying where the original is kept after a second one that failed put all of its own back, and after you press **Update** and it works. The line went from the card in both cases, though the copy was still there (T-138).
+- Where someone sets a project up with an older core again after an update, the setup card no longer says that running the update again would change nothing and asks you to report it. It says that this may be why, and that **Update** brings the project back; only where it says the same after that is it to be reported (T-138).
+- Where several projects share one git hooks folder (`core.hooksPath`), only the one set up last had agreed to its `pre-push` by the record, so that every update asked the others about it. It now counts for all of them, as long as the line that runs the check is as it was written (T-137).
+
 ## [1.8.0] - 2026-12-27
 
 ### Added

@@ -8,8 +8,10 @@
 // a setting was not agreed to before: the person is asked on the card instead.
 //
 // Idle (workIn): no session of the project runs or did anything in the last two minutes, this one included, and none
-// has an agent or a background command going; the core looks at the terminal's sessions itself. What cannot be told
-// (the app does not answer, a record cannot be read) counts as at work.
+// has an agent or a background command going. The core looks at the terminal's sessions itself, and has the last word;
+// but it is not started, nor its program of 100 MB read to be checked, while its records say here already that one of
+// them is at work (terminalWork, T-138). What cannot be told (the app does not answer, a record cannot be read) counts
+// as at work.
 //
 // A download is kept only while it may be of use: after a question or a failure that is tried again, for whichever
 // window tries next (keptProgram); else it is emptied (clearDownloads).
@@ -17,14 +19,15 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
+import type { Actor } from '../core/src/types'
 import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
-import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
+import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
-import { backgroundOf, parseSessions, projectKey } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
+import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -36,10 +39,6 @@ const AUTO_ROW = 'project-pm.autoUpdate'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
-/** How long a session that just did something still counts as at work (core/src/update.ts QUIET_MS). */
-export const QUIET_MS = 2 * MINUTE
-/** A turn or an agent marked running for this long ended with its process (core/src/update.ts GONE_MS). */
-const GONE_MS = 24 * HOUR
 /** How often it is looked whether there is anything to update, and how soon again where another window is at it. */
 const LOOK_MS = 5 * MINUTE
 const SOON_MS = MINUTE
@@ -184,7 +183,37 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
   // It may stay so for good: what to do about it, as the core says it of its own records.
   if (isUnread) lines.push(t('auto.unsureHow'))
 
-  return lines
+  return lines.length ? lines : terminalWork($, self.projectKey, now).catch(() => [])
+}
+
+/** The core's records of sessions as they were last read, by file: `actor` is null for one of another project, or one that cannot be read. */
+const actorSeen = new Map<string, { mtimeMs: number; actor: Actor | null; isUnread: boolean }>()
+
+/**
+ * Who is at work by the core's own records, as the core itself tells it (core/src/update.ts atWork): each time it is
+ * started only to say so costs reading its program of 100 MB (T-138). A record is read again only once it is written
+ * anew. Where one cannot be read and nobody is seen at work, that is left for the core to say, as is anything else.
+ */
+async function terminalWork($: EngineInterface, project: string, now: number): Promise<string[]> {
+  const dir = `${await coreHome($)}/actors`
+  const names: string[] = []
+  const unread: string[] = []
+  for (const { name, mtimeMs } of await $.fs.list(dir).catch(() => [])) {
+    if (!name.endsWith('.json')) continue
+    const file = `${dir}/${name}`
+    let seen = actorSeen.get(file)
+    if (seen?.mtimeMs !== mtimeMs) {
+      const copy = await readCopy($, file, one => typeof (one as Partial<Actor>).id === 'string')
+      const actor = copy.state === 'sound' ? (copy.file as Actor) : null
+      const isIts = !!actor && (actor.projectKey ?? projectKey(projectPath(actor.cwd))) === project
+      seen = { mtimeMs, actor: isIts ? actor : null, isUnread: copy.state === 'damaged' || copy.state === 'closed' }
+      if (copy.state !== 'closed') actorSeen.set(file, seen)
+    }
+    if (seen.isUnread) unread.push(t('auto.unsure', { reason: file }))
+    if (seen.actor && isActorAtWork(seen.actor, now)) names.push(t('auto.atWork', { title: seen.actor.title || seen.actor.id }))
+  }
+
+  return names.length ? [...names, ...unread, ...(unread.length ? [t('auto.unsureHow')] : [])] : []
 }
 
 /**
@@ -282,31 +311,6 @@ async function sweep($: EngineInterface, self: Me, now: number, to: string, isUp
   await clearDownloads($, one => (isUpToDate || one.version !== to) && (one.name.startsWith(own) || now - one.mtimeMs >= LEFT_MS))
 }
 
-/** Whether the card says of a press that it did not work: that is the press's until the person acts, or it is no longer so (T-125). */
-const isPressFailure = (s: Setup) => s.phase === 'failed' && s.error !== 'log'
-
-/** `lines` as something said before, below what is said now. */
-const asBefore = (lines: string[]) => (lines.length ? [t('auto.saidBefore'), ...lines] : [])
-
-/**
- * What a card that says a press did not work still has to say once the project is updated: that a removal did not
- * finish, and init's own words unless all was put back, for they alone say where something of the person's is kept.
- */
-function leftOfPress(s: Setup, project: string): string[] {
-  if (s.project !== project || !isPressFailure(s)) return []
-
-  return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
-}
-
-/** The same of an automatic update that failed, for the next one's question or failure, or its success, takes that one's place. */
-function leftOf(held: AutoUpdate | null): string[] {
-  if (!held) return []
-  if (held.error === 'init') return held.lines.some(line => isAllPutBack([line])) ? [] : asBefore(held.lines.filter(line => line !== t('auto.noAnswer')))
-  const at = held.lines.indexOf(t('auto.saidBefore'))
-
-  return at < 0 ? [] : held.lines.slice(at)
-}
-
 /**
  * `to` is what the project runs now: the card says so, to reopen what is open, and what else the core had to say.
  * `isAuto`: it was updated automatically, by this window or another.
@@ -331,8 +335,10 @@ async function offer($: EngineInterface, project: string, upgrade: { from: strin
     if (s.project !== project || s.phase === 'unknown' || busyPhases.has(s.phase) || isPressFailure(s)) return s
     if (s.phase === 'ready' && s.upgrade?.to === upgrade.to) {
       const isHidden = !!s.isHidden && !isNews
+      // News takes the place of what a press asked before it (T-137).
+      const card = isNews ? withoutAsks(s) : s
 
-      return s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...s, upgrade, isHidden }
+      return card === s && s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...card, upgrade, isHidden }
     }
 
     return { phase: 'ready', project, changes: [], notes: [], error: null, failed: [], upgrade }
@@ -372,6 +378,8 @@ async function follow($: EngineInterface, project: string, version: string, held
 
 /** Why the core could not tell whether anyone is at work, and until when it is not asked again: it is the same each time. */
 let stuck: { project: string; to: string; lines: string[]; until: number } | null = null
+/** The update the core last said it could not do now, though nobody was seen at work here: once may be chance, then it is asked less often (T-138). */
+let heldUp: string | null = null
 
 /** One look: updates the project where there is something to update and nothing stands in the way. When to look again, ms. */
 async function look($: EngineInterface, self: Me, now: number): Promise<number> {
@@ -410,7 +418,10 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     await $.store.set(recordKey(project), record)
     await show($, record)
     const isNews = before?.state !== record.state || before.error !== record.error || (record.state === 'ask' && JSON.stringify(before.lines) !== JSON.stringify(record.lines))
-    if (toast && isNews) {
+    // A press asked the same, and its question is on the card: it is not asked twice (T-137).
+    const { asks, notes } = await read($, setup)
+    const isAsked = record.state === 'ask' && !!asks && record.lines.every(line => [...asks, t('setup.notes'), ...notes].includes(line))
+    if (toast && isNews && !isAsked) {
       // It says to look at the card.
       await offer($, project, { from, to }, true)
       $.ui.toast(toast)
@@ -419,8 +430,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     return LOOK_MS
   }
   /**
-   * An update to this version ran, and the project is older by the log all the same (a setting it cannot reach, say):
-   * whatever the reason, the next one would do no better, so it stops there for this version (T-125).
+   * An update to this version ran, and the project is older by the log all the same (a setting it cannot reach, say, or
+   * an older core that set the project up again since): whatever the reason, none is made by itself any more for this
+   * version (T-125), and the card says what may be done (T-138).
    */
   const isStillOlder = (stands = from, notes: string[] = [], at = now) => stop({ state: 'failed', from: stands, at, lines: notes.length ? [t('setup.notes'), ...notes] : [], tries: MAX_TRIES, nextAt: at + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
   const card = await read($, setup)
@@ -504,6 +516,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
+  const isHeldUpAgain = heldUp === `${project} ${to}`
+  heldUp = out?.state === 'busy' ? `${project} ${to}` : null
   forgetCore()
   const lines = texts(out?.lines)
   const notes = texts(out?.notes)
@@ -547,7 +561,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     stuck = notes.length ? { project, to, lines: all, until: isSame ? now + STUCK_MS : 0 } : null
     await waits(all)
 
-    return SOON_MS
+    return isHeldUpAgain ? LOOK_MS : SOON_MS
   }
   if (out?.state !== 'ask' && !lines.length) lines.push(t('auto.noAnswer'))
   // What else the core had to say, below what it asks about, or why it failed.

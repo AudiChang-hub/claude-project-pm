@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -696,6 +696,149 @@ for (const lang of LANGS) {
     test('whether a failed update put all back is told by what init says last, as the card reads it', () => {
       assert.ok(isAllPutBack(['Acme: why', ct('init.rolledBack')]))
       for (const failed of [[], ['Acme: why'], [ct('init.brokenLink', { reason: 'Acme' })], ['Acme: why', ct('init.rolledBackPartly', { left: ct('init.rolledBack') })]]) assert.ok(!isAllPutBack(failed), failed.join())
+    })
+
+    // ── A hooks folder several projects share, and what a press of Update writes over (T-137) ──
+
+    describe('a git hooks folder that two projects share', () => {
+      let other: ProjectRef
+      const shared = () => join(w.root, 'acme-hooks')
+      const sharedHook = () => join(shared(), 'pre-push')
+      beforeEach(async () => {
+        const blog = join(w.root, 'acme-blog')
+        for (const dir of [shared(), blog]) mkdirSync(dir)
+        git(blog, 'init', '-q')
+        for (const repo of [w.repo, blog]) git(repo, 'config', 'core.hooksPath', shared())
+        other = (await resolveProject(blog))!
+        await setUpOlder()
+        await setUpOlder(other)
+        // The one set up last has the only record of that file.
+        assert.deepEqual((await pushEntries()).map(e => [e.file, e.project]), [[sharedHook(), other.key]])
+      })
+
+      test('it was agreed to, whichever of them the record names: neither is asked about it', async () => {
+        for (const at of [ref, other]) {
+          const out = await update(at, ie())
+          assert.deepEqual([out.state, out.lines], ['updated', []], JSON.stringify(out))
+        }
+        assert.ok(readFileSync(sharedHook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+      })
+
+      test('a check line someone changed there is asked about all the same, and so is one of a program no record names', async () => {
+        const was = readFileSync(sharedHook(), 'utf8')
+        for (const now of [was.replace(/\| (.* check pre-push)/, '| timeout 60 $1'), was.replaceAll(`project-pm-${OLD}.exe`, 'project-pm-1.1.0.exe')]) {
+          assert.notEqual(now, was)
+          writeFileSync(sharedHook(), now)
+          const lines = await holds('ask')
+          assert.ok(lines.length === 1 && lines[0]!.includes(sharedHook()) && lines[0]!.includes(checkAsked()), lines.join('\n'))
+        }
+      })
+
+      test('one taken out of there is not put back without asking', async () => {
+        unlinkSync(sharedHook())
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(ct('update.askGone')), lines.join('\n'))
+      })
+
+      test('that another project agreed to its own hooks folder says nothing of this one\'s', async () => {
+        const log = await readLog(w.env)
+        const own = join(other.path, '.git', 'hooks', 'pre-push')
+        await writeLog(w.env, { ...log, entries: log.entries.map(e => (e.kind === 'prepush' ? { ...e, file: own } : e)) })
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(sharedHook()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
+      })
+
+      test('nor does its record speak for this project\'s other settings', async () => {
+        const log = await readLog(w.env)
+        await writeLog(w.env, { ...log, entries: log.entries.filter(e => !(e.kind === 'text' && e.project === ref.key)) })
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(claudeMd()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
+      })
+    })
+
+    /** The copies of the MCP entry in the core's backups folder. */
+    const mcpCopies = () => {
+      const folder = join(paths(w.env).home, 'backups')
+
+      return existsSync(folder) ? readdirSync(folder, { recursive: true }).map(name => join(folder, String(name))).filter(file => file.endsWith('-project-pm-mcp.json')) : []
+    }
+    const SECRET = 'a value of mine'
+
+    test('the MCP entry an update replaces is kept first, whole, where the other backups are; no word of its values is said or logged', async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, args: ['mcp', '--acme-key', SECRET], env: { ACME_KEEP: SECRET } }))
+      const entry = entryNow()
+      const asked = await update(ref, ie())
+      assert.equal(asked.state, 'ask')
+      assert.ok(!JSON.stringify(asked).includes(SECRET), JSON.stringify(asked))
+      // Only asked so far: nothing is replaced, so nothing is kept.
+      assert.deepEqual(mcpCopies(), [])
+      const said: string[] = []
+      const now = Date.now()
+      const out = await init(ref, ie({ now }), { yes: true, ci: false }, text => said.push(text))
+      assert.deepEqual(out.failed, [])
+      const [copy, ...more] = mcpCopies()
+      assert.deepEqual(more, [])
+      assert.ok(copy!.startsWith(join(paths(w.env).home, 'backups', String(now))), copy)
+      assert.deepEqual(JSON.parse(readFileSync(copy!, 'utf8')), entry)
+      if (process.platform !== 'win32') assert.deepEqual([statSync(copy!).mode & 0o777, statSync(join(copy!, '..')).mode & 0o777], [0o600, 0o700])
+      assert.equal(entryNow().command, program(VERSION))
+      assert.ok(!JSON.stringify([out, said]).includes(SECRET), JSON.stringify([out, said]))
+      assert.ok(!readFileSync(paths(w.env).installLog, 'utf8').includes(SECRET))
+      // As it is already: nothing is replaced.
+      assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, () => undefined)).failed, [])
+      assert.equal(mcpCopies().length, 1)
+    })
+
+    test('an MCP entry that cannot be kept is not replaced', async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      const entry = entryNow()
+      const settings = readFileSync(settingsFile(), 'utf8')
+      const now = Date.now()
+      // A file where this run's folder of backups would be.
+      mkdirSync(join(paths(w.env).home, 'backups'), { recursive: true })
+      writeFileSync(join(paths(w.env).home, 'backups', String(now)), '')
+      const out = await init(ref, ie({ now }), { yes: true, ci: false }, () => undefined)
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'), out.failed.join('\n'))
+      assert.ok(out.failed.some(line => line.includes('claude mcp add')), out.failed.join('\n'))
+      assert.deepEqual(entryNow(), entry)
+      assert.equal(readFileSync(settingsFile(), 'utf8'), settings)
+      assert.ok(!out.failed.join().includes(SECRET))
+    })
+
+    test('a question says what is kept, and where, before anything is written over; one that writes over nothing does not', async () => {
+      await setUpOlder()
+      const kept = (what: string[]) => [ct('update.keptFirst', { what: what.join(', '), backups: join(paths(w.env).home, 'backups') })]
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      setHook('Stop', inHook(() => ({ timeout: 120 })))
+      setHook('PreToolUse', group => ({ ...group, matcher: 'Write' }))
+      const out = await update(ref, ie())
+      assert.deepEqual([out.state, out.notes], ['ask', kept(['project-pm-mcp.json', 'settings.json'])])
+      assert.ok(!JSON.stringify(out).includes(SECRET))
+      await init(ref, ie({ self: [program(OLD)] }), { yes: true, ci: false }, () => undefined)
+      writeFileSync(claudeMd(), readFileSync(claudeMd(), 'utf8').replace(END, `- Acme: ask before a release\n${END}`))
+      assert.deepEqual((await update(ref, ie())).notes, kept(['CLAUDE.md']))
+      writeFileSync(claudeMd(), '# Acme Shop\n')
+      const gone = await update(ref, ie())
+      assert.deepEqual([gone.state, gone.notes], ['ask', []])
+    })
+
+    test('busy because another window is at the settings is told apart from someone at work: only the first says so', { timeout: 60_000 }, async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      let free: () => void = () => undefined
+      const held = underInstallLock(w.env, () => new Promise<void>(resolve => (free = resolve)))
+      while (!existsSync(`${paths(w.env).installLog}.lock`)) await new Promise(resolve => setTimeout(resolve, 5))
+      const out = await update(ref, ie())
+      free()
+      await held
+      // What would be asked about was never looked at.
+      assert.deepEqual([out.state, out.isLocked], ['busy', true])
+      setEntry(({ env: _, ...entry }) => entry)
+      actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
+      const working = await update(ref, ie())
+      assert.deepEqual([working.state, 'isLocked' in working], ['busy', false])
     })
 
     // ── The program itself, from an older version to this one ──

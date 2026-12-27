@@ -7340,6 +7340,13 @@ async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offl
       return { exitCode: 0, stdout: '200 ' }
     }
     if (argv[0] === DOWNLOADED) {
+      if (argv[1] === 'update') {
+        // Nothing the person changed (T-137): the core makes the update itself, or takes its changes back.
+        const failed = net === 'initFails' ? ['claude mcp list does not show project-pm', 'Every change of this run was put back'] : []
+        if (!failed.length) files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.2.0', entries: [{ kind: 'text', project: projectKey(PROJECT) }] }))
+
+        return { exitCode: failed.length ? 1 : 0, stdout: JSON.stringify({ state: failed.length ? 'failed' : 'updated', from: '1.1.0', version: '1.2.0', lines: failed, notes: [] }) }
+      }
       if (argv[1] === 'init' && argv.includes('--yes') && net === 'initFails') {
         // The core's init took its changes back (T-74): the log stays as it was.
         return { exitCode: 1, stdout: JSON.stringify({ changes: [], notes: [], applied: 0, failed: ['claude mcp list does not show project-pm', 'Every change of this run was put back'] }) }
@@ -7565,7 +7572,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. Sessions you start from now on use it; sessions already open (this PM too) keep the old core for their project-pm tools and board until you reopen them, which /reload-plugins does not do, so reopen them.', failed: /^The update didn’t finish\. Every change it made was put back/ }
       : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。之後開的 Session 會用新版；已經開著的 Session（包括這個 PM）在重新開啟之前，project-pm 工具和看板都還是舊版核心，/reload-plugins 不會換掉它，請把它們重新開啟。', failed: /^更新沒有完成，這次的改動都已還原/ }
 
-  test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's init`, options, async ($, on) => {
+  test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's update`, options, async ($, on) => {
     const { ui, world: w } = await setupPane($, on, 'fine', undefined, olderLog)
     expect(await ui.find({ type: 'Text', text: upgradeWords.intro })).toBeDefined()
     expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(upgradeWords.button)
@@ -7573,10 +7580,10 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(w.fetched).toEqual([])
     expect(w.ran.some(argv => argv[0] === DOWNLOADED)).toBe(false)
     await ui.press({ key: 'setup:apply' })
-    // The same download and check as a first setup, then init --yes with the checked program: no command typed.
+    // The same download and check as a first setup, then the update with the checked program: no command typed.
     expect(w.fetched[0]).toBe(SUMS_URL)
     expect(curlRuns(w).map(argv => argv.at(-1))).toEqual([ASSET_URL, CDN_URL])
-    expect(w.ran.filter(argv => argv[0] === DOWNLOADED)).toEqual([[DOWNLOADED, 'init', '--yes', '--json']])
+    expect(w.ran.filter(argv => argv[0] === DOWNLOADED)).toEqual([[DOWNLOADED, 'update']])
     expect(await ui.find({ type: 'Text', text: upgradeWords.done })).toBeDefined()
     await ui.unmount()
   })
@@ -7587,7 +7594,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.press({ key: 'setup:apply' })
       const why = net === 'offline' ? words.offline : net === 'tampered' ? words.checksum : upgradeWords.failed
       expect(await ui.find({ type: 'Text', text: why })).toBeDefined()
-      // Only a checked program runs init; the log stays the older core's.
+      // Only a checked program is run; the log stays the older core's.
       expect(w.ran.some(argv => argv[0] === DOWNLOADED)).toBe(net === 'initFails')
       expect(JSON.parse(w.files.get('C:/home/.project-pm/install-log.json')!)).toEqual(olderLog)
       if (net === 'initFails') expect(await ui.find({ type: 'Text', text: 'Every change of this run was put back' })).toBeDefined()
