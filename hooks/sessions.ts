@@ -4,6 +4,7 @@
 import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
 import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
+import { progressOf, stepWord } from './progress'
 import { damagedText } from './projectfile'
 import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
@@ -2301,6 +2302,18 @@ export function boardText(input: BoardInput): string {
   const ownerText = ownerTextOf(input)
   const isDelivered = deliveredOf(input)
   const qaOf = (item: LedgerItem) => qaShown(item, isDelivered(item.owner))
+  /** How far along its steps an item is, from the facts the pane and the web board go by; '' where this board cannot tell. */
+  const progressText = (item: LedgerItem) => {
+    const one = item.owner ? sessionOf(item.owner) : undefined
+    const lost = one ? undefined : goneOf(input.gone, item.owner)
+    const session = one ? { ...one, ...tracks[one.id], status: status(one), words: ciWords(tracks[one.id], words[one.id]) } : lost && goneFacts(lost)
+    const agent = agents.find(a => isSameId(`agent:${a.id}`, item.owner))
+    const progress = progressOf(item, { qa: qaOf(item), agent, session, ci: one ? ci[one.id] : lost?.ci })
+    // An agent it has no record of has begun, at the least: not the step of an owner that has not (T-124).
+    if (!progress || (isAgentId(item.owner) && !agent && progress.step === 'assigned')) return ''
+
+    return t('board.itemProgress', { progress: t('progress.at', { pct: progress.percent, step: stepWord(progress.step) }) })
+  }
   if (openLedger.length) lines.splice(breakdownAt, 0, openBreakdown(openLedger.map(item => ({ item, qa: qaOf(item) }))).text)
   attention.push(...qaAttention(openLedger, isDelivered, ownerText, whoOf(input)))
   lines.push('', t('board.section.attention'), attention.length ? attention.join('\n') : t('board.none'))
@@ -2314,7 +2327,7 @@ export function boardText(input: BoardInput): string {
     // Who checked it: by name for people, by id for the model (whoOf).
     const qa = shownQa ? t('board.itemQa', { qa: qaText(item, shownQa, false, whoOf(input)) }) : ''
     const criteria = item.criteria ? t('board.itemCriteria', { criteria: clip(item.criteria, ITEM_NOTE) }) : ''
-    lines.push(t('board.item', { code: itemCode(item.id), id: item.id, status: item.status, text: clip(item.text, ITEM_TEXT), owner: ownerText(item.owner), qa, criteria, note }))
+    lines.push(t('board.item', { code: itemCode(item.id), id: item.id, status: item.status, text: clip(item.text, ITEM_TEXT), owner: ownerText(item.owner), qa, progress: progressText(item), criteria, note }))
   }
 
   if (agents.length) {

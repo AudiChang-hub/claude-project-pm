@@ -5919,6 +5919,94 @@ test('the PM is told to pick up a session the usage limit stopped once it resets
   }
 })
 
+test('the PM\'s rules stay within the length they had before T-124, for they are in its system prompt on every turn', () => {
+  expect(MESSAGES['zh-TW']['role.text'].length).toBeLessThanOrEqual(3_108)
+  expect(MESSAGES.en['role.text'].length).toBeLessThanOrEqual(7_596)
+})
+
+test('the QA checklist names no rule of one guidelines file by its number: another project numbers its own (T-124)', () => {
+  expect(MESSAGES['zh-TW']['agent.briefQa']).not.toMatch(/準則第|鐵律/)
+  expect(MESSAGES.en['agent.briefQa']).not.toMatch(/guideline \d|iron rule/)
+})
+
+test('the PM may hand new work to an agent as well, and the ledger tool says how to name one (T-124)', () => {
+  const said = { 'zh-TW': /\n2\. .*新 Session（start_session）或 Agent/, en: /\n2\. .*a new one \(start_session\) or an agent/ } as const
+  for (const lang of ['zh-TW', 'en'] as const) {
+    expect(MESSAGES[lang]['role.text']).toMatch(said[lang])
+    expect(MESSAGES[lang]['tool.ledger.owner']).toContain('agent:<agentId>')
+  }
+})
+
+test('the PM\'s rules say how to report, what to ask the user first, what QA checks, and to look back after a release (T-124)', () => {
+  const rules = {
+    'zh-TW': {
+      1: ['先呼叫 {board} 看最新看板', '用白話回報：先說結果和要使用者決定的事', '看板上的百分比和階段，不要自己估'],
+      7: ['用白話說明它的問題、選項和你的建議，附上原文', '用 SendMessage 轉達回去'],
+      13: ['由你看 diff 和測試結果', '「小修正：測試通過、已看 diff（<sha>）」', '先把這一版的 commit 都合併進專案的分支，再派一個獨立的驗收 Agent', '有 qa_sha 欄位時填驗收的 commit'],
+      17: ['派工、順序、額度、驗收、重試和交接由你決定，不用問', '要先問使用者的：需求取捨、重大修改（資料格式、權限、架構，給 A／B）、花錢、刪除資料、對外公開或發布（已授權的除外）、準則的例外', '同一組檔案一次只交給一個負責人', '合併有衝突就交回負責人'],
+      18: ['每次發布並驗證後回顧一次', '登記成工作項目（「回顧 vX.Y.Z：坑、原因、怎麼防」）', '沒有就不登記', '不為回顧開 Agent 或重讀對話', '只提建議，由使用者決定'],
+    },
+    en: {
+      1: ['call {board} for the latest board', 'Report in plain words: the result and what the user must decide first', "the board's percent and step, not your own estimate"],
+      7: ['put its question, the choices and your advice in plain words, with the original', "relay the user's answer back with SendMessage"],
+      13: ['from its diff and test results', '"small fix: tests passed, diff read (<sha>)"', "merge the release's commits into the project's branch, then always start one independent QA agent", 'qa_sha (if the tool has it) the commit checked'],
+      17: ['Handing out work, order, quota, QA, retries and hand-overs are yours to decide', 'Ask the user first about trade-offs in scope, major changes (data formats, permissions, architecture: offer A/B), spending, deleting data, publishing or releasing (unless authorized) and guideline exceptions', 'One set of files has one owner at a time', 'a merge conflict goes back to its owner'],
+      18: ['After each release is verified, look back once', 'as a work item ("Retro vX.Y.Z: pitfall, cause, prevention")', 'with none, record nothing', 'Start no agent and reread no conversation', 'Only propose changes to rules or guidelines; the user decides'],
+    },
+  } as const
+  for (const lang of ['zh-TW', 'en'] as const) {
+    const lines = MESSAGES[lang]['role.text'].split('\n')
+    for (const [n, phrases] of Object.entries(rules[lang])) {
+      const rule = lines.find(line => line.startsWith(`${n}. `)) ?? ''
+      for (const phrase of phrases) expect(rule).toContain(phrase)
+    }
+  }
+})
+
+test('the board tells the PM to check a release\'s items together, as rule 13 does (T-124)', () => {
+  expect(MESSAGES['zh-TW']['board.attention.qaAwaiting']).toMatch(/Agent 驗收（同一版的一起驗）$/)
+  expect(MESSAGES.en['board.attention.qaAwaiting']).toMatch(/agent for the whole release$/)
+})
+
+test('the board says each work item\'s percent and step, and none for an agent it has no record of (T-124)', () => {
+  const was = getLang()
+  const HOUR = 3_600_000
+  const one = { id: 'local_open', title: '商品列表頁', cwd: PROJECT, isRunning: true, lastActivityAt: new Date(NOW).toISOString(), isPinned: false, hasOpenPr: false }
+  const item = (id: number, extra: object) => ({ id, text: `Acme ${id}`, owner: 'local_open', status: 'open', note: '', createdAt: NOW - HOUR, updatedAt: NOW, ...extra })
+  const ledger = [
+    item(1, { owner: null }),
+    item(2, {}),
+    item(3, { qa: { result: 'pass', by: 'agent:q1', at: NOW, note: '' } }),
+    item(4, { qa: { result: 'fail', by: 'agent:q1', at: NOW, note: 'no test' } }),
+    item(5, { owner: 'agent:a1' }),
+    item(6, { status: 'done' }),
+    item(7, { status: 'dropped' }),
+  ]
+  const input = { project: { name: 'Acme', path: PROJECT }, sessions: [one], tracks: {}, words: {}, ledger, now: NOW, isIncludingDone: true }
+  const running = { id: 'a1', description: 'T-05 Acme', item: 5, type: 'general-purpose', isolated: true, startedAt: NOW - 60_000, state: 'running' }
+  try {
+    for (const lang of ['zh-TW', 'en'] as const) {
+      setLang(lang)
+      /** What each item's row says of its progress, by its number. */
+      const said = (more: object) =>
+        Object.fromEntries(
+          boardText({ ...input, ...more } as never)
+            .split('\n')
+            .filter(line => /^- T-0\d /.test(line))
+            .map(line => [line.slice(2, 6), /[｜|] ?(\d+%.*?)(?:$|｜| \|)/.exec(line)?.[1] ?? null]),
+        )
+      const rows = lang === 'zh-TW'
+        ? { 'T-01': '0%・未指派', 'T-02': '25%・進行中', 'T-03': '85%・QA 已通過', 'T-04': '50%・QA 不通過', 'T-05': '25%・進行中', 'T-06': '100%・已結案', 'T-07': null }
+        : { 'T-01': '0% · unassigned', 'T-02': '25% · in progress', 'T-03': '85% · QA passed', 'T-04': '50% · QA failed', 'T-05': '25% · in progress', 'T-06': '100% · closed', 'T-07': null }
+      expect(said({ agents: [running] })).toEqual(rows)
+      // A board without the PM's agents cannot tell how far one is: nothing, not the 10% of an owner that has not begun.
+      expect(said({})).toEqual({ ...rows, 'T-05': null })
+    }
+  } finally {
+    setLang(was)
+  }
+})
+
 // ── The model's own words about a limit, in a turn another error ended (T-38 QA follow-up) ──
 
 /** What the model itself said last, naming the weekly and the usage limit in passing. */
@@ -8799,6 +8887,14 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  test(`T-136 (${lang}): a close refused over the PM's own damaged record says what to do once its work was looked at`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, own.slice(0, 150)]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toContain(lang === 'zh' ? '看成果是不是已經合併進專案，再把負責人（owner）改成另一個 Session 或 Agent，或在使用者同意後強制結案。' : 'to see whether its work is merged into the project, then name another session or agent as its owner, or force the close once the user agrees.')
+  })
+
   test(`T-120 (${lang}): an agent's item is not closed while the damaged record cannot be kept either`, opts, async ($, on) => {
     const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, own.slice(0, 150)]])
     const set = files.set.bind(files)
@@ -9410,6 +9506,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
             ['reported through the mod, then had a turn without a report', [[OWNERS, own({ reportAt: NOW - HOUR })]], false, true],
             ['reported through the core, then had a turn without a report', [[OWNERS, own({})], [ACTOR, actor(NOW - HOUR)]], false, true],
             ['reported through the core before the damage alone', [[OWNERS, own({})], [ACTOR, actor(NOW - 5 * HOUR)]], true, false],
+            ['wrote its whole list, an empty one', [[OWNERS, own({ planAt: NOW - 60_000, isListWritten: true })]], false, false],
           ]
     for (const [name, records, isHeld, isNamed] of cases) {
       test(`T-134 (${lang}): a session's damaged record ${isHeld ? 'holds' : 'does not hold'} its item where it ${name} (${owner})`, opts, async ($, on) => {
@@ -9428,10 +9525,13 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   // The same, by what the session does, one that works for a PM: its own record is found cut off at its start.
   for (const [name, isHeld, isNamed] of [
     ['reports, then has a turn without a report', false, true],
+    ['writes an empty list with TodoWrite', false, false],
+    ['writes an empty list with update_plan', false, false],
     ['goes on with a plan its record does not hold, and wraps up', true, false],
   ] as const) {
     test(`T-134 (${lang}): the steps lost with a session's own damaged record ${isHeld ? 'hold' : 'do not hold'} its item where it ${name}`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf('local_boss', 'local_pm', { qa })], [MINE, JSON.stringify(track('local_pm', { plan: [{ content: 'Wire the Acme field', status: 'pending' }] })).slice(0, 90)]])
+      on('tool.call', { tool: 'TodoWrite' }, () => ({ result: 'ok' }))
       on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, () => ({ result: 'ok' }))
       on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, () => ({ result: 'ok' }))
       on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
@@ -9450,6 +9550,8 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       }
       await turn(async () => {
         if (name.startsWith('reports')) await tool('report', { status: 'done', summary: 'Acme coupons are in.' })
+        else if (name.includes('TodoWrite')) await during(clock, $.tool.call({ tool: 'TodoWrite', todos: [] } as never))
+        else if (name.includes('update_plan')) await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: [] } as never))
         else {
           await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true } as never))
           await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'The Acme tests are in.' } as never))

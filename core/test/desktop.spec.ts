@@ -825,6 +825,7 @@ for (const lang of LANGS) {
       ['reported through the mod, then had a turn without a report', { reportAt: NOW - 60 * 60_000 }, null, false, true],
       ['reported through the core, then had a turn without a report', {}, NOW - 60 * 60_000, false, true],
       ['reported through the core before the damage alone', {}, NOW - 5 * 3_600_000, true, false],
+      ['wrote its whole list, an empty one', { planAt: NOW - 60_000, isListWritten: true }, null, false, false],
     ] as [string, Partial<Track>, number | null, boolean, boolean][]) {
       test(`the mod's damaged record of a desktop session ${isHeld ? 'holds' : 'does not hold'} its item where it ${name} (T-134)`, async () => {
         const file = paths(w.env).legacySession('local_word')

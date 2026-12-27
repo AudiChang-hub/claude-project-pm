@@ -74,7 +74,7 @@ QA 先檢查，因為它不用問 GitHub 或 git。同一次 update 可以同時
 需要處理（只看 open 的項目）：
 
 ```
-- [待 QA] T-12「匯出 CSV」：商品列表頁（已結束）已交付，還沒有驗收紀錄。派一個「T-12 QA」Agent 驗收
+- [待 QA] T-12「匯出 CSV」：商品列表頁（已結束）已交付，還沒有驗收紀錄。派一個「T-12 QA」Agent 驗收（同一版的一起驗）
 - [QA 不通過] T-12「匯出 CSV」：修 bug 沒有重現測試（agent:a7）
 ```
 
@@ -91,17 +91,17 @@ QA 先檢查，因為它不用問 GitHub 或 git。同一次 update 可以同時
 ## 5. PM 指示（第 13 條）
 
 - 登記工作時用 `criteria` 寫驗收條件。
-- 程式變更在 push 前，派一個獨立的驗收 Agent（`subagent_type: "Explore"`），description 以「T-xx QA」開頭。
-- prompt 只給 diff 範圍（commit 或分支）和驗收條件，不給開發者的結論或回報。
-- QA Agent 不是負責人，不要把 owner 改成它；它回報後用 `qa`、`qa_by: "agent:<agentId>"` 記錄。
-- 不需要驗收的（例如只改文件），`qa: "skip"` 加理由。
+- 驗收以推版為單位批次做：推版前先把這一版的 commit 都合併進專案的分支，再派一個獨立的驗收 Agent（`subagent_type: "Explore"`），一次驗完這一版所有待 QA 的項目，description 以「T-xx QA」開頭，多項時列出所有代號。
+- prompt 只給 diff 範圍（commit 或分支）和各項的驗收條件，不給開發者的結論或回報。
+- QA Agent 不是負責人，不要把 owner 改成它；它回報後逐項用 `qa`、`qa_by: "agent:<agentId>"` 記錄，工具有 `qa_sha` 欄位時填驗收的 commit。
+- 小修正（只改文件、或單一檔案的小修）由 PM 看 diff 和測試結果，記 `qa: "skip"` 加理由。
 
 ## 6. QA 範本
 
 PM 開的 Agent，description 符合 `^\s*T-\d+\s+QA(?=$|[\s:：,，.。（(、]|-\d)`（不分大小寫；QA 後面是結尾、空白、標點，或 `-` 接數字，例如 `T-31 QA-2`；`T-13 QA-free` 不算）時，mod 在 `agent.spawn` 附上驗收範本，取代一般的回覆格式：
 
-1. diff 是否只包含這個工作項目的標的（鐵律）。
-2. 修 bug 有沒有重現測試，而且修正之前會失敗（準則第 3 條）。在專案資料夾以外取出修正前的版本跑，不改專案的檔案。
+1. diff 是否只包含這個工作項目的標的。
+2. 修 bug 有沒有重現測試，而且修正之前會失敗。在專案資料夾以外取出修正前的版本跑，不改專案的檔案。
 3. 測試、validate 是否通過：實際執行，看 exit code。
 4. 版號和 CHANGELOG 是否照開發準則。
 5. 有沒有夾帶 secret、token 或本機設定。

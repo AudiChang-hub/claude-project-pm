@@ -407,6 +407,22 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(paths(w.env).actor('claude-code:dev1')))
     })
 
+    test('a PM in a terminal is told what it does not have there, and one that claims again gets its rules alone (T-124)', async () => {
+      const terminal = lang === 'en' ? 'no start_session tool' : '沒有 start_session 工具'
+      const first = (await pmTool(w.ctx(), { action: 'claim' })).text
+      assert.ok(first.includes(terminal), first)
+      const justClaimed = t('role.justClaimed', { board: 'mcp__project-pm__board' })
+      assert.ok(first.includes(justClaimed), first)
+      // Read again after a compaction: the rules, and no word that the user just made it the PM.
+      const again = (await pmTool(w.ctx(), { action: 'claim' })).text
+      assert.ok(again.includes(says.role) && again.includes(terminal), again)
+      assert.ok(!again.includes(justClaimed), again)
+      // In the desktop app there is one.
+      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim' })).text
+      assert.ok(desktop.includes(says.role) && desktop.includes(justClaimed), desktop)
+      assert.ok(!desktop.includes(terminal), desktop)
+    })
+
     test('report with a bad status changes nothing', async () => {
       const out = await reportTool(w.ctx('claude-code:dev1'), { status: 'finished', summary: 'x' })
       assert.equal(out.text, t('report.badStatus'))
@@ -474,6 +490,20 @@ for (const lang of LANGS) {
       const wordOf = (code: string) => json.cosmos.wide.bodies.find(b => b.card.code === code)?.word
       const at = (pct: number, step: ProgressStep) => t('progress.at', { pct, step: stepWord(step) })
       assert.deepEqual(['T-01', 'T-02', 'T-03'].map(wordOf), [at(70, 'waitingQa'), at(85, 'qaPassed'), at(50, 'qaFailed')])
+    })
+
+    test('the text board says each item\'s percent and step on its row, and none for an agent it has no record of (T-124)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Tax rounding' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Order emails', owner: 'agent:a1b2c3' })
+      await reportTool(w.ctx('claude-code:dev1'), { status: 'done', summary: 'Coupon field added', delivery: 'not_needed' })
+      const rows = (await boardTool(w.ctx(), {})).text.split('\n').filter(line => /^- T-0\d \(id/.test(line))
+      const at = (pct: number, step: ProgressStep) => t('board.itemProgress', { progress: t('progress.at', { pct, step: stepWord(step) }) })
+      assert.equal(rows.length, 3)
+      assert.ok(rows[0]!.includes(at(70, 'waitingQa')), rows[0])
+      assert.ok(rows[1]!.includes(at(0, 'unassigned')), rows[1])
+      assert.doesNotMatch(rows[2]!, /%/)
     })
 
     test('an agent\'s item is not closed, nor awaiting QA, while the record of a PM in a terminal cannot be read or was damaged, and why is said (T-126)', async () => {

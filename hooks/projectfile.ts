@@ -109,12 +109,13 @@ export function stepsLost(names: Iterable<string>, base: string, record: { planA
 
 /**
  * The same of a desktop session's record of the mod's (T-134). That one holds a step only once the session has written
- * its whole list since: to a list it does not hold, a plan's progress and wrap_up add none. `actor`: the core's record
- * of the session, with when it reported through the core's tool, which counts where that came after the damage.
+ * its whole list since: to a list it does not hold, a plan's progress and wrap_up add none. An empty list written so is
+ * marked (isListWritten), for those two change `planAt` as well. `actor`: the core's record of the session, with when it
+ * reported through the core's tool, which counts where that came after the damage.
  */
-export function modStepsLost(names: Iterable<string>, base: string, record: { plan?: unknown; report?: unknown; reportAt?: unknown } | null, actor: { reportAt?: number } | null): { kept: string; hasReported: boolean } | null {
+export function modStepsLost(names: Iterable<string>, base: string, record: { plan?: unknown; isListWritten?: unknown; report?: unknown; reportAt?: unknown } | null, actor: { reportAt?: number } | null): { kept: string; hasReported: boolean } | null {
   const kept = allKeptNames(names, base).at(-1)
-  if (!kept || (Array.isArray(record?.plan) && record.plan.length > 0)) return null
+  if (!kept || record?.isListWritten === true || (Array.isArray(record?.plan) && record.plan.length > 0)) return null
   const at = Number.parseInt(kept.slice(`${base}${DAMAGED}`.length), 10) || 0
 
   return { kept, hasReported: !!record?.report || !!record?.reportAt || (actor?.reportAt ?? 0) >= at }

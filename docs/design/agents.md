@@ -1,4 +1,4 @@
-# 設計：PM 派工給 Agent（T-24，只設計、未實作）
+# 設計：PM 派工給 Agent（T-24）
 
 狀態：已實作（見 CHANGELOG 的 Unreleased）。第 6 節第 1～6 項實測都成立，走主要做法。示意畫面：[agents.html](agents.html)（`?lang=zh-TW`、`?theme=dark`）。
 

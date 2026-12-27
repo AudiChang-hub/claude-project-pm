@@ -684,7 +684,7 @@ release 說明固定要寫的已知限制（Q1、Q3 定案）：
 - 單一執行檔：GitHub Actions 的建置和 release workflow、`SHA256SUMS`、白話的安裝和放行說明（5.5 節），以及 README 和 release 說明裡的已知限制（本節開頭）；npm 套件同時發布。
 - 網頁看板（唯讀，第 4 節）。
 - `init`、`uninstall`：只支援 Claude Code（CLI）；偵測到桌面版 mod 時只提示、不加 MCP 設定（3.7 節）。
-- `hook claude-code <事件>`：Stop、UserPromptSubmit、PostToolUse（TodoWrite、背景指令）寫 actor 紀錄；UserPromptSubmit 同時把開發準則和交付指示放進提示（取代 mod 的 `prompt.compose`，CLI 不用等 PM 在桌面版）。準則檔的事後偵測（D17）：寫入類工具執行後、通知喚醒時、一輪結束時，比對這個 Session 這一輪開始時的基準（準則檔和準則設定），使用者沒同意就警告；只偵測、只警告，不自動還原。
+- `hook claude-code <事件>`：Stop、UserPromptSubmit、PostToolUse（TodoWrite、背景指令）寫 actor 紀錄；UserPromptSubmit 同時把開發準則和交付指示放進提示，PM 則多一行「看不到規則時用 pm 工具（claim）重讀」（T-124）（取代 mod 的 `prompt.compose`，CLI 不用等 PM 在桌面版）。準則檔的事後偵測（D17）：寫入類工具執行後、通知喚醒時、一輪結束時，比對這個 Session 這一輪開始時的基準（準則檔和準則設定），使用者沒同意就警告；只偵測、只警告，不自動還原。
 - pre-push hook、`skip`（`git pm skip`）、CI 範本。
 - 資料遷移 E1（雙寫）。
 - 修 report 的假成功（核心這邊；mod 那邊在 v1.1 改）。

@@ -27,7 +27,7 @@ import type { ProjectRef } from './project'
 import { gitPath, resolveProject } from './project'
 import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile } from './store'
 import type { Actor, CoreProject } from './types'
-import { REPORT_TOOL, localMinute } from './tools'
+import { PM_TOOL, REPORT_TOOL, localMinute } from './tools'
 import { coreThresholds, transcriptContext } from './quota'
 import { effectiveTokens, hasWorkLeft, needsHandoff, tokensText } from '../../hooks/context'
 import { trackOf } from './actors'
@@ -193,6 +193,8 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   if (alert) parts.push(warningText(alert))
   const isPm = project?.pmId === id
   if (project && !isPm && !project.isDismissed) parts.push(t('role.delivery', { project: ref.name, tool: REPORT_TOOL, template: t('handover.template') }), ct('hook.actorHint', { actor: id }))
+  // The PM's rules came with its claim alone, and a compaction leaves a summary of them (T-124): where to read them.
+  if (isPm) parts.push(ct('hook.pmRules', { project: ref.name, tool: PM_TOOL }))
   // Past the hand-over threshold with work left (T-48): asked to hand over, as the mod asks a desktop session. Not
   // while its record cannot be opened or written: how full the context is, and whether the work was reported done, may
   // be missing there or out of date.

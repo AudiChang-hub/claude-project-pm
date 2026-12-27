@@ -7,12 +7,25 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Added
+- [The PM's role](docs/pm-role.md), one page in English and Traditional Chinese: what the PM is responsible for, what it decides itself, what it always asks you first, and how it reports and improves (T-124).
+- The board the PM reads says each work item's percent and step on its row, the ones the band and the web board show, and the PM reports them instead of an estimate of its own. An item whose agent the board has no record of has none (T-124).
+- The PM looks back once after each release is verified: what went wrong, from the ledger's notes and failed QA alone, becomes a work item with its cause and how to prevent it, and you are told in one line. It only proposes changes to rules or guidelines (T-124).
+
 ### Changed
+- In a terminal, the PM is told on each message where to read its rules again: they came once, when it took the role, and were lost once the conversation was compacted. They also say what a terminal does not have (the mod's automatic compaction, `start_session`), and what to do instead (T-124).
+- The PM's rules say what it decides itself (who does the work, order, quota, QA, retries, hand-overs) and what it asks you first: trade-offs in scope, major changes, spending, deleting data, publishing or releasing unless you authorized it, and exceptions to the guidelines. One set of files has one owner at a time (T-124).
+- The PM reports in plain words, the result and your decisions first, and puts a sub-session's question to you with the choices, its advice and the original (T-124).
+- QA before a release runs on the project's branch with the release's commits merged, and the commit checked is recorded where the ledger can. A small fix is checked by its diff and test results: its CI runs only after a push, which waited for that check. It still closes only once CI has passed (T-124).
+- The PM's rules are shorter: what the ledger says itself when it refuses is no longer in them too. They say in one place that work may go to an agent as well as to a session, and the ledger tool how to name one as owner (T-124).
 - With automatic updates on, waiting for someone at work in a terminal takes next to no battery. Each minute the core was started, and its program of about 100 MB read whole to be checked before that, only to hear that someone is at work. The mod now looks at the sessions' records itself, and starts the core once nobody is at work by them; where the core still says someone is, it is asked again after a minute, then every five. The program is checked against its SHA256 before every start, as before (T-138).
 - **Update** on the setup card looks first whether it would write over something you changed (`env`, an argument, a `timeout` or a `matcher` of the `project-pm` MCP server or a hook, say), or change something you never agreed to for the project. If so it lists each by name, never with its value, and changes nothing until you press **Update anyway**; **Not now** leaves all as it is. It wrote over them without a word before. With nothing to ask, one press still does it, also while a session is at work, and what the automatic update has listed already is not asked again (T-137).
 - An update keeps a copy of the `project-pm` MCP entry it replaces in `~/.project-pm/backups/`, as it did of the files it changes; the question says where (T-137).
 
 ### Fixed
+- The checklist a QA agent is given no longer cites rules by the numbers of one guidelines file, which are others in yours (T-124).
+- In the desktop app, a work item held for the steps lost with its session's damaged record is no longer held once the session has written its whole task list anew and that list is empty, as in the core. The session's record says so in a new optional field, `isListWritten`; older versions keep it and read the record as before (T-136).
+- Where a work item is not closed because the PM's record of its agents was damaged, the reason now also says what to do once you have looked at the agent's work: name another owner, or force the close once you agree (T-136).
 - Where an automatic update could not put something back, the setup card goes on saying where the original is kept after a second one that failed put all of its own back, and after you press **Update** and it works. The line went from the card in both cases, though the copy was still there (T-138).
 - Where someone sets a project up with an older core again after an update, the setup card no longer says that running the update again would change nothing and asks you to report it. It says that this may be why, and that **Update** brings the project back; only where it says the same after that is it to be reported (T-138).
 - Where several projects share one git hooks folder (`core.hooksPath`), only the one set up last had agreed to its `pre-push` by the record, so that every update asked the others about it. It now counts for all of them, as long as the line that runs the check is as it was written (T-137).
