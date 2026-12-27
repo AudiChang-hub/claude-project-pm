@@ -29,8 +29,25 @@ const auto = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as 
 
 /** What stopped a version's automatic update for a project (autoupdate.ts), kept for every window and the next start: they all go by it. */
 export const recordKey = (project: string) => `autoUpdate:${project}`
-/** That a version was applied automatically, by any window, and when: kept so that a card that follows does not call a person's own update that. */
+/**
+ * The last version a card said the project was updated to, and when an automatic update applied it (0: a person did).
+ * Kept so that a card that follows does not call a person's own update that, and so that where the project is older
+ * again, every window knows that an update to this version was made (T-144): it is not made again by itself.
+ */
 export const appliedKey = (project: string) => `appliedByItself:${project}`
+
+/** Says that the project was updated to `to`: by itself at `at`, or by a person (0), who leaves it as it is where this version was said already. */
+export async function markApplied($: EngineInterface, project: string, to: string, at = 0) {
+  if (!at && (await isApplied($, project, to))) return
+  await $.store.set(appliedKey(project), { to, at }).catch(() => undefined)
+}
+
+/** Whether a card said, in any window, that the project was updated to `to` (markApplied). */
+export async function isApplied($: EngineInterface, project: string, to: string): Promise<boolean> {
+  const applied = (await $.store.get(appliedKey(project)).catch(() => null)) as { to?: unknown } | null | undefined
+
+  return applied?.to === to
+}
 
 /** What the store keeps of a project's automatic updates, or null. */
 export async function recordOf($: EngineInterface, project: string): Promise<AutoUpdate | null> {
@@ -711,6 +728,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     if (!second.out || failed.length || second.exitCode !== 0) return stop('init', failed)
     news = texts(second.out.notes)
   }
+  if ((await read($, setup)).upgrade) await markApplied($, projectKey, places.version)
   // As the automatic update does (T-137). A first setup had its notes on the card before the press.
   await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: s.upgrade ? news.filter(isNews) : [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.

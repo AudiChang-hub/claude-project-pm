@@ -2410,4 +2410,67 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([await label(ui), await isShown(ui, busyWords), await says(ui), await saysOnce(ui, third.before)]).toEqual([offered, true, [1, 1], 1])
     await ui.unmount()
   })
+
+  // ── Two windows of one project, once an older core set it up again (T-144) ──
+
+  /** The state as a window opened now has it: nothing, until this copy writes to it. */
+  const reopens = (on: On) => {
+    const isNew = { setup: false, autoUpdate: false }
+    for (const key of ['setup', 'autoUpdate'] as const) {
+      on('state.get', { plugin: 'project-pm', key: key as 'setup' }, async ($, e, next) => {
+        const got = (await next(e)) as { value: object }
+        const none = key === 'setup' ? { phase: 'unknown', project: '', changes: [], notes: [], error: null, failed: [] } : null
+
+        return (isNew[key] ? { ...got, value: { ...got.value, value: none } } : got) as never
+      })
+      on('state.set', { plugin: 'project-pm', key: key as 'setup' }, ($, e, next) => {
+        isNew[key] = false
+
+        return next(e)
+      })
+    }
+
+    return () => Object.assign(isNew, { setup: true, autoUpdate: true })
+  }
+  for (const how of ['by itself', 'by a press', 'in a terminal'] as const) {
+    for (const isReopened of [false, true]) {
+      kept(`updated ${how}, then set up again by an older core: ${isReopened ? 'a window opened after' : 'the window that says it was updated'} makes no update by itself, and offers it`, true, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        const reopen = reopens(on)
+        const [oldMcp, oldHook] = olderLog.entries as [object, object]
+        let at = NOW
+        const w = world(on, {
+          sessions: how === 'by itself' ? [row('local_a')] : busyOne(),
+          core: () => {
+            w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
+
+            return said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] })
+          },
+        })
+        await $.session.start(START)
+        const ui = await paneOf($)
+        await pass(clock, 6 * MINUTE)
+        if (how === 'by a press') await ui.press({ key: 'setup:apply' })
+        if (how === 'in a terminal') w.files.set(LOG, logAt([newMcp, NOW + 6 * MINUTE], [newHook, NOW + 6 * MINUTE]))
+        await pass(clock, 6 * MINUTE)
+        const ran = how === 'in a terminal' ? 0 : 1
+        expect([w.runs.length, await isShown(ui, how === 'by itself' ? texts.done : upgraded)]).toEqual([ran, true])
+        w.sessions = [row('local_a')]
+        at = NOW + 13 * MINUTE
+        w.files.set(LOG, logAt([oldMcp, at], [oldHook, at]))
+        if (isReopened) reopen()
+        await pass(clock, 6 * MINUTE)
+        const card = async () => [w.runs.length, await isShown(ui, third.still), await label(ui)]
+        expect(await card()).toEqual([ran, true, offered])
+        // Nor later on, nor in the next window.
+        reopen()
+        await afterWait(w, clock, 24 * HOUR)
+        expect([await card(), w.toasts.length]).toEqual([[ran, true, offered], how === 'by itself' ? 2 : 1])
+        at = NOW + 40 * MINUTE
+        await ui.press({ key: 'setup:apply' })
+        expect([w.runs.length, await isShown(ui, upgraded)]).toEqual([ran + 1, true])
+        await ui.unmount()
+      })
+    }
+  }
 }

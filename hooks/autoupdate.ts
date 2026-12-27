@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -323,6 +323,7 @@ async function sweep($: EngineInterface, self: Me, now: number, to: string, isUp
  */
 async function settle($: EngineInterface, project: string, from: string, to: string, isAuto: boolean, left: string[], notes: string[] = []) {
   sweptAt = 0
+  await markApplied($, project, to)
   await keepOnCard($, project, left)
   await $.store.delete(recordKey(project)).catch(() => undefined)
   await show($, null)
@@ -449,8 +450,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
    */
   const isStillOlder = (stands = from, notes: string[] = [], at = now) => stop({ state: 'failed', from: stands, at, lines: notes.length ? [t('setup.notes'), ...notes] : [], tries: MAX_TRIES, nextAt: at + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
   const card = await read($, setup)
-  // By a press, or before this window was loaded anew: the card says that it is done.
-  if (card.phase === 'done' && card.project === project && card.upgrade?.to === to && !(before?.state === 'failed' && before.error === null)) return isStillOlder()
+  // By a press, in another window, or before this one was opened or loaded anew: it was made, and is not made again (T-144).
+  const isMade = (card.phase === 'done' && card.project === project && card.upgrade?.to === to) || (await isApplied($, project, to))
+  if (isMade && !(before?.state === 'failed' && before.error === null)) return isStillOlder()
   await offer($, project, { from, to })
   // What an earlier version's says of that is said from now on, whatever holds this one up; its own says it itself.
   if (!before) await keepOnCard($, project, left)
@@ -552,7 +554,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (isDone && (isUnread || isSetUp)) {
     // `current`: someone else did it, right before.
     const isOwn = out?.state !== 'current'
-    if (isOwn) await $.store.set(appliedKey(project), { to, at: applying.at })
+    if (isOwn) await markApplied($, project, to, applying.at)
     await settle($, project, from, to, isOwn || (await isByItself($, log, project, to, null)), left, notes)
     // While the log cannot be read there is no telling whether that holds: it is not begun again at once.
     if (isUnread) await $.store.set(recordKey(project), applying)
