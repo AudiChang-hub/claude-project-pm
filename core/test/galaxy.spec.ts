@@ -273,6 +273,39 @@ describe('the galaxy on the web board (T-73)', () => {
     }
   })
 
+  test('an item\'s name stands apart from it, by its session: pointing at the name or clicking it is as on the item (T-150)', async t => {
+    const exe = browserPath()
+    if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
+    await ledgerTool(w.ctx(), { action: 'add', text: 'Acme rounding', owner: TAX })
+    await ledgerTool(w.ctx(), { action: 'update', id: 3, qa: 'fail', qa_by: DEV, qa_note: 'rounds half down' })
+    const page = await openBrowser(exe)
+    try {
+      const seen = await page.evaluate<{ names: string[]; tip: string; card: string; back: boolean }>(
+        url,
+        ready,
+        `(async () => {
+          const names = [...document.querySelectorAll('#galaxy .gx-tag')]
+          const name = names.find(n => n.textContent.startsWith('T-03'))
+          const hidden = id => document.getElementById(id).hidden
+          name.querySelector('text').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+          const tip = hidden('gx-tip') ? '' : document.getElementById('gx-tip').textContent
+          name.querySelector('text').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+          await new Promise(ok => setTimeout(ok, 50))
+          const card = hidden('gx-card') ? '' : document.getElementById('gx-card').textContent
+          document.getElementById('gx-card').querySelector('.gx-close').focus()
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+          const at = document.activeElement
+          return { names: names.map(n => n.textContent), tip, card, back: at.classList.contains('gx-body') && at.getAttribute('data-key') === name.getAttribute('data-key') }
+        })()`,
+      )
+      assert.deepEqual([seen.names.filter(name => name.startsWith('T-03')).length, seen.back], [1, true])
+      assert.match(seen.tip, /T-03 Acme rounding/)
+      assert.match(seen.card, /Acme rounding/)
+    } finally {
+      await page.close()
+    }
+  })
+
   test('at 375px the galaxy is the pane\'s size, its card under it on the page, with no horizontal scroll', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')

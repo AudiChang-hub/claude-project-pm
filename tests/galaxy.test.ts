@@ -389,3 +389,60 @@ test('each body has a card: kind, status, title and code, owner, last report, ne
   expect(nursery.card.code).toBe('T-91、T-92')
   expect(nursery.card.owner).toBe('還沒有人')
 })
+
+/** Where every name plate of a picture stands `s` seconds on: its box, and the text on it. The turns are worked out as the page plays them. */
+const platesAt = (svg: string, s: number) => {
+  type Matrix = [number, number, number, number, number, number]
+  const times = (m: Matrix, n: Matrix): Matrix => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]
+  const turned = (deg: number): Matrix => [Math.cos((deg / 180) * Math.PI), Math.sin((deg / 180) * Math.PI), -Math.sin((deg / 180) * Math.PI), Math.cos((deg / 180) * Math.PI), 0, 0]
+  const of = (text: string) =>
+    [...text.matchAll(/(\w+)\(([^)]*)\)/g)].reduce<Matrix>((m, [, name, value]) => {
+      const [a = 0, b] = value!.split(/[\s,]+/).map(Number)
+      return times(m, name === 'rotate' ? turned(a) : name === 'scale' ? [a, 0, 0, b ?? a, 0, 0] : [1, 0, 0, 1, a, b ?? 0])
+    }, [1, 0, 0, 1, 0, 0])
+  const at = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1] ?? ''
+  const stack: Matrix[] = [[1, 0, 0, 1, 0, 0]]
+  const plates: { x: number; y: number; w: number; h: number; text: string }[] = []
+  for (const [tag, isEnd, name] of svg.matchAll(/<(\/?)(\w+)[^>]*>/g)) {
+    const here = stack.at(-1)!
+    if (name === 'rect') {
+      const m = times(here, of(at(tag, 'transform')))
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map(key => Number(at(tag, key))) as [number, number, number, number]
+      const text = svg.slice(svg.indexOf(tag) + tag.length)
+      plates.push({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], w: m[0] * w, h: m[3] * h, text: /^<text[^>]*>([^<]*)/.exec(text)?.[1] ?? '' })
+    }
+    if (name !== 'g') continue
+    if (isEnd) stack.pop()
+    else {
+      const turn = /^spinr?$/.exec(at(tag, 'data-gx'))?.[0]
+      const [lap, from] = [parseFloat(at(tag, 'data-gx-d')), parseFloat(at(tag, 'data-gx-o').replace('calc(', ''))]
+      stack.push(times(here, turn ? turned((turn === 'spin' ? 360 : -360) * ((s - from) / lap)) : of(at(tag, 'transform'))))
+    }
+  }
+
+  return plates
+}
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  test(`an item's name never covers the name of the session it goes round, wherever both are, and stays on the picture (${lang}, T-150)`, () => {
+    setLang(lang)
+    for (const [status, extra] of [['running', {}], ['running', { isHandoff: true }], ['waiting', { background: 2 }], ['asking', {}], ['failed', {}], ['ci', {}], ['unreleased', {}], ['open', {}]] as const) {
+      for (const kinds of [['qaAwaiting'], ['qaFailed'], ['qaAwaiting', 'qaFailed'], ['normal', 'qaAwaiting']] as const) {
+        const { svg } = web(cosmosScene(input({ sessions: [session('s1', status, { name: 'Acme checkout', ...extra })], items: kinds.map((kind, i) => item(String(i + 1), kind, 's1')) })))
+        const named = kinds.filter(kind => kind !== 'normal').length
+        for (let s = 0; s < 240; s += 3.5) {
+          const plates = platesAt(steadyOf(svg), s)
+          expect(plates.length).toBe(1 + named)
+          for (const [i, a] of plates.entries()) {
+            for (const b of plates.slice(i + 1)) {
+              const isOver = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5
+              expect(isOver ? `${status}, ${kinds.join('+')}: "${a.text}" and "${b.text}" at ${s} s` : 'apart').toBe('apart')
+            }
+            // One item's name is whole on the picture all the way round.
+            if (named === 1) expect(a.x >= 0 && a.x + a.w <= SPECS.web.w && a.y >= 0 && a.y + a.h <= SPECS.web.h ? 'on it' : `${status}: "${a.text}" is off the picture at ${s} s`).toBe('on it')
+          }
+        }
+      }
+    }
+  })
+}

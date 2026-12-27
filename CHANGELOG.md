@@ -20,6 +20,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - After a first **Set up** that works, the card also says what came up only while it was made, as it does after **Update** (T-151).
 - The setup card's list also says what `init` says below a change: that git's `core.hooksPath` is set and where the hook goes then, or that a file is a link and which one is changed. It showed only the first line of each (T-150).
 - The desktop board also warns, at the top, when git no longer runs the push check, or when that cannot be told, as the web board and `git pm board` do. Each project goes by its own record (T-150).
+- On the web board, the name of a work item waiting for QA (or that failed it) no longer covers the name of the session responsible for it: it stands still above the session, whose own name is below (T-150).
 
 ## [1.9.0] - 2026-12-27
 

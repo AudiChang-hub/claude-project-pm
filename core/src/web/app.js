@@ -692,6 +692,12 @@
     const bodies = () => (cosmos ? cosmos[size || 'wide'].bodies : [])
     const bodyOf = key => bodies().find(b => b.key === key)
     const nodesOf = key => [...box.querySelectorAll('.gx-body')].filter(n => n.getAttribute('data-key') === key)
+    /** The body `target` is in, or whose name it is where that stands apart from it (gx-tag, T-150). */
+    const bodyAt = target => {
+      const node = target.closest && target.closest('.gx-body, .gx-tag')
+
+      return node && node.classList.contains('gx-tag') ? nodesOf(node.getAttribute('data-key'))[0] : node
+    }
     /** A body held: its orbit stops and its ring shows (pointed at, focused, open or lit from its card in the list). */
     function hold(key, on) {
       for (const node of nodesOf(key)) {
@@ -768,11 +774,11 @@
     }
 
     box.addEventListener('click', e => {
-      const node = e.target.closest && e.target.closest('.gx-body')
+      const node = bodyAt(e.target)
       if (node) show(node.getAttribute('data-key'), node)
     })
     box.addEventListener('keydown', e => {
-      const node = e.target.closest && e.target.closest('.gx-body')
+      const node = bodyAt(e.target)
       if (node && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault()
         show(node.getAttribute('data-key'), node)
@@ -782,14 +788,14 @@
       if (e.key === 'Escape') close(true)
     })
     box.addEventListener('pointerover', e => {
-      const node = e.target.closest && e.target.closest('.gx-body')
+      const node = bodyAt(e.target)
       if (node) point(node)
     })
     box.addEventListener('pointerout', e => {
-      if (e.target.closest && e.target.closest('.gx-body')) tip.hidden = true
+      if (bodyAt(e.target)) tip.hidden = true
     })
     box.addEventListener('focusin', e => {
-      const node = e.target.closest && e.target.closest('.gx-body')
+      const node = bodyAt(e.target)
       if (node) point(node)
     })
     box.addEventListener('focusout', () => (tip.hidden = true))

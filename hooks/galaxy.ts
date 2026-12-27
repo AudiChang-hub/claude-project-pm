@@ -408,7 +408,7 @@ export const GALAXY_CSS: readonly string[] = [RING_CSS, HOLD_CSS, ...KEYFRAMES_C
  * data-gx-d (a lap), -n (its steps), -o (where in it, the board's clock --gx-t taken off) and -at (a one-shot's delay).
  */
 export const GALAXY_WEB_CSS: readonly string[] = [
-  '.gx-body{cursor:pointer}',
+  '.gx-body,.gx-tag{cursor:pointer}',
   appearCss(APPEAR_AT),
   jitKeyframes(WEB_FPS),
   jitKeyframes(DENSE_WEB_FPS),
@@ -639,14 +639,16 @@ export function galaxySvg(scene: CosmosScene, specName: 'narrow' | 'web', o: Gal
     }
   }
 
-  /** A body as the picture holds it: its <title> (the name readers give it), a hit area, a focus ring. */
-  const wrap = (b: CosmosBody, inner: string, isMoving: boolean) => {
-    const size = (SIZE[b.type] ?? 8) * k
+  /** A body's name plate, its text on the line `y`; none on the narrow galaxy, for a planet, or where too many move. */
+  const nameOf = (b: CosmosBody, y: number, isMoving: boolean) =>
+    spec.labels && b.type !== 'planet' && (!isMoving || isFewMoving) ? plate(0, y, b.type === 'cluster' || b.type === 'nursery' || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join('')}…`, { size: 12 }) : ''
+  const sizeOf = (b: CosmosBody) => (SIZE[b.type] ?? 8) * k
+
+  /** A body as the picture holds it: its <title> (the name readers give it), a hit area, a focus ring. `isNamed`: its name is under it. */
+  const wrap = (b: CosmosBody, inner: string, isMoving: boolean, isNamed = true) => {
+    const size = sizeOf(b)
     const r = Math.max(spec.hit, size + 3)
-    const label =
-      spec.labels && b.type !== 'planet' && (!isMoving || isFewMoving)
-        ? plate(0, size + 15, b.type === 'cluster' || b.type === 'nursery' || [...b.name].length <= 10 ? b.name : `${[...b.name].slice(0, 10).join('')}…`, { size: 12 })
-        : ''
+    const label = isNamed ? nameOf(b, size + 15, isMoving) : ''
     const count =
       !spec.labels && (b.type === 'cluster' || b.type === 'nursery') ? plate(size + 6, 4, b.type === 'nursery' ? String(b.count) : `×${b.count}`, { size: 11, anchor: 'start', fill: b.type === 'nursery' ? C.ask : C.ink, weight: 600 }) : ''
     const more = b.more ? plate(11 * k, -8 * k, `+${b.more}`, { size: 10, anchor: 'start', fill: C.planet, weight: 600 }) : ''
@@ -667,12 +669,12 @@ export function galaxySvg(scene: CosmosScene, specName: 'narrow' | 'web', o: Gal
     const list = planetsOf(b.key)
     const room = isDense ? 1 : 2
     if (list.length > room) b.more = list.length - room
+    const sx = 15 * k
+    const sy = 6 * k
     const local = list
       .slice(0, room)
       .map((p, i) => {
-        const inner = wrap(p, bodySvg(p, k, false), isMoving)
-        const sx = 15 * k
-        const sy = 6 * k
+        const inner = wrap(p, bodySvg(p, k, false), isMoving, false)
 
         const T = !isMoving ? LAP.planetSlow : isDense ? LAP.planetDense : LAP.planet
 
@@ -680,7 +682,19 @@ export function galaxySvg(scene: CosmosScene, specName: 'narrow' | 'web', o: Gal
       })
       .join('')
 
-    return wrap(b, bodySvg(b, k, false), isMoving) + local
+    // Their names stand still by the star, or they would pass over its own as they go round (T-150): the first above all
+    // that turns there, the next under the star's. Each is its planet's to point at and click (app.js).
+    const names = list
+      .slice(0, room)
+      .filter(p => p.type !== 'planet')
+      .map((p, i) => {
+        const name = nameOf(p, i ? sizeOf(b) + 15 + 18 * i : -Math.max(sizeOf(b), sy + sizeOf(p)) - 8, isMoving)
+
+        return name && `<g class="gx-tag" data-key="${escapeText(p.key)}">${name}</g>`
+      })
+      .join('')
+
+    return wrap(b, bodySvg(b, k, false), isMoving) + local + names
   }
   // The inner ring: what is working, orbiting (60 s a lap), with its planets and satellites.
   const inner = bodies.filter(b => b.ring === 'inner')
