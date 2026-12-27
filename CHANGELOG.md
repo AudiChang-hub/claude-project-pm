@@ -11,6 +11,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - **Usage and power** on the PM's board (T-159): your account's 5-hour and 7-day quota with their resets, the computer's battery and how much of its processor Claude uses, and an estimate of where the project's last 7 days of tokens went: the three largest work items, the PM's own conversation and other work, with why the largest is the largest where the records prove it. A figure that cannot be read is left out. It asks no model anything, and reads nothing while the board is closed.
 - **Power-saving mode**, off until you turn it on (on the board, `/pm power on`, or `project-pm.powerSaving` in `/config`): on battery power below 50% the PM starts no new agent or session until the battery is back at 75%; a hold last confirmed more than 30 minutes ago is forgotten, and the charge at that moment decides. Work already running goes on, and **Start this one anyway** (`/pm power once`) lets one through (T-159).
 
+### Fixed
+- A hand-over the PM could not start is listed once as one to start, however often it was tried: one cut short or put in other words was listed again, and could have been started twice. Two hand-overs that are named alike but come from another session or have other notes stay two, and starting one no longer takes the other off the list (T-159).
+
 ## [1.9.1] - 2026-12-27
 
 ### Fixed
