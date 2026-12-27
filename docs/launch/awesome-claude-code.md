@@ -114,9 +114,9 @@ Tick each of the first five boxes only after doing it yourself:
 
 這份推薦一定要由你本人填寫和送出，不能請 Claude 代填。
 
-1. 先確認 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)最上面是 v1.9.0。
+1. 先確認 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)最上面是 v1.9.0 或更新的版本。
 2. 打開[清單首頁](https://github.com/hesreallyhim/awesome-claude-code)，搜尋「Project PM」，確認還沒有被收錄；再看一下 Claude Code PM、Agent 007、c9watch 這三個相近的工具，確認你認為 Project PM 和它們不同。
-3. 讀一遍 [CONTRIBUTING.md](https://github.com/hesreallyhim/awesome-claude-code/blob/main/CONTRIBUTING.md)（可以用瀏覽器翻譯）。
+3. 讀一遍 [CONTRIBUTING.md](https://github.com/hesreallyhim/awesome-claude-code/blob/main/CONTRIBUTING.md) 和它連到的行為準則（Code of Conduct），可以用瀏覽器翻譯；同意行為準則才往下做。
 4. 用自己的帳號登入 GitHub，打開[推薦表單](https://github.com/hesreallyhim/awesome-claude-code/issues/new?template=recommend-resource.yml)。
 5. 照上面「The form」的表格逐欄填：最上面的標題、Display Name、Category（從選單選 `Agent Orchestration`）、Link、Author Name、Author Link。
 6. Description：先把上面的英文說明改成自己的說法再填。維持一行、1 到 3 句、500 個字元以內，不要寫推銷的話，也不要用表情符號。

@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.9.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.9.1 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -40,6 +40,8 @@
   before they replace a setting you changed.
   v1.9.0 (T-137, T-124) replaces the line with two of its changes: Update asks before it writes over what you changed,
   and what the PM asks you first. The QA step says "before a release" now, as the PM's rules do.
+  v1.9.1 (T-141, T-140) replaces the line with two of its fixes: a first Set up asks before it writes over what you
+  changed, and projects that share one git hooks folder each keep their push check.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -244,7 +246,7 @@ const COPY = {
       ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
-    fixes: ['New:', 'Update asks before it writes over your changes. The PM asks before it spends, deletes or publishes.'],
+    fixes: ['Fixed:', 'A first Set up asks before it writes over your changes. Projects sharing a git hooks folder keep their push checks.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -285,7 +287,7 @@ const COPY = {
       ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
-    fixes: ['新增：', '更新前會先問，不直接蓋掉你改過的東西；花錢、刪資料、發布，PM 也會先問你。'],
+    fixes: ['修正：', '第一次設定也會先問，不直接蓋掉你改過的東西；共用 git hooks 資料夾的專案，各自保留推送檢查。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -332,7 +334,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.9.0</div>
+      <div class="eyebrow">PROJECT PM · v1.9.1</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -390,7 +392,7 @@ document.getElementById('poster').innerHTML = `
     </div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.9.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.9.1</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>

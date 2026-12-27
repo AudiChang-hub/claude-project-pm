@@ -153,7 +153,7 @@ If you run several sessions, how do you check that "done" is really done?
 
 ## 怎麼發
 
-1. 先確認 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)最上面是 v1.9.0。還不是就先不要發。
+1. 先確認 [Releases 頁面](https://github.com/AudiChang-hub/claude-project-pm/releases)最上面是 v1.9.0 或更新的版本。還不是就先不要發。
 2. 登入 Reddit，點右上角的頭像，進自己的個人檔案看 Karma。
    - **超過 100**：照第 3 步以後發一篇貼文。
    - **100 以下**：不要發貼文。打開 r/ClaudeAI 置頂的「Show us what you've created with Claude!」（每週會換一篇新的），把「Short comment for the weekly thread」方框裡的英文貼成留言，然後跳到第 9 步。
@@ -161,7 +161,7 @@ If you run several sessions, how do you check that "done" is really done?
 4. 打開 https://www.reddit.com/r/ClaudeAI/submit ，選文字貼文。（Reddit 的畫面沒辦法事先確認，按鈕名稱可能和這裡寫的不同。）
 5. 標題欄（Title）：從「Title」的兩個標題選一個貼上。
 6. 內文欄（Body）：貼上「Body」方框裡的英文。如果畫面上直接出現 `**` 這種符號，把編輯器切換成 Markdown 模式再貼一次。
-7. 圖片：附上 `docs/images/overview.png`（要用 1.9.0 發布後的那一張）。文字貼文不能放圖就不放，專案網址裡看得到。
+7. 圖片：附上 `docs/images/overview.png`（用最新發布的那一張）。文字貼文不能放圖就不放，專案網址裡看得到。
 8. 標籤（flair）選「Built with Claude」，從頭讀一遍，再按發布（Post）。
 9. 發出後：
    - **機器人留言**：照它說的做，例如補標籤。貼文被自動移除時，不要馬上重發，先看它寫的原因。

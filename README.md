@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.9.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.9.0, Update lists what it would write over and asks first, and the PM asks you before it spends, deletes or publishes; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.9.1 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.9.1, a first Set up, like Update, asks before it writes over your changes, and projects that share a git hooks folder each keep their push check; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -24,7 +24,7 @@ Project PM makes one session the project's PM. It keeps a live board of every se
 
 ## New in v1.9
 
-- **Update asks before it writes over your changes.** If it would replace something you changed yourself, the setup card lists it by name and changes nothing until you press **Update anyway**. An automatic update (new in v1.8, off by default) asks too.
+- **Update asks before it writes over your changes.** If it would replace something you changed yourself, the setup card lists it by name and changes nothing until you press **Update anyway**. An automatic update (new in v1.8, off by default) asks too, and so does the first **Set up** of another project (from v1.9.1).
 - **You know what the PM decides and what it asks.** It handles who does the work, the order and QA by itself. It asks you first about trade-offs, major changes, spending money, deleting data and publishing. [The PM's role](docs/pm-role.md) is one page.
 - **Ask how far along things are, and the PM answers with the board's percent** and step for each work item, not an estimate of its own.
 
@@ -90,7 +90,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 ⁵ Off until you turn them on. They update the core, which the CLI uses too.
 
-As of v1.9.0. Updated with every release.
+As of v1.9.1. Updated with every release.
 
 ## What the PM guards
 

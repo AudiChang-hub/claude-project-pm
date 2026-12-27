@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-27
+
 ### Fixed
 - Where several projects share one git hooks folder (`core.hooksPath`), each now has its own record of the push check there. Only the one set up last had one: the boards of the others no longer said that pushes are not checked, and **Remove setup** in the last one took the hook away from all of them. The hook now goes with the last project that uses it, and you are told while it stays. The record of your setup has a new optional list, `projectHooks`; older versions keep it and read the rest as before, and a record they wrote is read as it is (T-140).
 - Where git's hooks folder (`core.hooksPath`) or Claude Code's settings folder is switched away, the core updated, and the folder switched back, the project counts as older again and **Update** is offered, or made, as for any older core. It said that all was up to date while git ran the older `pre-push`. Git is asked which hooks folder it uses, only where the record of your setup has an older hook in one (T-143).
