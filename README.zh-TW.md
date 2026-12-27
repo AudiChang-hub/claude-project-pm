@@ -104,7 +104,7 @@ Project PM 讓專案裡的一個 Session 擔任 PM。它即時掌握每個 Sessi
 
 | 指令 | 作用 |
 | --- | --- |
-| `/pm` | 讓目前的 Session 擔任 PM，並打開看板 |
+| `/pm` | 讓目前的 Session 擔任 PM，並打開看板。它自己決定什麼、什麼一定先問你：[PM 的角色](docs/pm-role.zh-TW.md) |
 | `/pm off` | 卸任 PM；交辦清單留給下一任 |
 | `/board` | 在任何 Session 打開或收合看板 |
 | `/pm lang en`・`zh-TW`・`auto` | 看板和 PM 的語言；`auto` 跟隨系統 |

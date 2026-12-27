@@ -104,7 +104,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 
 | Command | What it does |
 | --- | --- |
-| `/pm` | Makes this session the project's PM and opens the board. |
+| `/pm` | Makes this session the project's PM and opens the board. What it decides, and what it asks you first: [The PM's role](docs/pm-role.md). |
 | `/pm off` | Steps down. The ledger stays for the next PM. |
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `zh-TW` · `auto` | Board and PM language; `auto` follows your system. |

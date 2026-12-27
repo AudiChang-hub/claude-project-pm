@@ -8,6 +8,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [Unreleased]
 
 ### Added
+- [The PM's role](docs/pm-role.md), one page in English and Traditional Chinese: what the PM is responsible for, what it decides itself, what it always asks you first, and how it reports and improves (T-124).
 - The board the PM reads says each work item's percent and step on its row, the ones the band and the web board show, and the PM reports them instead of an estimate of its own. An item whose agent the board has no record of has none (T-124).
 - The PM looks back once after each release is verified: what went wrong, from the ledger's notes and failed QA alone, becomes a work item with its cause and how to prevent it, and you are told in one line. It only proposes changes to rules or guidelines (T-124).
 

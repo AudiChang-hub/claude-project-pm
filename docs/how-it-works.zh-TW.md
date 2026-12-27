@@ -107,7 +107,7 @@ PM 的「核心」畫成從上方看的星系，放在網頁看板最上方。�
 ## Session 還是 Agent
 
 
-PM 派工時，每件事會交給 Session 或 Agent；你仍然只跟 PM 說話。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session。做完就結束、唯讀查詢、或幾分鐘內的小改動，交給 Agent（Agent 工具）。PM 以額度為優先，看看板上每個 Session 的喚醒成本（「喚醒約 X」）決定：成本小的（1 小時內有活動）直接交給它；成本大的，喚醒時要把整段上下文重新寫進快取，小事改開新 Session（約 7 萬等值 tokens）或 Agent（唯讀的 Explore 約 6 萬，會寫檔的約 12～15 萬），需要它的上下文才喚醒它。要中途調整，告訴 PM，PM 會轉達給 Agent。
+PM 派工時，每件事會交給 Session 或 Agent；你仍然只跟 PM 說話。它自己決定什麼、什麼一定先問你，見 [PM 的角色](pm-role.zh-TW.md)。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session。做完就結束、唯讀查詢、或幾分鐘內的小改動，交給 Agent（Agent 工具）。PM 以額度為優先，看看板上每個 Session 的喚醒成本（「喚醒約 X」）決定：成本小的（1 小時內有活動）直接交給它；成本大的，喚醒時要把整段上下文重新寫進快取，小事改開新 Session（約 7 萬等值 tokens）或 Agent（唯讀的 Explore 約 6 萬，會寫檔的約 12～15 萬），需要它的上下文才喚醒它。要中途調整，告訴 PM，PM 會轉達給 Agent。
 
 PM 自己呼叫 Agent 時，mod 會：
 
