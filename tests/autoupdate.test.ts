@@ -2220,4 +2220,194 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([verbs(w), await isShown(ui, 'Acme: cannot be read'), await label(ui, 'setup:retry') !== undefined]).toEqual([[LOOK, LOOK], true, true])
     await ui.unmount()
   })
+
+  // ── Where the person's original is kept stays on the card, once (T-144, T-151) ──
+
+  const kept = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-144 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: isOn } }, body)
+  const LEFT = [WHY, SAVED]
+  /** An automatic update that failed and left something of the person's in the backups, as the mod's store keeps it. */
+  const leftBy = (to: string, extra: object = {}) => new Map<string, unknown>([[`autoUpdate:${KEY}`, { project: KEY, from: '1.1.0', to, state: 'failed', at: NOW - HOUR, error: 'init', lines: LEFT, tries: 3, nextAt: NOW + 23 * HOUR, bytes: null, ...extra }]])
+  const busyWords = isEn ? '“Checkout page” is still at work, or has only just finished' : '「Checkout page」還在工作，或剛剛才結束'
+  const says = async (ui: Ui) => [await saysOnce(ui, SAVED), await saysOnce(ui, WHY)]
+
+  for (const how of ['by itself', 'by a press as another window downloads it'] as const) {
+    kept(`an update to an earlier version could not put all back, then the mod went up a version: it is said while this one is offered, and once it is made ${how}`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { sessions: busyOne(), store: leftBy('1.1.5'), core: argv => (done(w), said(argv[0] === 'update' ? { state: 'updated', lines: [], notes: [] } : { changes: [], notes: [], failed: [] })) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      if (how === 'by itself') {
+        await pass(clock, 6 * MINUTE)
+        expect([await label(ui), await says(ui), w.runs]).toEqual([offered, [1, 1], []])
+        w.sessions = [row('local_a')]
+      } else {
+        // Another window is at the download: this one offers the update meanwhile.
+        w.store.set('autoUpdateLease', { by: 'local_other', until: NOW + 10 * MINUTE })
+        await pass(clock, MINUTE)
+        expect([await label(ui), await says(ui)]).toEqual([offered, [1, 1]])
+        await ui.press({ key: 'setup:apply' })
+        expect([await isShown(ui, upgraded), await says(ui)]).toEqual([true, [1, 1]])
+      }
+      await pass(clock, 6 * MINUTE)
+      expect([await isShown(ui, how === 'by itself' ? texts.done : upgraded), await says(ui), w.store.has(`autoUpdate:${KEY}`)]).toEqual([true, [1, 1], false])
+      await ui.unmount()
+    })
+  }
+
+  kept('a first Set up that failed, and was not all put back: it is said after Try again, and once it is set up', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let isFailing = true
+    const w = notYet(on, () => [], { core: argv => (!argv.includes('--yes') ? said({ changes: [TO_CHANGE], notes: [], failed: [], asks: [] }) : isFailing ? said({ changes: [], notes: [], failed: LEFT }, 1) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect(await says(ui)).toEqual([1, 1])
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await says(ui), await saysOnce(ui, third.before)]).toEqual([SET_UP_FIRST, [1, 1], 1])
+    isFailing = false
+    await ui.press({ key: 'setup:apply' })
+    expect([await isShown(ui, SET_UP_DONE), await says(ui)]).toEqual([true, [1, 1]])
+    await ui.unmount()
+  })
+
+  kept('a first Set up whose every change was put back leaves nothing to say after Try again', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    notYet(on, () => [], { core: argv => (argv.includes('--yes') ? said({ changes: [], notes: [], failed: [WHY, PUT_BACK] }, 1) : said({ changes: [TO_CHANGE], notes: [], failed: [], asks: [] })) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await says(ui), await saysOnce(ui, third.before)]).toEqual([SET_UP_FIRST, [0, 0], 0])
+    await ui.unmount()
+  })
+
+  kept('a Remove setup that did not finish: what it said is still said after Try again, and once setup is removed', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let isFailing = true
+    const w = world(on, {
+      files: new Map([[LOG, JSON.stringify(newerLog)]]),
+      core: argv => {
+        if (argv[0] !== 'uninstall') return listed
+        if (isFailing) return said({ undone: 1, notes: LEFT, failed: ['Acme: one left'] }, 1)
+        w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+
+        return said({ undone: 1, notes: [], failed: [] })
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const remove = async () => {
+      await ui.press({ key: 'setup:remove' })
+      await ui.press({ key: 'setup:remove-yes' })
+    }
+    await remove()
+    expect(await says(ui)).toEqual([1, 1])
+    await ui.press({ key: 'setup:retry' })
+    expect([await says(ui), !!(await ui.find({ key: 'setup:remove' }))]).toEqual([[1, 1], true])
+    isFailing = false
+    await remove()
+    expect([await label(ui), await says(ui)]).toEqual([SET_UP_FIRST, [1, 1]])
+    await ui.unmount()
+  })
+
+  for (const isOn of [true, false]) {
+    kept(`a first Set up that failed, then the project was set up in another window or a terminal: it is still said (automatic updates ${isOn ? 'on' : 'off'})`, isOn, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = notYet(on, () => [], { core: argv => (argv.includes('--yes') ? said({ changes: [], notes: [], failed: LEFT }, 1) : said({ changes: [TO_CHANGE], notes: [], failed: [], asks: [] })) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 2 * MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      await ui.press({ key: 'setup:retry' })
+      w.files.set(LOG, logAt([newMcp, NOW + 3 * MINUTE], [newHook, NOW + 3 * MINUTE]))
+      if (isOn) await pass(clock, 6 * MINUTE)
+      else await ui.press({ key: 'setup:apply' })
+      expect([await label(ui), !!(await ui.find({ key: 'setup:remove' })), await says(ui), await saysOnce(ui, third.before)]).toEqual([undefined, true, [1, 1], 1])
+      await ui.unmount()
+    })
+  }
+
+  kept('an automatic update left something, then the project was updated in a terminal: a window opened after says it, once', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { store: leftBy('1.2.0'), files: new Map([[LOG, logAt([newMcp, NOW - MINUTE], [newHook, NOW - MINUTE])]]) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 12 * MINUTE)
+    expect([w.runs, w.store.has(`autoUpdate:${KEY}`), await says(ui), await saysOnce(ui, third.before)]).toEqual([[], false, [1, 1], 1])
+    await ui.unmount()
+  })
+
+  /** A card that says an earlier update is done, and where something is kept. */
+  const doneBefore = () => ({ ...base, phase: 'done', upgrade: { from: '1.0.0', to: '1.1.0' }, isAuto: true, notes: [third.before, ...LEFT] })
+  kept('the card says an update is done and where something is kept, then a newer version is offered, and made: it is still said', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    outlives(on, 'setup', doneBefore())
+    const w = world(on, { sessions: busyOne() })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([await label(ui), await says(ui), await saysOnce(ui, third.before)]).toEqual([offered, [1, 1], 1])
+    w.sessions = [row('local_a')]
+    await pass(clock, 6 * MINUTE)
+    expect([await isShown(ui, texts.done), await says(ui), await saysOnce(ui, third.before)]).toEqual([true, [1, 1], 1])
+    await ui.unmount()
+  })
+
+  kept('the card says an update is done and where something is kept, then setup is removed in a terminal: it is still said', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    outlives(on, 'setup', { ...doneBefore(), upgrade: { from: '1.1.0', to: '1.2.0' } })
+    const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)]]), core: () => listed })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(await says(ui)).toEqual([1, 1])
+    w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+    await pass(clock, 6 * MINUTE)
+    expect([await label(ui), await says(ui)]).toEqual([SET_UP_FIRST, [1, 1]])
+    await ui.unmount()
+  })
+
+  kept('a press of Update failed, an automatic one asks below it, and the person says Not now: once the card is back, it is still said', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let question = { ...asksOne }
+    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: LEFT }, 1) : w.sessions[0]!.isRunning ? said(busy) : said(question)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    w.sessions = [row('local_a')]
+    await pass(clock, 6 * MINUTE)
+    expect([await isShown(ui, texts.ask), await says(ui)]).toEqual([true, [1, 1]])
+    await ui.press({ key: 'setup:hide' })
+    expect(await ui.find({ key: 'setup' })).toBe(undefined)
+    question = { ...asksOne, lines: [MCP_CHANGED, HOOK_CHANGED] }
+    await afterWait(w, clock, 24 * HOUR)
+    expect([await isShown(ui, texts.ask), await isShown(ui, HOOK_CHANGED), await says(ui), await saysOnce(ui, third.before)]).toEqual([true, true, [1, 1], 1])
+    await ui.unmount()
+  })
+
+  kept('an automatic update left something, and a press after it did not get the program: after Try again it is said once, not by both', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [{ state: 'failed', lines: LEFT }] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(await says(ui)).toEqual([1, 1])
+    // What was downloaded is no longer what was checked.
+    for (const file of w.curls) w.files.set(file, 'X')
+    w.net = 'offline'
+    await ui.press({ key: 'setup:apply' })
+    expect(await says(ui)).toEqual([1, 1])
+    // The next automatic one waits for someone at work: it says so below what the press said.
+    w.net = 'fine'
+    w.sessions = busyOne()
+    await afterWait(w, clock, 24 * HOUR)
+    expect([await isShown(ui, busyWords), await says(ui)]).toEqual([true, [1, 1]])
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await isShown(ui, busyWords), await says(ui), await saysOnce(ui, third.before)]).toEqual([offered, true, [1, 1], 1])
+    await ui.unmount()
+  })
 }

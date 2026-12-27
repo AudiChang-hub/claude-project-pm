@@ -15,7 +15,7 @@ import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJso
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup, saidIn, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
@@ -921,10 +921,15 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const own = isAuto && autoNow?.project === key && (isFailed || (upgrade && autoNow.to === upgrade.to)) ? autoNow : null
     const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
     const hasNews = isFailed && !!own && !isApplying && (own.state === 'ask' || own.state === 'failed' || own.state === 'applying')
+    // Where something of the person's is kept, as the card said it before (T-137), but for what it says as a failure now:
+    // written once (T-144), so where the automatic update's words are drawn, among those.
+    const said = saidIn(setupNow.notes).filter(line => !isFailed || !setupNow.failed.includes(line))
+    const before = said.length > 1 ? said : []
+    const isBesideOwn = !!own && !asks && (isFailed || phase === 'ready')
     const autoLines = (): { text: string; isBad?: boolean }[] => {
       if (!isAuto || asks || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
       if (!own) return [{ text: t('auto.soon') }]
-      const more = own.lines.map(text => ({ text }))
+      const more = (before.length ? notesOf(own.lines.filter(line => !isFailed || !setupNow.failed.includes(line)), before) : own.lines).map(text => ({ text }))
       if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }, ...more]
       if (own.state === 'waiting') return [{ text: t('auto.waiting') }, ...more]
       if (isApplying) return [{ text: t('setup.upgrading') }, ...more]
@@ -944,8 +949,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
       ))
     /** What a press here agrees to: what this card, as it is drawn now, asks about (T-137). */
     const listed = asks ?? (own?.state === 'ask' ? own.lines : [])
-    /** Where something of the person's is kept since an earlier failure, unless the card says so already (T-137). */
-    const before = isFailed ? saidIn(setupNow.notes).slice(1).filter(line => ![...setupNow.failed, ...(own?.lines ?? [])].includes(line)) : []
+    const notes = isBesideOwn ? setupNow.notes.slice(0, setupNow.notes.length - saidIn(setupNow.notes).length) : setupNow.notes
     const readyText = () => {
       if (!upgrade) return t(asks ? 'setup.introAsk' : 'setup.intro')
       if (asks) return t('setup.upgradeAsk', upgrade)
@@ -993,9 +997,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               {line.split('\n')[0]}
             </Text>
           ))}
-        {(phase === 'ready' || phase === 'applying' || phase === 'done') && setupNow.notes.length > 0 && (
+        {(phase === 'ready' || phase === 'applying' || phase === 'done') && notes.length > 0 && (
           <Text key="setup-notes" size="caption" dimColor wrap="wrap">
-            {[t('setup.notes'), ...setupNow.notes].join('\n')}
+            {[t('setup.notes'), ...notes].join('\n')}
           </Text>
         )}
         {isFailed && (setupNow.error === 'offline' || setupNow.error === 'blocked') && (
@@ -1009,9 +1013,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               {line}
             </Text>
           ))}
-        {before.length > 0 && (
+        {isFailed && !isBesideOwn && before.length > 0 && (
           <Text key="setup-before" size="caption" wrap="wrap">
-            {[t('auto.saidBefore'), ...before].join('\n')}
+            {before.join('\n')}
           </Text>
         )}
         {isFailed && autoTexts()}
@@ -1026,7 +1030,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               </Text>
             )}
             {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
-            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
+            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
           </Box>
         )}
         {phase === 'done' && !isAskingAuto && removeControls()}

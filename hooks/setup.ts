@@ -32,8 +32,20 @@ export const recordKey = (project: string) => `autoUpdate:${project}`
 /** That a version was applied automatically, by any window, and when: kept so that a card that follows does not call a person's own update that. */
 export const appliedKey = (project: string) => `appliedByItself:${project}`
 
-/** Nothing is kept of automatic updates of a project that is not set up: set up anew, it would speak of what was before (T-125). */
+/** What the store keeps of a project's automatic updates, or null. */
+export async function recordOf($: EngineInterface, project: string): Promise<AutoUpdate | null> {
+  const kept = (await $.store.get(recordKey(project)).catch(() => null)) as AutoUpdate | null | undefined
+
+  return kept && typeof kept === 'object' && kept.project === project && typeof kept.to === 'string' && Array.isArray(kept.lines) ? kept : null
+}
+
+/**
+ * Nothing is kept of automatic updates of a project that is not set up: set up anew, it would speak of what was before
+ * (T-125). Where something of the person's is kept goes on the card first (T-144).
+ */
 export async function forgetAuto($: EngineInterface, project: string) {
+  const held = await read($, auto)
+  await keepOnCard($, project, notesOf(leftOf(await recordOf($, project)), leftOf(held?.project === project ? held : null)))
   for (const key of [recordKey(project), appliedKey(project)]) await $.store.delete(key).catch(() => undefined)
   await update($, auto, () => null)
 }
@@ -43,16 +55,6 @@ export const isPressFailure = (s: Setup) => s.phase === 'failed' && s.error !== 
 
 /** `lines` as something said before, below what is said now: each once. */
 const asBefore = (lines: string[]) => (lines.length ? [t('auto.saidBefore'), ...new Set(lines)] : [])
-
-/**
- * What a card that says a press did not work still has to say once the project is updated: that a removal did not
- * finish, and init's own words unless all was put back, for they alone say where something of the person's is kept.
- */
-export function leftOfPress(s: Setup, project: string): string[] {
-  if (s.project !== project || !isPressFailure(s)) return []
-
-  return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
-}
 
 /** What a card's notes still hold of what was said before (T-137): a question of 更新 puts it there. */
 export function saidIn(notes: string[]): string[] {
@@ -69,12 +71,42 @@ export function notesOf(...lists: string[][]): string[] {
   return [...now, ...asBefore(before)]
 }
 
-/** What a card goes on saying as a press of 更新 that failed is tried again: where something of the person's is kept (T-137). */
-function keptOf(s: Setup, project: string): string[] {
-  if (s.project !== project) return []
-  const isLeft = s.phase === 'failed' && s.error === 'init' && !!s.upgrade && !isAllPutBack(s.failed)
+/**
+ * What a card says that the next one must not lose (T-144): init's own words on what a press of 設定 or 更新 could not
+ * put back, or uninstall's on what 移除設定 left, for they alone say where something of the person's is kept; and what it
+ * says of that from before.
+ */
+function leftOfCard(s: Setup): string[] {
+  const own = s.phase !== 'failed' || isAllPutBack(s.failed) ? [] : s.error === 'remove' ? [t('setup.error.remove'), ...s.failed] : s.error === 'init' ? s.failed : []
 
-  return notesOf(isLeft ? asBefore(s.failed) : [], saidIn(s.notes))
+  return notesOf(asBefore(own), saidIn(s.notes))
+}
+
+/** `next` with `lines` (as said before) among its notes, but for what it says itself as a failure. A card of a project set up before has no place for notes: it is the other one then. */
+function withKept(next: Setup, lines: string[]): Setup {
+  const said = next.phase === 'failed' ? asBefore(lines.slice(1).filter(line => ![t(`setup.error.${next.error ?? 'download'}`), ...next.failed].includes(line))) : lines
+  if (!said.length || said.every(line => next.notes.includes(line))) return next
+
+  return { ...next, notes: notesOf(next.notes, said), phase: next.phase === 'set' ? 'done' : next.phase }
+}
+
+/**
+ * The one way the card changes (T-144): whatever takes its place goes on saying, once, where something of the person's is
+ * kept. So no step has to hand that on, and none can lose it; only another project's card starts without it.
+ */
+export async function changeCard($: EngineInterface, change: (s: Setup) => Setup) {
+  await update($, setup, (s): Setup => {
+    const next = change(s)
+    if (next === s) return s
+    const lines = !next.project || !s.project || next.project === s.project ? leftOfCard(s) : []
+
+    return withKept(lines.length && !next.project ? { ...next, project: s.project } : next, lines)
+  })
+}
+
+/** Puts on the project's card where something of the person's is kept (`lines`, as leftOf gives them): what held it so far, the record of an automatic update, is about to go (T-144). */
+export async function keepOnCard($: EngineInterface, project: string, lines: string[]) {
+  if (lines.length) await changeCard($, s => (s.project === project || s.phase === 'unknown' ? withKept({ ...s, project }, lines) : s))
 }
 
 /**
@@ -98,6 +130,13 @@ export function leftOf(held: AutoUpdate | null): string[] {
   const isLeft = held.error === 'init' && !own.some(line => isAllPutBack([line]))
 
   return asBefore([...(isLeft ? own.filter(line => line !== t('auto.noAnswer')) : []), ...(at < 0 ? [] : held.lines.slice(at + 1))])
+}
+
+/** What the store goes on keeping of a question or a failure that no longer counts: where something of the person's is kept, for the next try, which is due at once; null where there is no such thing. */
+export function restOf(record: AutoUpdate | null): AutoUpdate | null {
+  const lines = leftOf(record)
+
+  return record && lines.length ? { ...record, state: 'failed', error: 'offline', lines, tries: 0, nextAt: 0 } : null
 }
 
 /** The release the program comes from. */
@@ -433,7 +472,7 @@ async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
   const now = await $.clock.now()
   if (!card.run) {
     // Begun by an older copy of the mod, which did not say when: it counts from now.
-    await update($, setup, (s): Setup => (s.phase === card.phase && !s.run ? { ...s, run: { id: now, at: now } } : s))
+    await changeCard($, s => (s.phase === card.phase && !s.run ? { ...s, run: { id: now, at: now } } : s))
 
     return false
   }
@@ -451,10 +490,10 @@ async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
  */
 async function begin($: EngineInterface, projectKey: string, start: (s: Setup) => Setup) {
   const id = await $.clock.now()
-  await update($, setup, (s): Setup => ({ ...start(s), run: { id, at: id } }))
+  await changeCard($, s => ({ ...start(s), run: { id, at: id } }))
   const isMine = async () => (await read($, setup)).run?.id === id
   const mine = async (change: (s: Setup) => Setup) => {
-    await update($, setup, (s): Setup => (s.run?.id === id ? change(s) : s))
+    await changeCard($, s => (s.run?.id === id ? change(s) : s))
   }
   const stop = (error: SetupError, failed: string[] = []) => mine(s => ({ ...s, phase: 'failed', project: projectKey, error, failed }))
   const step = async (more: Partial<Setup> = {}, isInit = false) => {
@@ -510,17 +549,16 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
       left = now
       const { run } = now
       // Only as it was looked at: a copy that is still at it has said so meanwhile, and goes on.
-      await update($, setup, (s): Setup => (s.phase === left?.phase && s.run?.id === run?.id && s.run?.at === run?.at ? NO_SETUP : s))
+      await changeCard($, s => (s.phase === left?.phase && s.run?.id === run?.id && s.run?.at === run?.at ? NO_SETUP : s))
       forgetCore()
       now = await read($, setup)
     }
     if (busyPhases.has(now.phase)) return
     if (!isRetry && now.project === projectKey && now.phase !== 'unknown') return
     const card = left ?? now
-    const said = keptOf(card, projectKey)
     const kept = await readInstallLog($)
     if ('unread' in kept) {
-      await update($, setup, (): Setup => ({ phase: 'failed', project: projectKey, changes: [], notes: said, error: 'log', failed: [kept.unread] }))
+      await changeCard($, () => ({ phase: 'failed', project: projectKey, changes: [], notes: [], error: 'log', failed: [kept.unread] }))
 
       return
     }
@@ -531,17 +569,16 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
       const from = await coreVersionNow($, log, projectPath, projectKey)
       const to = await modVersion($)
       if (from && to && isOlderVersion(from, to)) {
-        await update($, setup, (): Setup => ({ phase: 'ready', project: projectKey, changes: [], notes: said, error: null, failed: [], upgrade: { from, to } }))
+        await changeCard($, () => ({ phase: 'ready', project: projectKey, changes: [], notes: [], error: null, failed: [], upgrade: { from, to } }))
 
         return
       }
-      // The card of a project set up before has no notes: what is still to be said goes on the other one.
-      const isDone = (left?.phase === 'applying' && left.project === projectKey) || !!said.length
-      await update($, setup, (): Setup => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: said, error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && card.upgrade ? { upgrade: card.upgrade } : {}) }))
+      const isDone = card.project === projectKey && (left?.phase === 'applying' || !!leftOfCard(card).length)
+      await changeCard($, () => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && card.upgrade ? { upgrade: card.upgrade } : {}) }))
 
       return
     }
-    await preview($, projectPath, projectKey, said)
+    await preview($, projectPath, projectKey)
   } finally {
     isChecking = false
   }
@@ -550,9 +587,9 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
 /** What init asks about first, for the card: nothing of it where there is nothing (T-141). */
 const asksOf = (lines: string[]): Pick<Setup, 'asks'> => (lines.length ? { asks: lines } : {})
 
-/** Gets the program and reads what init would change (`init --json`, which changes nothing), with what of the person's own it would write over (T-141). `said`: what the card still has to say from before. */
-async function preview($: EngineInterface, projectPath: string, projectKey: string, said: string[] = []) {
-  const { mine, stop, step } = await begin($, projectKey, () => ({ phase: 'fetching', project: projectKey, changes: [], notes: said, error: null, failed: [] }))
+/** Gets the program and reads what init would change (`init --json`, which changes nothing), with what of the person's own it would write over (T-141). */
+async function preview($: EngineInterface, projectPath: string, projectKey: string) {
+  const { mine, stop, step } = await begin($, projectKey, () => ({ phase: 'fetching', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // While curl downloads, the card says so: from where, about how big, and with what.
@@ -565,7 +602,7 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   if (out.error === 'notGit') return stop('notGit')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
-  await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: notesOf(texts(out.notes), said), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
+  await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
 }
 
 /**
@@ -592,19 +629,18 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
       const kept = await readInstallLog($)
       if (!('unread' in kept) && isProjectSetUp(kept.log, projectKey)) return await checkSetup($, projectPath, projectKey, true)
     }
+    // What an automatic update left, and says beside this card: a success of this press is no reason to take it away (T-138).
     const held = await read($, auto)
-    // What the card said until now of where something is kept: a success is no reason to take it away (T-138).
-    const said = notesOf(leftOf(held?.project === projectKey ? held : null), leftOfPress(now, projectKey), saidIn(now.notes))
-    await applyRun($, projectPath, projectKey, said, { to: to ?? now.checked?.version, lines: listed ?? now.asks ?? [] }, upgrade)
+    await keepOnCard($, projectKey, notesOf(leftOf(await recordOf($, projectKey)), leftOf(held?.project === projectKey ? held : null)))
+    await applyRun($, projectPath, projectKey, { to: to ?? now.checked?.version, lines: listed ?? now.asks ?? [] }, upgrade)
   } finally {
     isPressedHere = false
   }
 }
 
 /** `listed`: what the card already lists for the person to agree to, who pressed all the same, and the version it is of. */
-async function applyRun($: EngineInterface, projectPath: string, projectKey: string, said: string[], listed: { to?: string; lines: string[] }, upgrade?: Setup['upgrade']): Promise<void> {
-  // What was said before is on the card from here on: one that fails too is no reason to take it away (T-137).
-  const { isMine, mine, stop, step } = await begin($, projectKey, ({ asks: _asks, download: _download, ...s }) => ({ ...s, phase: 'applying', notes: notesOf(s.notes, said), error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
+async function applyRun($: EngineInterface, projectPath: string, projectKey: string, listed: { to?: string; lines: string[] }, upgrade?: Setup['upgrade']): Promise<void> {
+  const { isMine, mine, stop, step } = await begin($, projectKey, ({ asks: _asks, download: _download, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // The mod may be a newer one than the card was drawn for: the card names what is made now, and another version's list is not this one's.
@@ -640,7 +676,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     const lines = texts(first.out?.lines)
     isUpdated = state === 'updated' || state === 'current'
     if (state === 'ask' && !(lines.length && isAgreed(lines))) {
-      return mine(s => ({ ...s, phase: 'ready', isHidden: false, asks: lines, notes: notesOf(texts(first.out?.notes), said) }))
+      return mine(s => ({ ...s, phase: 'ready', isHidden: false, asks: lines, notes: texts(first.out?.notes) }))
     }
     if (state === 'notSetUp') {
       // Setup was removed meanwhile, in another window say: the card is looked at anew.
@@ -664,7 +700,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     if (!isAgreed(texts(asks))) {
       const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
 
-      return mine(s => ({ ...s, phase: 'ready', isHidden: false, changes: texts(changes), notes: notesOf(texts(notes), said), checked: { version: places.version, bytes }, ...asksOf(texts(asks)) }))
+      return mine(s => ({ ...s, phase: 'ready', isHidden: false, changes: texts(changes), notes: texts(notes), checked: { version: places.version, bytes }, ...asksOf(texts(asks)) }))
     }
   }
   if (!isUpdated) {
@@ -676,7 +712,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     news = texts(second.out.notes)
   }
   // As the automatic update does (T-137). A first setup had its notes on the card before the press.
-  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: s.upgrade ? notesOf(news.filter(isNews), said) : said, error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: s.upgrade ? news.filter(isNews) : [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }
