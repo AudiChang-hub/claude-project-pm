@@ -61,12 +61,14 @@ type World = {
   curl?: (url: string) => Promise<string>
   /** The `autoUpdate` row of `/config` as another window left it; undefined: the engine does not list it. */
   option?: boolean
+  /** How many times a program was read, to be checked (T-138): in the tests it is one piece. */
+  reads: number
   /** When a file last changed, where that matters (T-135). */
   mtimes: Map<string, number>
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, mtimes: new Map(), ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, mtimes: new Map(), ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -118,6 +120,7 @@ function world(on: On, given: Partial<World> = {}): World {
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     const { as, offset = 0, length = text.length } = e as { as?: string; offset?: number; length?: number }
+    if (as === 'bytes') w.reads++
 
     return { value: (as === 'bytes' ? { base64: btoa(text.slice(offset, offset + length)) } : text) as string }
   })
@@ -1338,4 +1341,86 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // ── After v1.8.0 (T-138) ──
+
+  const after = (name: string, body: TestBody) => kitTest(`T-138 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: true } }, body)
+  const ACTORS = 'C:/home/.project-pm/actors'
+  /** The core's record of a session in a terminal, written at `at`. */
+  const terminal = (w: World, at: number, extra: object, id = 'claude-code:acme1') => {
+    const file = `${ACTORS}/${encodeURIComponent(id)}.json`
+    w.files.set(file, JSON.stringify({ id, tool: 'claude-code', title: 'Acme terminal', cwd: PROJECT, projectKey: KEY, lastSeenAt: at, ...extra }))
+    w.mtimes.set(file, at)
+  }
+  const busy = { state: 'busy', lines: ['Acme terminal is at work'] }
+  const atWorkInTerminal = isEn ? '“Acme terminal” is still at work, or has only just finished' : '「Acme terminal」還在工作，或剛剛才結束'
+
+  after('an hour of work in a terminal starts the core not once, and reads its program not once more; once it is idle the program is checked again and applied within minutes', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [busy] })
+    terminal(w, NOW, { state: 'running', promptAt: NOW })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    const { reads } = w
+    await pass(clock, HOUR)
+    expect([updates(w), w.reads - reads, w.curls.length]).toEqual([0, 0, 1])
+    expect(await isShown(ui, atWorkInTerminal)).toBe(true)
+    w.answers = [{ state: 'updated' }]
+    terminal(w, NOW + 62 * MINUTE, { state: 'idle', turnAt: NOW + 62 * MINUTE })
+    await pass(clock, MINUTE)
+    // Only just finished: the next turn may be about to start.
+    expect(updates(w)).toBe(0)
+    await pass(clock, 3 * MINUTE)
+    expect([updates(w), w.reads - reads, w.toasts.length]).toEqual([1, 1, 1])
+    await ui.unmount()
+  })
+
+  after('where the core alone sees someone at work, it is asked again after a minute, then every five; once it is idle the update is applied within minutes', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { answers: [busy] })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, HOUR)
+    expect(updates(w)).toBeGreaterThan(9)
+    expect(updates(w)).toBeLessThanOrEqual(14)
+    // Never started unchecked: once as it was downloaded, and once before each start.
+    expect(w.reads).toBe(updates(w) + 1)
+    const before = updates(w)
+    w.answers = [{ state: 'updated' }]
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w) - before, w.toasts.length]).toEqual([1, 1])
+    await ui.unmount()
+  })
+
+  for (const [what, extra, isHeld] of [
+    ['has an agent going', { state: 'idle', turnAt: NOW - HOUR, agents: [{ id: 'a1', state: 'running', startedAt: NOW - MINUTE }] }, true],
+    ['has a background command going', { state: 'idle', turnAt: NOW - HOUR, background: [{ id: 'b1', label: 'Acme tests', at: NOW - MINUTE }] }, true],
+    ['names its folder alone', { projectKey: undefined, state: 'running', promptAt: NOW }, true],
+    ['is idle', { state: 'idle', turnAt: NOW - HOUR, lastSeenAt: NOW }, false],
+    ['is of another project', { projectKey: 'c:/projects/acme-blog', state: 'running', promptAt: NOW }, false],
+    ['has given no sign for a day', { state: 'running', promptAt: NOW - 25 * HOUR, lastSeenAt: NOW - 25 * HOUR }, false],
+  ] as const) {
+    after(`a session in a terminal that ${what} ${isHeld ? 'holds the update up without a start of the core' : 'holds nothing up'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on)
+      terminal(w, NOW, extra)
+      await $.session.start(START)
+      await pass(clock, 6 * MINUTE)
+      expect(updates(w)).toBe(isHeld ? 0 : 1)
+    })
+  }
+
+  after('someone at work in a terminal beside a record of the core\'s that cannot be read: both are on the card, and what to do', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    terminal(w, NOW, { state: 'running', promptAt: NOW })
+    w.files.set(`${ACTORS}/claude-code%3Aacme2.json`, '{ cut off')
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 3 * MINUTE)
+    expect(updates(w)).toBe(0)
+    for (const text of [atWorkInTerminal, /actors\/claude-code%3Aacme2\.json/, third.how]) expect(await isShown(ui, text)).toBe(true)
+    await ui.unmount()
+  })
 }

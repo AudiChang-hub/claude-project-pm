@@ -8,8 +8,10 @@
 // a setting was not agreed to before: the person is asked on the card instead.
 //
 // Idle (workIn): no session of the project runs or did anything in the last two minutes, this one included, and none
-// has an agent or a background command going; the core looks at the terminal's sessions itself. What cannot be told
-// (the app does not answer, a record cannot be read) counts as at work.
+// has an agent or a background command going. The core looks at the terminal's sessions itself, and has the last word;
+// but it is not started, nor its program of 100 MB read to be checked, while its records say here already that one of
+// them is at work (terminalWork, T-138). What cannot be told (the app does not answer, a record cannot be read) counts
+// as at work.
 //
 // A download is kept only while it may be of use: after a question or a failure that is tried again, for whichever
 // window tries next (keptProgram); else it is emptied (clearDownloads).
@@ -17,13 +19,14 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
+import type { Actor } from '../core/src/types'
 import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
 import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
-import { backgroundOf, parseSessions, projectKey } from './sessions'
+import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
 import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
 import type { Places } from './setup'
 
@@ -36,10 +39,6 @@ const AUTO_ROW = 'project-pm.autoUpdate'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
-/** How long a session that just did something still counts as at work (core/src/update.ts QUIET_MS). */
-export const QUIET_MS = 2 * MINUTE
-/** A turn or an agent marked running for this long ended with its process (core/src/update.ts GONE_MS). */
-const GONE_MS = 24 * HOUR
 /** How often it is looked whether there is anything to update, and how soon again where another window is at it. */
 const LOOK_MS = 5 * MINUTE
 const SOON_MS = MINUTE
@@ -184,7 +183,37 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
   // It may stay so for good: what to do about it, as the core says it of its own records.
   if (isUnread) lines.push(t('auto.unsureHow'))
 
-  return lines
+  return lines.length ? lines : terminalWork($, self.projectKey, now).catch(() => [])
+}
+
+/** The core's records of sessions as they were last read, by file: `actor` is null for one of another project, or one that cannot be read. */
+const actorSeen = new Map<string, { mtimeMs: number; actor: Actor | null; isUnread: boolean }>()
+
+/**
+ * Who is at work by the core's own records, as the core itself tells it (core/src/update.ts atWork): each time it is
+ * started only to say so costs reading its program of 100 MB (T-138). A record is read again only once it is written
+ * anew. Where one cannot be read and nobody is seen at work, that is left for the core to say, as is anything else.
+ */
+async function terminalWork($: EngineInterface, project: string, now: number): Promise<string[]> {
+  const dir = `${await coreHome($)}/actors`
+  const names: string[] = []
+  const unread: string[] = []
+  for (const { name, mtimeMs } of await $.fs.list(dir).catch(() => [])) {
+    if (!name.endsWith('.json')) continue
+    const file = `${dir}/${name}`
+    let seen = actorSeen.get(file)
+    if (seen?.mtimeMs !== mtimeMs) {
+      const copy = await readCopy($, file, one => typeof (one as Partial<Actor>).id === 'string')
+      const actor = copy.state === 'sound' ? (copy.file as Actor) : null
+      const isIts = !!actor && (actor.projectKey ?? projectKey(projectPath(actor.cwd))) === project
+      seen = { mtimeMs, actor: isIts ? actor : null, isUnread: copy.state === 'damaged' || copy.state === 'closed' }
+      if (copy.state !== 'closed') actorSeen.set(file, seen)
+    }
+    if (seen.isUnread) unread.push(t('auto.unsure', { reason: file }))
+    if (seen.actor && isActorAtWork(seen.actor, now)) names.push(t('auto.atWork', { title: seen.actor.title || seen.actor.id }))
+  }
+
+  return names.length ? [...names, ...unread, ...(unread.length ? [t('auto.unsureHow')] : [])] : []
 }
 
 /**
@@ -372,6 +401,8 @@ async function follow($: EngineInterface, project: string, version: string, held
 
 /** Why the core could not tell whether anyone is at work, and until when it is not asked again: it is the same each time. */
 let stuck: { project: string; to: string; lines: string[]; until: number } | null = null
+/** The update the core last said it could not do now, though nobody was seen at work here: once may be chance, then it is asked less often (T-138). */
+let heldUp: string | null = null
 
 /** One look: updates the project where there is something to update and nothing stands in the way. When to look again, ms. */
 async function look($: EngineInterface, self: Me, now: number): Promise<number> {
@@ -504,6 +535,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
+  const isHeldUpAgain = heldUp === `${project} ${to}`
+  heldUp = out?.state === 'busy' ? `${project} ${to}` : null
   forgetCore()
   const lines = texts(out?.lines)
   const notes = texts(out?.notes)
@@ -547,7 +580,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     stuck = notes.length ? { project, to, lines: all, until: isSame ? now + STUCK_MS : 0 } : null
     await waits(all)
 
-    return SOON_MS
+    return isHeldUpAgain ? LOOK_MS : SOON_MS
   }
   if (out?.state !== 'ask' && !lines.length) lines.push(t('auto.noAnswer'))
   // What else the core had to say, below what it asks about, or why it failed.

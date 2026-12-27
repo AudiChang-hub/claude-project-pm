@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- With automatic updates on, waiting for someone at work in a terminal takes next to no battery. Each minute the core was started, and its program of about 100 MB read whole to be checked before that, only to hear that someone is at work. The mod now looks at the sessions' records itself, and starts the core once nobody is at work by them; where the core still says someone is, it is asked again after a minute, then every five. The program is checked against its SHA256 before every start, as before (T-138).
+
 ## [1.8.0] - 2026-12-27
 
 ### Added

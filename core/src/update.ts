@@ -15,8 +15,8 @@ import { readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 
 import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
-import { backgroundOf } from '../../hooks/sessions'
-import { activeAt, isOfProject, trackOf } from './actors'
+import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
+import { isOfProject } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
 import { BusyInstallError, HOOK_EVENTS, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
@@ -25,10 +25,7 @@ import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
 import type { Actor } from './types'
 import { VERSION } from './version'
 
-/** How long a turn just over still counts as at work: the next one may be about to start. */
-export const QUIET_MS = 2 * 60_000
-/** A terminal session's turn, or its agent, without a sign for this long ended with its process, which says so to nobody. */
-export const GONE_MS = 24 * 3_600_000
+export { GONE_MS, QUIET_MS }
 
 export type UpdateResult = {
   /**
@@ -66,13 +63,7 @@ const unsure = async (env: NodeJS.ProcessEnv, errors: string[]) => [...errors, .
 export async function atWork(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<string[]> {
   const { actors, errors } = await loadActors(env)
   const lines = (await unsure(env, errors)).map(reason => ct('update.unsure', { reason }))
-  for (const actor of actors) {
-    if (!isOfProject(actor, ref)) continue
-    const isLive = (at: number) => now - at < GONE_MS
-    const isRunning = actor.state === 'running' && isLive(Math.max(activeAt(actor), actor.promptAt ?? 0))
-    const hasAgents = (actor.agents ?? []).some(one => one.state === 'running' && isLive(Math.max(one.startedAt, one.resumedAt ?? 0)))
-    if (isRunning || hasAgents || backgroundOf(trackOf(actor), now).length || now - (actor.turnAt ?? 0) < QUIET_MS) lines.push(ct('update.atWork', { title: actor.title || actor.id }))
-  }
+  for (const actor of actors) if (isOfProject(actor, ref) && isActorAtWork(actor, now)) lines.push(ct('update.atWork', { title: actor.title || actor.id }))
 
   return lines
 }
