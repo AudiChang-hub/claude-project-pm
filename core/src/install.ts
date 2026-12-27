@@ -1854,6 +1854,20 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   return command ? { kind: 'prepush', file, command, at: ie.now, existed: await isMovedAside(file), project: ref.key } : null
 }
 
+/** The folder of a project, as init recorded it with the project's alias or its section; undefined where neither is. */
+const folderIn = (entries: Done[], project: string): string | undefined =>
+  entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)?.repo ?? entries.find(e => e.kind === 'text' && e.project === project)?.root
+
+/**
+ * What a project is called: its folder's name as recorded, else the last part of its key. The key itself is no path: it
+ * has backslashes and small letters on every system (hooks/sessions.ts projectKey).
+ */
+export function nameIn(entries: Done[], project: string, platform: NodeJS.Platform = process.platform): string {
+  const folder = folderIn(entries, project)
+
+  return (folder && (platform === 'win32' ? win32 : posix).basename(folder)) || (project.split('\\').filter(Boolean).at(-1) ?? project)
+}
+
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
 
@@ -1981,7 +1995,7 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     const own = records.find(e => e.project === project)
     const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
     const text = log.entries.find(e => e.kind === 'text' && e.project === project)
-    const folder = alias?.repo ?? text?.root
+    const folder = folderIn(log.entries, project)
     if (folder && (await isGone(folder))) {
       gone.add(project)
       continue
@@ -2036,7 +2050,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   for (const [entry, users] of staying) {
     const { file } = entry as HookDone
     const isFree = letsRemovedThrough(await lookedInto(file).catch(() => null), ie)
-    stays.push(ct(isFree ? 'uninstall.hookShared' : 'uninstall.hookSharedOlder', { file, projects: users.map(e => basename(e.project!)).join(', ') }))
+    stays.push(ct(isFree ? 'uninstall.hookShared' : 'uninstall.hookSharedOlder', { file, projects: users.map(e => nameIn(log.entries, e.project!)).join(', ') }))
   }
   const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
   if (!chosen.length && !staying.size) {

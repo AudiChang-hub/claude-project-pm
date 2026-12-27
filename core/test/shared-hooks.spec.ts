@@ -8,9 +8,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
+import { projectKey } from '../../hooks/sessions'
 import { doubleClick } from '../src/commands'
 import type { Done, InstallEnv, InstallLog } from '../src/install'
-import { init, isGoneFrom, readLog, uninstall, writeLog } from '../src/install'
+import { init, isGoneFrom, nameIn, readLog, uninstall, writeLog } from '../src/install'
 import { ct } from '../src/messages'
 import { prePushHook, prePushInstalled } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
@@ -60,6 +61,26 @@ describe('whether a project\'s folder is certainly gone, by what is left on the 
   for (const [what, drive, isGone] of [['the drive is there', 'C:\\', true], ['the drive is not', 'D:\\', false]] as const) {
     test(`${isGone ? 'gone' : 'not certain'}: ${what} (win32)`, async () => {
       assert.equal(await isGoneFrom('C:\\work\\acme-shop', async path => (path === drive ? { dev: DISK } : null), 'win32'), isGone)
+    })
+  }
+})
+
+// A project's key has backslashes and small letters on every system: it is no path where paths have slashes.
+describe('what a project is called, by what is recorded of it', () => {
+  for (const [platform, folder, name] of [
+    ['linux', '/home/dev/Work/Acme-Shop', 'Acme-Shop'],
+    ['darwin', '/Users/dev/Acme Shop', 'Acme Shop'],
+    ['linux', '/home/dev/acme\\shop', 'acme\\shop'],
+    ['win32', 'C:\\Work\\Acme-Shop', 'Acme-Shop'],
+  ] as const) {
+    test(`${platform}: ${folder}`, () => {
+      const project = projectKey(folder)
+      const alias = { kind: 'alias', repo: folder, value: '!acme', at: 1, project } as Done
+      const text = { kind: 'text', file: 'CLAUDE.md', block: '', root: folder, at: 1, project } as Done
+      const other = { kind: 'alias', repo: '/home/dev/acme-blog', value: '!acme', at: 1, project: 'acme-blog' } as Done
+      for (const one of [alias, text]) assert.equal(nameIn([other, one], project, platform), name)
+      // Its folder is not recorded: the last part of the key.
+      assert.equal(nameIn([other], project, platform), name.toLowerCase().split('\\').at(-1))
     })
   }
 })
@@ -177,6 +198,14 @@ for (const lang of LANGS) {
         assert.deepEqual((await readLog(w.env)).entries, [])
       })
     }
+
+    test('those that keep the hook are named as their folders are, capitals and all', async () => {
+      const news = await project('Acme-News')
+      await setUp(news)
+      await setUp(blog)
+      await takeOut(blog, { yes: false })
+      assert.ok(said.includes(kept('Acme-News')), said.join('\n'))
+    })
 
     test('uninstall --hooks keeps the shared hook too, and one that left it that way does not keep it for good', async () => {
       await setUp(shop)
