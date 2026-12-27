@@ -7,7 +7,14 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Added
+- The board the PM reads says each work item's percent and step on its row, the ones the band and the web board show, and the PM reports them instead of an estimate of its own. An item whose agent the board has no record of has none (T-124).
+- The PM looks back once after each release is verified: what went wrong, from the ledger's notes and failed QA alone, becomes a work item with its cause and how to prevent it, and you are told in one line. It only proposes changes to rules or guidelines (T-124).
+
 ### Changed
+- The PM's rules say what it decides itself (who does the work, order, quota, QA, retries, hand-overs) and what it asks you first: trade-offs in scope, major changes, spending, deleting data, publishing or releasing unless you authorized it, and exceptions to the guidelines. One set of files has one owner at a time (T-124).
+- The PM reports in plain words, the result and your decisions first, and puts a sub-session's question to you with the choices, its advice and the original (T-124).
+- QA before a release runs on the project's branch with the release's commits merged, and the commit checked is recorded where the ledger can. A small fix is checked by its diff and test results: its CI runs only after a push, which waited for that check. It still closes only once CI has passed (T-124).
 - The PM's rules are shorter: what the ledger says itself when it refuses is no longer in them too. They say in one place that work may go to an agent as well as to a session, and the ledger tool how to name one as owner (T-124).
 
 ### Fixed

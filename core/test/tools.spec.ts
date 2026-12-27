@@ -476,6 +476,20 @@ for (const lang of LANGS) {
       assert.deepEqual(['T-01', 'T-02', 'T-03'].map(wordOf), [at(70, 'waitingQa'), at(85, 'qaPassed'), at(50, 'qaFailed')])
     })
 
+    test('the text board says each item\'s percent and step on its row, and none for an agent it has no record of (T-124)', async () => {
+      await pmTool(w.ctx(), { action: 'claim' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field', owner: 'claude-code:dev1' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Tax rounding' })
+      await ledgerTool(w.ctx(), { action: 'add', text: 'Order emails', owner: 'agent:a1b2c3' })
+      await reportTool(w.ctx('claude-code:dev1'), { status: 'done', summary: 'Coupon field added', delivery: 'not_needed' })
+      const rows = (await boardTool(w.ctx(), {})).text.split('\n').filter(line => /^- T-0\d \(id/.test(line))
+      const at = (pct: number, step: ProgressStep) => t('board.itemProgress', { progress: t('progress.at', { pct, step: stepWord(step) }) })
+      assert.equal(rows.length, 3)
+      assert.ok(rows[0]!.includes(at(70, 'waitingQa')), rows[0])
+      assert.ok(rows[1]!.includes(at(0, 'unassigned')), rows[1])
+      assert.doesNotMatch(rows[2]!, /%/)
+    })
+
     test('an agent\'s item is not closed, nor awaiting QA, while the record of a PM in a terminal cannot be read or was damaged, and why is said (T-126)', async () => {
       const pm = 'claude-code:pm1'
       await pmTool(w.ctx(), { action: 'claim' })
