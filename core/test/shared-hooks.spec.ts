@@ -228,6 +228,20 @@ for (const lang of LANGS) {
       })
     }
 
+    test('in a record from before, a project with a `pm` alias of its own counts too; one an older core took the hook out of does not', async () => {
+      git(shop.path, 'config', 'alias.pm', '!acme-pm')
+      await setUp(shop)
+      await setUp(blog)
+      await asOlder()
+      assert.deepEqual((await readLog(w.env)).entries.flatMap(e => (e.project === shop.key ? [e.kind] : [])), ['text'])
+      await takeOut(blog, { yes: false })
+      assert.ok(said.includes(kept(shop.name)), said.join('\n'))
+      // `uninstall --hooks` of an older core: the alias went, and the text stays recorded.
+      git(shop.path, 'config', '--unset', 'alias.pm')
+      await takeOut(blog)
+      assert.equal(readFileSync(hook(), 'utf8'), THEIRS)
+    })
+
     test('a record from before, with the last project\'s entry alone: the hook another still uses stays, and goes with it', async () => {
       await setUp(shop)
       await setUp(blog)

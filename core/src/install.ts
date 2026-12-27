@@ -1908,7 +1908,8 @@ async function isGone(folder: string): Promise<boolean> {
  * The records of the other projects whose git still runs the hook `file` (T-140), as git says, asked in each; where it
  * does not say, a project's record stands, unless its folder is certainly gone: those are named in `gone`. One an older
  * core wrote over the record of has none: it counts while git runs that hook for it and it has the alias, which goes
- * with the hook (uninstall --hooks). It is given one, from now on.
+ * with the hook (uninstall --hooks); where the person has a `pm` alias of their own, which init leaves alone and does not
+ * record, that one and what else is recorded of the project. It is given a record, from now on.
  */
 async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gone: Set<string>): Promise<HookDone[]> {
   const users: HookDone[] = []
@@ -1917,7 +1918,8 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
   for (const project of new Set(log.entries.flatMap(e => (e.project && e.project !== hook.project ? [e.project] : [])))) {
     const own = records.find(e => e.project === project)
     const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
-    const folder = alias?.repo ?? log.entries.find(e => e.kind === 'text' && e.project === project)?.root
+    const text = log.entries.find(e => e.kind === 'text' && e.project === project)
+    const folder = alias?.repo ?? text?.root
     if (folder && (await isGone(folder))) {
       gone.add(project)
       continue
@@ -1926,8 +1928,9 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
     const hooksDir = isLocal ? await gitHooksDir(ie, folder) : null
     const file = hooksDir && join(hooksDir, 'pre-push')
-    if (file ? relative(await placeOf(file), place) !== '' || !(own || alias) : !own) continue
-    users.push(own ?? { ...hook, file: file!, project, at: alias!.at, baseline: await remoteTips(folder!, ie.run) })
+    if (file ? relative(await placeOf(file), place) !== '' : !own) continue
+    if (own) users.push(own)
+    else if (alias || (await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], folder!)) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })
   }
 
   return users
