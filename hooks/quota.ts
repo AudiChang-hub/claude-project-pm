@@ -32,7 +32,7 @@ import {
   withoutAutoCompact,
 } from './context'
 import type { ContextMark, UsageLike } from './context'
-import { clip, handoverSourceOf, hasAlikeHandoffs, isHandoffSettled, projectKey, sessionName, sessionsTitled, startedAlikeText, startedLike, withPendingHandoff, withStarted, withoutStartedHandoff } from './sessions'
+import { clip, handoverSourceOf, hasAlikeHandoffs, isHandoffSettled, projectKey, sessionName, sessionsTitled, startedAlikeText, startedLike, UNKNOWN_ID, withPendingHandoff, withStarted, withoutStartedHandoff } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
 import { fromBase64 } from './sha256'
@@ -385,7 +385,7 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   if (!isUnstarted(result)) {
     // A cloud session is noted by its own id.
     const started = id ?? /\bsession_[0-9a-z]+/i.exec(answer)?.[0] ?? null
-    if (started) await update($, startedLately, was => [...was, { title, id: started }].slice(-50))
+    await update($, startedLately, was => [...was, { title, id: started ?? UNKNOWN_ID }].slice(-50))
     await changeMine($, track => {
       const pending = withoutStartedHandoff(track.pendingHandoffs ?? [], brief, started)
       const next: Track = { ...track, pendingHandoffs: pending }
@@ -398,9 +398,9 @@ export async function afterStartSession($: EngineInterface, input: Record<string
     return
   }
   if (isOwn || !isHandoverBrief(prompt)) return
-  // A session of its title that is there already is not the one it is to start (T-159).
+  // A session that is there already is not the one it is to start, whatever its title is later (T-159).
   const lately = (await read($, startedLately)).filter(one => one.title === title).map(one => one.id)
-  const sources = [...new Set([...sessionsTitled(title, everyone, await read($, tracks), self.id), ...lately])]
+  const sources = [...new Set([...list.map(one => one.id).filter(one => one !== self.id), ...sessionsTitled(title, everyone, await read($, tracks), self.id), ...lately])]
   const entry = { ...brief, at: now, ...(sources.length ? { sources } : {}) }
   await changeMine($, track => ({ ...track, pendingHandoffs: withPendingHandoff(track.pendingHandoffs ?? [], entry) }))
 }

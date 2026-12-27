@@ -37,8 +37,8 @@ type World = {
   config: Record<string, unknown>
   /** The account's quota windows; null where the engine fails to say. */
   limits: { kind: string; percentUsed: number; resetsAt?: string }[] | null
-  /** The desktop app's sessions beside the PM's: an id, and a title. */
-  sessions?: { id: string; title: string }[]
+  /** The desktop app's sessions beside the PM's: an id, a title, and when each last did something. */
+  sessions?: { id: string; title: string; at?: number }[]
   isOpen: boolean
   startFails?: boolean
   /** What the app answers a start_session, where it is no start. */
@@ -159,7 +159,7 @@ function world(on: On, w: Partial<World> = {}): World {
   on('mcp.call', ($, e) => {
     const text = (value: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(value) }], isError: false } })
     if (e.tool === 'get_session') return text({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT })
-    if (e.tool === 'list_sessions') return text((made.sessions ?? []).map(one => ({ sessionId: one.id, title: one.title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(one.id.startsWith('local_new') ? NOW + HOUR : NOW - HOUR).toISOString() })))
+    if (e.tool === 'list_sessions') return text((made.sessions ?? []).map(one => ({ sessionId: one.id, title: one.title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(one.at ?? (one.id.startsWith('local_new') ? NOW + HOUR : NOW - HOUR)).toISOString() })))
 
     return { value: { content: [{ type: 'text' as const, text: 'unknown' }], isError: true } }
   })
@@ -839,6 +839,7 @@ test('a hand-over started in its very words is its own, wherever it now seems to
 
 type Kept = PendingHandoff
 const pendingOf = (w: World) => ((JSON.parse(w.files.get(`${DIR}/sessions/local_pm.json`) ?? '{}') as { pendingHandoffs?: Kept[] }).pendingHandoffs ?? [])
+const [FROM_A, FROM_B] = ['[project-pm:handover-from local_a]', '[project-pm:handover-from local_b]']
 const REST = '再做剩下的橫幅：手機版的倒數、關閉按鈕、和活動結束後自動下架。'.repeat(30)
 const BRIEF = { title: 'T-11 首頁節慶橫幅', prompt: `交接：先讀 C:/acme/notes/t11-handover.md，${REST}` }
 
@@ -991,11 +992,11 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
   })
 
   const reworded: Record<string, [was: string, now: string]> = {
-    'other documents beside the notes': ['交接自 local_a：讀 C:/n/t11.md，規格 docs/a.md。', '交接自 local_a：讀 C:/n/t11.md，驗收 docs/b.md。'],
-    'no notes named': ['交接自 local_a：先讀 notes/t11.md 再繼續。', '交接自 local_a：把橫幅做完。'],
+    'other documents beside the notes': [`${FROM_A} 交接：讀 C:/n/t11.md，規格 docs/a.md。`, `${FROM_A} 交接：讀 C:/n/t11.md，驗收 docs/b.md。`],
+    'no notes named': [`${FROM_A} 交接：先讀 notes/t11.md 再繼續。`, `交接：把橫幅做完。${FROM_A}`],
   }
   for (const [what, [was, now]] of Object.entries(reworded)) {
-    test(`a hand-over started in other words, from the same session, is not left to start again: ${what} (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    test(`a hand-over started in other words, both marked as from one session, is not left to start again: ${what} (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
       const { held, left } = await leftAfter($, on, [['首頁橫幅', was], ['首頁橫幅', was]], [['首頁橫幅', now]], [{ id: 'local_a', title: '橫幅 A' }])
       expect(held).toEqual([`首頁橫幅|${was}`])
       expect(left).toEqual([])
@@ -1011,8 +1012,8 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
   })
 
   test(`of two hand-overs of one title and one session, one started in other words takes neither (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const briefs: [string, string][] = [['第二輪', '交接自 local_a：做前端'], ['第二輪', '交接自 local_a：做後端的匯出和報表']]
-    const { held, left, rows } = await leftAfter($, on, briefs, [['第二輪', '交接自 local_a：做後端的匯出和報表，然後回報']], [{ id: 'local_a', title: '橫幅 A' }])
+    const briefs: [string, string][] = [['第二輪', `${FROM_A} 交接：做前端`], ['第二輪', `${FROM_A} 交接：做後端的匯出和報表`]]
+    const { held, left, rows } = await leftAfter($, on, briefs, [['第二輪', `${FROM_A} 交接：做後端的匯出和報表，然後回報`]], [{ id: 'local_a', title: '橫幅 A' }])
     expect(held).toEqual(lines(briefs))
     expect(left).toEqual(lines(briefs))
     expect(rows.map(one => one.others)).toEqual([['local_new0'], ['local_new0']])
@@ -1031,8 +1032,8 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
   })
 
   test(`of two hand-overs of one title from two sessions, the one started leaves alone (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const briefs: [string, string][] = [['第二輪', '交接自 local_a：把剩下的做完。'], ['第二輪', '交接自 local_b：把剩下的做完。']]
-    const { held, left } = await leftAfter($, on, briefs, [['第二輪', '這是 local_b 的交接，請接著做。']], [{ id: 'local_a', title: '橫幅 A' }, { id: 'local_b', title: '橫幅 B' }])
+    const briefs: [string, string][] = [['第二輪', `${FROM_A} 交接：把剩下的做完。`], ['第二輪', `${FROM_B} 交接：把剩下的做完。`]]
+    const { held, left } = await leftAfter($, on, briefs, [['第二輪', `${FROM_B} 請接著做這份交接。`]], [{ id: 'local_a', title: '橫幅 A' }, { id: 'local_b', title: '橫幅 B' }])
     expect(held).toEqual(lines(briefs))
     expect(left).toEqual(lines([briefs[0]!]))
   })
@@ -1042,9 +1043,10 @@ for (const why of ['the battery', 'the app', 'the quota'] as const) {
     expect((await leftAfter($, on, [held], [['第二輪', '交接：讀 notes/b.md。']])).left).toEqual(lines([held]))
   })
 
-  test(`the session a hand-over comes from wrote new notes: started with those, it is not left to start again (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
-    const was: [string, string] = ['第二輪', '交接自 local_a：讀 notes/a.md。']
-    expect((await leftAfter($, on, [was], [['第二輪', '交接自 local_a：讀 notes/a-new.md。']], [{ id: 'local_a', title: '橫幅 A' }])).left).toEqual([])
+  test(`the session a hand-over comes from wrote new notes: started with those, it goes only where both briefs are marked as from it (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const briefs: [string, string][] = [['第二輪', `${FROM_A} 交接：讀 notes/a.md。`], ['結帳', '交接自 local_a：讀 notes/a.md。'], ['匯出', `${FROM_A} 交接：讀 notes/export.md。`]]
+    const now: [string, string][] = [['第二輪', `${FROM_A} 交接：讀 notes/a-new.md。`], ['結帳', '交接自 local_a：讀 notes/a-new.md。'], ['匯出', '交接自 local_a：讀 notes/export-new.md。']]
+    expect((await leftAfter($, on, briefs, now, [{ id: 'local_a', title: '橫幅 A' }])).left).toEqual(lines(briefs.slice(1)))
   })
 }
 
@@ -1134,6 +1136,201 @@ test('with two hand-overs of one title held, a session the person started of it 
   expect(pendingOf(w).map(one => [one.prompt, one.others])).toEqual([[a, ['local_new9', 'local_new0']]])
 })
 
+/** A PM's session at work, the app refusing to start anything until told otherwise. */
+const NOT_STARTED = { result: 'Not started: only a proposal is possible.', isError: true } as const
+const atWork = async ($: Engine, on: On, w: Partial<World>) => {
+  const clock = mock.clock(on, { now: NOW })
+  const made = world(on, { isOpen: false, ...w })
+  await $.session.start(START)
+  await clock.advance(1_000)
+
+  return { clock, w: made, rows: () => pendingOf(made).map(one => [one.prompt, one.others]) }
+}
+/** What an app that names no session says of one it started. */
+const NO_ID = { result: 'Started in the cloud.' } as const
+
+test('a source guessed from the title takes no other hand-over off the list: the first one\'s session is listed (T-159)', ZH, async ($, on) => {
+  const { clock, w, rows } = await atWork($, on, { sessions: [] })
+  await session($, '第二輪', '交接：做前端')
+  w.sessions = [{ id: 'local_new0', title: '第二輪' }]
+  await clock.advance(POLL + 1_000)
+  w.answer = NOT_STARTED
+  await session($, '第二輪', '交接：做後端')
+  w.answer = undefined
+  // Never held.
+  await session($, '第二輪', '交接：做報表')
+  expect(rows()).toEqual([['交接：做後端', ['local_new1']]])
+  w.sessions = [...w.sessions, { id: 'local_new1', title: '第二輪' }]
+  await clock.advance(POLL + 1_000)
+  expect(rows()).toEqual([['交接：做後端', ['local_new1']]])
+})
+
+test('a source guessed from the title takes no other hand-over off the list: an idle session has it (T-159)', ZH, async ($, on) => {
+  const { w, rows } = await atWork($, on, { sessions: [{ id: 'local_old', title: '第二輪' }], answer: NOT_STARTED })
+  await session($, '第二輪', '交接：讀 notes/a.md')
+  w.answer = undefined
+  await session($, '第二輪', '交接：讀 notes/b.md')
+  expect(rows()).toEqual([['交接：讀 notes/a.md', ['local_new0']]])
+})
+
+test('a session started whose id nobody said does not settle a hand-over of its title held later (T-159)', ZH, async ($, on) => {
+  const { clock, w, rows } = await atWork($, on, { sessions: [], answer: NO_ID })
+  await session($, '第二輪', '交接：做前端')
+  w.answer = NOT_STARTED
+  await session($, '第二輪', '交接：做後端')
+  w.sessions = [{ id: 'local_x', title: '第二輪', at: NOW + 10_000 }]
+  await clock.advance(POLL + 1_000)
+  expect(rows()).toEqual([['交接：做後端', ['local_x']]])
+})
+
+test('a session started whose id nobody said does not settle a hand-over of its title held already (T-159)', ZH, async ($, on) => {
+  const { clock, w, rows } = await atWork($, on, { sessions: [], answer: NOT_STARTED })
+  for (const prompt of ['交接：做前端', '交接：做後端']) await session($, '第二輪', prompt)
+  w.answer = NO_ID
+  await session($, '第二輪', '交接：做前端')
+  expect(rows()).toEqual([['交接：做後端', ['?']]])
+  w.sessions = [{ id: 'local_x', title: '第二輪', at: NOW + 10_000 }]
+  await clock.advance(POLL + 1_000)
+  expect(rows()).toEqual([['交接：做後端', ['?', 'local_x']]])
+  // Its work items closed settle it still.
+  const [one] = [{ title: 'T-11 第二輪', prompt: '交接', at: 1, sources: ['?'] }]
+  const done = [{ ...item(11, 'Banner'), status: 'done', closedAt: 5 }] as never
+  expect(isHandoffSettled(one!, boardOf([one!], [{ id: 'local_x', title: one!.title, at: 9 }]))).toBe(false)
+  expect(isHandoffSettled(one!, { ...boardOf([one!], []), ledger: done })).toBe(true)
+})
+
+test('a hand-over an earlier version kept notes, as it is tried again, the sessions of its title there are (T-159)', ZH, async ($, on) => {
+  const old = { title: '第二輪', prompt: '交接：做前端', at: NOW - HOUR }
+  const files = new Map([[`${DIR}/sessions/local_pm.json`, JSON.stringify({ id: 'local_pm', title: 'PM', cwd: PROJECT, plan: [], planAt: 0, turnAt: 0, pendingHandoffs: [old] })]])
+  const idle = [{ id: 'local_old1', title: '第二輪', at: NOW - 2 * HOUR }, { id: 'local_old2', title: '第二輪', at: NOW - 2 * HOUR }]
+  const { clock, w, rows } = await atWork($, on, { files, sessions: idle, answer: NOT_STARTED })
+  expect(rows()).toEqual([[old.prompt, undefined]])
+  await session($, old.title, old.prompt)
+  w.sessions = [idle[0]!, { ...idle[1]!, at: NOW + 10_000 }]
+  await clock.advance(POLL + 1_000)
+  expect(rows()).toEqual([[old.prompt, undefined]])
+})
+
+test('a session there before a hand-over was held does not settle it once it is given its title (T-159)', ZH, async ($, on) => {
+  const { clock, w, rows } = await atWork($, on, { sessions: [{ id: 'local_old', title: '舊名', at: NOW - HOUR }], answer: NOT_STARTED })
+  await session($, '第二輪', '交接：做前端')
+  w.sessions = [{ id: 'local_old', title: '第二輪', at: NOW + 10_000 }]
+  await clock.advance(POLL + 1_000)
+  expect(rows()).toEqual([['交接：做前端', undefined]])
+})
+
+for (const seed0 of [1, 2, 3]) {
+  test(`through starts, refusals and rounds, no hand-over that nobody started is gone (T-159, ${seed0})`, { ...ZH, timeoutMs: 120_000 }, async ($, on) => {
+    let seed = seed0 * 7_919
+    const below = (n: number) => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0
+
+      return Math.floor((seed / 2 ** 32) * n)
+    }
+    const pick = <T,>(from: readonly T[]): T => from[below(from.length)]!
+    type Job = { title: string; prompt: string; marker: string | null; held: string[]; isStarted: boolean }
+    let list: { id: string; title: string; at: number }[] = [{ id: 'local_s11', title: '橫幅 A', at: NOW - HOUR }]
+    // In one of the runs a session is handing over: every brief that names no other seems to come from it.
+    const files = new Map<string, string>()
+    if (seed0 === 2) files.set(`${DIR}/sessions/local_s11.json`, JSON.stringify({ id: 'local_s11', title: '橫幅 A', cwd: PROJECT, plan: [], planAt: 0, turnAt: NOW - HOUR, report: { status: 'in_progress', summary: '[交接, abc1234] 筆記在 notes/t11.md。' }, reportAt: NOW - HOUR }))
+    const { clock, w } = await atWork($, on, { files, sessions: list })
+    let time = NOW + 1_000
+    let n = 0
+    const plain = (text: string) => text.trim().replace(/\s+/g, ' ')
+    const isIn = (text: string, row: string) => {
+      const [a, b] = [plain(text), plain(row)]
+
+      return a === b || (a.endsWith('…') && b.startsWith(a.slice(0, -1))) || (b.endsWith('…') && a.startsWith(b.slice(0, -1)))
+    }
+    const seen = { guessed: 0, noId: 0, taken: 0, settled: 0, noted: 0 }
+    for (let round = 0; round < 25; round++) {
+      const titles = [`第 ${round} 輪`, `T-11 橫幅 ${round}`]
+      const jobs: Job[] = []
+      const made = (): Job => {
+        n += 1
+        const marker = below(5) === 0 ? pick(['local_a', 'local_b']) : null
+        const job = { title: pick(titles), prompt: `${marker ? `[project-pm:handover-from ${marker}] ` : ''}交接 ${n}：讀 ${pick(['前端', '後端', 'app/(shop)'])}/notes/h.md，把第 ${n} 件剩下的清單照筆記一項一項做完，再跑一次測試。`, marker, held: [], isStarted: false }
+        jobs.push(job)
+
+        return job
+      }
+      const open = (isHeld: boolean) => jobs.filter(one => !one.isStarted && (!isHeld || one.held.length > 0))
+      const worded = (job: Job) => pick([job.prompt, job.prompt, ` ${job.prompt.replace(' ', '\n ')}\n`, `${job.prompt.slice(0, -10)}…`])
+      // A session of the title, or one that takes it later, there before any of them.
+      if (below(2)) list.push({ id: `local_old${round}`, title: titles[0]!, at: time - HOUR })
+      const other = { id: `local_other${round}`, title: `舊名 ${round}`, at: time - HOUR }
+      list.push(other)
+      let late: typeof list = []
+      const next = async () => {
+        w.sessions = list.map(one => ({ ...one }))
+        await clock.advance(POLL + 1_000)
+        time += POLL + 1_000
+        list.push(...late)
+        late = []
+      }
+      await next()
+      for (let step = 0; step < 7; step++) {
+        const did: string[] = []
+        const before = pendingOf(w)
+        const kind = below(10)
+        if (kind < 4) {
+          const job = (below(3) === 0 ? pick(open(false)) : undefined) ?? made()
+          const text = worded(job)
+          w.answer = NOT_STARTED
+          await session($, job.title, text)
+          job.held.push(text)
+          did.push('refused', text)
+          if (pendingOf(w).some(one => isIn(text, one.prompt) && one.from && !job.marker)) seen.guessed += 1
+        } else if (kind < 7) {
+          const job = (below(3) ? pick(open(true)) : undefined) ?? made()
+          const text = below(4) ? worded(job) : `${job.prompt}然後回報。`
+          const hasNoId = below(3) === 0
+          w.answer = hasNoId ? NO_ID : undefined
+          await session($, job.title, text)
+          job.isStarted = true
+          did.push('started', text)
+          if (hasNoId) seen.noId += 1
+          const id = hasNoId ? `local_x${n}_${step}` : `local_new${w.started.length - 1}`
+          ;(below(2) ? list : late).push({ id, title: job.title, at: time + 10 })
+          const left = pendingOf(w)
+          seen.taken += before.length - left.length
+          // Any other of its title says that one was started.
+          for (const row of left.filter(one => one.title === job.title)) {
+            if (!row.others?.includes(hasNoId ? '?' : id)) throw new Error(`not told: ${JSON.stringify({ row, text })}`)
+            seen.noted += 1
+          }
+        } else if (kind === 7 && open(true).length) {
+          // The person starts one from its proposal.
+          const job = pick(open(true))
+          list.push({ id: `local_mine${n}_${step}`, title: job.title, at: time + 10 })
+          job.isStarted = true
+          did.push('started by the person', job.prompt)
+        } else if (kind === 8) {
+          other.title = titles[1]!
+          other.at = time + 10
+        } else for (const one of list) if (below(2)) one.at = time + 10
+        const rows = pendingOf(w)
+        await next()
+        const left = pendingOf(w)
+        seen.settled += rows.length - left.length
+        for (const job of jobs) {
+          if (job.isStarted) continue
+          // Taken for one of the same marker, its title too: said to be of one session, in words.
+          if (job.marker && jobs.some(one => one.isStarted && one.marker === job.marker && one.title === job.title)) continue
+          for (const text of job.held) if (!left.some(one => isIn(text, one.prompt))) throw new Error(`lost: ${JSON.stringify({ round, step, text, did, before, rows, left })}`)
+        }
+      }
+      // The next round has titles of its own; those left are started.
+      w.answer = undefined
+      for (const one of pendingOf(w)) await session($, one.title, one.prompt)
+      expect(pendingOf(w)).toEqual([])
+      list = list.slice(-20)
+    }
+    // Each of them came up.
+    for (const times of Object.values(seen)) expect(times).toBeGreaterThan(2)
+  })
+}
+
 test('a hand-over held later is not settled by what was started for another of its title before (T-159)', ZH, () => {
   const [b, c] = [{ title: '第二輪', prompt: '交接：做 B', at: 2, others: ['local_new1'] }, { title: '第二輪', prompt: '交接：做 C', at: 3 }]
   const left = withoutStartedHandoff(withPendingHandoff([b], c), { title: b.title, prompt: b.prompt }, 'local_new2')
@@ -1218,14 +1415,17 @@ test('whatever hand-overs come, none is lost, and a start takes one at most, a s
   const plain = (text: string) => text.trim().replace(/\s+/g, ' ')
   const isTitled = (a: Brief, b: Brief) => a.title.trim() === b.title.trim()
   const isSourced = (a: Brief, b: Brief) => !!a.from && a.from === b.from
+  // `from` alone may be a guess; what a brief itself is marked with is not.
+  const isMarked = (a: Brief, b: Brief) => [FROM_A, FROM_B].some(one => a.prompt.includes(one) && b.prompt.includes(one))
   const isApart = (a: Brief, b: Brief) => !!a.from && !!b.from && a.from !== b.from
   const isCut = (a: Brief, b: Brief) => isTitled(a, b) && plain(a.prompt).endsWith('…') && plain(a.prompt).length > 40 && plain(b.prompt).startsWith(plain(a.prompt).slice(0, -1))
   type Brief = Omit<Kept, 'at'>
   const made = (at: number, before: Kept[]): Kept => {
-    const from = pick([undefined, undefined, 'local_a', 'local_b'])
     const old = before.length && below(3) === 0 ? pick(before) : null
+    const mark = old ? '' : pick(['', '', '', FROM_A, FROM_B])
     // Now and then one tried before: as it was, on other lines, cut short, or under another title.
-    const prompt = old ? pick([old.prompt, `${old.prompt}\n`, `${old.prompt.slice(0, 45)}…`]) : `交接：${pick(['先讀', '讀 '])}${some(paths).join(pick(['、', ' 和 ']))}，做 ${some(items).join(' 和 ')} 。${pick(['', '前端。', '後端。'])}${'剩下的清單，'.repeat(below(12))}`
+    const prompt = old ? pick([old.prompt, `${old.prompt}\n`, `${old.prompt.slice(0, 45)}…`]) : `${mark}交接：${pick(['先讀', '讀 '])}${some(paths).join(pick(['、', ' 和 ']))}，做 ${some(items).join(' 和 ')} 。${pick(['', '前端。', '後端。'])}${'剩下的清單，'.repeat(below(12))}`
+    const from = prompt.includes(FROM_A) ? 'local_a' : prompt.includes(FROM_B) ? 'local_b' : pick([undefined, undefined, 'local_a', 'local_b'])
 
     return { title: old && below(3) ? old.title : pick(['第二輪', '第二輪 ', 'T-01 第二輪', 'T-01 T-02 第二輪', '結帳']), prompt, at, ...(from ? { from } : {}) }
   }
@@ -1251,7 +1451,7 @@ test('whatever hand-overs come, none is lost, and a start takes one at most, a s
       const [one] = gone
       if (one) {
         const isWords = plain(one.prompt) === plain(started.prompt)
-        const by = isTitled(one, started) && isWords ? 0 : !isApart(one, started) && (isWords || isCut(one, started) || isCut(started, one)) ? 1 : isTitled(one, started) && isSourced(one, started) && held.filter(row => isTitled(row, started) && isSourced(row, started)).length === 1 ? 2 : lost('lost at a start', { one, held, started })
+        const by = isTitled(one, started) && isWords ? 0 : !isApart(one, started) && (isWords || isCut(one, started) || isCut(started, one)) ? 1 : isTitled(one, started) && isMarked(one, started) && held.filter(row => isTitled(row, started) && isMarked(row, started)).length === 1 ? 2 : lost('lost at a start', { one, held, started })
         taken[by]! += 1
       }
       for (const row of left) {

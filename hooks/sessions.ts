@@ -1856,8 +1856,8 @@ export function quotaAttention(input: BoardInput, rows: { one: Session; track: T
   return lines
 }
 
-/** A session that was started, where the answer named no id (`PendingHandoff.others`). */
-const UNKNOWN_ID = '?'
+/** A session that was started, where the answer named no id (`PendingHandoff.others` and `sources`). */
+export const UNKNOWN_ID = '?'
 
 /** What the PM is told of a hand-over to start that a session started already may be for (T-159): it compares the two. */
 export function startedAlikeText(one: PendingHandoff, who: (id: string) => string = id => id): string {
@@ -1913,11 +1913,13 @@ export function startedLike(one: PendingHandoff, input: BoardInput): string[] {
 /**
  * Whether a hand-over the PM still holds as one to start no longer is (T-59): a session of its title did something
  * after it was held (`startedLike`: the new session was started), and no other held has that title, whose session it
- * may as well be (T-159); or the work items its title and brief name (T-12) are all done or dropped, the last of them
- * after it was held. Otherwise, as when nothing says either, it still waits to start.
+ * may as well be, nor was one started that nobody named: it may be that one (T-159); or the work items its title and
+ * brief name (T-12) are all done or dropped, the last of them after it was held. Otherwise, as when nothing says
+ * either, it still waits to start.
  */
 export function isHandoffSettled(one: PendingHandoff, input: BoardInput): boolean {
-  if (alikeOf(one, input).length < 2 && startedLike(one, input).length > 0) return true
+  const isAnyUnknown = [...(one.others ?? []), ...(one.sources ?? [])].includes(UNKNOWN_ID)
+  if (!isAnyUnknown && alikeOf(one, input).length < 2 && startedLike(one, input).length > 0) return true
   const codes = itemCodesIn(`${one.title} ${one.prompt}`)
   const items = input.ledger.filter(item => codes.includes(item.id))
 
@@ -1967,10 +1969,11 @@ export function handoverSourceOf(
 type Brief = Pick<PendingHandoff, 'title' | 'prompt' | 'from'>
 
 /** A brief as it is compared with others: read once, however many they are. */
-type ReadBrief<T extends Brief = Brief> = { one: T; text: string; codes: number[] }
+type ReadBrief<T extends Brief = Brief> = { one: T; text: string; codes: number[]; marker: string | null }
 
-const readBrief = <T extends Brief>(one: T): ReadBrief<T> => ({ one, text: flat(one.prompt), codes: itemCodesIn(one.title) })
+const readBrief = <T extends Brief>(one: T): ReadBrief<T> => ({ one, text: flat(one.prompt), codes: itemCodesIn(one.title), marker: handoverFromOf(one.prompt) })
 
+/** Whether both seem to come from one session. `from` may be a guess (handoverSourceOf): no reason to take one off the list. */
 const isOfOneSource = (a: ReadBrief, b: ReadBrief) => isSameId(a.one.from, b.one.from)
 const areOfTwoSources = (a: ReadBrief, b: ReadBrief) => !!a.one.from && !!b.one.from && !isOfOneSource(a, b)
 /** Whether both titles name work items, and not the same ones. */
@@ -1996,8 +1999,11 @@ const isSameBrief = (a: ReadBrief, b: ReadBrief) => !areOfTwoSources(a, b) && !a
  */
 export function withPendingHandoff(held: readonly PendingHandoff[], entry: PendingHandoff): PendingHandoff[] {
   const brief = readBrief(entry)
-  const same = held.map(readBrief).filter(one => isSameBrief(one, brief))
-  if (same.length > 1 && same.some(one => one.text === brief.text || isCutOf(brief, one))) return [...held]
+  const rows = held.map(readBrief)
+  const same = rows.filter(one => isSameBrief(one, brief))
+  // The sessions there by now are not the one it is to start, for one held by an earlier version either.
+  const withSources = (one: PendingHandoff) => (entry.sources?.length ? { ...one, sources: joined(one.sources, entry.sources) } : one)
+  if (same.length > 1 && same.some(one => one.text === brief.text || isCutOf(brief, one))) return rows.map(row => (same.includes(row) ? withSources(row.one) : row.one))
   if (same.length !== 1) {
     // What was started before for one of its title is not this one's either (isHandoffSettled).
     const sources = joined(entry.sources, held.filter(one => isOfOneTitle(one, entry)).flatMap(one => [...(one.others ?? []), ...(one.sources ?? [])]))
@@ -2007,14 +2013,15 @@ export function withPendingHandoff(held: readonly PendingHandoff[], entry: Pendi
   const was = same[0]!
   const from = entry.from ?? was.one.from
 
-  return held.map(one => (one === was.one ? { ...one, ...(isCutOf(was, brief) ? { prompt: entry.prompt } : {}), at: entry.at, ...(from ? { from } : {}) } : one))
+  return held.map(one => (one === was.one ? { ...withSources(one), ...(isCutOf(was, brief) ? { prompt: entry.prompt } : {}), at: entry.at, ...(from ? { from } : {}) } : one))
 }
 
 /**
  * The PM's hand-overs left to start once `brief` was started as session `id` (null, where the answer named none): less
  * one at most. That is the one of its title and words, wherever it now seems to come from; else the only one that is
- * the same (`isSameBrief`); else, in other words, the only one of its title known to come from the same session. Any
- * other that may be the one started stays, and notes the session: the PM compares.
+ * the same (`isSameBrief`); else, in other words, the only one of its title whose brief is marked as from the same
+ * session, as this one is (`handoverFromOf`). Any other that may be the one started stays, and notes the session: the
+ * PM compares.
  */
 export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Brief, id: string | null): PendingHandoff[] {
   const its = readBrief(brief)
@@ -2022,7 +2029,7 @@ export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Br
   const only = (found: ReadBrief<PendingHandoff>[]) => (found.length === 1 ? found[0] : undefined)
   const own = rows.filter(one => isOfOneTitle(one.one, brief) && one.text === its.text)
   const same = rows.filter(one => isSameBrief(one, its))
-  const started = own.length ? (own.find(one => isOfOneSource(one, its)) ?? own[0]) : same.length ? only(same) : only(rows.filter(one => isOfOneTitle(one.one, brief) && isOfOneSource(one, its)))
+  const started = own.length ? (own.find(one => isOfOneSource(one, its)) ?? own[0]) : same.length ? only(same) : only(rows.filter(one => isOfOneTitle(one.one, brief) && isSameId(one.marker, its.marker)))
 
   return rows
     .filter(one => one !== started)

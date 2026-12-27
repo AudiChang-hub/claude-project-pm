@@ -45,7 +45,8 @@ export type Step = { content: string; status: StepStatus }
 /**
  * A hand-over the PM holds as one to start (Track.pendingHandoffs): `from`, the session it comes from; `others`, the
  * sessions started since that may be for it, which the PM is told of; and `sources`, the sessions known not to be: those
- * of its title there when it was held, and where others of its title come from. Neither settles it by its activity (T-159).
+ * there when it was held, and where others of its title come from. Neither settles it by its activity; and once one was
+ * started whose id nobody named (`?` in either), no session's does (T-159).
  */
 export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[]; sources?: string[] }
 
