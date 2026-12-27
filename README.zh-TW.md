@@ -74,7 +74,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 保持更新：這類外掛要你自己打開自動更新，Claude Code 才會替你更新。在終端機執行 `claude`，輸入 `/plugin`，切到 **Marketplaces** 分頁，選 `claude-project-pm`，把自動更新（auto-update）打開，然後完全關閉桌面版再重新開啟。只想手動更新一次的話，在終端機執行 `claude plugin update project-pm@claude-project-pm`，再開新的 Session。核心比 mod 舊時，看板的設定卡片會顯示**更新**，按下才下載。如果更新會蓋掉你自己改過的東西，卡片會先列出來，等你按**仍要更新**。不想每次都按，可以在同一張卡片選**開啟自動更新**：之後這台電腦上每個已經設定好的專案都會自己換成新核心，在背景下載、核對 SHA256，等專案閒置時套用；失敗會還原，要改你沒同意過、或你自己改過的設定時，會先問你。預設是關閉的。不論哪一種更新，完成後請重新開啟已經開著的 Session（包括 PM），`/reload-plugins` 不會換掉核心；在那之前，看板（從這一版起）會在「需要處理」最上面提醒。
 
-**Claude Code CLI**（沒有桌面版時）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載你電腦用的檔，在專案資料夾裡加上 `init` 執行。沒加 `--yes` 之前不會改任何東西。也可以把檔案放進專案資料夾後按兩下：它會列出會改哪些地方，按 Enter 才設定；設定好之後再按兩下會打開看板。設定時程式會複製到 `~/.project-pm/bin`，之後就可以把專案資料夾裡的這個檔案刪掉。npm 版（`npx`）之後的版本才提供。
+**Claude Code CLI**（沒有桌面版時）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載你電腦用的檔，在專案資料夾裡加上 `init` 執行。沒加 `--yes` 之前不會改任何東西。也可以把檔案放進專案資料夾後按兩下：它會列出會改哪些地方，按 Enter 才設定；設定好之後再按兩下會打開看板。設定完成後，請先把這個檔案從專案資料夾刪掉，再 commit；程式已經複製到 `~/.project-pm/bin`。不刪的話，它會進 git 紀錄，而且 Mac 和 Linux 的檔案超過 GitHub 單檔 100 MB 的上限，push 會被拒。npm 版（`npx`）之後的版本才提供。
 
 逐步說明，以及 Windows 或 macOS 跳出警告時怎麼辦（放行步驟還沒實際驗證）：[core/README.zh-TW.md](core/README.zh-TW.md)。
 

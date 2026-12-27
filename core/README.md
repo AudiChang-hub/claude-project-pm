@@ -48,7 +48,7 @@ Put the downloaded file in your project's folder (a git repository), open a term
 
 (use your file's name). It lists every file it would change and **changes nothing**. If you changed something of Project PM's own since an earlier setup, in this project or another (an `env` or an argument of the `project-pm` MCP server, a `timeout` of its hook, say), the end of the list names what would be written over and where a copy goes. When the list looks right, run it again with `--yes`: that agrees to those too. Add `--ci` to also get the QA workflow for GitHub Actions.
 
-`init` copies the program to `~/.project-pm/bin/` and points every setting at that copy, so you can delete the download afterwards. It does not change your PATH, install anything else, or need administrator rights.
+**Once it is set up, delete the downloaded file from your project's folder before you commit.** Left there, it gets into your git history, and the Mac and Linux files are over GitHub's limit of 100 MB for one file, so GitHub refuses your push. You do not need it any more: `init --yes` copied the program to `~/.project-pm/bin/`, and every setting points at that copy. `init` does not change your PATH, install anything else, or need administrator rights.
 
 To update a project set up by an older version, run the new version's `init --yes` in the same folder (in the desktop app, the board's **Update** does this). If any step fails, every change of that run is put back and the older setup still works. Then reopen the Claude Code sessions already open: they keep the old core until you do, and the board says so at the top of *Needs attention*.
 
