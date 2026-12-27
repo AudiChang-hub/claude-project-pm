@@ -95,6 +95,7 @@ import type { Actor, CoreItem, CoreProject } from './types'
 export const BOARD_TOOL = 'mcp__project-pm__board'
 export const LEDGER_TOOL = 'mcp__project-pm__ledger'
 export const REPORT_TOOL = 'mcp__project-pm__report'
+export const PM_TOOL = 'mcp__project-pm__pm'
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
@@ -553,9 +554,11 @@ export async function reportTool(ctx: Ctx, input: Record<string, unknown>): Prom
 
 // ── pm ──
 
-/** The PM's instructions (the mod's ROLE), with the tools' names as Claude Code calls them. */
-export function roleText(ref: ProjectRef): string {
-  return t('role.text', { project: ref.name, path: ref.path, board: BOARD_TOOL, ledger: LEDGER_TOOL })
+/** The PM's instructions (the mod's ROLE), with the tools' names as Claude Code calls them, and what a terminal lacks of them (T-124). */
+export function roleText(ref: ProjectRef, actor: string): string {
+  const role = t('role.text', { project: ref.name, path: ref.path, board: BOARD_TOOL, ledger: LEDGER_TOOL })
+
+  return actor.startsWith('local_') ? role : `${role}\n\n${ct('pm.inTerminal')}`
 }
 
 /**
@@ -596,8 +599,10 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
       const done = await changeProject(ref, project => ({ project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }), ctx.env)
       const before = done!.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
+      // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
+      const next = before === ctx.actor ? '' : `\n\n${t('role.justClaimed', { board: BOARD_TOOL })}`
 
-      return { text: `${said}\n\n${roleText(ref)}\n\n${t('role.justClaimed', { board: BOARD_TOOL })}`, structured: { pmId: ctx.actor, before: before ?? null, project: ref.name } }
+      return { text: `${said}\n\n${roleText(ref, ctx.actor)}${next}`, structured: { pmId: ctx.actor, before: before ?? null, project: ref.name } }
     }
     if (action === 'release') {
       const project = await loadProject(ref, ctx.env)

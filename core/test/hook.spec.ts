@@ -46,14 +46,18 @@ for (const lang of LANGS) {
       assert.equal(one.title, 'Add a coupon field to the Acme checkout')
     })
 
-    test('with a PM, another session is asked to report and told its actor id; the PM is not', async () => {
+    test('with a PM, another session is asked to report and told its actor id; the PM is only told where its rules are', async () => {
       await pmTool(w.ctx(), { action: 'claim' })
       const out = (await hook('UserPromptSubmit', { prompt: 'Add a coupon field' })) as { hookSpecificOutput: { additionalContext: string } }
       const said = out.hookSpecificOutput.additionalContext
       assert.ok(said.includes(t('role.delivery', { project: 'acme-shop', tool: 'mcp__project-pm__report' }).slice(0, 20)), said)
       assert.ok(said.includes(ID), said)
       const asPm = await runHook('claude-code', 'UserPromptSubmit', { session_id: 'pm1', cwd: w.repo, prompt: 'status?' }, w.env, NOW, hostWith())
-      assert.equal(asPm, null)
+      // One line and no more: its rules came with its claim alone, and a compaction leaves a summary of them (T-124).
+      const line = lang === 'en'
+        ? 'You are the PM of the "acme-shop" project. When you cannot see the PM\'s rules (after the conversation was compacted, say), read them again with mcp__project-pm__pm (action: "claim").'
+        : '你是「acme-shop」專案的 PM。看不到 PM 規則時（例如對話壓縮之後），用 mcp__project-pm__pm（action: "claim"）重讀。'
+      assert.deepEqual(asPm, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: line } })
     })
 
     test('the guidelines go into every turn of a project with a PM, and their file is locked unless asked about', async () => {

@@ -407,6 +407,22 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(paths(w.env).actor('claude-code:dev1')))
     })
 
+    test('a PM in a terminal is told what it does not have there, and one that claims again gets its rules alone (T-124)', async () => {
+      const terminal = lang === 'en' ? 'no start_session tool' : '沒有 start_session 工具'
+      const first = (await pmTool(w.ctx(), { action: 'claim' })).text
+      assert.ok(first.includes(terminal), first)
+      const justClaimed = t('role.justClaimed', { board: 'mcp__project-pm__board' })
+      assert.ok(first.includes(justClaimed), first)
+      // Read again after a compaction: the rules, and no word that the user just made it the PM.
+      const again = (await pmTool(w.ctx(), { action: 'claim' })).text
+      assert.ok(again.includes(says.role) && again.includes(terminal), again)
+      assert.ok(!again.includes(justClaimed), again)
+      // In the desktop app there is one.
+      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim' })).text
+      assert.ok(desktop.includes(says.role) && desktop.includes(justClaimed), desktop)
+      assert.ok(!desktop.includes(terminal), desktop)
+    })
+
     test('report with a bad status changes nothing', async () => {
       const out = await reportTool(w.ctx('claude-code:dev1'), { status: 'finished', summary: 'x' })
       assert.equal(out.text, t('report.badStatus'))

@@ -12,6 +12,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The PM looks back once after each release is verified: what went wrong, from the ledger's notes and failed QA alone, becomes a work item with its cause and how to prevent it, and you are told in one line. It only proposes changes to rules or guidelines (T-124).
 
 ### Changed
+- In a terminal, the PM is told on each message where to read its rules again: they came once, when it took the role, and were lost once the conversation was compacted. They also say what a terminal does not have (the mod's automatic compaction, `start_session`), and what to do instead (T-124).
 - The PM's rules say what it decides itself (who does the work, order, quota, QA, retries, hand-overs) and what it asks you first: trade-offs in scope, major changes, spending, deleting data, publishing or releasing unless you authorized it, and exceptions to the guidelines. One set of files has one owner at a time (T-124).
 - The PM reports in plain words, the result and your decisions first, and puts a sub-session's question to you with the choices, its advice and the original (T-124).
 - QA before a release runs on the project's branch with the release's commits merged, and the commit checked is recorded where the ledger can. A small fix is checked by its diff and test results: its CI runs only after a push, which waited for that check. It still closes only once CI has passed (T-124).
