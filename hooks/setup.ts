@@ -54,6 +54,16 @@ export function leftOfPress(s: Setup, project: string): string[] {
   return asBefore([...(s.upgrade && s.error !== 'remove' ? [] : [t(`setup.error.${s.error ?? 'download'}`)]), ...(isAllPutBack(s.failed) ? [] : s.failed)])
 }
 
+/** What a card's notes still hold of what was said before (T-137): a question of 更新 puts it there. */
+function saidIn(notes: string[]): string[] {
+  const at = notes.indexOf(t('auto.saidBefore'))
+
+  return at < 0 ? [] : notes.slice(at)
+}
+
+/** The card without the question a press of 更新 put on it, as the person said not now, or something newer is asked. */
+export const withoutAsks = ({ asks, ...s }: Setup): Setup => (asks ? { ...s, notes: saidIn(s.notes) } : s)
+
 /**
  * The same of an automatic update that failed, for the next one's question or failure, or a success, takes that one's
  * place. That it put back all of its own says nothing of what an earlier one had left: that stays (T-138).
@@ -519,6 +529,10 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
 /**
  * 設定: runs `init --yes`. The core's MCP server joins sessions started after it; this one keeps the mod's own tools.
  * `upgrade`: the update a card offers below what an earlier press said (T-125).
+ *
+ * 更新 has the core look first whether it would write over anything the person changed or never agreed to (T-137):
+ * `project-pm update`, which makes the update itself where there is nothing to ask. Else the card lists it, and only a
+ * press with that list on the card, whoever put it there (an earlier press, or the automatic update), makes it.
  */
 export async function applySetup($: EngineInterface, projectPath: string, projectKey: string, upgrade?: Setup['upgrade']): Promise<void> {
   const now = await read($, setup)
@@ -527,30 +541,67 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
   try {
     const held = await read($, auto)
     // What the card said until now of where something is kept: a success is no reason to take it away (T-138).
-    const said = [...new Set([...leftOf(held?.project === projectKey ? held : null), ...leftOfPress(now, projectKey)])]
-    await applyRun($, projectPath, projectKey, said, upgrade)
+    const own = held?.project === projectKey ? held : null
+    const said = [...new Set([...leftOf(own), ...leftOfPress(now, projectKey), ...saidIn(now.notes)])]
+    const to = (upgrade ?? now.upgrade)?.to
+    const listed = now.asks ?? (own?.state === 'ask' && own.to === to ? own.lines : [])
+    await applyRun($, projectPath, projectKey, said, listed, upgrade)
   } finally {
     isPressedHere = false
   }
 }
 
-async function applyRun($: EngineInterface, projectPath: string, projectKey: string, said: string[], upgrade?: Setup['upgrade']): Promise<void> {
-  const { mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
+/** `listed`: what the card already lists for the person to agree to, who pressed all the same. */
+async function applyRun($: EngineInterface, projectPath: string, projectKey: string, said: string[], listed: string[], upgrade?: Setup['upgrade']): Promise<void> {
+  const { isMine, mine, stop, step } = await begin($, projectKey, ({ asks: _asks, download: _download, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // An update (T-74) gets the program only now: the card says so while curl downloads.
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
-  // Checked once more right before it changes anything: a file changed since its check is never run.
-  if (!(await isStillTheSame($, program, places))) return stop('checksum')
-  if (!(await step({}, true))) return
-  markSetUpHere()
-  // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
-  const ran = await runCore($, program, ['init', '--yes', '--json'], projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
-  forgetCore()
-  const failed = texts(out?.failed)
-  if (!out || failed.length || ran?.exitCode !== 0) return stop('init', failed)
+  /** Runs the core; null where it is not to be run (the card says why, or is another copy's). */
+  const run = async (args: string[]) => {
+    // Checked once more right before it changes anything: a file changed since its check is never run.
+    if (!(await isStillTheSame($, program, places))) {
+      await stop('checksum')
+
+      return null
+    }
+    if (!(await step({}, true))) return null
+    markSetUpHere()
+    const ran = await runCore($, program, args, projectPath)
+    forgetCore()
+
+    return { out: ran ? jsonOf(ran.stdout) : null, exitCode: ran?.exitCode }
+  }
+  let isUpdated = false
+  if ((await read($, setup)).upgrade) {
+    const first = await run(['update'])
+    if (!first) return
+    const { state, isLocked } = first.out ?? {}
+    const lines = texts(first.out?.lines)
+    isUpdated = state === 'updated' || state === 'current'
+    if (state === 'ask' && !(lines.length && lines.every(line => listed.includes(line)))) {
+      return mine(s => ({ ...s, phase: 'ready', isHidden: false, asks: lines, notes: [...texts(first.out?.notes), ...said] }))
+    }
+    if (state === 'notSetUp') {
+      // Setup was removed meanwhile, in another window say: the card is looked at anew.
+      if (!(await isMine())) return
+      await forgetAuto($, projectKey)
+
+      return mine(() => NO_SETUP)
+    }
+    // Someone at work holds an automatic update up, not the person's own; the core says so only once there is nothing
+    // to ask about. Another window at the settings is no such thing: nothing was looked at yet.
+    if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', lines)
+  }
+  if (!isUpdated) {
+    // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
+    const second = await run(['init', '--yes', '--json'])
+    if (!second) return
+    const failed = texts(second.out?.failed)
+    if (!second.out || failed.length || second.exitCode !== 0) return stop('init', failed)
+  }
   await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: said, error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)

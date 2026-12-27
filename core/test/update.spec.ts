@@ -824,6 +824,23 @@ for (const lang of LANGS) {
       assert.deepEqual([gone.state, gone.notes], ['ask', []])
     })
 
+    test('busy because another window is at the settings is told apart from someone at work: only the first says so', { timeout: 60_000 }, async () => {
+      await setUpOlder()
+      setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
+      let free: () => void = () => undefined
+      const held = underInstallLock(w.env, () => new Promise<void>(resolve => (free = resolve)))
+      while (!existsSync(`${paths(w.env).installLog}.lock`)) await new Promise(resolve => setTimeout(resolve, 5))
+      const out = await update(ref, ie())
+      free()
+      await held
+      // What would be asked about was never looked at.
+      assert.deepEqual([out.state, out.isLocked], ['busy', true])
+      setEntry(({ env: _, ...entry }) => entry)
+      actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
+      const working = await update(ref, ie())
+      assert.deepEqual([working.state, 'isLocked' in working], ['busy', false])
+    })
+
     // ── The program itself, from an older version to this one ──
 
     test('a made-up older program sets a test project up, and the newer one updates it from the command line', { timeout: 120_000 }, async t => {

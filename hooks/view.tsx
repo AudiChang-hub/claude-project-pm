@@ -15,7 +15,7 @@ import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJso
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
@@ -913,13 +913,15 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const canRetry = isFailed && setupNow.error !== 'platform'
     // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
     const upgrade = setupNow.upgrade
+    // What a press of 更新 found the person has to agree to first (T-137): the card is about that alone until it is answered.
+    const asks = phase === 'ready' ? setupNow.asks : undefined
     // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
     // Where a press did not work, what it said stays, and this is below it.
     const own = isAuto && autoNow?.project === key && (isFailed || (upgrade && autoNow.to === upgrade.to)) ? autoNow : null
     const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
     const hasNews = isFailed && !!own && !isApplying && (own.state === 'ask' || own.state === 'failed' || own.state === 'applying')
     const autoLines = (): { text: string; isBad?: boolean }[] => {
-      if (!isAuto || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
+      if (!isAuto || asks || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
       if (!own) return [{ text: t('auto.soon') }]
       const more = own.lines.map(text => ({ text }))
       if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }, ...more]
@@ -941,6 +943,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
       ))
     const readyText = () => {
       if (!upgrade) return t('setup.intro')
+      if (asks) return t('setup.upgradeAsk', upgrade)
       if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
 
       return t('setup.upgradeIntro', upgrade)
@@ -968,6 +971,11 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
             {readyText()}
           </Text>
         )}
+        {asks?.map((line, i) => (
+          <Text key={`setup-ask:${i}`} size="caption" wrap="wrap">
+            {line}
+          </Text>
+        ))}
         {!isFailed && autoTexts()}
         {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
           <Text key="setup-checked" size="caption" dimColor wrap="wrap">
@@ -1000,7 +1008,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {(phase === 'ready' || phase === 'applying' || canRetry || hasNews) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
             {(phase === 'ready' || hasNews) && !isApplying && (
-              <Button key="setup:apply" variant="primary" label={upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined)} />
+              <Button key="setup:apply" variant="primary" label={asks ? t('setup.upgradeAnyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined)} />
             )}
             {phase === 'applying' && (
               <Text size="footnote" dimColor>
@@ -1008,7 +1016,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               </Text>
             )}
             {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
-            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...v, isHidden: true }))} />}
+            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => update($, setup, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
           </Box>
         )}
         {phase === 'done' && !isAskingAuto && removeControls()}

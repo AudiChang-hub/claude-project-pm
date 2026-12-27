@@ -434,7 +434,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     // The same answer a day later is no news.
     await afterWait(w, clock, 24 * HOUR)
     expect([updates(w), w.toasts.length]).toEqual([2, 1])
-    w.answers = [{ state: 'updated' }]
+    w.answers = [{ state: 'ask', lines: ['Add hooks to settings.json (not agreed to)'] }, { state: 'updated' }]
     await ui.press({ key: 'setup:apply' })
     expect(w.runs.at(-1)!.slice(1)).toEqual(['init', '--yes', '--json'])
     await ui.unmount()
@@ -741,7 +741,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       expect(await cardOf(ui)).toEqual({ isUpdating: false, button: offered })
       expect(w.runs).toEqual([])
       await ui.press({ key: 'setup:apply' })
-      expect(w.runs.map(argv => argv.slice(1))).toEqual([['init', '--yes', '--json']])
+      expect(w.runs.map(argv => argv.slice(1))).toEqual([['update']])
       expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
       await ui.unmount()
     })
@@ -782,7 +782,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
         await new Promise<void>(resolve => (finish = resolve))
         w.files.set(LOG, JSON.stringify(newerLog))
 
-        return { exitCode: 0, stdout: JSON.stringify({ changes: [], notes: [], applied: 6, failed: [] }) }
+        return { exitCode: 0, stdout: JSON.stringify({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] }) }
       },
     })
     await $.session.start(START)
@@ -791,7 +791,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const press = ui.press({ key: 'setup:apply' })
     await pass(clock, 9 * MINUTE)
     expect(await cardOf(ui)).toEqual(AT_WORK)
-    expect(begun).toEqual(['init --yes --json'])
+    expect(begun).toEqual(['update'])
     finish()
     await press
     expect(await ui.find({ type: 'Text', text: upgraded })).toBeDefined()
@@ -1211,14 +1211,14 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   again('where a press of Update worked and the project is older by the log all the same, no automatic one is begun', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { sessions: busyOne(), core: () => said({ changes: [], notes: [], failed: [] }) })
+    const w = world(on, { sessions: busyOne(), core: () => said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] }) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
     await ui.press({ key: 'setup:apply' })
     w.sessions = [row('local_a')]
     await pass(clock, 20 * MINUTE)
-    expect([w.runs.map(argv => argv[1]), w.toasts.length]).toEqual([['init'], 1])
+    expect([w.runs.map(argv => argv[1]), w.toasts.length]).toEqual([['update'], 1])
     expect(await isShown(ui, third.still)).toBe(true)
     await ui.unmount()
   })
@@ -1272,7 +1272,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
     again(`what a press said of its failure stays, with where the original is kept, as an automatic update ${state === 'ask' ? 'asks' : 'fails'}; that is told once, below it`, true, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
       let answer: { exitCode: number; stdout: string } = said({ state, lines: ['Acme news'], notes: [] }, state === 'ask' ? 0 : 1)
-      const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : answer) })
+      // The press finds nothing to ask, and someone at work: init is run, and fails.
+      const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : w.sessions[0]!.isRunning ? said({ state: 'busy', lines: ['Acme terminal'], notes: [] }) : answer) })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, 6 * MINUTE)
@@ -1280,7 +1281,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       expect(await isShown(ui, SAVED)).toBe(true)
       w.sessions = [row('local_a')]
       await pass(clock, 20 * MINUTE)
-      expect([updates(w), w.toasts.length]).toEqual([1, 1])
+      expect([updates(w), w.toasts.length]).toEqual([2, 1])
       for (const text of [WHY, SAVED, 'Acme news', state === 'ask' ? texts.ask : texts.failed]) expect(await isShown(ui, text)).toBe(true)
       expect((await ui.find({ key: 'setup:apply' }))?.props.label).toBe(offered)
       // The next one works: where the original is kept is still said.
@@ -1315,7 +1316,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   ] as const) {
     again(`a press of Update that did not finish does not say that all was put back, but ${name}`, false, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      world(on, { core: () => (failed.length ? said({ changes: [], notes: [], failed }, 1) : { exitCode: 1, stdout: '' }) })
+      world(on, { core: () => (failed.length ? said({ state: 'failed', lines: failed, notes: [] }, 1) : { exitCode: 1, stdout: '' }) })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, MINUTE)
@@ -1447,11 +1448,11 @@ for (const lang of ['zh-TW', 'en'] as const) {
     after(`after an automatic update that ${name}, a press of Update that works ${isKept ? 'still says where the original is kept' : 'has nothing of it left to say'}`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
       const w = world(on, {
-        core: argv => {
-          if (argv[0] === 'update') return said({ state: 'failed', lines, notes: [] }, 1)
+        core: () => {
+          if (w.runs.length === 1) return said({ state: 'failed', lines, notes: [] }, 1)
           w.files.set(LOG, logAt([newMcp, NOW + 7 * MINUTE], [newHook, NOW + 7 * MINUTE]))
 
-          return said({ changes: [], notes: [], failed: [] })
+          return said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] })
         },
       })
       await $.session.start(START)
@@ -1531,4 +1532,262 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // ── What a press of Update asks before it writes over anything (T-137) ──
+
+  const asking = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-137 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: isOn } }, body)
+  const MCP_CHANGED = isEn ? 'claude mcp add … (it was changed since, and the update would write over this: env ACME_KEEP)' : 'claude mcp add …（後來被改過，更新會蓋掉這些改動：env ACME_KEEP）'
+  const HOOK_CHANGED = 'settings.json (Stop: timeout / PreToolUse: matcher)'
+  const KEPT_FIRST = 'Acme: a copy goes to backups first'
+  const question = { state: 'ask', lines: [MCP_CHANGED, HOOK_CHANGED], notes: [KEPT_FIRST] }
+  const asks = isEn ? { nothingYet: /^Nothing has been updated yet.+Updating to v1\.2\.0 would touch what is below/, anyway: 'Update anyway', hide: 'Not now', offers: /older than this mod/, checksum: /^The downloaded file doesn’t match/ } : { nothingYet: /^還沒有更新.+更新到 v1\.2\.0 會動到下面這些/, anyway: '仍要更新', hide: '先不要', offers: /比這個 mod（v1\.2\.0）舊/, checksum: /^下載的檔案和發布時的不一樣/ }
+  const label = async (ui: Ui, key = 'setup:apply') => (await ui.find({ key }))?.props.label
+  const verbs = (w: World) => w.runs.map(argv => argv.slice(1).join(' '))
+  const [CHECK, INIT] = ['update', 'init --yes --json']
+  /** init, or the update itself, went through at `at`. */
+  const done = (w: World, at = NOW + 7 * MINUTE) => {
+    w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
+
+    return said({ changes: [], notes: [], failed: [] })
+  }
+  /** All that is on the disk but the mod's own download. */
+  const disk = (w: World) => [...w.files].filter(([file]) => !/plugins\/data\//.test(file))
+  /** The question is on the card, with what is changed and what is kept, and nothing was run but the look. */
+  const isAsking = async (ui: Ui, lines: readonly string[] = question.lines) => {
+    for (const text of [asks.nothingYet, ...lines]) expect(await isShown(ui, text)).toBe(true)
+    expect([await label(ui), await label(ui, 'setup:hide'), await isShown(ui, asks.offers)]).toEqual([asks.anyway, asks.hide, false])
+  }
+
+  asking('nothing the person changed: one press makes the update, and nothing is asked', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    expect(w.runs).toEqual([])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), w.curls.length, await isShown(ui, upgraded), await label(ui)]).toEqual([[CHECK], 1, true, undefined])
+    await ui.unmount()
+  })
+
+  asking('what the person changed is listed, and no file is touched until Update anyway is pressed', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said(question) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const before = disk(w)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui)
+    expect(await isShown(ui, new RegExp(KEPT_FIRST))).toBe(true)
+    await pass(clock, 20 * MINUTE)
+    await isAsking(ui)
+    expect([verbs(w), disk(w)]).toEqual([[CHECK], before])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), w.curls.length, await isShown(ui, upgraded)]).toEqual([[CHECK, CHECK, INIT], 1, true])
+    for (const text of [MCP_CHANGED, asks.nothingYet, new RegExp(KEPT_FIRST)]) expect(await isShown(ui, text)).toBe(false)
+    await ui.unmount()
+  })
+
+  asking('Not now leaves everything as it was, and puts the card away', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said(question) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const before = disk(w)
+    await ui.press({ key: 'setup:apply' })
+    await ui.press({ key: 'setup:hide' })
+    await pass(clock, 20 * MINUTE)
+    expect([verbs(w), disk(w), await ui.find({ key: 'setup' })]).toEqual([[CHECK], before, undefined])
+    await ui.unmount()
+  })
+
+  asking('something else changed once the list was on the card: it is listed too before anything is written', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let lines = [MCP_CHANGED]
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said({ ...question, lines }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    lines = [MCP_CHANGED, HOOK_CHANGED]
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui)
+    expect(verbs(w)).toEqual([CHECK, CHECK])
+    // Less of it than was agreed to is no new question.
+    lines = [HOOK_CHANGED]
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, upgraded)]).toEqual([[CHECK, CHECK, CHECK, INIT], true])
+    await ui.unmount()
+  })
+
+  for (const isSame of [true, false]) {
+    asking(`the automatic update asked before: ${isSame ? 'one press is enough' : 'only what is on its list was agreed to, and something new is asked about'}`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      let lines = [MCP_CHANGED]
+      const w = world(on, { core: argv => (argv[0] === 'update' ? said({ ...question, lines }) : done(w)) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect([verbs(w), await isShown(ui, texts.ask), await isShown(ui, MCP_CHANGED), await label(ui)]).toEqual([[CHECK], true, true, offered])
+      if (!isSame) lines = question.lines
+      await ui.press({ key: 'setup:apply' })
+      expect(verbs(w)).toEqual(isSame ? [CHECK, CHECK, INIT] : [CHECK, CHECK])
+      if (isSame) expect(await isShown(ui, upgraded)).toBe(true)
+      else await isAsking(ui)
+      await ui.unmount()
+    })
+  }
+
+  asking('a press asked first: the automatic update that finds the same asks nothing twice; what it finds besides is told, in its place', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let lines = [MCP_CHANGED]
+    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said({ ...question, lines }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui, lines)
+    w.sessions = [row('local_a')]
+    await pass(clock, 6 * MINUTE)
+    await isAsking(ui, lines)
+    expect([updates(w), w.toasts, await isShown(ui, texts.ask)]).toEqual([2, [], false])
+    lines = question.lines
+    await afterWait(w, clock, 24 * HOUR)
+    expect([updates(w), w.toasts.length, await isShown(ui, texts.ask), await isShown(ui, HOOK_CHANGED), await label(ui)]).toEqual([3, 1, true, true, offered])
+    expect(verbs(w)).not.toContain(INIT)
+    await ui.unmount()
+  })
+
+  asking('someone at work does not hold up what the person pressed: with nothing to ask, it is made at once', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said(busy) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, upgraded)]).toEqual([[CHECK, INIT], true])
+    await ui.unmount()
+  })
+
+  asking('another window at the settings: nothing was looked at, so nothing is written, and the card says why', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: another window is updating'], notes: [], isLocked: true }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, 'Acme: another window is updating'), await isShown(ui, third.left), !!(await ui.find({ key: 'setup:retry' }))]).toEqual([[CHECK], true, true, true])
+    await ui.unmount()
+  })
+
+  asking('an answer that is none of the known ones is no leave to write anything', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said({ error: 'notGit' }, 1) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, third.left)]).toEqual([[CHECK], true])
+    await ui.unmount()
+  })
+
+  for (const failed of [[WHY, PUT_BACK], [WHY, SAVED]]) {
+    asking(`an update agreed to that fails says so (${failed[1] === SAVED ? 'not all was put back' : 'all was put back'}), and is asked about again`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { core: argv => (argv[0] === 'update' ? said(question) : said({ changes: [], notes: [], failed }, 1)) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      const before = disk(w)
+      await ui.press({ key: 'setup:apply' })
+      await ui.press({ key: 'setup:apply' })
+      expect([verbs(w), disk(w)]).toEqual([[CHECK, CHECK, INIT], before])
+      expect([await isShown(ui, third.allPutBack), await isShown(ui, third.left), await isShown(ui, failed[1]!), await isShown(ui, MCP_CHANGED)]).toEqual([failed[1] === PUT_BACK, failed[1] === SAVED, true, false])
+      await ui.press({ key: 'setup:retry' })
+      await ui.press({ key: 'setup:apply' })
+      await isAsking(ui)
+      expect(verbs(w)).toEqual([CHECK, CHECK, INIT, CHECK])
+      await ui.unmount()
+    })
+  }
+
+  asking('where an earlier failure left something of the person\'s is still said beside the question, and once it is updated', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] !== 'update' ? done(w) : w.runs.length === 1 ? said({ state: 'failed', lines: [WHY, SAVED], notes: [] }, 1) : said(question)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(await saysOnce(ui, SAVED)).toBe(1)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui)
+    expect([await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]).toEqual([1, 1])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w).at(-1), await isShown(ui, upgraded), await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]).toEqual([INIT, true, 1, 1])
+    await ui.unmount()
+  })
+
+  asking('what an earlier press said of its failure is still said beside a new question, and once it is updated', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let lines = [MCP_CHANGED]
+    let isFailing = true
+    const w = world(on, {
+      sessions: busyOne(),
+      core: argv => (argv[0] !== 'update' ? (isFailing ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : done(w, NOW + 13 * MINUTE)) : w.sessions[0]!.isRunning ? said(busy) : said({ ...question, lines })),
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    w.sessions = [row('local_a')]
+    await pass(clock, 6 * MINUTE)
+    expect([await saysOnce(ui, SAVED), await isShown(ui, MCP_CHANGED), await label(ui)]).toEqual([1, true, offered])
+    isFailing = false
+    lines = question.lines
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui)
+    expect([await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]).toEqual([1, 1])
+    await ui.press({ key: 'setup:apply' })
+    expect([await isShown(ui, upgraded), await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]).toEqual([true, 1, 1])
+    await ui.unmount()
+  })
+
+  asking('setup removed in another window meanwhile is not made again by a press of Update', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, {
+      core: argv => {
+        if (argv[0] !== 'update') return listed
+        w.files.set(LOG, JSON.stringify(NOTHING_SET_UP))
+
+        return said({ state: 'notSetUp', lines: [], notes: [] })
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    await pass(clock, 2 * MINUTE)
+    expect([verbs(w), await isShown(ui, third.intro)]).toEqual([[CHECK, 'init --json'], true])
+    await ui.unmount()
+  })
+
+  asking('a program changed between the look and the update is never run', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, {
+      core: argv => {
+        if (argv[0] !== 'update') return done(w)
+        // The same size and time, other bytes.
+        w.files.set(w.curls[0]!, `X${PROGRAM.slice(1)}`)
+
+        return said(busy)
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, asks.checksum)]).toEqual([[CHECK], true])
+    await ui.unmount()
+  })
 }

@@ -1,6 +1,7 @@
 /**
  * `project-pm update` (docs/design/v1-core.md 5.5, T-125): what the desktop mod runs when the person has turned on
- * automatic updates. It is init --yes over an older core's setup, and only where nobody has to be asked:
+ * automatic updates, and first of all when they press Update (T-137). It is init --yes over an older core's setup, and
+ * only where nobody has to be asked:
  *
  * - the project is set up already, by an older core than this program (never a new project, never an older version);
  * - nobody is at work in it that the core can see: Claude Code in a terminal, by its own record. The desktop app's
@@ -38,6 +39,8 @@ export type UpdateResult = {
   version: string
   lines: string[]
   notes: string[]
+  /** `busy` for another init, update or uninstall alone: what the person would be asked about was not looked at (T-137). */
+  isLocked?: true
 }
 
 /** The session records that are sound JSON and name no session (`{}`, say): loadActors leaves them out without a word, and whose they are, or what runs in it, cannot be told. */
@@ -204,6 +207,8 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
     })
   } catch (err) {
-    return as(err instanceof BusyInstallError ? 'busy' : 'failed', [err instanceof Error ? err.message : String(err)])
+    const why = [err instanceof Error ? err.message : String(err)]
+
+    return err instanceof BusyInstallError ? { ...as('busy', why), isLocked: true } : as('failed', why)
   }
 }

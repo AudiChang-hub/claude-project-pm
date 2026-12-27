@@ -38,6 +38,8 @@ type Case = { card: (typeof CARDS)[number]; record: (typeof RECORDS)[number]; an
 /** Goes on from one case to the next, as the module's own memory does. */
 let now = Date.parse('2026-10-17T12:00:00.000Z')
 let cases = 0
+/** How many presses were asked something first. */
+let asked = 0
 
 function pretend(c: Case) {
   const project = `c:/projects/acme-${++cases}`
@@ -91,8 +93,10 @@ function pretend(c: Case) {
       return say({ changes: [], notes: [], failed: [] })
     }
     expect([verb, isProjectSetUp(JSON.parse(files.get(LOG)!), project)]).toEqual(['update', true])
-    w.updates++
     const answer = (state: string, more: object = {}, code = 0) => say({ state, from: OLD, version: NEW, lines: [], notes: [], ...more }, code)
+    // A press has the core look first (T-137): it asks, or, with someone at work, leaves it to init, which does as the press is to.
+    if (w.isPressing) return w.answer === 'ask' ? answer('ask', { lines: [ASKED], notes: [NOTE] }) : answer('busy', { lines: ['Acme terminal'] })
+    w.updates++
     if (w.answer === 'nothing') return { exitCode: 1, stdout: '', stderr: '' }
     if (w.answer === 'updated' || w.answer === 'nothingButDone') {
       files.set(LOG, logOf(NEW, now))
@@ -272,7 +276,16 @@ async function live(c: Case) {
   }
   const press = async (what: () => Promise<void>, doesFail = false) => {
     Object.assign(w, { isPressing: true, doesPressFail: doesFail })
+    const log = w.files.get(LOG)
     await what()
+    if (setup().asks) {
+      // Not on the card before: it is listed now, nothing is changed, and the next press makes it (T-137).
+      const words = (await wordsOf($)).split('\n')
+      expect([words.filter(line => [t('setup.upgradeAsk', { from: OLD, to: NEW }), ASKED, `[${t('setup.upgradeAnyway')}]`].includes(line)).length, w.files.get(LOG)]).toEqual([3, log])
+      asked++
+      await what()
+      expect(setup().asks).toBe(undefined)
+    }
     Object.assign(w, { isPressing: false, doesPressFail: false })
   }
 
@@ -321,7 +334,9 @@ for (const [i, lang] of (['zh-TW', 'en'] as const).entries()) {
     setLang(lang)
     const some = ALL.filter((_, at) => at % STEP === i)
     const wrong: string[] = []
+    asked = 0
     for (const one of some) await live(one).catch((err: Error) => wrong.push(err.message))
     if (wrong.length) throw new Error(`${wrong.length} of ${some.length} cases:\n${wrong.slice(0, 5).join('\n\n')}`)
+    expect(asked).toBeGreaterThan(0)
   })
 }

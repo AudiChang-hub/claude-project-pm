@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Changed
 - With automatic updates on, waiting for someone at work in a terminal takes next to no battery. Each minute the core was started, and its program of about 100 MB read whole to be checked before that, only to hear that someone is at work. The mod now looks at the sessions' records itself, and starts the core once nobody is at work by them; where the core still says someone is, it is asked again after a minute, then every five. The program is checked against its SHA256 before every start, as before (T-138).
+- **Update** on the setup card looks first whether it would write over something you changed (`env`, an argument, a `timeout` or a `matcher` of the `project-pm` MCP server or a hook, say), or change something you never agreed to for the project. If so it lists each by name, never with its value, and changes nothing until you press **Update anyway**; **Not now** leaves all as it is. It wrote over them without a word before. With nothing to ask, one press still does it, also while a session is at work, and what the automatic update has listed already is not asked again (T-137).
 - An update keeps a copy of the `project-pm` MCP entry it replaces in `~/.project-pm/backups/`, as it did of the files it changes; the question says where (T-137).
 
 ### Fixed

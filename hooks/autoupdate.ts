@@ -27,7 +27,7 @@ import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -335,8 +335,10 @@ async function offer($: EngineInterface, project: string, upgrade: { from: strin
     if (s.project !== project || s.phase === 'unknown' || busyPhases.has(s.phase) || isPressFailure(s)) return s
     if (s.phase === 'ready' && s.upgrade?.to === upgrade.to) {
       const isHidden = !!s.isHidden && !isNews
+      // News takes the place of what a press asked before it (T-137).
+      const card = isNews ? withoutAsks(s) : s
 
-      return s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...s, upgrade, isHidden }
+      return card === s && s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...card, upgrade, isHidden }
     }
 
     return { phase: 'ready', project, changes: [], notes: [], error: null, failed: [], upgrade }
@@ -416,7 +418,10 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     await $.store.set(recordKey(project), record)
     await show($, record)
     const isNews = before?.state !== record.state || before.error !== record.error || (record.state === 'ask' && JSON.stringify(before.lines) !== JSON.stringify(record.lines))
-    if (toast && isNews) {
+    // A press asked the same, and its question is on the card: it is not asked twice (T-137).
+    const { asks, notes } = await read($, setup)
+    const isAsked = record.state === 'ask' && !!asks && record.lines.every(line => [...asks, t('setup.notes'), ...notes].includes(line))
+    if (toast && isNews && !isAsked) {
       // It says to look at the card.
       await offer($, project, { from, to }, true)
       $.ui.toast(toast)
