@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.9.1 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, and its body, new: stamina (the battery), food (the 5-hour quota) and heat (the processor Claude uses), asleep while power-saving mode holds new work; the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.9.1, a first Set up, like Update, asks before it writes over your changes, and projects that share a git hooks folder each keep their push check; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.10.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, and, new in v1.10, its body: stamina (the battery), food (the 5-hour quota) and heat (the processor Claude uses), asleep while power-saving mode holds new work; the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.10.0, the board shows your quota, the battery, the processor Claude uses and which work took your tokens, with a power-saving mode that is off until you turn it on; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -21,6 +21,12 @@
 With several sessions open on one project, work slips: a question waits an hour for you, a session stops with steps left, "CI is running, I'll deploy after" never gets checked, and every session ticks its own checklist done whether the work is or not.
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
+
+## New in v1.10
+
+- **See what the work costs.** The PM's board shows your account's 5-hour and 7-day quota and when each resets, the computer's battery, how much of its processor Claude uses, and an estimate of which work took your last 7 days of tokens. What can't be read is left out, never shown as 0.
+- **Power-saving mode, off until you turn it on.** On battery power below 50% the PM starts no new work until the battery is back at 75%. Work already running goes on, and **Start this one anyway** lets one through.
+- **The creature has a body.** Stamina is the battery, food what is left of your 5-hour quota, heat the processor Claude uses. While power-saving mode holds new work, it sleeps.
 
 ## New in v1.9
 
@@ -81,6 +87,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 | Delivery check (git, CI) | ✅ | ◐ |
 | Live session tracking | ✅ | ◐ |
 | Agent hand-off | ✅ | ◐ |
+| Usage and power, power-saving mode⁶ | ✅ | — |
 | Development guidelines | ✅ | ✅ |
 | CI template⁴ | ✅ | ✅ |
 
@@ -89,8 +96,9 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 ⁵ Off until you turn them on. They update the core, which the CLI uses too.
+⁶ On the PM's board; the web board does not have it. A figure your computer or account does not give is left out. Power-saving mode needs a battery and is off until you turn it on.
 
-As of v1.9.1. Updated with every release.
+As of v1.10.0. Updated with every release.
 
 ## What the PM guards
 

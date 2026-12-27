@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-28
+
 ### Added
 - **Usage and power** on the PM's board (T-159): your account's 5-hour and 7-day quota with their resets, the computer's battery and how much of its processor Claude uses, and an estimate of where the project's last 7 days of tokens went: the three largest work items, the PM's own conversation and other work, with why the largest is the largest where the records prove it. A figure that cannot be read is left out. It asks no model anything.
 - **Power-saving mode**, off until you turn it on (on the board, `/pm power on`, or `project-pm.powerSaving` in `/config`): on battery power below 50% the PM starts no new agent or session until the battery is back at 75%; a hold last confirmed more than 30 minutes ago is forgotten, and the charge at that moment decides. Work already running goes on, and **Start this one anyway** (`/pm power once`) lets one through (T-159).

@@ -12,7 +12,7 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
 | `webboard.mts` (the real web board) | `web-board-light.png`, `web-board-dark.png` and their `-zh-TW` versions; `how-qa*.png`, `how-guidelines*.png` | The CLI part of each README; docs/how-it-works*.md |
 | `webboard.mts` with `terminal.html` (the core's real output) | `cli-chat.png`, `cli-board.png` and their `-zh-TW` versions | *See it in the CLI* in each README |
 
-- `overview.html` is the v1.9.1 one-page overview: the two ways in (the desktop app through the mod,
+- `overview.html` is the v1.10.0 one-page overview: the two ways in (the desktop app through the mod,
   which uses the core from v1.1 on, and the CLI through the core's MCP server and hooks) on one shared
   core and one ledger, the v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with
   the pre-push hook, and v1.6's three new pieces, all of the creature in the PM's band (T-92): the project as
@@ -20,12 +20,10 @@ session, `~/.claude/project-pm/` or `~/.project-pm/`.
   then Type I, II, III and III+ without end); and a genome of its own per project, its traits grown from its
   history. Under them, the sketch of the desktop window (T-88, redrawn for T-92): the creature with its vital
   signs and growth panel in the PM's band above the prompt, the pane on the right the board alone, the web
-  board keeping the galaxy and the timeline. Under the sketch, one line with two of v1.9.1's fixes
-  (T-141, T-140): a first Set up asks before it writes over what you changed, and projects that share a git
-  hooks folder each keep their push check. The
+  board keeping the galaxy and the timeline. Under the sketch, one line with v1.10.0's
+  addition (T-159): what the work costs on the board, and power-saving mode, off until you turn it on. The
   sketch also has v1.7's progress (T-116): rings round the buds and four bars under the creature, without numbers.
-  Under those are the three figures of the creature's body (T-160), a bar each, with a note beside the sketch. That note
-  carries no version yet: give it one when it is released.
+  Under those are the three figures of the creature's body (T-160), a bar each, with a note beside the sketch, new in v1.10.
   It does not show T-48 (the PM managing its own context) yet. Its four costs
   are the T-30 quota measurements in input-equivalent tokens (PM rule 10 in `hooks/messages.ts`, which
   the core's PM gets too); it shows no other number.

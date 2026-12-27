@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.9.1 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.10.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -42,9 +42,9 @@
   and what the PM asks you first. The QA step says "before a release" now, as the PM's rules do.
   v1.9.1 (T-141, T-140) replaces the line with two of its fixes: a first Set up asks before it writes over what you
   changed, and projects that share one git hooks folder each keep their push check.
-  T-160 (not released yet, so it carries no version) adds the creature's body to the window: three figures under it, the
-  battery as stamina, the 5-hour quota as food and the processor Claude uses as heat, and a note that it sleeps while
-  power-saving mode holds new work.
+  v1.10.0 (T-160, T-159) adds the creature's body to the window: three figures under it, the battery as stamina, the
+  5-hour quota as food and the processor Claude uses as heat, and a note that it sleeps while power-saving mode holds
+  new work. The line is v1.10.0's now: what the work costs on the board, and power-saving mode, off until you turn it on.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -251,11 +251,11 @@ const COPY = {
       ['The creature', 'lives in the PM’s band, right above the prompt, with its vital signs: heartbeat, energy, active, waiting on you, lesions.', 'violet'],
       ['The growth panel', 'shows its form, K, the next form and how much is left, and its mood.', 'green'],
       ['New in v1.7: progress in percent,', 'a ring round each work item and a list under the creature, counted from the steps it has really passed.', 'gold'],
-      ['New: how it feels.', 'Stamina is the computer’s battery, food your 5-hour quota, heat the processor Claude uses. It sleeps while power-saving mode holds new work.', 'red'],
+      ['New in v1.10: how it feels.', 'Stamina is the computer’s battery, food your 5-hour quota, heat the processor Claude uses. It sleeps while power-saving mode holds new work.', 'red'],
       ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
     whereLabels: ['PM band', 'Board'],
-    fixes: ['Fixed:', 'A first Set up asks before it writes over your changes. Projects sharing a git hooks folder keep their push checks.'],
+    fixes: ['New:', 'The board shows what your work costs: quota, battery, processor and tokens. Power-saving mode is off until you turn it on.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -293,11 +293,11 @@ const COPY = {
       ['生命體', '住在 PM 的輸入框正上方，旁邊是生命徵象：心跳、能量、活躍、等你、病灶。', 'violet'],
       ['養成欄', '寫出目前的形態、K、下一個形態、還差多少，以及心情。', 'green'],
       ['v1.7 新增：進度百分比，', '每個工作項目外圍有圓環，生命體下方有清單，依實際走完的步驟計算。', 'gold'],
-      ['新增：身體狀況。', '體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。省電模式暫停派工時，它會休眠。', 'red'],
+      ['v1.10 新增：身體狀況。', '體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。省電模式暫停派工時，它會休眠。', 'red'],
       ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
     ],
     whereLabels: ['輸入框上方', '看板'],
-    fixes: ['修正：', '第一次設定也會先問，不直接蓋掉你改過的東西；共用 git hooks 資料夾的專案，各自保留推送檢查。'],
+    fixes: ['新增：', '看板看得到工作花了多少：額度、電量、處理器和 token。省電模式預設關閉，由你打開。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -350,7 +350,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.9.1</div>
+      <div class="eyebrow">PROJECT PM · v1.10.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -409,7 +409,7 @@ document.getElementById('poster').innerHTML = `
     </div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.9.1</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.10.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
