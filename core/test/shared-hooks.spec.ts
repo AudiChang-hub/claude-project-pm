@@ -3,7 +3,7 @@
  * there (T-140). All in a made-up home folder, with Claude Code stood in for (helpers.ts).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -194,6 +194,24 @@ for (const lang of LANGS) {
       renameSync(away, shop.path)
       assert.ok((await boardOf(shop)).includes(ct('board.pushCheckUnsure', { file: hook() })), await boardOf(shop))
     })
+
+    for (const isFirstOut of [true, false]) {
+      test(`a hooks folder moved, with a link where it was, is one folder still: the hook stays for the other, and the person's own comes back last (${isFirstOut ? 'the one from before' : 'the one from after'} first)`, async () => {
+        await setUp(shop)
+        // From here on git says the folder's new place: the record of the one, and that of the other, name two.
+        const moved = join(w.root, 'acme-hooks-moved')
+        renameSync(shared(), moved)
+        symlinkSync(moved, shared(), 'junction')
+        await setUp(blog)
+        assert.deepEqual((await readLog(w.env)).entries.flatMap(e => (e.kind === 'prepush' ? [e.file] : [])), [hook(), join(moved, 'pre-push')])
+        const [one, other] = isFirstOut ? [shop, blog] : [blog, shop]
+        await takeOut(one)
+        assert.ok(isChecking() && said.some(line => line.startsWith('! ') && line.includes(other.name)), said.join('\n'))
+        assert.ok(await prePushInstalled(other, w.env))
+        await takeOut(other)
+        assert.deepEqual([readFileSync(hook(), 'utf8'), existsSync(`${hook()}.local`)], [THEIRS, false])
+      })
+    }
 
     test('a record from before, with the last project\'s entry alone: the hook another still uses stays, and goes with it', async () => {
       await setUp(shop)

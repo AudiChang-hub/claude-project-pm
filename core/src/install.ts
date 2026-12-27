@@ -1837,7 +1837,7 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (!hooksDir || (await hooksWhere(hooksDir, ref, ie)).where === 'outside') return null
   const file = join(hooksDir, 'pre-push')
-  const isRecorded = hooksOf(log).some(e => relative(e.file, file) === '')
+  const isRecorded = (await inPlaceOf(file, hooksOf(log))).length > 0
   // A folder that leads off this machine's disks is not looked into.
   if (isRecorded || !(await localRealpath(file).catch(() => null)) || !existsSync(join(hooksDir, 'pre-push.local'))) return null
   // One that is not UTF-8 is not init's to the letter either: it is no reason to stop (T-126), as one that does not open is.
@@ -1852,6 +1852,24 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
 
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
+
+/**
+ * Where a hook really is: its folder may be reached by more than one path (a junction, say). One that leads off this
+ * machine's disks is not looked into, and goes by its own spelling.
+ */
+async function placeOf(hook: string): Promise<string> {
+  const folder = await localRealpath(dirname(hook)).catch(() => null)
+
+  return folder ? join(folder, basename(hook)) : hook
+}
+
+/** The records among `hooks` that are of the hook `file`, however each spells its folder. */
+async function inPlaceOf(file: string, hooks: HookDone[]): Promise<HookDone[]> {
+  const place = await placeOf(file)
+  const same = await Promise.all(hooks.map(async hook => relative(await placeOf(hook.file), place) === ''))
+
+  return hooks.filter((_, i) => same[i])
+}
 
 /** Where a drive is mounted on macOS and Linux: a folder missing below one of these may be on a drive that is not connected now. */
 const MOUNTS = ['/Volumes', '/media', '/mnt', '/run/media']
@@ -1894,8 +1912,10 @@ async function isGone(folder: string): Promise<boolean> {
  */
 async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gone: Set<string>): Promise<HookDone[]> {
   const users: HookDone[] = []
+  const records = await inPlaceOf(hook.file, hooksOf(log))
+  const place = await placeOf(hook.file)
   for (const project of new Set(log.entries.flatMap(e => (e.project && e.project !== hook.project ? [e.project] : [])))) {
-    const own = hooksOf(log).find(e => e.project === project && relative(e.file, hook.file) === '')
+    const own = records.find(e => e.project === project)
     const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
     const folder = alias?.repo ?? log.entries.find(e => e.kind === 'text' && e.project === project)?.root
     if (folder && (await isGone(folder))) {
@@ -1905,8 +1925,9 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     // A folder that leads off this machine's disks is not looked into.
     const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
     const hooksDir = isLocal ? await gitHooksDir(ie, folder) : null
-    if (hooksDir ? relative(join(hooksDir, 'pre-push'), hook.file) !== '' || !(own || alias) : !own) continue
-    users.push(own ?? { ...hook, project, at: alias!.at, baseline: await remoteTips(folder!, ie.run) })
+    const file = hooksDir && join(hooksDir, 'pre-push')
+    if (file ? relative(await placeOf(file), place) !== '' || !(own || alias) : !own) continue
+    users.push(own ?? { ...hook, file: file!, project, at: alias!.at, baseline: await remoteTips(folder!, ie.run) })
   }
 
   return users
@@ -1935,13 +1956,16 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   const staying = new Map<Done, HookDone[]>()
   /** The projects whose folder is gone. */
   const gone = new Set<string>()
-  const isHookIn = (file: string) => (e: Done): e is HookDone => e.kind === 'prepush' && relative(e.file, file) === ''
+  /** All that is recorded of each hook of `mine`, whichever project's it is. */
+  const inPlace = new Map<Done, HookDone[]>()
   for (const entry of mine) {
     if (entry.kind !== 'prepush') continue
+    const all = [...records, ...log.entries.filter((e): e is HookDone => e.kind === 'prepush')]
+    inPlace.set(entry, await inPlaceOf(entry.file, all))
     const users = await otherUsersOf(entry as HookDone, ie, log, gone)
     if (users.length) staying.set(entry, users)
     // A person's own hook that was moved aside for it goes back with the last of them, whoever moved it.
-    entry.existed = records.filter(isHookIn(entry.file)).some(own => own.existed) || entry.existed
+    entry.existed = inPlace.get(entry)!.some(own => own.existed) || entry.existed
   }
   const stays = [...staying].map(([entry, users]) => ct('uninstall.hookShared', { file: (entry as HookDone).file, projects: users.map(e => basename(e.project!)).join(', ') }))
   const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
@@ -1986,7 +2010,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   log.projectHooks = records.filter(own => !isUndone(own))
   for (const entry of mine) {
     if (entry.kind !== 'prepush' || failed.has(entry)) continue
-    const isOf = isHookIn(entry.file)
+    const isOf = (e: Done): e is HookDone => e.kind === 'prepush' && inPlace.get(entry)!.some(one => one.file === e.file)
     // The file's entry is not one of a project that is gone; its own record stays, for its board, should it be back.
     log.entries = log.entries.filter(e => !(isOf(e) && gone.has(e.project!)))
     const users = staying.get(entry)
