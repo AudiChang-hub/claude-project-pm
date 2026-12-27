@@ -3,7 +3,7 @@
  * there (T-140). All in a made-up home folder, with Claude Code stood in for (helpers.ts).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -29,11 +29,11 @@ for (const lang of LANGS) {
     const hook = () => join(shared(), 'pre-push')
     const isChecking = () => existsSync(hook()) && readFileSync(hook(), 'utf8').includes('check pre-push')
     const ie = (extra: Partial<InstallEnv> = {}): InstallEnv => ({ env: w.env, run: fakeClaude(w.home, hostWith()), home: w.home, self: [join(w.root, 'project-pm-1.9.0.exe')], exe: null, now: Date.now(), ...extra })
-    const setUp = async (at: ProjectRef) => assert.deepEqual((await init(at, ie(), { yes: true, ci: false }, () => undefined)).failed, [])
-    const takeOut = (at: ProjectRef, options: { yes?: boolean; hooksOnly?: boolean } = {}) => {
+    const setUp = async (at: ProjectRef, extra: Partial<InstallEnv> = {}) => assert.deepEqual((await init(at, ie(extra), { yes: true, ci: false }, () => undefined)).failed, [])
+    const takeOut = (at: ProjectRef, options: { yes?: boolean; hooksOnly?: boolean } = {}, extra: Partial<InstallEnv> = {}) => {
       said = []
 
-      return uninstall(at, ie(), { yes: true, hooksOnly: false, ...options }, text => said.push(text))
+      return uninstall(at, ie(extra), { yes: true, hooksOnly: false, ...options }, text => said.push(text))
     }
     const kept = (...names: string[]) => ct('uninstall.hookShared', { file: hook(), projects: names.join(', ') })
     const project = async (name: string) => {
@@ -140,9 +140,59 @@ for (const lang of LANGS) {
     test('a project whose folder cannot be asked still counts by its record', async () => {
       await setUp(shop)
       await setUp(blog)
-      rmSync(shop.path, { recursive: true, force: true })
-      await takeOut(blog)
+      // The folder is there, and git gives no answer in it.
+      const { run } = ie()
+      await takeOut(blog, {}, { run: async (argv, cwd, timeoutMs) => (argv[0] === 'git' && cwd === shop.path ? null : run(argv, cwd, timeoutMs)) })
       assert.ok(isChecking() && said.includes(`! ${kept(shop.name)}`), said.join('\n'))
+    })
+
+    for (const [what, leave] of [
+      ['deleted', (folder: string) => rmSync(folder, { recursive: true, force: true })],
+      ['moved away', (folder: string) => {
+        mkdirSync(join(w.root, 'acme-archive'))
+        renameSync(folder, join(w.root, 'acme-archive', 'acme-shop'))
+      }],
+      ['deleted with the folder it was in', (folder: string) => {
+        rmSync(folder, { recursive: true, force: true })
+        rmSync(join(w.root, 'acme-clients'), { recursive: true, force: true })
+      }],
+    ] as const) {
+      test(`a project whose folder is gone (${what}) does not keep the hook, and the person's own comes back`, async () => {
+        mkdirSync(join(w.root, 'acme-clients'))
+        const gone = what === 'deleted with the folder it was in' ? await project(join('acme-clients', 'acme-shop')) : shop
+        await setUp(gone)
+        await setUp(blog)
+        leave(gone.path)
+        await takeOut(blog)
+        assert.deepEqual([readFileSync(hook(), 'utf8'), existsSync(`${hook()}.local`), said.filter(line => line.startsWith('! '))], [THEIRS, false, []])
+        assert.ok(!(await readLog(w.env)).entries.some(e => e.kind === 'prepush'))
+      })
+    }
+
+    test('a project renamed and set up again is one: the hook goes with it, and the person\'s own comes back', async () => {
+      await setUp(shop)
+      renameSync(shop.path, join(w.root, 'acme-store'))
+      const store = await project('acme-store')
+      await setUp(store)
+      await takeOut(store)
+      assert.deepEqual([readFileSync(hook(), 'utf8'), existsSync(`${hook()}.local`), said.filter(line => line.startsWith('! '))], [THEIRS, false, []])
+    })
+
+    test('a gone project is not named with those that keep the hook, and is asked after again once it is back', async () => {
+      const news = await project('acme-news')
+      await setUp(news)
+      await setUp(blog)
+      await setUp(shop)
+      const away = join(w.root, 'acme-away')
+      renameSync(shop.path, away)
+      await takeOut(blog)
+      assert.ok(isChecking() && said.includes(`! ${kept(news.name)}`), said.join('\n'))
+      assert.deepEqual((await readLog(w.env)).entries.flatMap(e => (e.kind === 'prepush' ? [e.project] : [])), [news.key])
+      await takeOut(news)
+      assert.equal(readFileSync(hook(), 'utf8'), THEIRS)
+      // Back again: its board says that its pushes are not checked, as it did not lose its record.
+      renameSync(away, shop.path)
+      assert.ok((await boardOf(shop)).includes(ct('board.pushCheckUnsure', { file: hook() })), await boardOf(shop))
     })
 
     test('a record from before, with the last project\'s entry alone: the hook another still uses stays, and goes with it', async () => {

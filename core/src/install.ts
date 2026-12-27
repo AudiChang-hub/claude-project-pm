@@ -17,7 +17,7 @@ import { hookMayTell, installedCoreVersion } from '../../hooks/coreversion'
 import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
-import { localRealpath } from './localpath'
+import { localRealpath, plainLocalPath } from './localpath'
 import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
@@ -1853,17 +1853,55 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
 
+/** Where a drive is mounted on macOS and Linux: a folder missing below one of these may be on a drive that is not connected now. */
+const MOUNTS = ['/Volumes', '/media', '/mnt', '/run/media']
+
+/**
+ * Whether a project's folder is certainly gone (deleted, moved, renamed): nothing is there, while what it was on is, and
+ * answers. Not certain, so false: a drive that is not there now, a path off this machine's disks, any other error.
+ */
+async function isGone(folder: string): Promise<boolean> {
+  const isWindows = process.platform === 'win32'
+  // Undefined where it is not looked into; null where nothing on the way to it is there to ask.
+  const real = await localRealpath(folder).catch(() => undefined)
+  const start = real === null && !isWindows ? plainLocalPath(folder, folder) : real
+  if (!start) return false
+  /** What is there: a link that could not be followed says nothing of where it leads. */
+  const lookAt = (path: string) => lstat(path).then(
+    found => (found.isSymbolicLink() ? 'unsure' as const : found),
+    (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? null : 'unsure' as const),
+  )
+  if ((await lookAt(start)) !== null) return false
+  let at = start
+  let found: Awaited<ReturnType<typeof lookAt>> = null
+  while (found === null) {
+    if (dirname(at) === at) return false
+    at = dirname(at)
+    found = await lookAt(at)
+  }
+  if (found === 'unsure') return false
+  if (isWindows || !MOUNTS.some(mount => start.startsWith(`${mount}/`))) return true
+  const root = await lookAt('/')
+
+  return root !== null && root !== 'unsure' && root.dev !== found.dev
+}
+
 /**
  * The records of the other projects whose git still runs the hook `file` (T-140), as git says, asked in each; where it
- * does not say, a project's record stands. One an older core wrote over the record of has none: it counts while git runs
- * that hook for it and it has the alias, which goes with the hook (uninstall --hooks). It is given one, from now on.
+ * does not say, a project's record stands, unless its folder is certainly gone: those are named in `gone`. One an older
+ * core wrote over the record of has none: it counts while git runs that hook for it and it has the alias, which goes
+ * with the hook (uninstall --hooks). It is given one, from now on.
  */
-async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog): Promise<HookDone[]> {
+async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gone: Set<string>): Promise<HookDone[]> {
   const users: HookDone[] = []
   for (const project of new Set(log.entries.flatMap(e => (e.project && e.project !== hook.project ? [e.project] : [])))) {
     const own = hooksOf(log).find(e => e.project === project && relative(e.file, hook.file) === '')
     const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
     const folder = alias?.repo ?? log.entries.find(e => e.kind === 'text' && e.project === project)?.root
+    if (folder && (await isGone(folder))) {
+      gone.add(project)
+      continue
+    }
     // A folder that leads off this machine's disks is not looked into.
     const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
     const hooksDir = isLocal ? await gitHooksDir(ie, folder) : null
@@ -1895,9 +1933,15 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   const shared = options.hooksOnly || othersLeft ? [] : log.entries.filter(e => !e.project)
   /** This project's hooks that stay, for the other projects that run them. */
   const staying = new Map<Done, HookDone[]>()
+  /** The projects whose folder is gone. */
+  const gone = new Set<string>()
+  const isHookIn = (file: string) => (e: Done): e is HookDone => e.kind === 'prepush' && relative(e.file, file) === ''
   for (const entry of mine) {
-    const users = entry.kind === 'prepush' ? await otherUsersOf(entry as HookDone, ie, log) : []
+    if (entry.kind !== 'prepush') continue
+    const users = await otherUsersOf(entry as HookDone, ie, log, gone)
     if (users.length) staying.set(entry, users)
+    // A person's own hook that was moved aside for it goes back with the last of them, whoever moved it.
+    entry.existed = records.filter(isHookIn(entry.file)).some(own => own.existed) || entry.existed
   }
   const stays = [...staying].map(([entry, users]) => ct('uninstall.hookShared', { file: (entry as HookDone).file, projects: users.map(e => basename(e.project!)).join(', ') }))
   const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
@@ -1940,11 +1984,20 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   log.entries = log.entries.filter(e => !staying.has(e) && (!chosen.includes(e) || failed.has(e)))
   const isUndone = (own: HookDone) => own.project === ref?.key && !log.entries.some(e => sameTarget(e, own) && e.project === own.project)
   log.projectHooks = records.filter(own => !isUndone(own))
-  for (const [entry, users] of staying) {
-    const { file, existed } = entry as HookDone
-    const isOf = (e: Done): e is HookDone => e.kind === 'prepush' && relative(e.file, file) === ''
-    // A person's own hook that was moved aside for it goes back with the last of them, whoever moved it.
-    const heirs = users.map(user => ({ ...user, existed: !!(user.existed || existed) }))
+  for (const entry of mine) {
+    if (entry.kind !== 'prepush' || failed.has(entry)) continue
+    const isOf = isHookIn(entry.file)
+    // The file's entry is not one of a project that is gone; its own record stays, for its board, should it be back.
+    log.entries = log.entries.filter(e => !(isOf(e) && gone.has(e.project!)))
+    const users = staying.get(entry)
+    if (!users) {
+      // The hook is away, and the person's own back: what is left of it in the record says so.
+      const isBack = <T extends Done>(e: T): T => (isOf(e) ? { ...e, existed: false } : e)
+      log.entries = log.entries.map(isBack)
+      log.projectHooks = log.projectHooks.map(isBack)
+      continue
+    }
+    const heirs = users.map(user => ({ ...user, existed: !!(user.existed || entry.existed) }))
     log.projectHooks = [...log.projectHooks.filter(own => !isOf(own) || !heirs.some(heir => heir.project === own.project)), ...heirs]
     // The file has its entry still: one of a project that uses it.
     if (!log.entries.some(isOf)) log.entries.push(heirs[0]!)
