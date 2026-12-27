@@ -18,6 +18,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The README's steps for the desktop app now follow Claude Code's current documentation: installing falls back to a command in a terminal where the app does not take `/plugin install`, the menu names are today's, and turning on automatic updates of the mod says where (a terminal) and to reopen the app after. (T-150)
 - Automatic updates switched off and on again no longer bring an old question back: the core looks anew, and the card asks only what still holds for the version offered (T-151).
 - After a first **Set up** that works, the card also says what came up only while it was made, as it does after **Update** (T-151).
+- The setup card's list also says what `init` says below a change: that git's `core.hooksPath` is set and where the hook goes then, or that a file is a link and which one is changed. It showed only the first line of each (T-150).
 
 ## [1.9.0] - 2026-12-27
 

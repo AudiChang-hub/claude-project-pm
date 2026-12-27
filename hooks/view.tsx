@@ -843,6 +843,13 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   /** A size in MB, as the card says it: about 100 when the release does not say. */
   const megabytes = (bytes: number | null) => (bytes ? Math.max(1, Math.round(bytes / (1024 * 1024))) : 100)
 
+  /** One of init's changes, with what it says of it below (T-150): only the text it adds to a file (`+ …`) is left out. */
+  const changeText = (change: string) => {
+    const [first, ...below] = change.split('\n')
+
+    return [first, ...below.flatMap(line => (/^ {4}(?!\+ )\S/.test(line) ? [line.trim()] : []))].join('\n')
+  }
+
   /**
    * The card that sets this project up: one sentence, init's own list of changes, and 設定; a plain message and 再試一次
    * when it stopped; 移除設定 once it is set up (asked once more before anything is undone).
@@ -994,7 +1001,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {(phase === 'ready' || phase === 'applying') &&
           setupNow.changes.map((line, i) => (
             <Text key={`setup-change:${i}`} size="caption" wrap="wrap">
-              {line.split('\n')[0]}
+              {changeText(line)}
             </Text>
           ))}
         {(phase === 'ready' || phase === 'applying' || phase === 'done') && notes.length > 0 && (

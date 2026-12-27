@@ -2543,4 +2543,19 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([await isShown(ui, SET_UP_DONE), await isShown(ui, `${texts.notes}\nAcme: noticed only now`), await saysOnce(ui, KEPT_FIRST), await saysOnce(ui, MOD_NOTE)]).toEqual([true, true, 0, 0])
     await ui.unmount()
   })
+
+  // ── The card's list says all init says of a change (T-150) ──
+
+  kitTest(`T-150 (${lang}): what init says below a change is on the card too, but not the text it adds to a file`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: false } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const HOOK = '• pre-push: C:/shared/hooks/pre-push'
+    const [WHERE, LINK] = ['core.hooksPath is set: C:/shared/hooks', 'C:/shared/hooks/pre-push is a link']
+    const changes = [`${HOOK}\n    ${WHERE}\n    ${LINK}`, `• CLAUDE.md:\n    + <!-- acme:start -->\n    + \n    + Acme section\n    ${LINK}`]
+    notYet(on, () => [], { core: () => said({ changes, notes: [], failed: [], asks: [] }) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect([await isShown(ui, `${HOOK}\n${WHERE}\n${LINK}`), await isShown(ui, `• CLAUDE.md:\n${LINK}`), await saysOnce(ui, 'Acme section')]).toEqual([true, true, 0])
+    await ui.unmount()
+  })
 }
