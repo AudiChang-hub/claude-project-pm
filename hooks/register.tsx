@@ -354,7 +354,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined && result.deny === undefined && result.isError !== true) {
       const input = e as unknown as Record<string, unknown>
       const now = await $.clock.now()
-      await changeMine($, t => ({ ...t, plan: applyPlan(t.plan, input), planAt: now }))
+      await changeMine($, t => ({ ...t, plan: applyPlan(t.plan, input), planAt: now, ...(Array.isArray(input.items) ? { isListWritten: true } : {}) }))
     }
 
     return result
@@ -387,7 +387,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (e.agentId === undefined && result.deny === undefined && result.isError !== true) {
       const now = await $.clock.now()
-      await changeMine($, t => ({ ...t, plan: planFromTodos(e.todos), planAt: now }))
+      await changeMine($, t => ({ ...t, plan: planFromTodos(e.todos), planAt: now, isListWritten: true }))
     }
 
     return result

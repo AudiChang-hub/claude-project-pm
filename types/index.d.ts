@@ -61,6 +61,11 @@ export type Track = {
   turnStartedAt?: number
   /** When the task list last changed, ms. */
   planAt: number
+  /**
+   * The session wrote its whole list into this record (TodoWrite, update_plan's items), if only an empty one (T-134);
+   * absent where it has not, or an older mod took it in.
+   */
+  isListWritten?: boolean
   /** When wrap_up last wrote the recap, ms: a turn that ends after it without its own wrap_up drops it. */
   recapAt?: number
   /** Background commands the session started and has not been notified of yet. */

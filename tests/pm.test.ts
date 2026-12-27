@@ -8792,6 +8792,14 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
     })
   }
 
+  test(`T-136 (${lang}): a close refused over the PM's own damaged record says what to do once its work was looked at`, opts, async ($, on) => {
+    const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, own.slice(0, 150)]])
+    const { clock, start, tool } = damagedWorld($, on, files)
+    await start()
+    await clock.advance(2_000)
+    expect(await tool('ledger', CLOSE)).toContain(lang === 'zh' ? '看成果是不是已經合併進專案，再把負責人（owner）改成另一個 Session 或 Agent，或在使用者同意後強制結案。' : 'to see whether its work is merged into the project, then name another session or agent as its owner, or force the close once the user agrees.')
+  })
+
   test(`T-120 (${lang}): an agent's item is not closed while the damaged record cannot be kept either`, opts, async ($, on) => {
     const files: Files = new Map([[PROJECT_FILE, PROJECT_WITH], [MINE, own.slice(0, 150)]])
     const set = files.set.bind(files)
@@ -9403,6 +9411,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
             ['reported through the mod, then had a turn without a report', [[OWNERS, own({ reportAt: NOW - HOUR })]], false, true],
             ['reported through the core, then had a turn without a report', [[OWNERS, own({})], [ACTOR, actor(NOW - HOUR)]], false, true],
             ['reported through the core before the damage alone', [[OWNERS, own({})], [ACTOR, actor(NOW - 5 * HOUR)]], true, false],
+            ['wrote its whole list, an empty one', [[OWNERS, own({ planAt: NOW - 60_000, isListWritten: true })]], false, false],
           ]
     for (const [name, records, isHeld, isNamed] of cases) {
       test(`T-134 (${lang}): a session's damaged record ${isHeld ? 'holds' : 'does not hold'} its item where it ${name} (${owner})`, opts, async ($, on) => {
@@ -9421,10 +9430,13 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   // The same, by what the session does, one that works for a PM: its own record is found cut off at its start.
   for (const [name, isHeld, isNamed] of [
     ['reports, then has a turn without a report', false, true],
+    ['writes an empty list with TodoWrite', false, false],
+    ['writes an empty list with update_plan', false, false],
     ['goes on with a plan its record does not hold, and wraps up', true, false],
   ] as const) {
     test(`T-134 (${lang}): the steps lost with a session's own damaged record ${isHeld ? 'hold' : 'do not hold'} its item where it ${name}`, opts, async ($, on) => {
       const files: Files = new Map([[PROJECT_FILE, projectOf('local_boss', 'local_pm', { qa })], [MINE, JSON.stringify(track('local_pm', { plan: [{ content: 'Wire the Acme field', status: 'pending' }] })).slice(0, 90)]])
+      on('tool.call', { tool: 'TodoWrite' }, () => ({ result: 'ok' }))
       on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, () => ({ result: 'ok' }))
       on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, () => ({ result: 'ok' }))
       on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
@@ -9443,6 +9455,8 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       }
       await turn(async () => {
         if (name.startsWith('reports')) await tool('report', { status: 'done', summary: 'Acme coupons are in.' })
+        else if (name.includes('TodoWrite')) await during(clock, $.tool.call({ tool: 'TodoWrite', todos: [] } as never))
+        else if (name.includes('update_plan')) await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: [] } as never))
         else {
           await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__update_plan', advance: true } as never))
           await during(clock, $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'The Acme tests are in.' } as never))
