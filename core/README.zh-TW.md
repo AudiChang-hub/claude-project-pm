@@ -71,7 +71,7 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 ~/.project-pm/bin/project-pm-1.1.0 uninstall --yes
 ```
 
-（Windows 是 `project-pm-1.1.0.exe`；檔名帶的是你安裝的版號）。每個檔都會回到安裝前的樣子。`uninstall --hooks` 只移除 git hook。
+（Windows 是 `project-pm-1.1.0.exe`；檔名帶的是你安裝的版號）。每個檔都會回到安裝前的樣子。`uninstall --hooks` 只移除 git hook。好幾個專案共用同一個 git hooks 資料夾（`core.hooksPath`）時，hook 會留到最後一個用它的專案移除為止，`uninstall` 會寫出來。
 
 ## npm 版（之後提供）
 

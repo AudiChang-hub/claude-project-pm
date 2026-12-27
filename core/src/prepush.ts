@@ -217,13 +217,36 @@ export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
   return ((await run(['git', 'for-each-ref', '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
 }
 
+/** A project's own record of its pre-push hook, as init keeps it. */
+type HookRecord = { kind?: string; project?: string; file?: string; at?: number; existed?: boolean; baseline?: string[] }
+
+/**
+ * The pre-push hooks init put in, each project's own (T-140). Several projects may share a hooks folder (core.hooksPath),
+ * and `entries` holds one entry of each file, that of the project set up last: older cores write it so, over any other
+ * project's. `kept` (the log's projectHooks) has one of each project besides, which those cores leave as it is; one of a
+ * project they have taken out since, with no entry left, counts no more.
+ */
+export function hookRecords<T extends HookRecord>(entries: T[], kept: T[] = []): T[] {
+  const isSame = (a: T, b: T) => a.project === b.project && a.file === b.file
+  const own = kept.filter(one => one.kind === 'prepush' && entries.some(e => !!one.project && e.project === one.project))
+  const rows = entries.filter(e => e.kind === 'prepush' && e.project)
+  // An older core gives its entry the remote branches another project had; that someone's hook was moved aside is so for all.
+  const whole = rows.map(row => {
+    const one = own.find(k => isSame(k, row))
+
+    return one ? { ...row, baseline: one.baseline, existed: !!(row.existed || one.existed) } : row
+  })
+
+  return [...whole, ...own.filter(one => !rows.some(row => isSame(one, row)))]
+}
+
 /**
  * When init put this project's pre-push hook in, where, and the remote branches then (install-log.json); null without
  * one. `note` is told where that log cannot be read (T-122).
  */
 export async function prePushInstalled(ref: ProjectRef, env: NodeJS.ProcessEnv = process.env, note?: NoteUnread): Promise<{ at: number; baseline: string[]; file: string | null } | null> {
-  const entries = await listIn<{ kind?: string; project?: string; at?: number; baseline?: string[]; file?: string }>(paths(env).installLog, 'entries', note)
-  const entry = entries.find(e => e.kind === 'prepush' && e.project === ref.key)
+  const { installLog } = paths(env)
+  const entry = hookRecords(await listIn<HookRecord>(installLog, 'entries', note), await listIn<HookRecord>(installLog, 'projectHooks')).find(e => e.project === ref.key)
 
   return typeof entry?.at === 'number' ? { at: entry.at, baseline: Array.isArray(entry.baseline) ? entry.baseline : [], file: typeof entry.file === 'string' ? entry.file : null } : null
 }

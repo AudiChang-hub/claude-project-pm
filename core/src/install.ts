@@ -19,7 +19,7 @@ import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from 
 import { localRealpath } from './localpath'
 import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
-import { HOOK_MARKER, remoteTips } from './prepush'
+import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, withLock, writeAtomic } from './store'
 import { ciTemplate } from './templates'
@@ -74,7 +74,10 @@ export type Done = Change & {
   project?: string
 }
 
-export type InstallLog = { version: string; entries: Done[] }
+type HookDone = Done & { kind: 'prepush' }
+
+/** `projectHooks`: each project's own record of its pre-push hook, where `entries` has one of each file (hookRecords, T-140). An older log has none. */
+export type InstallLog = { version: string; entries: Done[]; projectHooks?: HookDone[] }
 
 export type InstallEnv = {
   env: NodeJS.ProcessEnv
@@ -1608,6 +1611,8 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           notes.push(note)
           say(`! ${note}`)
         }
+        const hooks = hooksOf(log)
+        const own = done.kind === 'prepush' ? hooks.find(e => e.project === ref.key && e.file === done.file) : undefined
         const older = log.entries.findIndex(e => sameTarget(e, done))
         if (older < 0) log.entries.push(done)
         else {
@@ -1616,8 +1621,10 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           // So it does where a person added to a file init made, and init changed only its own part (T-126).
           const isUntouched = first.after === undefined || prior === first.after || (!!isOurs && !first.existed)
           // A hook moved aside only now goes back at uninstall too (T-126).
-          log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: first.baseline ?? done.baseline } : done
+          log.entries[older] = isUntouched ? { ...done, existed: first.existed || isMoved, backup: first.backup, before: first.before, sep: first.sep ?? done.sep, baseline: own?.baseline ?? done.baseline } : done
         }
+        // The entry just written may have been another project's (a hooks folder they share): each keeps its own (T-140).
+        if (done.kind === 'prepush') log.projectHooks = [...hooks.filter(e => e !== own), log.entries.find((e): e is HookDone => sameTarget(e, done))!]
       } catch (err) {
         // Where a hook moved aside is by the end is said once this run is put back, which tries again (T-127).
         const why = isReinstall && err instanceof HookLeftError ? (err.cause as Error) : err
@@ -1694,7 +1701,7 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
   if (!hooksDir || (await hooksWhere(hooksDir, ref, ie)).where === 'outside') return null
   const file = join(hooksDir, 'pre-push')
-  const isRecorded = log.entries.some(e => e.kind === 'prepush' && relative(e.file, file) === '')
+  const isRecorded = hooksOf(log).some(e => relative(e.file, file) === '')
   // A folder that leads off this machine's disks is not looked into.
   if (isRecorded || !(await localRealpath(file).catch(() => null)) || !existsSync(join(hooksDir, 'pre-push.local'))) return null
   // One that is not UTF-8 is not init's to the letter either: it is no reason to stop (T-126), as one that does not open is.
@@ -1707,23 +1714,58 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   return command ? { kind: 'prepush', file, command, at: ie.now, existed: await isMovedAside(file), project: ref.key } : null
 }
 
+/** Each project's own record of its pre-push hook. */
+const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
+
+/**
+ * The records of the other projects whose git still runs the hook `file` (T-140), as git says, asked in each; where it
+ * does not say, a project's record stands. One an older core wrote over the record of has none: it counts while git runs
+ * that hook for it and it has the alias, which goes with the hook (uninstall --hooks). It is given one, from now on.
+ */
+async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog): Promise<HookDone[]> {
+  const users: HookDone[] = []
+  for (const project of new Set(log.entries.flatMap(e => (e.project && e.project !== hook.project ? [e.project] : [])))) {
+    const own = hooksOf(log).find(e => e.project === project && relative(e.file, hook.file) === '')
+    const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
+    const folder = alias?.repo ?? log.entries.find(e => e.kind === 'text' && e.project === project)?.root
+    // A folder that leads off this machine's disks is not looked into.
+    const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
+    const hooksDir = isLocal ? await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], folder) : null
+    if (hooksDir ? relative(join(hooksDir, 'pre-push'), hook.file) !== '' || !(own || alias) : !own) continue
+    users.push(own ?? { ...hook, project, at: alias!.at, baseline: await remoteTips(folder!, ie.run) })
+  }
+
+  return users
+}
+
 /**
  * uninstall: undoes what init recorded for this project, the newest first, and the machine-wide changes (the program,
  * the MCP server, Claude Code's hooks, the skill) once no other project still uses them. `hooksOnly` takes out the
- * git hook and the alias alone (6.3). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
+ * git hook and the alias alone (6.3). A git hook other projects still run (a hooks folder they share) stays, and goes
+ * with the last of them (T-140). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
  * UnreadFileError while a file it would change cannot be (T-122): the program would go, and that file still start it.
  */
 export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options: { yes: boolean; hooksOnly: boolean }, say: (text: string) => void): Promise<number> {
   const log = await readLog(ie.env)
   const lost = ref && (await unrecordedHook(ref, ie, log))
   if (lost) log.entries.push(lost)
+  // Of a hooks folder several projects share, `entries` may have another project's record alone (T-140).
+  const records = hooksOf(log)
+  for (const own of records) if (own.project === ref?.key && !log.entries.some(e => e.kind === 'prepush' && e.project === own.project && e.file === own.file)) log.entries.push(own)
   const ofProject = (e: Done) => !!e.project && e.project === ref?.key
   const isHook = (e: Done) => e.kind === 'prepush' || e.kind === 'alias'
   const mine = log.entries.filter(e => ofProject(e) && (!options.hooksOnly || isHook(e)))
   const othersLeft = log.entries.some(e => e.project && !ofProject(e))
   const shared = options.hooksOnly || othersLeft ? [] : log.entries.filter(e => !e.project)
-  const chosen = [...mine, ...shared]
-  if (!chosen.length) {
+  /** This project's hooks that stay, for the other projects that run them. */
+  const staying = new Map<Done, HookDone[]>()
+  for (const entry of mine) {
+    const users = entry.kind === 'prepush' ? await otherUsersOf(entry as HookDone, ie, log) : []
+    if (users.length) staying.set(entry, users)
+  }
+  const stays = [...staying].map(([entry, users]) => ct('uninstall.hookShared', { file: (entry as HookDone).file, projects: users.map(e => basename(e.project!)).join(', ') }))
+  const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
+  if (!chosen.length && !staying.size) {
     say(ct('uninstall.nothing'))
 
     return 0
@@ -1735,6 +1777,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   }
   for (const entry of chosen) say(ct('uninstall.item', { what: describe(entry).split('\n')[0]! }))
   if (!options.yes) {
+    for (const line of stays) say(line)
     say(ct('uninstall.dryRun'))
 
     return 0
@@ -1743,7 +1786,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   // One change that cannot be undone stops none of the others, and the log is written either way: what failed stays
   // in it, so uninstall can be run again.
   const failed = new Set<Done>()
-  const notes: string[] = []
+  const notes: string[] = [...stays]
   for (const entry of order) {
     try {
       const note = await undo(entry, ie)
@@ -1758,7 +1801,20 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
       else notes.push(ct(entry.kind === 'text' || entry.kind === 'hooks' ? 'uninstall.failedPart' : 'uninstall.failedFile', { what, reason, file: entry.file }))
     }
   }
-  log.entries = log.entries.filter(e => !chosen.includes(e) || failed.has(e))
+  log.entries = log.entries.filter(e => !staying.has(e) && (!chosen.includes(e) || failed.has(e)))
+  const isUndone = (own: HookDone) => own.project === ref?.key && !log.entries.some(e => sameTarget(e, own) && e.project === own.project)
+  log.projectHooks = records.filter(own => !isUndone(own))
+  for (const [entry, users] of staying) {
+    const { file, existed } = entry as HookDone
+    const isOf = (e: Done): e is HookDone => e.kind === 'prepush' && relative(e.file, file) === ''
+    // A person's own hook that was moved aside for it goes back with the last of them, whoever moved it.
+    const heirs = users.map(user => ({ ...user, existed: !!(user.existed || existed) }))
+    log.projectHooks = [...log.projectHooks.filter(own => !isOf(own) || !heirs.some(heir => heir.project === own.project)), ...heirs]
+    // The file has its entry still: one of a project that uses it.
+    if (!log.entries.some(isOf)) log.entries.push(heirs[0]!)
+    else log.entries = log.entries.map(e => (isOf(e) ? (heirs.find(heir => heir.project === e.project) ?? e) : e))
+  }
+  if (!log.projectHooks.length) delete log.projectHooks
   await writeLog(ie.env, log)
   say(failed.size ? ct('uninstall.partly', { n: chosen.length - failed.size, left: failed.size }) : ct('uninstall.done', { n: chosen.length }))
   for (const note of notes) say(`! ${note}`)

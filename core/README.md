@@ -71,7 +71,7 @@ Run it in your project's folder, the same one where you ran `init`:
 ~/.project-pm/bin/project-pm-1.1.0 uninstall --yes
 ```
 
-(on Windows, `project-pm-1.1.0.exe`; the file name carries the version you installed). Every file goes back to how it was. `uninstall --hooks` removes only the git hook.
+(on Windows, `project-pm-1.1.0.exe`; the file name carries the version you installed). Every file goes back to how it was. `uninstall --hooks` removes only the git hook. Where several projects share one git hooks folder (`core.hooksPath`), the hook stays until the last project that uses it is uninstalled, and `uninstall` says so.
 
 ## npm version (later)
 
