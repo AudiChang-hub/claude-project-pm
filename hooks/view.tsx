@@ -1156,14 +1156,14 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
         {t(usage.battery && usage.battery.percent >= HOLD_BELOW ? 'power.heldStill' : 'power.heldTitle')}
       </Text>
       <Text size="footnote" wrap="wrap">
-        {t(usage.isPassing ? 'power.passing' : 'power.heldText')}
+        {t(usage.passedAt !== null ? 'power.passing' : 'power.heldText')}
       </Text>
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap="sm" rowGap="xs">
         <Box flexDirection="row" alignItems="center" columnGap="xs">
           {powerMode()}
           {powerSwitch()}
         </Box>
-        {!usage.isPassing && <Button key="power:pass" variant="secondary" label={t('power.pass')} onPress={() => letOnePass($, true)} />}
+        {usage.passedAt === null && <Button key="power:pass" variant="secondary" label={t('power.pass')} onPress={() => letOnePass($)} />}
       </Box>
     </Box>
   )

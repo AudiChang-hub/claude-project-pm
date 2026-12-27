@@ -160,14 +160,23 @@ export function cpuShare(before: { at: number; reading: Reading } | null, now: {
 
 // ── Power-saving mode ──
 
-/** Whether what a look at the battery said at `at` (ms) still counts `now`. When in doubt it does not: nothing is held for it. */
-export const isRecent = (at: number | null, now: number): boolean => at !== null && Math.abs(now - at) <= HOLD_KEPT_MS
+/** How far ahead of `now` a time may be that another window, or the look under way, has just written. */
+const SKEW_MS = 60_000
+
+/** Whether less than `ms` went by since `at`. A time still to come is none ago: the computer's clock was set back since. */
+export const isWithin = (at: number, now: number, ms: number): boolean => now >= at && now - at < ms
 
 /**
- * Whether new dispatches are held after a look at the battery, `wasHeld` before it (a hold still counting: isRecent). The hold begins below HOLD_BELOW and
- * only while the computer is known not to be plugged in; it ends at RESUME_AT, and at nothing else: plugging in does not
- * end it by itself, for a computer at work may take more than its charger gives. Plugged in and never held, any charge
- * will do.
+ * Whether what a look at the battery said at `at` (ms) still counts `now`. When in doubt it does not, and nothing is
+ * held for it: neither after a while, nor where the clock was set back.
+ */
+export const isRecent = (at: number | null, now: number): boolean => at !== null && at - now <= SKEW_MS && now - at <= HOLD_KEPT_MS
+
+/**
+ * Whether new dispatches are held after a look at the battery, `wasHeld` before it (a hold still counting: isRecent).
+ * The hold begins below HOLD_BELOW and only while the computer is known not to be plugged in; it ends at RESUME_AT:
+ * plugging in does not end it by itself, for a computer at work may take more than its charger gives. Plugged in and
+ * never held, any charge will do.
  */
 export function holdAfter(wasHeld: boolean, battery: Battery): boolean {
   if (battery.percent >= RESUME_AT) return false

@@ -33,11 +33,16 @@ type World = {
   started: string[]
   toasts: string[]
   config: Record<string, unknown>
-  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  /** The account's quota windows; null where the engine fails to say. */
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[] | null
+  /** The desktop app's sessions beside the PM's: an id, and a title. */
+  sessions?: { id: string; title: string }[]
   isOpen: boolean
   startFails?: boolean
   /** What the app answers a start_session, where it is no start. */
   answer?: { result: string; isError?: true }
+  /** What happens while a dispatch is on its way to start: it may throw. */
+  during?: () => unknown
   /** The /config row as every window sees it; undefined, for an engine that does not list it. */
   row?: boolean
   /** What the mod's store holds: at the start, and as the mod leaves it. */
@@ -79,7 +84,11 @@ function world(on: On, w: Partial<World> = {}): World {
   on('session.cwd', () => ({ value: PROJECT }))
   on('session.id', () => ({ value: 'recpm' }))
   on('session.info', () => ({ value: { transcriptPath: `${OWN}/recpm.jsonl`, platform: 'linux' } }) as never)
-  on('session.usage', () => ({ value: { startedAt: NOW, context: {}, rateLimits: made.limits } }) as never)
+  on('session.usage', () => {
+    if (!made.limits) throw new Error('no usage now')
+
+    return { value: { startedAt: NOW, context: {}, rateLimits: made.limits } } as never
+  })
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('tool.register', ($, e) => ({ value: { tool: `mcp__project-pm__${e.name}` } }))
   on('tool.list', () => ({ value: [] }))
@@ -148,21 +157,23 @@ function world(on: On, w: Partial<World> = {}): World {
   on('mcp.call', ($, e) => {
     const text = (value: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(value) }], isError: false } })
     if (e.tool === 'get_session') return text({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT })
-    if (e.tool === 'list_sessions') return text([])
+    if (e.tool === 'list_sessions') return text((made.sessions ?? []).map(one => ({ sessionId: one.id, title: one.title, cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(one.id.startsWith('local_new') ? NOW + HOUR : NOW - HOUR).toISOString() })))
 
     return { value: { content: [{ type: 'text' as const, text: 'unknown' }], isError: true } }
   })
-  on('tool.call', { tool: 'Agent' }, ($, e) => {
+  on('tool.call', { tool: 'Agent' }, async ($, e) => {
+    await made.during?.()
     if (made.startFails) return { deny: 'no such agent type' }
     made.started.push(String((e as unknown as { description: string }).description))
 
     return { result: { status: 'async_launched', isAsync: true, agentId: `a${made.started.length}` } } as never
   })
-  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, ($, e) => {
+  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e) => {
+    await made.during?.()
     if (made.answer) return made.answer as never
     made.started.push(String((e as unknown as { title: string }).title))
 
-    return { result: 'Started local_new' } as never
+    return { result: `Started local_new${made.started.length - 1}` } as never
   })
 
   return made
@@ -586,4 +597,194 @@ test('another session\'s hand-over that is held stays on the board as one to sta
   expect((await start()).deny).toBeUndefined()
   expect(w.started).toEqual([title])
   expect(await board()).not.toContain(t('board.attention.handoffPending', { title }))
+})
+
+// ── What a second look at it found: the clock, the pass, and the hand-overs to start ──
+
+/** A clock the test can also set back, as a computer's may be: `shift` ms are added to what it says. */
+function shiftedClock(on: On) {
+  const state = { shift: 0 }
+  const wrapped = ((name: string, hook: (...args: unknown[]) => unknown, ...rest: unknown[]) =>
+    (on as unknown as (...args: unknown[]) => unknown)(
+      name,
+      name === 'clock.now'
+        ? async (...args: unknown[]) => {
+            const said = (await hook(...args)) as { value: number }
+
+            return { ...said, value: said.value + state.shift }
+          }
+        : hook,
+      ...rest,
+    )) as unknown as On
+
+  return { clock: mock.clock(wrapped, { now: NOW }), state }
+}
+
+for (const back of [10 * 60_000, 3 * HOUR]) {
+  test(`the clock set back ${back / 60_000} minutes: the battery is read anew at a dispatch, and by the board (T-159)`, SAVING, async ($, on) => {
+    const { clock, state } = shiftedClock(on)
+    const w = world(on, { power: computer(45, 'Discharging') })
+    await $.session.start(START)
+    await clock.advance(2_000)
+    expect(await held($, 'T-06 at 45')).toBe(true)
+    const looks = w.looks
+    state.shift = -back
+    w.power = computer(100, 'Charging')
+    // The board's next round looks, and goes on from there.
+    await clock.advance(POLL)
+    expect(w.looks).toBe(looks + 1)
+    const ui = await pane($)
+    expect(await words(ui)).toContain('100%')
+    await ui.unmount()
+    await clock.advance(5 * 60_000)
+    expect(w.looks).toBeGreaterThan(looks + 2)
+    expect(await held($, 'T-06 at 100')).toBe(false)
+  })
+
+  test(`the clock set back ${back / 60_000} minutes with the board closed: no dispatch goes by the old charge (T-159)`, SAVING, async ($, on) => {
+    const { clock, state } = shiftedClock(on)
+    const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+    await $.session.start(START)
+    expect(await held($, 'T-06 at 45')).toBe(true)
+    state.shift = -back
+    w.power = computer(100, 'Charging')
+    await clock.advance(60_000)
+    expect(await held($, 'T-06 at 100')).toBe(false)
+    // Read a moment ago by the clock as it is now, it is not read again.
+    const looks = w.looks
+    expect(await held($, 'T-06 at once')).toBe(false)
+    expect(w.looks).toBe(looks)
+    // A hold from a time that has not come yet says nothing of now.
+    w.power = computer(45, 'Discharging')
+    await clock.advance(60_000)
+    expect(await held($, 'T-06 at 45 again')).toBe(true)
+    state.shift -= back
+    w.power = computer(60, 'Discharging')
+    await clock.advance(60_000)
+    expect(await held($, 'T-06 at 60')).toBe(false)
+  })
+}
+
+test('the clock set back, the records are read on as well (T-159)', ZH, async ($, on) => {
+  const { clock, state } = shiftedClock(on)
+  const w = world(on)
+  records(w.files)
+  await $.session.start(START)
+  await clock.advance(2_000)
+  state.shift = -3 * HOUR
+  w.reads.length = 0
+  w.files.set(`${OWN}/recpm.jsonl`, w.files.get(`${OWN}/recpm.jsonl`)! + line('msg_pm2', { input_tokens: 100 }))
+  await clock.advance(POLL)
+  expect(w.reads.length).toBe(1)
+})
+
+test('a pass goes with the hold it was given for: a new hold hours later is held (T-159)', SAVING, async ($, on) => {
+  const { clock, state } = shiftedClock(on)
+  const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  expect(await held($, 'T-06 at 45')).toBe(true)
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  state.shift += 20 * HOUR
+  expect(await held($, 'T-06 the next day')).toBe(true)
+  // Given for this hold, it passes, also where the PM takes a while and the hold goes on.
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  w.power = computer(60, 'Charging')
+  await clock.advance(20 * 60_000)
+  expect(await held($, 'T-06 passes')).toBe(false)
+  expect(await held($, 'T-06 again')).toBe(true)
+  // Given before anything was held, it does not wait for a hold for ever either.
+  w.power = null
+  await $.command.run({ command: 'pm', args: 'power off' } as never)
+  await $.command.run({ command: 'pm', args: 'power on' } as never)
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  w.power = computer(45, 'Discharging')
+  state.shift += 20 * HOUR
+  expect(await held($, 'T-06 much later')).toBe(true)
+})
+
+test('a pass is not given back once the mode was turned off, or the hold is over (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, row: true, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  const refused = { result: 'Not started: only a proposal is possible.' }
+  expect(await held($, 'T-06 at 45')).toBe(true)
+  // Turned off in another window while it was starting, and on again later.
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  w.answer = refused
+  w.during = () => {
+    w.row = false
+  }
+  expect((await session($, 'T-11 Banner')).deny).toBeUndefined()
+  w.during = undefined
+  w.row = true
+  expect((await session($, 'T-11 on again')).deny).toBeDefined()
+  // The battery came back while it was starting, and is low again a while later.
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  w.during = async () => {
+    w.power = computer(80, 'Charging')
+    await clock.advance(60_000)
+    w.during = undefined
+    await dispatch($, 'T-06 at 80')
+  }
+  expect((await session($, 'T-11 Banner')).deny).toBeUndefined()
+  w.power = computer(45, 'Discharging')
+  await clock.advance(60_000)
+  expect((await session($, 'T-11 low again')).deny).toBeDefined()
+})
+
+for (const tool of ['Agent', 'start_session'] as const) {
+  test(`a dispatch that throws gives the pass back, and throws on (${tool}) (T-159)`, SAVING, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+    const start = async (name: string) => (tool === 'Agent' ? await dispatch($, name) : await session($, name))
+    await $.session.start(START)
+    await clock.advance(1_000)
+    expect((await start('T-06 held')).deny).toBeDefined()
+    await $.command.run({ command: 'pm', args: 'power once' } as never)
+    w.during = () => {
+      throw new Error('the app went away')
+    }
+    let thrown: unknown = null
+    await start('T-06 throws').catch(err => {
+      thrown = err
+    })
+    expect(thrown).not.toBeNull()
+    w.during = undefined
+    expect((await start('T-06 passes')).deny).toBeUndefined()
+    expect(w.started).toEqual(['T-06 passes'])
+    expect((await start('T-06 again')).deny).toBeDefined()
+  })
+}
+
+test('the battery is said to be back only where it is (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  setLang('zh-TW')
+  expect(await held($, 'T-06 at 45')).toBe(true)
+  // The hold was forgotten: 60% is no return to 75.
+  w.power = computer(60, 'Discharging')
+  await clock.advance(31 * 60_000)
+  expect(await held($, 'T-06 at 60')).toBe(false)
+  expect(w.toasts.filter(text => text.includes('60%'))).toEqual([])
+  w.power = computer(80, 'Charging')
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 at 80')).toBe(false)
+  expect(w.toasts.filter(text => text.includes('80%'))).toEqual([])
+})
+
+test('the quota that cannot be read does not keep the board from seeing the mode turned off (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { row: true, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000 + POLL)
+  setLang('zh-TW')
+  w.limits = null
+  w.row = false
+  await clock.advance(POLL)
+  const ui = await pane($)
+  const text = await words(ui)
+  expect(text).toContain(t('power.modeOff'))
+  expect(text).not.toContain(t('power.heldTitle'))
+  await ui.unmount()
 })

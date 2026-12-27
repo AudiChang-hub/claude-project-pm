@@ -412,10 +412,10 @@ export type Meter = {
   lookedAt: number | null
   /** How much of the whole processor Claude's processes used between the last two looks, 0 to 100. */
   cpu: number | null
-  /** Power-saving mode (off unless the person turned it on), whether it holds new dispatches now, and whether the person let the next one through. */
+  /** Power-saving mode (off unless the person turned it on), whether it holds new dispatches now, and when the person let the next one through (null: not). */
   isSaving: boolean
   isHeld: boolean
-  isPassing: boolean
+  passedAt: number | null
   /** Where the project's last 7 days went, an estimate: whole percents, `reread` the share spent reading the context again. */
   rows: { kind: 'item' | 'pm' | 'other'; id?: number; percent: number; reread: number }[]
   /** What the records prove of why the largest is the largest; null for nothing. */

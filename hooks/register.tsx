@@ -60,7 +60,7 @@ import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
 import { pushCheckRound } from './pushcheck'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { POWER_ROW, changePower, dropHoldWhenOff, heldDispatch, letOnePass, meterRound, powerRowChanged, setPowerSaving } from './meter'
+import { POWER_ROW, changePower, dropHoldWhenOff, givePassBack, heldDispatch, meterRound, powerRowChanged, setPowerSaving } from './meter'
 import { renderBand, renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -342,9 +342,13 @@ export const register: Register = (on, options) => {
     // Power-saving mode: a new agent waits while the battery is low (meter.ts).
     const power = await heldDispatch($)
     if ('deny' in power) return { deny: power.deny }
-    const result = await next(made.input as unknown as typeof e)
     // Nothing started: the person's one pass is still good.
-    if (power.isPassed && (result.deny !== undefined || result.isError === true)) await letOnePass($, true).catch(() => undefined)
+    const giveBack = async () => power.pass && givePassBack($, power.pass).catch(() => undefined)
+    const result = await next(made.input as unknown as typeof e).catch(async (err: unknown) => {
+      await giveBack()
+      throw err
+    })
+    if (result.deny !== undefined || result.isError === true) await giveBack()
     if (result.deny === undefined && result.isError !== true) await startAgent($, made.input, result.result, str(input.tool_use_id) ?? '')
 
     return result
@@ -527,10 +531,17 @@ export const register: Register = (on, options) => {
   // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts). In
   // power-saving mode a new session waits while the battery is low (meter.ts); a hand-over among them is kept too.
   on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
-    const power = (await isPmCall($, e.agentId)) ? await heldDispatch($, str((e as unknown as Record<string, unknown>).prompt)) : { isPassed: false }
-    const result = 'deny' in power ? { deny: power.deny } : await next(e)
+    const power = (await isPmCall($, e.agentId)) ? await heldDispatch($, str((e as unknown as Record<string, unknown>).prompt)) : { pass: null }
     // Nothing started (a proposal is no start either): the person's one pass is still good.
-    if ('isPassed' in power && power.isPassed && isUnstarted(result)) await letOnePass($, true).catch(() => undefined)
+    const giveBack = async () => 'pass' in power && power.pass && givePassBack($, power.pass).catch(() => undefined)
+    const result =
+      'deny' in power
+        ? { deny: power.deny }
+        : await next(e).catch(async (err: unknown) => {
+            await giveBack()
+            throw err
+          })
+    if (isUnstarted(result)) await giveBack()
     if (e.agentId === undefined) await afterStartSession($, e as unknown as Record<string, unknown>, result).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
 
     return result
