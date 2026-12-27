@@ -1466,4 +1466,39 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  const olderSince = isEn
+    ? { maybe: /Someone may have set the project up with the older core since: press Update to bring it to the new one\./, noUse: /would change nothing/ }
+    : { maybe: /可能是之後有人用舊版核心設定過這個專案，按「更新」就會換成新版/, noUse: /再跑一次也不會不同/ }
+  for (const how of ['by itself', 'by a press'] as const) {
+    after(`an older core that set the project up again after an update ${how}: the card does not say that another run is of no use, and a press of Update brings it back`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const [oldMcp, oldHook] = olderLog.entries as [object, object]
+      let at = NOW
+      const w = world(on, {
+        sessions: how === 'by a press' ? busyOne() : [row('local_a')],
+        core: argv => {
+          w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
+
+          return said(argv[0] === 'update' ? { state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] } : { changes: [], notes: [], failed: [] })
+        },
+      })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      if (how === 'by a press') await ui.press({ key: 'setup:apply' })
+      expect([w.runs.length, await isShown(ui, how === 'by a press' ? upgraded : texts.done)]).toEqual([1, true])
+      w.sessions = [row('local_a')]
+      at = NOW + 7 * MINUTE
+      w.files.set(LOG, logAt([oldMcp, at], [oldHook, at]))
+      await pass(clock, 6 * MINUTE)
+      // No other one by itself, as before.
+      expect([w.runs.length, await isShown(ui, third.still), await isShown(ui, olderSince.maybe), await isShown(ui, olderSince.noUse)]).toEqual([1, true, true, false])
+      at = NOW + 13 * MINUTE
+      await ui.press({ key: 'setup:apply' })
+      await pass(clock, 6 * MINUTE)
+      expect([w.runs.length, await isShown(ui, upgraded), await isShown(ui, third.still)]).toEqual([2, true, false])
+      await ui.unmount()
+    })
+  }
 }

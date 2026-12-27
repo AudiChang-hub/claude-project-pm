@@ -425,8 +425,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     return LOOK_MS
   }
   /**
-   * An update to this version ran, and the project is older by the log all the same (a setting it cannot reach, say):
-   * whatever the reason, the next one would do no better, so it stops there for this version (T-125).
+   * An update to this version ran, and the project is older by the log all the same (a setting it cannot reach, say, or
+   * an older core that set the project up again since): whatever the reason, none is made by itself any more for this
+   * version (T-125), and the card says what may be done (T-138).
    */
   const isStillOlder = (stands = from, notes: string[] = [], at = now) => stop({ state: 'failed', from: stands, at, lines: notes.length ? [t('setup.notes'), ...notes] : [], tries: MAX_TRIES, nextAt: at + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
   const card = await read($, setup)

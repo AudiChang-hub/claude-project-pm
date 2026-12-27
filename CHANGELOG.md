@@ -12,6 +12,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - Where an automatic update could not put something back, the setup card goes on saying where the original is kept after a second one that failed put all of its own back, and after you press **Update** and it works. The line went from the card in both cases, though the copy was still there (T-138).
+- Where someone sets a project up with an older core again after an update, the setup card no longer says that running the update again would change nothing and asks you to report it. It says that this may be why, and that **Update** brings the project back; only where it says the same after that is it to be reported (T-138).
 
 ## [1.8.0] - 2026-12-27
 
