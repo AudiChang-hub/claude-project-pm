@@ -122,12 +122,14 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
 
         return (await lookedInto(change.file))?.includes(START) ? null : ct('update.askGone')
       case 'prepush': {
-        const old = agreed('prepush', e => isSame(e.file, change.file))
-        if (!old) return ct('update.askNew')
+        // Several projects may share a hooks folder (core.hooksPath), and init keeps one record of the file: that of the
+        // project set up last. Whichever it names, what is there was agreed to (T-137).
+        const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isSame(e.file, change.file) ? [e.command] : []))
+        if (!olds.length) return ct('update.askNew')
         const now = await lookedInto(change.file)
         if (!now?.includes(SH_START)) return ct('update.askGone')
 
-        return isCheckOf(now, [old.command, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
+        return isCheckOf(now, [...olds, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
       }
       case 'alias': {
         const old = agreed('alias', e => e.repo === change.repo)

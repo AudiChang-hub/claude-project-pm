@@ -698,6 +698,64 @@ for (const lang of LANGS) {
       for (const failed of [[], ['Acme: why'], [ct('init.brokenLink', { reason: 'Acme' })], ['Acme: why', ct('init.rolledBackPartly', { left: ct('init.rolledBack') })]]) assert.ok(!isAllPutBack(failed), failed.join())
     })
 
+    // ── A hooks folder several projects share, and what a press of Update writes over (T-137) ──
+
+    describe('a git hooks folder that two projects share', () => {
+      let other: ProjectRef
+      const shared = () => join(w.root, 'acme-hooks')
+      const sharedHook = () => join(shared(), 'pre-push')
+      beforeEach(async () => {
+        const blog = join(w.root, 'acme-blog')
+        for (const dir of [shared(), blog]) mkdirSync(dir)
+        git(blog, 'init', '-q')
+        for (const repo of [w.repo, blog]) git(repo, 'config', 'core.hooksPath', shared())
+        other = (await resolveProject(blog))!
+        await setUpOlder()
+        await setUpOlder(other)
+        // The one set up last has the only record of that file.
+        assert.deepEqual((await pushEntries()).map(e => [e.file, e.project]), [[sharedHook(), other.key]])
+      })
+
+      test('it was agreed to, whichever of them the record names: neither is asked about it', async () => {
+        for (const at of [ref, other]) {
+          const out = await update(at, ie())
+          assert.deepEqual([out.state, out.lines], ['updated', []], JSON.stringify(out))
+        }
+        assert.ok(readFileSync(sharedHook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+      })
+
+      test('a check line someone changed there is asked about all the same, and so is one of a program no record names', async () => {
+        const was = readFileSync(sharedHook(), 'utf8')
+        for (const now of [was.replace(/\| (.* check pre-push)/, '| timeout 60 $1'), was.replaceAll(`project-pm-${OLD}.exe`, 'project-pm-1.1.0.exe')]) {
+          assert.notEqual(now, was)
+          writeFileSync(sharedHook(), now)
+          const lines = await holds('ask')
+          assert.ok(lines.length === 1 && lines[0]!.includes(sharedHook()) && lines[0]!.includes(checkAsked()), lines.join('\n'))
+        }
+      })
+
+      test('one taken out of there is not put back without asking', async () => {
+        unlinkSync(sharedHook())
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(ct('update.askGone')), lines.join('\n'))
+      })
+
+      test('that another project agreed to its own hooks folder says nothing of this one\'s', async () => {
+        const log = await readLog(w.env)
+        const own = join(other.path, '.git', 'hooks', 'pre-push')
+        await writeLog(w.env, { ...log, entries: log.entries.map(e => (e.kind === 'prepush' ? { ...e, file: own } : e)) })
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(sharedHook()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
+      })
+
+      test('nor does its record speak for this project\'s other settings', async () => {
+        const log = await readLog(w.env)
+        await writeLog(w.env, { ...log, entries: log.entries.filter(e => !(e.kind === 'text' && e.project === ref.key)) })
+        const lines = await holds('ask')
+        assert.ok(lines.length === 1 && lines[0]!.includes(claudeMd()) && lines[0]!.includes(ct('update.askNew')), lines.join('\n'))
+      })
+    })
+
     // ── The program itself, from an older version to this one ──
 
     test('a made-up older program sets a test project up, and the newer one updates it from the command line', { timeout: 120_000 }, async t => {
