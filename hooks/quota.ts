@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Me, PendingHandoff, ProjectFile, Session, Sessions, Track } from '../types'
+import type { Me, ProjectFile, Session, Sessions, Track } from '../types'
 import { MGMT, askMine, changeMine, claim, dataDir, getMine, identify, openProject, readCopy, reason, sameJson, str, textOf } from './actions'
 import {
   COMPACT_DELAY_MS,
@@ -32,7 +32,7 @@ import {
   withoutAutoCompact,
 } from './context'
 import type { ContextMark, UsageLike } from './context'
-import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName } from './sessions'
+import { clip, handoverSourceOf, isHandoffSettled, projectKey, sessionName, withPendingHandoff, withoutStartedHandoff } from './sessions'
 import type { BoardInput } from './sessions'
 import { projectIn } from './projectfile'
 import { fromBase64 } from './sha256'
@@ -373,10 +373,15 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   const id = isRefused ? null : startedIdOf(answer)
   const isOwn = handoverFromOf(prompt) === self.id
   const now = await $.clock.now()
+  // The session it comes from, recorded so that its own activity is never taken for the new one's (T-60).
+  const list = (await read($, sessions)).list.filter(one => projectKey(one.cwd) === self.projectKey)
+  const project = (await read($, projects))[self.projectKey]
+  const from = handoverSourceOf({ title, prompt }, list, await read($, tracks), project?.ledger ?? [], getMine()?.handoffAsked, self.id)
+  const brief = { title, prompt, ...(from ? { from } : {}) }
   // Started, with a local id or without one (a cloud session; T-60): not a hand-over to start again.
   if (!isUnstarted(result)) {
     await changeMine($, track => {
-      const pending = (track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt && one.title !== title)
+      const pending = withoutStartedHandoff(track.pendingHandoffs ?? [], brief, id)
       const next: Track = { ...track, pendingHandoffs: pending }
       if (!pending.length) delete next.pendingHandoffs
       if (isOwn && id) next.selfHandoff = { ...(track.selfHandoff ?? { at: now, tokens: track.context?.tokens ?? 0 }), to: id }
@@ -387,12 +392,7 @@ export async function afterStartSession($: EngineInterface, input: Record<string
     return
   }
   if (isOwn || !isHandoverBrief(prompt)) return
-  // The session it comes from, recorded so that its own activity is never taken for the new one's (T-60).
-  const list = (await read($, sessions)).list.filter(one => projectKey(one.cwd) === self.projectKey)
-  const project = (await read($, projects))[self.projectKey]
-  const from = handoverSourceOf({ title, prompt }, list, await read($, tracks), project?.ledger ?? [], getMine()?.handoffAsked, self.id)
-  const entry: PendingHandoff = { title, prompt, at: now, ...(from ? { from } : {}) }
-  await changeMine($, track => ({ ...track, pendingHandoffs: [...(track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt), entry] }))
+  await changeMine($, track => ({ ...track, pendingHandoffs: withPendingHandoff(track.pendingHandoffs ?? [], { ...brief, at: now }) }))
 }
 
 /** How long a hand-over may wait to start before it is dropped as stale (T-60): its work items stay on the ledger. */

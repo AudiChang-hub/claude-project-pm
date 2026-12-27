@@ -788,3 +788,93 @@ test('the quota that cannot be read does not keep the board from seeing the mode
   expect(text).not.toContain(t('power.heldTitle'))
   await ui.unmount()
 })
+
+type Kept = { title: string; prompt: string; from?: string }
+const pendingOf = (w: World) => ((JSON.parse(w.files.get(`${DIR}/sessions/local_pm.json`) ?? '{}') as { pendingHandoffs?: Kept[] }).pendingHandoffs ?? [])
+const REST = '再做剩下的橫幅：手機版的倒數、關閉按鈕、和活動結束後自動下架。'.repeat(30)
+const BRIEF = { title: 'T-11 首頁節慶橫幅', prompt: `交接：先讀 C:/acme/notes/t11-handover.md，${REST}` }
+
+// Held by the battery, or refused by the app because a turn another session's message started asked for it (T-60).
+for (const why of ['the battery', 'the app'] as const) {
+  const refuse = (w: World) => {
+    if (why === 'the battery') w.power = computer(45, 'Discharging')
+    else w.answer = { result: 'Not started: only a proposal is possible.', isError: true }
+  }
+  const allow = async (w: World, clock: { advance: (ms: number) => Promise<void> }) => {
+    w.power = computer(90, 'Charging')
+    w.answer = undefined
+    await clock.advance(60_000)
+  }
+
+  test(`a hand-over tried again in other words, or cut short, is still one to start (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { isOpen: false })
+    await $.session.start(START)
+    await clock.advance(1_000)
+    refuse(w)
+    const tries: [title: string, prompt: string][] = [
+      [BRIEF.title, BRIEF.prompt],
+      // As the PM is shown it: cut at 600 characters.
+      [BRIEF.title, `${BRIEF.prompt.slice(0, 599)}…`],
+      [BRIEF.title, '這是交接。筆記在 C:\\acme\\notes\\t11-handover.md，讀完接著做橫幅。'],
+      [BRIEF.title, '交接筆記：/c/acme/notes/t11-handover.md，另外參考 docs/banner-spec.md。'],
+      [BRIEF.title, '接手 T-11 的交接，把橫幅做完。'],
+      ['T-11 節慶橫幅（接手）', '交接：讀 notes/t11-handover.md 後繼續。'],
+    ]
+    for (const [title, prompt] of tries) {
+      await session($, title, prompt)
+      expect(pendingOf(w).length).toBe(1)
+      // What says where its notes are is not lost to a shorter one.
+      expect(pendingOf(w)[0]!.prompt).toMatch(/t11-handover\.md/)
+    }
+    // Started in still other words, nothing is left to start again.
+    await allow(w, clock)
+    await session($, BRIEF.title, '交接：讀 C:/acme/notes/t11-handover.md。')
+    expect(w.started).toEqual([BRIEF.title])
+    expect(pendingOf(w)).toEqual([])
+  })
+
+  test(`hand-overs of other notes or another session stay apart, though named alike, until each is started (refused by ${why}) (T-159)`, SAVING, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { isOpen: false, sessions: [{ id: 'local_a', title: '橫幅 A' }, { id: 'local_b', title: '橫幅 B' }] })
+    await $.session.start(START)
+    await clock.advance(1_000)
+    refuse(w)
+    const title = '橫幅第二輪'
+    const briefs: [title: string, prompt: string][] = [
+      // Other notes, of the same title.
+      [title, '交接：先讀 C:/acme/notes/banner-1.md 再繼續。'],
+      [title, '交接：先讀 C:/acme/notes/banner-2.md 再繼續。'],
+      // Another session's, of the same title, each named in its brief.
+      ['結帳第二輪', '交接自 local_a：把剩下的做完。'],
+      ['結帳第二輪', '交接自 local_b：把剩下的做完。'],
+      // The same words and the same project rules, of another title.
+      ['T-06 稅額', '交接：先讀 CLAUDE.md，再把剩下的做完。'],
+      ['T-07 優惠券', '交接：先讀 CLAUDE.md，再把剩下的做完。'],
+      // One set of notes for two work items.
+      ['T-08 發票', '交接：先讀 C:/acme/notes/split.md。'],
+      ['T-09 報表', '交接：先讀 C:/acme/notes/split.md。'],
+    ]
+    const prompts = () => pendingOf(w).map(one => `${one.title}|${one.prompt}`).sort()
+    const all = briefs.map(one => one.join('|')).sort()
+    for (const [name, prompt] of briefs) await session($, name, prompt)
+    expect(prompts()).toEqual(all)
+    // Tried again, there are no more of them, and no fewer.
+    for (const [name, prompt] of briefs) await session($, name, prompt)
+    expect(prompts()).toEqual(all)
+    // One that could be either of two changes neither.
+    await session($, title, '交接：把橫幅做完。')
+    expect(prompts()).toEqual(all)
+    // Each start takes its own off the list alone; the new session, listed and at work since, does not settle the other.
+    await allow(w, clock)
+    for (const [i, [name, prompt]] of briefs.entries()) {
+      await session($, name, prompt)
+      w.sessions = [...w.sessions!, { id: `local_new${i}`, title: name }]
+      await clock.advance(POLL + 1_000)
+      const left = briefs.slice(i + 1)
+      expect(prompts()).toEqual(left.map(one => one.join('|')).sort())
+      const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+      for (const [other] of left) expect(board).toContain(t('board.attention.handoffPending', { title: other }))
+    }
+  })
+}

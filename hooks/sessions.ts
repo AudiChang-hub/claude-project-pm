@@ -1865,10 +1865,13 @@ export function quotaAttention(input: BoardInput, rows: { one: Session; track: T
 export function isHandoffSettled(one: PendingHandoff, input: BoardInput): boolean {
   const title = one.title.trim()
   const sessions = [...(input.everyone ?? input.sessions), ...input.sessions, ...(input.archived ?? [])]
-  // The session the hand-over comes from (recorded with it, T-60, or named by a PM's brief) is not the new one.
-  const from = one.from ?? handoverFromOf(one.prompt)
+  // The session the hand-over comes from (recorded with it, T-60, or named by a PM's brief) is not the new one; nor are
+  // those of another hand-over of the same title: where that comes from, and what was started for it (T-159).
+  const pm = input.pmId ? input.tracks[input.pmId] : undefined
+  const alike = (pm?.pendingHandoffs ?? []).filter(other => other.title.trim() === title)
+  const known = [one.from ?? handoverFromOf(one.prompt), ...(one.others ?? []), ...alike.map(other => other.from)]
   const isStarted = sessions.some(s => {
-    if ((input.pmId && isSameId(s.id, input.pmId)) || (from && isSameId(s.id, from))) return false
+    if ((input.pmId && isSameId(s.id, input.pmId)) || known.some(id => !!id && isSameId(id, s.id))) return false
     const track = input.tracks[s.id]
     const named = [s.title, track?.title].some(name => name?.trim() === title)
     const activeAt = Math.max(Date.parse(s.lastActivityAt) || 0, track?.turnAt ?? 0, track?.reportAt ?? 0)
@@ -1920,6 +1923,89 @@ export function handoverSourceOf(
     one(handing) ??
     one(others.filter(isTitled))
   )
+}
+
+/** Files a brief may name that are the project's rules, not the notes of one hand-over. */
+const PROJECT_DOC = /(?:^|[/ ])(?:claude|agents|contributing|changelog|readme(?:\.[\w-]+)?)\.md$|(?:guideline|準則)[^/]*$/
+
+/** The notes a brief names, as paths alike however they are written: `C:\notes\t12.md` and `c:/notes/t12.md`. */
+function notesIn(prompt: string): string[] {
+  const paths = prompt.replace(/\\+/g, '/').match(/(?:[a-z]:\/[^\n"'`<>|*?:，。；、「」]*?|[^\s"'`<>|*?:，。；：、「」『』（）()]+?)\.(?:md|txt)\b/gi) ?? []
+
+  return [...new Set(paths.map(path => path.toLowerCase().replace(/^[~.]\//, '').replace(/^(?:\/mnt)?\/([a-z])\//, '$1:/')))].filter(path => !PROJECT_DOC.test(path))
+}
+
+/** One of them written short (`notes/t12.md`) is the same file. */
+const isSamePath = (a: string, b: string) => a === b || [` ${a}`, `/${a}`].some(end => b.endsWith(end)) || [` ${b}`, `/${b}`].some(end => a.endsWith(end))
+const holdsAll = (a: string[], b: string[]) => b.every(path => a.some(other => isSamePath(path, other)))
+/** Work items both name, but none in common. */
+const areOtherItems = (a: string, b: string) => {
+  const [some, others] = [itemCodesIn(a), itemCodesIn(b)]
+
+  return some.length > 0 && others.length > 0 && !some.some(code => others.includes(code))
+}
+
+type Brief = Pick<PendingHandoff, 'title' | 'prompt' | 'from'>
+
+/**
+ * Whether two briefs are of one hand-over, one of them perhaps cut short or put in other words (T-159). What tells two
+ * apart is where they come from: another session, other notes, or other work items make them two, whatever their titles.
+ * Else one title makes them one; and under two titles, the same notes do, or notes they share where both titles name
+ * the same work item.
+ */
+function isSameHandoff(a: Brief, b: Brief): boolean {
+  const isTitled = a.title.trim().toLowerCase() === b.title.trim().toLowerCase()
+  if (isTitled && flat(a.prompt) === flat(b.prompt)) return true
+  if (a.from && b.from && !isSameId(a.from, b.from)) return false
+  if (areOtherItems(a.title, b.title) || areOtherItems(`${a.title} ${a.prompt}`, `${b.title} ${b.prompt}`)) return false
+  const [notes, others] = [notesIn(a.prompt), notesIn(b.prompt)]
+  const [isIn, isAround] = [holdsAll(others, notes), holdsAll(notes, others)]
+  if (notes.length && others.length && !isIn && !isAround) return false
+
+  if (isTitled) return true
+  const isOneItem = itemCodesIn(a.title).some(code => itemCodesIn(b.title).includes(code))
+
+  return notes.length > 0 && others.length > 0 && (isOneItem || (isIn && isAround))
+}
+
+/** Whether `text` is the beginning of `whole`, cut short with an ellipsis, as the PM is shown a long brief. */
+function isCutOf(text: string, whole: string): boolean {
+  const bare = flat(text).replace(/(?:…|\.{3})$/, '')
+
+  return bare !== flat(text) && bare.length >= 40 && flat(whole).startsWith(bare)
+}
+
+/** Which of the hand-overs the PM holds `brief` is of; `isUnsure` where it may be any of several that are not one. */
+export function heldHandoffsOf(brief: Brief, held: readonly PendingHandoff[]): { same: PendingHandoff[]; isUnsure: boolean } {
+  const same = held.filter(one => isSameHandoff(brief, one))
+  if (same.every(one => same.every(other => isSameHandoff(one, other)))) return { same, isUnsure: false }
+  const whole = same.filter(one => flat(one.prompt) === flat(brief.prompt) || isCutOf(brief.prompt, one.prompt))
+
+  return whole.length === 1 ? { same: whole, isUnsure: false } : { same: [], isUnsure: true }
+}
+
+/**
+ * The PM's hand-overs to start, with one more that was not started. One held already is replaced, not listed twice; the
+ * fuller brief of the two is kept, so that where the notes are is not lost. Where it may be any of several, those say it.
+ */
+export function withPendingHandoff(held: readonly PendingHandoff[], entry: PendingHandoff): PendingHandoff[] {
+  const { same, isUnsure } = heldHandoffsOf(entry, held)
+  if (isUnsure) return [...held]
+  const fuller = same.find(one => isCutOf(entry.prompt, one.prompt) || !holdsAll(notesIn(entry.prompt), notesIn(one.prompt)))
+  const from = entry.from ?? same.find(one => one.from)?.from
+  const others = [...new Set(same.flatMap(one => one.others ?? []))]
+
+  return [...held.filter(one => !same.includes(one)), { ...entry, prompt: fuller?.prompt ?? entry.prompt, ...(from ? { from } : {}), ...(others.length ? { others } : {}) }]
+}
+
+/** The PM's hand-overs left to start once `brief` was started, as session `id` where that is known: another of its title is still to start. */
+export function withoutStartedHandoff(held: readonly PendingHandoff[], brief: Brief, id: string | null): PendingHandoff[] {
+  const { same } = heldHandoffsOf(brief, held)
+  const theirs = [id, brief.from, ...same.map(one => one.from)].filter(one => typeof one === 'string')
+
+  return held
+    .filter(one => !same.includes(one))
+    .map(one => (theirs.length && one.title.trim() === brief.title.trim() ? { ...one, others: [...new Set([...(one.others ?? []), ...theirs])] } : one))
 }
 
 /** How long a done agent stays on the board before it folds away (include_done shows it). */
