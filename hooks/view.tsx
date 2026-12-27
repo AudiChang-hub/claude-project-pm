@@ -15,7 +15,7 @@ import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJso
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { openWebBoard } from './webboard'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, checkSetup, removeSetup, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
@@ -941,6 +941,10 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           {line.text}
         </Text>
       ))
+    /** What a press here agrees to: what this card, as it is drawn now, asks about (T-137). */
+    const listed = asks ?? (own?.state === 'ask' ? own.lines : [])
+    /** Where something of the person's is kept since an earlier failure, unless the card says so already (T-137). */
+    const before = isFailed ? saidIn(setupNow.notes).slice(1).filter(line => ![...setupNow.failed, ...(own?.lines ?? [])].includes(line)) : []
     const readyText = () => {
       if (!upgrade) return t('setup.intro')
       if (asks) return t('setup.upgradeAsk', upgrade)
@@ -1004,11 +1008,16 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               {line}
             </Text>
           ))}
+        {before.length > 0 && (
+          <Text key="setup-before" size="caption" wrap="wrap">
+            {[t('auto.saidBefore'), ...before].join('\n')}
+          </Text>
+        )}
         {isFailed && autoTexts()}
         {(phase === 'ready' || phase === 'applying' || canRetry || hasNews) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
             {(phase === 'ready' || hasNews) && !isApplying && (
-              <Button key="setup:apply" variant="primary" label={asks ? t('setup.upgradeAnyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined)} />
+              <Button key="setup:apply" variant="primary" label={asks ? t('setup.upgradeAnyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined, listed)} />
             )}
             {phase === 'applying' && (
               <Text size="footnote" dimColor>
