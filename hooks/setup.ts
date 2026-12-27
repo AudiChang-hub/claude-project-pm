@@ -15,7 +15,7 @@ import type { AutoUpdate, Notice, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
-import { installedCoreVersion, isAllPutBack, isOlderVersion } from './coreversion'
+import { installedCoreVersion, isAllPutBack, isNews, isOlderVersion } from './coreversion'
 import { Sha256, fromBase64 } from './sha256'
 import { isPlainProgram } from './webboard'
 
@@ -605,6 +605,8 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     return { out: ran ? jsonOf(ran.stdout) : null, exitCode: ran?.exitCode }
   }
   let isUpdated = false
+  /** What the core has to say of an update that worked: something it left alone, say. */
+  let news: string[] = []
   if ((await read($, setup)).upgrade) {
     const first = await run(['update'])
     if (!first) return
@@ -624,6 +626,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     // Someone at work holds an automatic update up, not the person's own; the core says so only once there is nothing
     // to ask about. Another window at the settings is no such thing: nothing was looked at yet.
     if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', lines)
+    if (isUpdated) news = texts(first.out?.notes)
   }
   if (!isUpdated) {
     // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.
@@ -631,8 +634,10 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     if (!second) return
     const failed = texts(second.out?.failed)
     if (!second.out || failed.length || second.exitCode !== 0) return stop('init', failed)
+    news = texts(second.out.notes)
   }
-  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: said, error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  // As the automatic update does (T-137). A first setup had its notes on the card before the press.
+  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: s.upgrade ? notesOf(news.filter(isNews), said) : said, error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }

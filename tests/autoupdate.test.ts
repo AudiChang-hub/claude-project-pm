@@ -1919,6 +1919,27 @@ for (const lang of ['zh-TW', 'en'] as const) {
     })
   }
 
+  const HOOK_LEFT = 'Acme: the check line of pre-push is not known, so it was left alone'
+  const MOD_IS_HERE = isEn ? 'Project PM\'s desktop mod (1.1 or later) is installed here: it uses the core\'s tools' : '這台電腦裝了 Project PM 的桌面版 mod（1.1 以上）：它會改用這裡加入的核心工具'
+  for (const [how, first] of [
+    ['made by the look itself', { state: 'updated', lines: [], notes: [HOOK_LEFT] }],
+    ['with someone at work', { ...busy, notes: ['Acme: of the look alone'] }],
+    ['agreed to', question],
+  ] as const) {
+    asking(`an update that worked (${how}) says what the core left alone, as the automatic one does`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { core: argv => (done(w), argv[0] === 'update' ? (w.files.set(LOG, JSON.stringify(first.state === 'updated' ? newerLog : olderLog)), said(first)) : said({ changes: [], notes: [MOD_IS_HERE, HOOK_LEFT], failed: [] })) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      if (how === 'agreed to') await ui.press({ key: 'setup:apply' })
+      // Nothing but that: not what was asked, nor that the mod is there, which is no news.
+      expect([await isShown(ui, upgraded), await isShown(ui, `${texts.notes}\n${HOOK_LEFT}`)]).toEqual([true, true])
+      await ui.unmount()
+    })
+  }
+
   asking('where the original is kept, as a failed press says it, is still said after Try again, after another failure, and once it is updated', false, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const answers = [said({ state: 'failed', lines: [WHY, SAVED], notes: [] }, 1), said({ state: 'failed', lines: ['Acme: a second reason', PUT_BACK], notes: [] }, 1)]
