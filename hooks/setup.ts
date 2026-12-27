@@ -466,17 +466,25 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
 }
 
 /** Why a command did not start, by the code in the engine's own words (`… failed to start: EPERM: …`); null where it did start (its time was up, say). */
-const startFailure = (error: unknown): string | null => /\bfailed to start: (E[A-Z]+)\b/.exec(error instanceof Error ? error.message : String(error))?.[1] ?? null
+const startFailure = (error: unknown): string | null => /\bfailed to start: (E[A-Z]+|UNKNOWN)\b/.exec(error instanceof Error ? error.message : String(error))?.[1] ?? null
 
 /**
  * Runs the core as runCore does, and says apart that the system would not let it start (T-164): Windows' Smart App
  * Control, an antivirus or a policy. Trying again does not help there, as it may where the program was only in use.
+ *
+ * An antivirus may also take the program away as it is started: Windows then gives an exit code like any other, so that
+ * it said nothing and its file is gone tells. Not where the core's install lock is there: it was at work by then, and
+ * may have changed something.
  */
 async function startCore($: EngineInterface, program: string, args: string[], projectPath: string) {
   try {
-    return { ran: await $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INSTALL_MS }), isRefused: false }
+    const ran = await $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INSTALL_MS })
+    const isThere = async (file: string) => $.fs.exists(file).catch(() => true)
+    const isRefused = ran.exitCode !== 0 && !jsonOf(ran.stdout) && !(await isThere(program)) && !(await isThere(`${await coreHome($)}/install-log.json.lock`))
+
+    return { ran, isRefused }
   } catch (error) {
-    return { ran: null, isRefused: /^(EPERM|EACCES|EUNKNOWN|ENOEXEC)$/.test(startFailure(error) ?? '') }
+    return { ran: null, isRefused: /^(EPERM|EACCES|E?UNKNOWN|ENOEXEC)$/.test(startFailure(error) ?? '') }
   }
 }
 
@@ -672,8 +680,7 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   if (!(await step())) return
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
-  // Gone as it was started: an antivirus took it away.
-  if (!out) return stop(isRefused || !(await $.fs.exists(program).catch(() => true)) ? 'cannotRun' : 'init')
+  if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   // Git was asked before the download, and did not say that: the core only got no answer from it.
   if (out.error === 'notGit') return stop('gitUnclear')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null

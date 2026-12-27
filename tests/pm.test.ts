@@ -7742,19 +7742,21 @@ for (const lang of ['zh-TW', 'en'] as const) {
     lang === 'en'
       ? {
           notGit: 'This folder isn’t a git project yet, and Project PM needs one (git keeps the history of your files). To use this folder, paste this to Claude in this session: “Make this folder a git project.” Then press Try again. If your project is in another folder, open a session there instead.',
-          noGit: 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (the choices it suggests are fine). Then quit Claude completely, open it again and press Try again here.',
+          noGit: 'No working git was found on this computer, and Project PM needs it. If your Mac shows a window that offers to install it, just press Install; otherwise get it from https://git-scm.com and install it (the choices it suggests are fine). Once it is installed, quit Claude completely, open it again and press Try again here.',
           gitUnclear: 'Git didn’t say whether this folder is a git project, so nothing was set up or changed. Paste this to Claude in this session: “Run git status in this project’s folder and tell me in plain words what is wrong and how to fix it.” Once it is fixed, press Try again.',
           cannotRun: 'The program was downloaded and checked, but this computer won’t run it. The reason may be Windows’ Smart App Control, an antivirus or your company’s rules. Nothing was changed, and trying again usually won’t help. Please don’t turn a protection off for this; if someone manages this computer, ask them whether the program can be allowed. The board and the work list here still work.',
           init: 'Setup didn’t finish. Please try again.',
           remove: 'Removing setup didn’t finish. Please try again.',
+          update: 'The update didn’t finish. Here is why, and how things stand now; you can try again.',
         }
       : {
           notGit: '這個資料夾還不是 git 專案（git 會保存檔案的修改紀錄），Project PM 只能設定在 git 專案裡。要用這個資料夾的話，把這句話貼給這個 Session 的 Claude：「請把這個資料夾變成 git 專案。」做好後按「重試」。專案在別的資料夾的話，請改在那裡開 Session。',
-          noGit: '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（照它建議的選項就好），然後完全關閉 Claude 再重新開啟，回到這裡按「重試」。',
+          noGit: '這台電腦找不到可以用的 git，而 Project PM 需要它。Mac 如果跳出安裝視窗，按「安裝」就好；沒有的話，請到 https://git-scm.com 下載並安裝（照它建議的選項就好）。裝完後，完全關閉 Claude 再重新開啟，回到這裡按「重試」。',
           gitUnclear: 'git 沒有說這個資料夾是不是 git 專案，所以還沒有設定，什麼都沒有改。把這句話貼給這個 Session 的 Claude：「請在這個專案的資料夾執行 git status，用白話告訴我哪裡有問題、該怎麼處理。」處理好後按「重試」。',
           cannotRun: '程式已經下載並核對無誤，但這台電腦不讓它執行，可能是 Windows 的「智慧型應用程式控制」、防毒軟體或公司的規定。什麼都沒有改，再試一次通常也一樣。請不要為了它關掉保護；電腦有專人管理的話，可以問他能不能允許這個程式。這裡的看板和交辦清單照樣可以用。',
           init: '設定沒有完成。請再試一次。',
           remove: '移除沒有完成。請再試一次。',
+          update: '更新沒有完成。原因和現在的狀況如下；可以再試一次。',
         }
   const isSaid = async (ui: Awaited<ReturnType<typeof setupPane>>['ui'], text: string) => (await ui.find({ type: 'Text', text })) !== undefined
   const nothingGot = (w: SetupWorld) => [w.fetched, curlRuns(w), w.ran.filter(argv => argv[0] === DOWNLOADED), w.files.has(DOWNLOADED)]
@@ -7812,7 +7814,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  for (const why of ['EPERM: operation not permitted', 'EACCES: permission denied', 'EUNKNOWN: unknown error']) {
+  for (const why of ['EPERM: operation not permitted', 'EACCES: permission denied', 'EUNKNOWN: unknown error', 'UNKNOWN: unknown error']) {
     test(`T-164 (${lang}): a checked program this computer does not let run has its own message (${why.split(':')[0]}), and can be tried again`, options, async ($, on) => {
       const blocked: Blocked = { core: () => notStarted(DOWNLOADED, why), asked: [] }
       const { ui } = await setupPane($, standBefore(on, blocked), 'fine')
@@ -7836,6 +7838,50 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual([true, false])
     await ui.unmount()
   })
+
+  /** The core's program is taken away as it starts (`isBegun`: only once it was at work, which its install lock tells). */
+  const takenAway = (blocked: Blocked, files: Files, isBegun: boolean) => () => {
+    blocked.isGone = true
+    if (isBegun) files.set('C:/home/.project-pm/install-log.json.lock', '1 acme')
+
+    return { exitCode: 1 }
+  }
+  for (const isBegun of [false, true]) {
+    const outcome = isBegun ? 'once it was at work keeps the message it had, as something may be changed' : 'as it starts has the same message'
+    const expected = [!isBegun, isBegun]
+
+    test(`T-164 (${lang}): a program taken away at Update ${outcome}`, options, async ($, on) => {
+      const blocked: Blocked = { asked: [] }
+      const log = { version: '1.1.0', entries: [{ kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] }, { kind: 'text', project: projectKey(PROJECT) }] }
+      const { ui, world: w } = await setupPane($, standBefore(on, blocked), 'fine', undefined, log)
+      blocked.core = takenAway(blocked, w.files, isBegun)
+      await ui.press({ key: 'setup:apply' })
+      expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.update)]).toEqual(expected)
+      expect(curlRuns(w).length).toBe(2)
+      await ui.unmount()
+    })
+
+    test(`T-164 (${lang}): a program taken away at the first Set up ${outcome}`, options, async ($, on) => {
+      const blocked: Blocked = { asked: [] }
+      const { ui, world: w } = await setupPane($, standBefore(on, blocked), 'fine')
+      const away = takenAway(blocked, w.files, isBegun)
+      blocked.core = argv => (argv.includes('--yes') ? away() : undefined)
+      await ui.press({ key: 'setup:apply' })
+      expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual(expected)
+      await ui.unmount()
+    })
+
+    test(`T-164 (${lang}): a program taken away at Remove setup ${outcome}`, options, async ($, on) => {
+      const blocked: Blocked = { asked: [] }
+      const { ui, world: w } = await setupPane($, standBefore(on, blocked), 'fine')
+      await ui.press({ key: 'setup:apply' })
+      blocked.core = takenAway(blocked, w.files, isBegun)
+      await ui.press({ key: 'setup:remove' })
+      await ui.press({ key: 'setup:remove-yes' })
+      expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.remove)]).toEqual(expected)
+      await ui.unmount()
+    })
+  }
 
   const ranAndFailed: [string, GitSays][] = [
     ['ran and failed', { exitCode: 1, stderr: 'Error: acme\n' }],
