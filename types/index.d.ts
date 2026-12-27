@@ -408,6 +408,8 @@ export type Meter = {
   limits: { kind: 'five_hour' | 'seven_day'; percent: number; resetsAt: number | null }[]
   /** The battery's charge, and whether the computer is plugged in (null: it does not say). */
   battery: { percent: number; isPluggedIn: boolean | null } | null
+  /** When the computer was last looked at, ms: what is said of it holds for a while alone (power.ts isRecent). */
+  lookedAt: number | null
   /** How much of the whole processor Claude's processes used between the last two looks, 0 to 100. */
   cpu: number | null
   /** Power-saving mode (off unless the person turned it on), whether it holds new dispatches now, and whether the person let the next one through. */

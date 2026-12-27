@@ -351,6 +351,14 @@ function answerText(value: unknown): string {
   return value === undefined ? '' : JSON.stringify(value)
 }
 
+/** Whether a start_session, once answered, started nothing: it was refused, or its answer is a proposal alone (isUnstartedAnswer). */
+export function isUnstarted(result: { deny?: string; isError?: boolean; result?: unknown }): boolean {
+  if (result.deny !== undefined || result.isError === true) return true
+  const answer = answerText(result.result)
+
+  return !startedIdOf(answer) && isUnstartedAnswer(answer)
+}
+
 /**
  * The PM's start_session, once answered: a hand-over the app refused (a turn another session's message started) is kept
  * for the person's next message; one that started leaves that list. The PM's own hand-over notes the new PM.
@@ -366,7 +374,7 @@ export async function afterStartSession($: EngineInterface, input: Record<string
   const isOwn = handoverFromOf(prompt) === self.id
   const now = await $.clock.now()
   // Started, with a local id or without one (a cloud session; T-60): not a hand-over to start again.
-  if (id || (!isRefused && !isUnstartedAnswer(answer))) {
+  if (!isUnstarted(result)) {
     await changeMine($, track => {
       const pending = (track.pendingHandoffs ?? []).filter(one => one.prompt !== prompt && one.title !== title)
       const next: Track = { ...track, pendingHandoffs: pending }

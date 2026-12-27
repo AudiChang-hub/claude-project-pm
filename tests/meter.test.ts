@@ -17,6 +17,7 @@ const RECORDS = `${HOME}/.claude/projects`
 const OWN = `${RECORDS}/-work-acme-storefront`
 const STATS = `${DIR}/usage/${keyFile(projectKey(PROJECT))}.json`
 const POLL = 30_000
+const ROW = 'project-pm.powerSaving'
 
 const test = (name: string, options: TestOptions, body: TestBody) => kitTest(name, { timeoutMs: 15_000, ...options }, body)
 const ZH = { options: { language: 'zh-TW' } } as const
@@ -35,6 +36,12 @@ type World = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
   isOpen: boolean
   startFails?: boolean
+  /** What the app answers a start_session, where it is no start. */
+  answer?: { result: string; isError?: true }
+  /** The /config row as every window sees it; undefined, for an engine that does not list it. */
+  row?: boolean
+  /** What the mod's store holds: at the start, and as the mod leaves it. */
+  store?: Record<string, unknown>
 }
 
 /** ps on Linux: one Claude process with `cpu` seconds used, on 8 cores. */
@@ -53,7 +60,21 @@ function world(on: On, w: Partial<World> = {}): World {
   const bytes = (text: string) => new TextEncoder().encode(text)
   let panes = made.isOpen ? [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }] : []
   mock.env(on, { HOME })
-  mock.store(on)
+  // The mod's store: the test reads what is left in `store`.
+  const store = made.store
+  if (store) {
+    on('store.get', ($, e) => ({ value: store[e.key] }) as never)
+    on('store.set', ($, e) => {
+      store[e.key] = e.value
+
+      return { value: undefined } as never
+    })
+    on('store.delete', ($, e) => {
+      delete store[e.key]
+
+      return { value: undefined } as never
+    })
+  } else mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: PROJECT }))
   on('session.id', () => ({ value: 'recpm' }))
@@ -75,10 +96,11 @@ function world(on: On, w: Partial<World> = {}): World {
   })
   on('config.set', ($, e) => {
     made.config[e.key] = e.value
+    if (made.row !== undefined) made.row = e.value === true
 
     return { value: e.value } as never
   })
-  on('config.list', () => ({ value: [] }))
+  on('config.list', () => ({ value: made.row === undefined ? [] : [{ key: ROW, label: 'Power-saving mode', kind: 'boolean', value: made.row, provider: { kind: 'plugin', name: 'project-pm' }, isLocked: false }] }) as never)
   on('process.run', ($, e) => {
     if (!e.argv.join(' ').includes('power_supply')) throw new Error('command not found')
     made.looks += 1
@@ -137,6 +159,7 @@ function world(on: On, w: Partial<World> = {}): World {
     return { result: { status: 'async_launched', isAsync: true, agentId: `a${made.started.length}` } } as never
   })
   on('tool.call', { tool: 'mcp__ccd_session__start_session' }, ($, e) => {
+    if (made.answer) return made.answer as never
     made.started.push(String((e as unknown as { title: string }).title))
 
     return { result: 'Started local_new' } as never
@@ -394,4 +417,173 @@ test('/pm power turns the mode on and off, lets one through, and says how it sta
   expect((await dispatch($, 'T-06 passes')).deny).toBeUndefined()
   expect((await say('power off')).text).toBe(t('power.turnedOff'))
   expect((await dispatch($, 'T-06 free')).deny).toBeUndefined()
+})
+
+// ── What ends a hold, and what does not use up the pass ──
+
+/** The person's own change in the /config menu. */
+const turn = ($: Engine, value: boolean) => $.config.set({ key: ROW, value, previous: !value, provider: { plugin: 'project-pm', tier: 'user' }, origin: { kind: 'composer' } } as never)
+const held = async ($: Engine, description: string) => (await dispatch($, description)).deny !== undefined
+
+test('a hold no look confirmed for more than 30 minutes is forgotten: the charge now decides (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  setLang('zh-TW')
+  expect(await held($, 'T-06 at 45')).toBe(true)
+  // Looked at again within 30 minutes, it goes on; each look counts anew.
+  w.power = computer(60, 'Discharging')
+  await clock.advance(30 * 60_000)
+  expect(await held($, 'T-06 after 30')).toBe(true)
+  await clock.advance(30 * 60_000)
+  expect(await held($, 'T-06 after 30 more')).toBe(true)
+  const ui = await pane($)
+  expect(await words(ui)).toContain(t('power.heldStill'))
+  // Charged and used again while nobody looked: 60% off mains is no reason to hold, on the board neither.
+  await clock.advance(30 * 60_000 + 1)
+  await ui.unmount()
+  const later = await pane($)
+  expect(await words(later)).not.toContain(t('power.heldStill'))
+  await later.unmount()
+  expect(await held($, 'T-06 after more')).toBe(false)
+  // Below 50 off mains, it holds as at first; plugged in, it does not.
+  w.power = computer(45, 'Discharging')
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 at 45 again')).toBe(true)
+  w.power = computer(45, 'Charging')
+  await clock.advance(31 * 60_000)
+  expect(await held($, 'T-06 plugged in')).toBe(false)
+})
+
+test('a hold kept by a process long gone, or without a time, holds nothing (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  world(on, { isOpen: false, power: computer(60, 'Discharging'), store: { powerHold: true } })
+  await $.session.start(START)
+  await clock.advance(1_000)
+  expect(await held($, 'T-06')).toBe(false)
+})
+
+test('turned off and on again in /config, the mode begins without the old hold (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, row: true, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  expect(await held($, 'T-06 at 45')).toBe(true)
+  w.power = computer(60, 'Discharging')
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 at 60')).toBe(true)
+  await turn($, false)
+  expect(await held($, 'T-06 off')).toBe(false)
+  await turn($, true)
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 on again')).toBe(false)
+  // And it is on.
+  w.power = computer(45, 'Discharging')
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 at 45 again')).toBe(true)
+})
+
+for (const row of [false, undefined, true]) {
+  test(`a copy of the mod loaded with the mode off clears a hold left behind, unless the row says it is on (${row}) (T-159)`, ZH, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const store: Record<string, unknown> = { powerHold: { at: NOW } }
+    world(on, { isOpen: false, row, store })
+    await $.session.start(START)
+    await clock.advance(1_000)
+    expect('powerHold' in store).toBe(row === true)
+  })
+}
+
+test('turned off in another window, the mode holds nothing in this one, and its board says so (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { row: true, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  setLang('zh-TW')
+  expect(await held($, 'T-06 on')).toBe(true)
+  // The other window's change reaches this one by the row alone.
+  w.row = false
+  expect(await held($, 'T-06 off')).toBe(false)
+  let ui = await pane($)
+  let text = await words(ui)
+  expect(text).toContain(t('power.modeOff'))
+  expect(text).not.toContain(t('power.heldTitle'))
+  await ui.unmount()
+  // On again there: on here too, and without the hold there was.
+  w.row = true
+  w.power = computer(60, 'Discharging')
+  await clock.advance(60_000)
+  expect(await held($, 'T-06 on again')).toBe(false)
+  // The board alone finds it out as well.
+  w.row = false
+  await clock.advance(POLL)
+  ui = await pane($)
+  text = await words(ui)
+  expect(text).toContain(t('power.modeOff'))
+  await ui.unmount()
+})
+
+test('a start_session that started nothing gives the pass back: a proposal, an error; a start uses it up (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  for (const answer of [{ result: 'Proposed as task_ab12cd34: it starts once the user starts it.' }, { result: 'Not started: only a proposal is possible.' }, { result: 'No such folder.', isError: true as const }]) {
+    w.answer = answer
+    expect((await session($, 'T-11 Banner')).deny).toBeUndefined()
+  }
+  w.answer = undefined
+  expect((await session($, 'T-11 Banner')).deny).toBeUndefined()
+  expect(w.started).toEqual(['T-11 Banner'])
+  expect((await session($, 'T-11 once more')).deny).toBeDefined()
+})
+
+test('a battery that cannot be read once does not take the pass away; one read at 75 does (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000 + POLL)
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  const looks = w.looks
+  w.power = null
+  await clock.advance(2 * 60_000)
+  expect(w.looks).toBe(looks + 1)
+  // The next look comes as usual, and the pass is still there.
+  w.power = computer(45, 'Discharging')
+  await clock.advance(2 * 60_000)
+  expect(await held($, 'T-06 passes')).toBe(false)
+  expect(w.looks).toBe(looks + 2)
+  expect(await held($, 'T-06 again')).toBe(true)
+  // The hold ends by a battery that was read: the pass for it goes with it.
+  await $.command.run({ command: 'pm', args: 'power once' } as never)
+  w.power = computer(75, 'Charging')
+  await clock.advance(2 * 60_000 + POLL)
+  w.power = computer(45, 'Discharging')
+  await clock.advance(2 * 60_000 + POLL)
+  expect(await held($, 'T-06 new hold')).toBe(true)
+})
+
+test('another session\'s hand-over that is held stays on the board as one to start, until it is started (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  setLang('zh-TW')
+  const title = 'T-11 首頁節慶橫幅'
+  const start = () => session($, title, '交接：先讀 /notes/t11-handover.md，再做剩下的橫幅。')
+  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const { deny } = await start()
+  expect(deny).toBeDefined()
+  expect(await board()).toContain(t('board.attention.handoffPending', { title }))
+  expect(deny).toBe(t('power.held', { percent: 45 }) + t('power.heldHandover'))
+  // Any other new session is not one to start again by itself.
+  expect((await session($, 'T-06 稅額')).deny).toBe(t('power.held', { percent: 45 }))
+  expect(await board()).not.toContain(t('board.attention.handoffPending', { title: 'T-06 稅額' }))
+  // The battery is back: it is still there for the PM, and leaves once it started.
+  w.power = computer(80, 'Charging')
+  await clock.advance(60_000)
+  expect(await board()).toContain(t('board.attention.handoffPending', { title }))
+  expect((await start()).deny).toBeUndefined()
+  expect(w.started).toEqual([title])
+  expect(await board()).not.toContain(t('board.attention.handoffPending', { title }))
 })

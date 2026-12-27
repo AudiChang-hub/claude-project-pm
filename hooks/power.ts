@@ -6,6 +6,8 @@
 export const HOLD_BELOW = 50
 /** … and lets them go again from this charge on. */
 export const RESUME_AT = 75
+/** A hold that no look at the battery confirmed for longer than this counts no more: the computer may have been charged since. */
+export const HOLD_KEPT_MS = 30 * 60_000
 
 export type Battery = {
   /** Its charge, 0 to 100. */
@@ -158,8 +160,11 @@ export function cpuShare(before: { at: number; reading: Reading } | null, now: {
 
 // ── Power-saving mode ──
 
+/** Whether what a look at the battery said at `at` (ms) still counts `now`. When in doubt it does not: nothing is held for it. */
+export const isRecent = (at: number | null, now: number): boolean => at !== null && Math.abs(now - at) <= HOLD_KEPT_MS
+
 /**
- * Whether new dispatches are held after a look at the battery, `wasHeld` before it. The hold begins below HOLD_BELOW and
+ * Whether new dispatches are held after a look at the battery, `wasHeld` before it (a hold still counting: isRecent). The hold begins below HOLD_BELOW and
  * only while the computer is known not to be plugged in; it ends at RESUME_AT, and at nothing else: plugging in does not
  * end it by itself, for a computer at work may take more than its charger gives. Plugged in and never held, any charge
  * will do.

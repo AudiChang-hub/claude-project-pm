@@ -35,7 +35,7 @@
     "powerSaving": {
       "type": "boolean",
       "title": "Power-saving mode",
-      "description": "While the computer runs on its battery below 50%, the PM starts no new agent or session; it may again from 75% on. Work already running goes on. Off by default. The board and /pm power set it too.",
+      "description": "While the computer runs on its battery below 50%, the PM starts no new agent or session; it may again from 75% on (after more than 30 minutes without a reading, the charge at that moment decides anew). Work already running goes on. Off by default. The board and /pm power set it too.",
       "default": false
     }
   }

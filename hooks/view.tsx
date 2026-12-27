@@ -22,7 +22,7 @@ import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, changePower, letOnePass } from './meter'
-import { HOLD_BELOW } from './power'
+import { HOLD_BELOW, isRecent } from './power'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
 import type { CosmosInput } from './galaxy'
@@ -427,7 +427,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const isWebHelp = await read($, webHelp)
   const setupNow = await read($, setup)
   const autoNow = await read($, autoUpdate)
-  const usage = await read($, meter)
+  const noted = await read($, meter)
+  // What the last look at the computer said a while ago (a board opened again) says nothing of now: the next look does.
+  const usage: Meter = isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, cpu: null, isHeld: false }
 
   if (state.fetchedAt === 0 && !state.error) {
     return (

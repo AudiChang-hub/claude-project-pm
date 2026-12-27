@@ -7,15 +7,15 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
 import { PANE, dataDir, readJson, reason, sameJson } from './actions'
-import { handoverFromOf } from './context'
+import { handoverFromOf, isHandoverBrief } from './context'
 import { t } from './messages'
-import { CPU_APART_MS, commandFor, cpuShare, holdAfter, readingOf } from './power'
+import { CPU_APART_MS, commandFor, cpuShare, holdAfter, isRecent, readingOf } from './power'
 import type { Battery, Reading, System } from './power'
 import { keyFile } from './sessions'
 import { bookOf, codesOf, countSpent, failsOf, forgetOld, hourIn, seenIds, shareRows, sharesOf, sinceHour, spentIn, whyLargest } from './usage'
 import type { Source, UsageBook } from './usage'
 
-export const NO_METER: Meter = { limits: [], battery: null, cpu: null, isSaving: false, isHeld: false, isPassing: false, rows: [], why: null, isReading: false }
+export const NO_METER: Meter = { limits: [], battery: null, lookedAt: null, cpu: null, isSaving: false, isHeld: false, isPassing: false, rows: [], why: null, isReading: false }
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -29,7 +29,7 @@ const HOUR = 3_600_000
 export const LOOK_MS = 2 * 60_000
 /** The second look, which the processor's share needs, comes with the next round. */
 const SECOND_LOOK_MS = 25_000
-/** A computer that answered nothing at all is not asked every time: only the board's figures wait for this, a dispatch does not. */
+/** A computer that never answered is not asked every time: only the board's figures wait for this, a dispatch does not. */
 export const SILENT_MS = 30 * 60_000
 /** Two looks further apart than this say nothing of now. */
 const LOOKS_APART_MS = 5 * 60_000
@@ -52,36 +52,79 @@ async function note($: EngineInterface, change: Partial<Meter>) {
 
 // ── Power-saving mode: the option ──
 
-/** The `/config` row of the `powerSaving` option. */
-const POWER_ROW = 'project-pm.powerSaving'
-/** The mod's store: new dispatches are held, for every window and the next process. */
+/** The `/config` row of the `powerSaving` option (plugin.json `userConfig`): off unless the person turned it on. */
+export const POWER_ROW = 'project-pm.powerSaving'
+/** The mod's store: new dispatches are held, for every window and the next process; `at`, when a battery that was read last said so. */
 const HOLD_KEY = 'powerHold'
 
 let isOn = false
+/** Turned off since this copy was loaded, in another window (modeNow), as the automatic updates' (autoupdate.ts). */
+let isOffElsewhere = false
 /** The hold as this copy of the module last left it: for a store that cannot be read. */
-let isHeldHere = false
+let heldAtHere: number | null = null
 /** The PM was refused a dispatch since the hold began: it is told when it ends. */
 let wasRefused = false
 
 /** The `powerSaving` option as this copy of the module was loaded with it: anything but true is off. */
 export function setPowerSaving(value: unknown) {
   isOn = value === true
+  isOffElsewhere = false
 }
 
-export const isPowerSavingOn = () => isOn
+export const isPowerSavingOn = () => isOn && !isOffElsewhere
 
-/** Turns it on or off, as the `/config` row does: null, or why it was not saved (it is then left as it was). */
+/** What the `/config` row says now; null where that cannot be told. */
+async function rowNow($: EngineInterface): Promise<boolean | null> {
+  const row = (await $.config.list().catch(() => [])).find(one => one.key === POWER_ROW)
+
+  return row ? row.value === true : null
+}
+
+/**
+ * Whether the mode is on now, by the row itself: another window may have turned it off since this copy was loaded.
+ * Off here, the row is not asked. An engine that does not list it leaves it at what this copy was loaded with.
+ */
+async function modeNow($: EngineInterface): Promise<boolean> {
+  if (!isOn) return false
+  const row = await rowNow($)
+  const wasOff = isOffElsewhere
+  if (row !== null) isOffElsewhere = !row
+  if (isOffElsewhere && !wasOff) await modeChanged($)
+
+  return !isOffElsewhere
+}
+
+/** The mode was turned on or off: what was held before, and a pass for it, is over. */
+async function modeChanged($: EngineInterface) {
+  wasRefused = false
+  await keepHold($, null)
+  await note($, { isSaving: isPowerSavingOn(), isHeld: false, isPassing: false })
+}
+
+/** The `/config` row was changed in the menu: this copy goes by it until the engine loads the next one. */
+export async function powerRowChanged($: EngineInterface, value: unknown) {
+  setPowerSaving(value)
+  await modeChanged($)
+}
+
+/** A copy loaded with the mode off leaves no hold behind for when it is turned on again, however it was turned off. */
+export async function dropHoldWhenOff($: EngineInterface) {
+  if (!isOn && !(await rowNow($))) await keepHold($, null)
+}
+
+/** Turns it on or off from the board or `/pm power`: null, or why it was not saved (it is then left as it was). */
 export async function savePowerSaving($: EngineInterface, value: boolean): Promise<string | null> {
+  const was = await modeNow($)
   try {
     const result = await $.config.set({ key: POWER_ROW, value })
     if ('deny' in result && result.deny) return result.deny
   } catch (err) {
     return reason(err)
   }
-  isOn = value
-  wasRefused = false
-  if (!value) await keepHold($, false)
-  await note($, { isSaving: value, isPassing: false, isHeld: value ? await holdNow($, (await read($, meter)).battery) : false })
+  setPowerSaving(value)
+  if (value !== was) await modeChanged($)
+  // On, the board says at once whether anything is held.
+  if (value) await look($)
 
   return null
 }
@@ -94,13 +137,13 @@ export async function letOnePass($: EngineInterface, isPassing: boolean) {
 /** `/pm power on|off|once`; alone, it says how it stands. */
 export async function changePower($: EngineInterface, wanted: string): Promise<string> {
   if (/^(once|這次|一次)$/i.test(wanted)) {
-    if (!isOn) return t('power.onceOff')
+    if (!(await modeNow($))) return t('power.onceOff')
     await letOnePass($, true)
 
     return t('power.passing')
   }
   const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
-  if (value === null) return t('power.usage', { now: t(isOn ? 'auto.nowOn' : 'auto.nowOff') })
+  if (value === null) return t('power.usage', { now: t((await modeNow($)) ? 'auto.nowOn' : 'auto.nowOff') })
   const failure = await savePowerSaving($, value)
   if (failure !== null) return t('power.notSaved', { reason: failure })
 
@@ -109,17 +152,32 @@ export async function changePower($: EngineInterface, wanted: string): Promise<s
 
 // ── The computer ──
 
-async function keepHold($: EngineInterface, isHeld: boolean) {
-  isHeldHere = isHeld
-  await (isHeld ? $.store.set(HOLD_KEY, true) : $.store.delete(HOLD_KEY)).catch(() => undefined)
+async function keepHold($: EngineInterface, at: number | null) {
+  heldAtHere = at
+  await (at === null ? $.store.delete(HOLD_KEY) : $.store.set(HOLD_KEY, { at })).catch(() => undefined)
 }
 
-/** Whether new dispatches are held by this look at the battery, kept for the next. None that reads: never held, and what was kept stays. */
-async function holdNow($: EngineInterface, battery: Battery | null): Promise<boolean> {
-  if (!isOn || !battery) return false
-  const was = await $.store.get(HOLD_KEY).then(kept => kept === true, () => isHeldHere)
-  const isHeld = holdAfter(was, battery)
-  if (isHeld !== was) await keepHold($, isHeld)
+/** When a battery that was read last held new dispatches; null for no hold, or one kept without a time. */
+async function heldAt($: EngineInterface): Promise<number | null> {
+  try {
+    const kept = (await $.store.get(HOLD_KEY)) as { at?: unknown } | null | undefined
+
+    return typeof kept?.at === 'number' ? kept.at : null
+  } catch {
+    return heldAtHere
+  }
+}
+
+/**
+ * Whether new dispatches are held by the battery as it was read at `at`, kept for the next look. A hold that none has
+ * confirmed for a while is over (isRecent): the charge now decides alone. A battery that cannot be read never holds,
+ * and changes nothing that is kept.
+ */
+async function holdNow($: EngineInterface, battery: Battery | null, at: number): Promise<boolean> {
+  if (!isPowerSavingOn() || !battery) return false
+  const kept = await heldAt($)
+  const isHeld = holdAfter(isRecent(kept, at), battery)
+  if (isHeld ? !isRecent(kept, at) || at > kept! : kept !== null) await keepHold($, isHeld ? at : null)
 
   return isHeld
 }
@@ -139,7 +197,9 @@ async function systemOf($: EngineInterface): Promise<{ system: System; root?: st
 /** The last look and when; `isPaired` once a look before it gave a processor's share, or could have. */
 let last: { at: number; reading: Reading; isPaired: boolean } | null = null
 const saysNothing = (reading: Reading) => !reading.battery && !Object.keys(reading.cpu).length
-const nextLookIn = (one: NonNullable<typeof last>) => (saysNothing(one.reading) ? SILENT_MS : one.isPaired ? LOOK_MS : SECOND_LOOK_MS)
+/** It answered once: then one look that fails (a busy computer) is followed by the next as usual. */
+let hasAnswered = false
+const nextLookIn = (one: NonNullable<typeof last>) => (saysNothing(one.reading) && !hasAnswered ? SILENT_MS : one.isPaired ? LOOK_MS : SECOND_LOOK_MS)
 /** The look under way: a dispatch and a round that come together share one. */
 let looking: Promise<Battery | null> | null = null
 
@@ -157,24 +217,26 @@ async function takeLook($: EngineInterface): Promise<Battery | null> {
   const answer = await $.process.run(commandFor(system, root), { timeoutMs: LOOK_TIMEOUT_MS }).catch(() => null)
   const at = await $.clock.now()
   const reading = readingOf(system, answer?.stdout ?? '')
+  hasAnswered ||= !saysNothing(reading)
   const before = last && at - last.at <= LOOKS_APART_MS ? last : null
   // Two right after each other: the share shown stays, and the older look stays the one to measure from.
   const isTooSoon = !!before && at - before.at < CPU_APART_MS
   if (!isTooSoon) last = { at, reading, isPaired: !!before }
   else last = { ...before, reading: { ...before.reading, battery: reading.battery } }
-  const wasHeld = (await read($, meter)).isHeld
-  const isHeld = await holdNow($, reading.battery)
+  const isHeld = await holdNow($, reading.battery, at)
+  const isOver = !!reading.battery && !isHeld
   await note($, {
     battery: reading.battery,
     ...(isTooSoon ? {} : { cpu: cpuShare(before, { at, reading }) }),
-    isSaving: isOn,
+    lookedAt: at,
+    isSaving: isPowerSavingOn(),
     isHeld,
-    // Let through once is for the hold there was: with it over, there is nothing to pass.
-    ...(isHeld ? {} : { isPassing: false }),
+    // Let through once is for the hold there was: with it over, by a battery that was read, there is nothing to pass.
+    ...(isOver ? { isPassing: false } : {}),
   })
-  if (wasHeld && !isHeld && reading.battery) {
-    if (wasRefused) $.ui.toast(t('power.resumed', { percent: reading.battery.percent }))
+  if (isOver && wasRefused) {
     wasRefused = false
+    $.ui.toast(t('power.resumed', { percent: reading.battery!.percent }))
   }
 
   return reading.battery
@@ -189,10 +251,10 @@ export async function heldDispatch($: EngineInterface, prompt = ''): Promise<{ d
   const free = { isPassed: false }
   try {
     const self = await read($, me)
-    if (!isOn || !self?.isPm || (self.id && handoverFromOf(prompt) === self.id)) return free
+    if (!self?.isPm || (self.id && handoverFromOf(prompt) === self.id) || !(await modeNow($))) return free
     const now = await $.clock.now()
     const battery = last && now - last.at < FRESH_MS ? last.reading.battery : await look($)
-    if (!battery || !(await holdNow($, battery))) return free
+    if (!battery || !(await holdNow($, battery, now))) return free
     // One dispatch alone takes the pass, however many ask at once.
     let isPassed = false
     await update($, meter, was => {
@@ -203,7 +265,8 @@ export async function heldDispatch($: EngineInterface, prompt = ''): Promise<{ d
     if (isPassed) return { isPassed }
     wasRefused = true
 
-    return { deny: t('power.held', { percent: battery.percent }) }
+    // Another session's hand-over is kept to start later (quota.ts afterStartSession), and the PM is told so.
+    return { deny: t('power.held', { percent: battery.percent }) + (isHandoverBrief(prompt) ? t('power.heldHandover') : '') }
   } catch (err) {
     $.ui.log(`project-pm: power: ${reason(err)}`)
 
@@ -398,7 +461,7 @@ async function readAll($: EngineInterface) {
   // Each part by itself: one that fails leaves the others.
   const part = (run: () => Promise<unknown>) => run().catch(err => $.ui.log(`project-pm: usage: ${reason(err)}`))
   const now = await $.clock.now()
-  await part(async () => note($, { limits: await limitsNow($, now), isSaving: isOn }))
+  await part(async () => note($, { limits: await limitsNow($, now), isSaving: await modeNow($) }))
   if (!last || now - last.at >= nextLookIn(last)) await part(() => look($))
   if (!held || now - recordsAt >= RECORDS_MS) {
     recordsAt = now
