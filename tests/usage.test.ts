@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOLD_BELOW, RESUME_AT, commandFor, cpuShare, holdAfter, readingOf } from '../hooks/power'
 import type { Reading } from '../hooks/power'
-import { bookOf, bytesOf, codesOf, countSpent, emptyBook, failsOf, forgetOld, hourIn, priceOf, seenIds, shareRows, sharesOf, sinceHour, spentIn, weigh, whyLargest } from '../hooks/usage'
+import { PRICES, bookOf, bytesOf, codesOf, countSpent, emptyBook, failsOf, forgetOld, hourIn, priceOf, seenIds, shareRows, sharesOf, sinceHour, spentIn, weigh, whyLargest } from '../hooks/usage'
 import type { Share, Source, UsageBook } from '../hooks/usage'
 import type { AgentRecord, LedgerItem } from '../types'
 
@@ -49,6 +49,35 @@ test('a model is priced by its version; one not listed yet as the newest of its 
   expect(name('claude-3-5-haiku-20241022')).toBe('haiku-5.5')
   expect(name('something-else')).toBe('opus-5.6')
   expect(name('')).toBe('opus-5.6')
+})
+
+test('every listed model keeps its price and what reading its cache costs (T-159)', () => {
+  // Anthropic's list of 2026-12-27: dollars per million input tokens, and a cache read as a part of that.
+  const listed: [model: string, input: number, cacheRead: number][] = [
+    ['claude-fable-5-2', 8, 0.025],
+    ['claude-fable-5-1', 10, 0.025],
+    ['claude-fable-5', 10, 0.1],
+    ['claude-opus-5-6', 4, 0.05],
+    ['claude-opus-5-5', 4, 0.05],
+    ['claude-opus-5', 5, 0.1],
+    ['claude-opus-4-8', 5, 0.1],
+    ['claude-opus-4-7', 5, 0.1],
+    ['claude-opus-4-6', 5, 0.1],
+    ['claude-opus-4-5-20251101', 5, 0.1],
+    ['claude-opus-4-1-20250805', 15, 0.1],
+    ['claude-opus-4-20250514', 15, 0.1],
+    ['claude-sonnet-5-6', 2, 0.05],
+    ['claude-sonnet-5-5', 2, 0.05],
+    ['claude-sonnet-5', 2, 0.1],
+    ['claude-sonnet-4-6', 3, 0.1],
+    ['claude-sonnet-4-5-20250929', 3, 0.1],
+    ['claude-sonnet-4-20250514', 3, 0.1],
+    ['claude-haiku-5-5', 0.1, 0.1],
+    ['claude-haiku-4-5-20251001', 1, 0.1],
+  ]
+  expect(listed.map(([model]) => [model, priceOf(model).input, priceOf(model).cacheRead])).toEqual(listed)
+  // Each by its own line, none by its family's newest; and the test names every line there is.
+  expect(listed.map(([model]) => priceOf(model).name).sort()).toEqual(Object.keys(PRICES).sort())
 })
 
 // ── Reading a record ──

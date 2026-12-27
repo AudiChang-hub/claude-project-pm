@@ -16,7 +16,7 @@ export const WINDOW_HOURS = 7 * 24
  * model there, a 5-minute cache write 1.25 ×, a 1-hour one 2 ×. The cache read is not the same for all: 0.1 × for most,
  * 0.05 × for Opus and Sonnet 5.5 and 5.6, 0.025 × for Fable and Mythos 5.1 and 5.2.
  */
-const PRICES: Readonly<Record<string, readonly [input: number, cacheRead: number]>> = {
+export const PRICES: Readonly<Record<string, readonly [input: number, cacheRead: number]>> = {
   'fable-5.2': [8, 0.025],
   'fable-5.1': [10, 0.025],
   'fable-5.0': [10, 0.1],
