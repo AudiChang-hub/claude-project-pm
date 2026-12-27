@@ -853,6 +853,140 @@ for (const lang of LANGS) {
       assert.deepEqual([gone.state, gone.notes], ['ask', []])
     })
 
+    // ── The git alias, our pre-push and an MCP entry that cannot be read: kept first too (T-149) ──
+
+    const backups = () => join(paths(w.env).home, 'backups')
+    /** The copies whose names end in `name`. */
+    const copiesOf = (name: string) => (existsSync(backups()) ? readdirSync(backups(), { recursive: true }).map(one => join(backups(), String(one))).filter(file => file.endsWith(`-${name}`)) : [])
+    const keptAs = (...names: string[]) => ct('update.keptFirst', { what: names.join(', '), backups: backups() })
+    const ALIAS = `!acme-wrap ${SECRET}`
+    const aliasNow = () => git(w.repo, 'config', '--local', '--get', 'alias.pm')
+    /** init --yes. None of what it says, or hands the desktop mod (commands.ts), holds the value. */
+    const pressed = async (extra: Partial<InstallEnv> = {}) => {
+      const said: string[] = []
+      const out = await init(ref, ie(extra), { yes: true, ci: false }, text => said.push(text))
+      const shown = JSON.stringify([out.changes, out.notes, out.asks, out.failed, said])
+      assert.ok(!shown.includes(SECRET), shown)
+
+      return out
+    }
+
+    test('a changed git alias and a changed check line are kept first, and the question says where (T-149)', async () => {
+      await setUpOlder()
+      git(w.repo, 'config', 'alias.pm', ALIAS)
+      inPrePush(line => line.replace('| ', '| ACME_KEY=acme-word-of-mine timeout 60 '))
+      const was = readFileSync(hook())
+      const asked = await update(ref, ie())
+      assert.deepEqual([asked.state, asked.lines.length, asked.notes], ['ask', 2, [keptAs('pre-push', 'git-alias-pm.txt')]])
+      const isHeld = (text: string) => text.includes(SECRET) || text.includes('acme-word-of-mine')
+      assert.ok(!isHeld(JSON.stringify(asked)), JSON.stringify(asked))
+      assert.deepEqual([copiesOf('pre-push'), copiesOf('git-alias-pm.txt')], [[], []])
+      assert.deepEqual((await pressed()).failed, [])
+      const [[alias, ...more], [script, ...others]] = [copiesOf('git-alias-pm.txt'), copiesOf('pre-push')]
+      assert.deepEqual([more, others], [[], []])
+      assert.equal(readFileSync(alias!, 'utf8'), `${ALIAS}\n`)
+      assert.deepEqual(readFileSync(script!), was)
+      if (process.platform !== 'win32') assert.deepEqual([statSync(alias!).mode & 0o777, statSync(join(alias!, '..')).mode & 0o777], [0o600, 0o700])
+      assert.ok(aliasNow().includes(`project-pm-${VERSION}.exe`) && readFileSync(hook(), 'utf8').includes(`project-pm-${VERSION}.exe`) && !isHeld(readFileSync(hook(), 'utf8')))
+      assert.ok(!isHeld(readFileSync(paths(w.env).installLog, 'utf8')))
+      // As they are already: nothing is replaced, so nothing is kept.
+      assert.deepEqual((await pressed()).failed, [])
+      assert.deepEqual([copiesOf('git-alias-pm.txt').length, copiesOf('pre-push').length], [1, 1])
+    })
+
+    test('a git alias and a check line that cannot be kept are not replaced (T-149)', async () => {
+      await setUpOlder()
+      git(w.repo, 'config', 'alias.pm', ALIAS)
+      inPrePush(line => line.replace('| ', '| timeout 60 '))
+      const was = readFileSync(hook(), 'utf8')
+      const now = Date.now()
+      // A file where this run's folder of backups would be.
+      mkdirSync(backups(), { recursive: true })
+      writeFileSync(join(backups(), String(now)), '')
+      const wrote: string[][] = []
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => {
+        if (argv[0] === 'git' && argv.includes('alias.pm') && !argv.includes('--get')) wrote.push(argv)
+
+        return real(argv, cwd, ms)
+      }
+      const out = await pressed({ now, run })
+      assert.ok(out.failed.some(line => line.includes(hook())), out.failed.join('\n'))
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual([aliasNow(), readFileSync(hook(), 'utf8'), wrote], [ALIAS, was, []])
+    })
+
+    test('an update that fails and cannot put a changed git alias back says where the copy is, and no word of it (T-149)', async () => {
+      await setUpOlder()
+      git(w.repo, 'config', 'alias.pm', ALIAS)
+      const real = fakeClaude(w.home, hostWith())
+      const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : argv[0] === 'git' && argv.includes(ALIAS) ? null : real(argv, cwd, ms))
+      const last = (await pressed({ run })).failed.at(-1)!
+      const copy = copiesOf('git-alias-pm.txt').find(file => last.includes(ct('init.howAlias', { copy: file })))
+      assert.ok(copy, last)
+      assert.equal(readFileSync(copy, 'utf8'), `${ALIAS}\n`)
+    })
+
+    /** Claude Code that has a server its file does not show, and says this of it. */
+    const SAID = `project-pm:\n  Scope: User config\n  Command: acme-wrap\n  Environment:\n    ACME_KEY=${SECRET}`
+    const unseen = (then: InstallEnv['run'] = fakeClaude(w.home, hostWith())): InstallEnv['run'] => async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'get' ? SAID : then(argv, cwd, ms))
+
+    test('an MCP server that is not where Claude Code keeps them: what Claude Code says of it is kept before it is replaced, and the question says where (T-149)', async () => {
+      await setUpOlder()
+      writeFileSync(claudeJson(), '{}\n')
+      const asked = await update(ref, ie({ run: unseen() }))
+      assert.deepEqual([asked.state, asked.notes], ['ask', [keptAs('project-pm-mcp.txt')]])
+      assert.ok(!JSON.stringify(asked).includes(SECRET))
+      assert.deepEqual((await pressed({ run: unseen() })).failed, [])
+      const copies = copiesOf('project-pm-mcp.txt')
+      assert.deepEqual(copies.map(file => readFileSync(file, 'utf8')), [`${SAID}\n`])
+      // One that fails names it too.
+      writeFileSync(claudeJson(), '{}\n')
+      const real = fakeClaude(w.home, hostWith())
+      const last = (await pressed({ run: unseen(async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : real(argv, cwd, ms))) })).failed.at(-1)!
+      assert.equal(copiesOf('project-pm-mcp.txt').length, 2)
+      assert.ok(copiesOf('project-pm-mcp.txt').some(file => !copies.includes(file) && last.includes(ct('init.howMcpSaid', { copy: file }))), last)
+    })
+
+    /** Claude Code whose server is there, and what it is told to write. */
+    const watched = (wrote: string[][], onGet: () => void = () => undefined): InstallEnv['run'] => {
+      const real = fakeClaude(w.home, hostWith())
+
+      return async (argv, cwd, ms) => {
+        if (argv[0] !== 'claude' || argv[1] !== 'mcp') return real(argv, cwd, ms)
+        if (argv[2] === 'get') onGet()
+        else if (argv[2] !== 'list') wrote.push(argv)
+
+        return argv[2] === 'get' ? SAID : 'project-pm: acme - ✓ Connected'
+      }
+    }
+    const DAMAGED = `{ "mcpServers": { "project-pm": { "env": { "ACME_KEY": "${SECRET}" }`
+
+    test('where Claude Code\'s file cannot be read, init stops before it changes anything, and says why (T-149)', async () => {
+      await setUpOlder()
+      writeFileSync(claudeJson(), DAMAGED)
+      const before = snapshot(w)
+      for (const yes of [false, true]) {
+        const wrote: string[][] = []
+        const out = await init(ref, ie({ run: watched(wrote) }), { yes, ci: false }, () => undefined)
+        assert.ok(out.failed.length === 1 && out.failed[0]!.includes(claudeJson()) && out.applied.length === 0, out.failed.join('\n'))
+        assert.ok(!JSON.stringify(out).includes(SECRET))
+        assert.deepEqual([wrote, snapshot(w)], [[], before])
+      }
+    })
+
+    test('one that can no longer be read just as the MCP server would be replaced: it is left alone, by the way back too (T-149)', async () => {
+      await setUpOlder()
+      const before = snapshot(w)
+      const wrote: string[][] = []
+      let gets = 0
+      // The first is as init plans, the second as it is about to replace it.
+      const out = await pressed({ run: watched(wrote, () => ++gets === 2 && writeFileSync(claudeJson(), DAMAGED)) })
+      assert.ok(gets >= 2 && out.failed.some(line => line.includes(claudeJson())), out.failed.join('\n'))
+      assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+      assert.deepEqual([wrote, snapshot(w)], [[], { ...before, [claudeJson()]: DAMAGED }])
+    })
+
     test('busy because another window is at the settings is told apart from someone at work: only the first says so', { timeout: 60_000 }, async () => {
       await setUpOlder()
       setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))

@@ -994,16 +994,17 @@ const MCP_MS = 20_000
 
 /**
  * The project-pm server of the person's own scope, with all that is set in it; null where there is none, or why it cannot be
- * told: `claude mcp get` does not say everything, so it is read where Claude Code keeps it.
+ * told: `claude mcp get` does not say everything, so it is read where Claude Code keeps it. `isShut`: that file itself
+ * cannot be read, or understood.
  */
-export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Record<string, unknown> | null } | { unread: string }> {
+export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Record<string, unknown> | null } | { unread: string; isShut?: boolean }> {
   const file = claudeJson(ie)
   try {
     const { mcpServers } = settingsIn(file, await textOf(file))
     const entry = isRecord(mcpServers) ? mcpServers['project-pm'] : undefined
     if (isRecord(entry)) return { entry }
   } catch (err) {
-    return { unread: err instanceof Error ? err.message : String(err) }
+    return { unread: err instanceof Error ? err.message : String(err), isShut: true }
   }
   const claude = await claudeProgram(ie, cwd)
   const began = Date.now()
@@ -1066,7 +1067,8 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
       const old = recorded(log, ref, 'mcp', () => true)
       if (!old) return null
       const now = await mcpNow(ie, ref.path)
-      if ('unread' in now) return { why: ct('update.askUnread', { reason: now.unread }) }
+      // Init stops at a file it cannot read, so nothing of that is copied (T-149).
+      if ('unread' in now) return { why: ct('update.askUnread', { reason: now.unread }), ...(now.isShut ? {} : { copy: MCP_SAID_COPY }) }
       const edits = now.entry && mcpEdits(now.entry, change.command).length ? mcpChanges(now.entry, ie, log, old.command) : []
 
       return edits.length ? { why: ct('update.askChanged', { what: edits.join(', ') }), copy: MCP_COPY } : null
@@ -1089,13 +1091,13 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
       const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isAt(change.file)(e) ? [e.command] : []))
       const now = !olds.length ? null : hookRead === undefined ? await lookedInto(change.file) : hookRead
 
-      return !now?.includes(SH_START) || isCheckOf(now, [...olds, change.command]) ? null : { why: ct('update.askChanged', { what: ct('update.checkLine') }) }
+      return !now?.includes(SH_START) || isCheckOf(now, [...olds, change.command]) ? null : { why: ct('update.askChanged', { what: ct('update.checkLine') }), copy: basename(change.file) }
     }
     case 'alias': {
       const old = recorded(log, ref, 'alias', e => e.repo === change.repo)
       const now = old ? await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo) : null
 
-      return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited') }
+      return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited'), copy: ALIAS_COPY }
     }
     default:
       return null
@@ -1132,16 +1134,20 @@ async function putMcpBack(entry: Record<string, unknown>, ie: InstallEnv, cwd: s
   if (!(await isBack())) throw new Error(ct('init.mcpNotBack'))
 }
 
-/** The name of a copy of the MCP entry, in the core's own backups folder. */
-export const MCP_COPY = 'project-pm-mcp.json'
+/** The names of copies in the core's own backups folder: of the MCP entry, of what Claude Code says of one its file does not show, and of the git alias. */
+const MCP_COPY = 'project-pm-mcp.json'
+const MCP_SAID_COPY = 'project-pm-mcp.txt'
+const ALIAS_COPY = 'git-alias-pm.txt'
 
-/** Keeps a copy of the MCP entry as the other backups are kept, for the person alone to read (`env` may hold a key), and says where. */
-async function keepMcp(entry: Record<string, unknown>, ie: InstallEnv): Promise<string> {
-  const copy = await backupPath(ie, MCP_COPY)
-  await writeAtomic(copy, `${JSON.stringify(entry, null, 2)}\n`)
+/** Keeps what is in no file of its own as the other backups are kept, for the person alone to read (it may hold a key), and says where. */
+async function keepText(name: string, text: string, ie: InstallEnv): Promise<string> {
+  const copy = await backupPath(ie, name)
+  await writeAtomic(copy, `${text}\n`)
 
   return copy
 }
+
+const keepMcp = (entry: Record<string, unknown>, ie: InstallEnv) => keepText(MCP_COPY, JSON.stringify(entry, null, 2), ie)
 
 /**
  * What to do about an entry that could not be put back: the command that does it where it is just as init wrote it for
@@ -1159,11 +1165,15 @@ async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv, w
   }
 }
 
-/** What a run did at the pre-push hook, for its way back (T-127): moved a person's aside, where it is still, and put init's own there. */
-type HookTrace = { isMoved?: boolean; isPut?: boolean }
+/**
+ * What a run did, for its way back. At the pre-push hook (T-127): moved a person's aside, where it is still, and put init's
+ * own there. At the MCP server (T-149): began to replace it, and where it kept what Claude Code said of one it could not
+ * read. `isBack`: this is that way back.
+ */
+type Trace = { isMoved?: boolean; isPut?: boolean; isMcpBegun?: boolean; mcpSaid?: string; isBack?: boolean }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
-export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, trace: HookTrace = {}): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
+export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, trace: Trace = {}): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
   const at = ie.now
   const { link: _link, ...change } = listed as Change & { link?: Link }
   switch (change.kind) {
@@ -1180,11 +1190,17 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
       const before = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
       if (before !== null) {
-        // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). One that cannot be read has none.
-        const was = await mcpNow(ie, ref.path)
-        if ('entry' in was && was.entry && mcpEdits(was.entry, change.command).length) await keepMcp(was.entry, ie)
+        // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). Of one its file does
+        // not show, that is what Claude Code says of it; where the file cannot be read, it is left alone (T-149).
+        const was = trace.isBack ? null : await mcpNow(ie, ref.path)
+        if (was && 'unread' in was) {
+          if (was.isShut) throw new Error(was.unread)
+          trace.mcpSaid = await keepText(MCP_SAID_COPY, before, ie)
+        } else if (was?.entry && mcpEdits(was.entry, change.command).length) await keepMcp(was.entry, ie)
+        trace.isMcpBegun = true
         await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
       }
+      trace.isMcpBegun = true
       const added = await ie.run([claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, 20_000)
       if (added === null) throw new Error(ct('init.mcpFailed'))
 
@@ -1231,6 +1247,8 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       // was moved aside for it goes back at uninstall.
       const hasAside = isOursAlready && (await isMovedAside(change.file))
       const was = isOursAlready ? await stat(change.file) : null
+      // The person may have changed the line init writes anew: a copy is kept first, as of the other files (T-149).
+      if (isOursAlready && hookWith(prior, change.command) !== prior) await backupOf(ie, change.file)
       if (isMoved) {
         await untilOldEnough(change.file)
         await moveAside(change.file).catch((err: Error) => {
@@ -1260,6 +1278,8 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     }
     case 'alias': {
       const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+      // As of the files: what it was is kept first (T-149).
+      if (before !== null && before !== change.value) await keepText(ALIAS_COPY, before, ie)
       const set = await ie.run(['git', 'config', '--local', 'alias.pm', change.value], change.repo)
       if (set === null) throw new Error('git config alias.pm failed')
 
@@ -1531,7 +1551,7 @@ async function howToPutBack(ie: InstallEnv, file: string, before: string | null)
  * back too: the log that is put back has it. `trace` is what this run does at the hook: one another program puts there
  * meanwhile is not this run's to take back (T-127).
  */
-async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog, trace: HookTrace): Promise<WayBack> {
+async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: InstallLog, trace: Trace): Promise<WayBack> {
   const what = 'file' in change ? change.file : describe(change).replace(/^• /, '')
   switch (change.kind) {
     case 'copy': {
@@ -1541,30 +1561,36 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
     }
     case 'mcp': {
       const was = await mcpNow(ie, ref.path)
+      /** One this run never began to replace is as it was (T-149). */
+      const ifBegun = (back: () => Promise<unknown>) => async () => (trace.isMcpBegun ? back() : undefined)
       if ('unread' in was) {
         // What it held is not known: it starts the older program again, and that is not said to be all of it.
         const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
         let isSet = false
         const back = async () => {
           if (old) {
-            await apply({ kind: 'mcp', command: old.command }, ie, ref)
+            await apply({ kind: 'mcp', command: old.command }, ie, ref, { isBack: true })
             isSet = true
           } else await undo({ ...change, at: ie.now }, ie)
           throw new Error(was.unread)
         }
 
-        return { what, back, how: async () => (old ? ct(isSet ? 'init.howMcpUnread' : 'init.howMcpUnset', { command: shCommand(old.command) }) : '') }
+        const how = async () => `${old ? ct(isSet ? 'init.howMcpUnread' : 'init.howMcpUnset', { command: shCommand(old.command) }) : ''}${trace.mcpSaid ? ct('init.howMcpSaid', { copy: trace.mcpSaid }) : ''}`
+
+        return { what, back: ifBegun(back), how }
       }
       const { entry } = was
-      if (entry) return { what, back: () => putMcpBack(entry, ie, ref.path), how: () => howToPutMcpBack(entry, ie, [...log.entries.flatMap(e => (e.kind === 'mcp' ? [e.command] : [])), change.command]) }
+      if (entry) return { what, back: ifBegun(() => putMcpBack(entry, ie, ref.path)), how: () => howToPutMcpBack(entry, ie, [...log.entries.flatMap(e => (e.kind === 'mcp' ? [e.command] : [])), change.command]) }
 
       // What it throws says what to run.
-      return { what, back: () => undo({ ...change, at: ie.now }, ie), how: async () => '' }
+      return { what, back: ifBegun(() => undo({ ...change, at: ie.now }, ie)), how: async () => '' }
     }
     case 'alias': {
       const was = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
 
       const args = was === null ? ['--unset', 'alias.pm'] : ['alias.pm', was]
+      // The command holds the value: said only where that is init's own, as one of the person's may hold a key (T-149).
+      const isOwn = was === null || was === change.value || log.entries.some(e => e.kind === 'alias' && e.repo === change.repo && e.value === was)
 
       return {
         what,
@@ -1572,7 +1598,13 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
           if ((await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === was) return
           if ((await ie.run(['git', 'config', '--local', ...args], change.repo)) === null) throw new Error(ct('init.gitRefused'))
         },
-        how: async () => ct('init.howRun', { command: `git config --local ${args[0]} ${shCommand([args[1]!])}` }),
+        how: async () =>
+          isOwn
+            ? ct('init.howRun', { command: `git config --local ${args[0]} ${shCommand([args[1]!])}` })
+            : keepText(ALIAS_COPY, was, ie).then(
+                copy => ct('init.howAlias', { copy }),
+                () => ct('init.howNoCopy'),
+              ),
       }
     }
     default: {
@@ -1641,6 +1673,9 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   try {
     plan = await planInstall(ref, ie, { ci: options.ci })
     log = await readLog(ie.env)
+    // As with each file above: where Claude Code keeps the MCP server cannot be read, what is set in it could be neither
+    // told nor kept, so init stops here (T-149).
+    if (plan.changes.some(change => change.kind === 'mcp')) settingsIn(claudeJson(ie), await textOf(claudeJson(ie)))
     for (const change of plan.changes) {
       const found = await changedSince(change, ref, ie, log, plan.hookRead)
       if (found) asks.push(askLine(change, found.why))
@@ -1683,7 +1718,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // a first setup throws as before (its log keeps what was made, for uninstall).
   try {
     for (const change of changes) {
-      const trace: HookTrace = {}
+      const trace: Trace = {}
       if (isReinstall) wayBack.push(await undoStepOf(change, ie, ref, before, trace))
       try {
         if (change.kind === 'retire') {
