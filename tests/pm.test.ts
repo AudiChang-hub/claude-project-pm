@@ -7695,6 +7695,183 @@ for (const lang of ['zh-TW', 'en'] as const) {
   }
 }
 
+// ── T-164: what stops a first setup, and what to do about it ──
+
+/** The engine's own words where a command does not start: as measured on Windows (Claude Code 2.1.354). */
+const notStarted = (program: string, why: string) => ({ deny: `$.process.run(${program}) failed to start: ${why}` })
+const NOT_FOUND = "ENOENT: Command 'git' not found or is in an unsafe location (current directory)"
+const NOT_A_REPO = 'fatal: not a git repository (or any of the parent directories): .git\n'
+
+type GitSays = { deny: string } | { exitCode: number; stdout?: string; stderr?: string }
+/** What stands before the pane's world: what git says of the project's folder, what a start of the core comes to, and whether its program is taken away; each changes as the test goes. */
+type Blocked = { git?: GitSays; core?: (argv: readonly string[]) => GitSays | undefined; isGone?: boolean; asked: { argv: readonly string[]; env?: Record<string, string> }[] }
+
+/** `on` for the pane's world, with `blocked` asked before it: a test answers each call of the engine in one place only. */
+function standBefore(on: On, blocked: Blocked): On {
+  type Hook = ($: unknown, e: never) => unknown
+  const answered = (said: GitSays) => ('deny' in said ? said : { value: { exitCode: said.exitCode, stdout: said.stdout ?? '', stderr: said.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const said = (e: { argv: readonly string[]; init?: { env?: Record<string, string> } }): GitSays | undefined => {
+    if (e.argv[0] === 'git' && e.argv.includes('--git-dir')) {
+      blocked.asked.push({ argv: e.argv, env: e.init?.env })
+
+      return blocked.git
+    }
+
+    return e.argv[0] === DOWNLOADED ? blocked.core?.(e.argv) : undefined
+  }
+  const before: Record<string, (hook: Hook) => Hook> = {
+    'process.run': hook => ($, e) => {
+      const own = said(e)
+
+      return own ? answered(own) : hook($, e)
+    },
+    // The project's folder is there: without it, git would not start either.
+    'fs.exists': hook => ($, e) => {
+      const path = norm((e as { path: string }).path)
+
+      return path === norm(PROJECT) ? { value: true } : blocked.isGone && path === DOWNLOADED ? { value: false } : hook($, e)
+    },
+  }
+
+  return ((event: string, ...rest: unknown[]) => (on as (...args: unknown[]) => unknown)(event, ...rest.slice(0, -1), before[event]?.(rest.at(-1) as Hook) ?? rest.at(-1))) as unknown as On
+}
+
+for (const lang of ['zh-TW', 'en'] as const) {
+  const options = { options: { language: lang } } as const
+  const says =
+    lang === 'en'
+      ? {
+          notGit: 'This folder isn’t a git project yet, and Project PM needs one (git keeps the history of your files). To use this folder, paste this to Claude in this session: “Make this folder a git project.” Then press Try again. If your project is in another folder, open a session there instead.',
+          noGit: 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (the choices it suggests are fine). Then quit Claude completely, open it again and press Try again here.',
+          gitUnclear: 'Git didn’t say whether this folder is a git project, so nothing was set up or changed. Paste this to Claude in this session: “Run git status in this project’s folder and tell me in plain words what is wrong and how to fix it.” Once it is fixed, press Try again.',
+          cannotRun: 'The program was downloaded and checked, but this computer won’t run it. The reason may be Windows’ Smart App Control, an antivirus or your company’s rules. Nothing was changed, and trying again usually won’t help. Please don’t turn a protection off for this; if someone manages this computer, ask them whether the program can be allowed. The board and the work list here still work.',
+          init: 'Setup didn’t finish. Please try again.',
+          remove: 'Removing setup didn’t finish. Please try again.',
+        }
+      : {
+          notGit: '這個資料夾還不是 git 專案（git 會保存檔案的修改紀錄），Project PM 只能設定在 git 專案裡。要用這個資料夾的話，把這句話貼給這個 Session 的 Claude：「請把這個資料夾變成 git 專案。」做好後按「重試」。專案在別的資料夾的話，請改在那裡開 Session。',
+          noGit: '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（照它建議的選項就好），然後完全關閉 Claude 再重新開啟，回到這裡按「重試」。',
+          gitUnclear: 'git 沒有說這個資料夾是不是 git 專案，所以還沒有設定，什麼都沒有改。把這句話貼給這個 Session 的 Claude：「請在這個專案的資料夾執行 git status，用白話告訴我哪裡有問題、該怎麼處理。」處理好後按「重試」。',
+          cannotRun: '程式已經下載並核對無誤，但這台電腦不讓它執行，可能是 Windows 的「智慧型應用程式控制」、防毒軟體或公司的規定。什麼都沒有改，再試一次通常也一樣。請不要為了它關掉保護；電腦有專人管理的話，可以問他能不能允許這個程式。這裡的看板和交辦清單照樣可以用。',
+          init: '設定沒有完成。請再試一次。',
+          remove: '移除沒有完成。請再試一次。',
+        }
+  const isSaid = async (ui: Awaited<ReturnType<typeof setupPane>>['ui'], text: string) => (await ui.find({ type: 'Text', text })) !== undefined
+  const nothingGot = (w: SetupWorld) => [w.fetched, curlRuns(w), w.ran.filter(argv => argv[0] === DOWNLOADED), w.files.has(DOWNLOADED)]
+
+  const missing: [string, GitSays, 'notGit' | 'noGit'][] = [
+    ['a folder that is no git project', { exitCode: 128, stderr: NOT_A_REPO }, 'notGit'],
+    ['a computer without git', notStarted('git', NOT_FOUND), 'noGit'],
+    ['a Mac whose git is only a stand-in', { exitCode: 1, stderr: 'xcode-select: note: No developer tools were found, requesting install.\n' }, 'noGit'],
+    ['a Mac whose developer tools are gone', { exitCode: 1, stderr: 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n' }, 'noGit'],
+  ]
+  for (const [name, git, key] of missing) {
+    test(`T-164 (${lang}): ${name} is said before anything is downloaded, with what to do; once that is done, Try again goes on`, options, async ($, on) => {
+      const blocked: Blocked = { git, asked: [] }
+      const { ui, clock, world: w } = await setupPane($, standBefore(on, blocked), 'fine')
+      expect(await isSaid(ui, says[key])).toBe(true)
+      expect(nothingGot(w)).toEqual([[], [], [], false])
+      // Git is only asked, in its own English words, and nothing is made of the folder for the person.
+      expect(blocked.asked).toEqual([{ argv: ['git', 'rev-parse', '--git-dir'], env: { LC_ALL: 'C' } }])
+      expect(w.ran.some(argv => argv.includes('init'))).toBe(false)
+      expect(await ui.find({ key: 'setup:apply' })).toBeUndefined()
+      // Pressed too early, it says the same, and still downloads nothing.
+      await ui.press({ key: 'setup:retry' })
+      expect(await isSaid(ui, says[key])).toBe(true)
+      expect(nothingGot(w)).toEqual([[], [], [], false])
+      blocked.git = { exitCode: 0, stdout: '.git\n' }
+      await ui.press({ key: 'setup:retry' })
+      for (let i = 0; i < 20 && !(await ui.find({ key: 'setup:apply' })); i++) await clock.advance(100)
+      expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+      expect(curlRuns(w).length).toBe(2)
+      await ui.unmount()
+    })
+  }
+
+  const unclear: [string, GitSays][] = [
+    ['an owner git does not trust', { exitCode: 128, stderr: "fatal: detected dubious ownership in repository at 'C:/Users/dev/Projects/Acme'\n" }],
+    ['a git that is too slow', { deny: '$.process.run(git) aborted: still running after 10000ms' }],
+    ['a git that may not be started', notStarted('git', 'EPERM: operation not permitted')],
+  ]
+  for (const [name, git] of unclear) {
+    test(`T-164 (${lang}): ${name} is not called a folder without git: setup goes on, and the core looks for itself`, options, async ($, on) => {
+      const blocked: Blocked = { git, asked: [] }
+      const { ui, world: w } = await setupPane($, standBefore(on, blocked), 'fine')
+      expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+      expect(curlRuns(w).length).toBe(2)
+      await ui.unmount()
+    })
+  }
+
+  test(`T-164 (${lang}): where git did not say and the core finds no project either, the card says that, not that the folder is no git project`, options, async ($, on) => {
+    const blocked: Blocked = { git: unclear[0]![1], core: () => ({ exitCode: 1, stdout: '{"error":"notGit"}\n' }), asked: [] }
+    const { ui } = await setupPane($, standBefore(on, blocked), 'fine')
+    expect(await isSaid(ui, says.gitUnclear)).toBe(true)
+    expect(await isSaid(ui, says.notGit)).toBe(false)
+    expect(await ui.find({ key: 'setup:retry' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  for (const why of ['EPERM: operation not permitted', 'EACCES: permission denied', 'EUNKNOWN: unknown error']) {
+    test(`T-164 (${lang}): a checked program this computer does not let run has its own message (${why.split(':')[0]}), and can be tried again`, options, async ($, on) => {
+      const blocked: Blocked = { core: () => notStarted(DOWNLOADED, why), asked: [] }
+      const { ui } = await setupPane($, standBefore(on, blocked), 'fine')
+      expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual([true, false])
+      blocked.core = undefined
+      await ui.press({ key: 'setup:retry' })
+      expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test(`T-164 (${lang}): a checked program that is taken away as it starts (an antivirus) has the same message`, options, async ($, on) => {
+    const blocked: Blocked = { asked: [] }
+    // What Windows answers for a program that is not there any more: exit code 1, and nothing the core said.
+    blocked.core = () => {
+      blocked.isGone = true
+
+      return { exitCode: 1, stderr: 'is not recognized as an internal or external command' }
+    }
+    const { ui } = await setupPane($, standBefore(on, blocked), 'fine')
+    expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual([true, false])
+    await ui.unmount()
+  })
+
+  const ranAndFailed: [string, GitSays][] = [
+    ['ran and failed', { exitCode: 1, stderr: 'Error: acme\n' }],
+    ['took too long', { deny: `$.process.run(${DOWNLOADED}) aborted: still running after 600000ms` }],
+    ['was in use for a moment', notStarted(DOWNLOADED, 'EBUSY: resource busy or locked')],
+  ]
+  for (const [name, core] of ranAndFailed) {
+    test(`T-164 (${lang}): a program that ${name} keeps the message it had`, options, async ($, on) => {
+      const blocked: Blocked = { core: () => core, asked: [] }
+      const { ui } = await setupPane($, standBefore(on, blocked), 'fine')
+      expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual([false, true])
+      await ui.unmount()
+    })
+  }
+
+  test(`T-164 (${lang}): a program that is no longer let run at Set up, or at Remove setup, says so, and nothing is changed`, options, async ($, on) => {
+    const blocked: Blocked = { asked: [] }
+    const { ui, world: w } = await setupPane($, standBefore(on, blocked), 'fine')
+    const refused = () => notStarted(DOWNLOADED, 'EPERM: operation not permitted')
+    blocked.core = refused
+    await ui.press({ key: 'setup:apply' })
+    expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.init)]).toEqual([true, false])
+    blocked.core = undefined
+    await ui.press({ key: 'setup:retry' })
+    await ui.press({ key: 'setup:apply' })
+    const log = w.files.get('C:/home/.project-pm/install-log.json')
+    expect(log).toBeDefined()
+    blocked.core = refused
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    expect([await isSaid(ui, says.cannotRun), await isSaid(ui, says.remove)]).toEqual([true, false])
+    expect(w.files.get('C:/home/.project-pm/install-log.json')).toBe(log)
+    await ui.unmount()
+  })
+}
+
 test('T-74: the core version a project runs is the oldest program its settings start, else the log\'s', () => {
   const key = projectKey(PROJECT)
   const mcp = (v: string) => ({ kind: 'mcp', command: [`C:\\home\\.project-pm\\bin\\project-pm-${v}.exe`, 'mcp'] })

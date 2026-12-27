@@ -465,9 +465,44 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   return places.downloaded
 }
 
+/** Why a command did not start, by the code in the engine's own words (`… failed to start: EPERM: …`); null where it did start (its time was up, say). */
+const startFailure = (error: unknown): string | null => /\bfailed to start: (E[A-Z]+)\b/.exec(error instanceof Error ? error.message : String(error))?.[1] ?? null
+
+/**
+ * Runs the core as runCore does, and says apart that the system would not let it start (T-164): Windows' Smart App
+ * Control, an antivirus or a policy. Trying again does not help there, as it may where the program was only in use.
+ */
+async function startCore($: EngineInterface, program: string, args: string[], projectPath: string) {
+  try {
+    return { ran: await $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INSTALL_MS }), isRefused: false }
+  } catch (error) {
+    return { ran: null, isRefused: /^(EPERM|EACCES|EUNKNOWN|ENOEXEC)$/.test(startFailure(error) ?? '') }
+  }
+}
+
 /** Runs the core with `args`, in the project's folder and the mod's language. */
 export async function runCore($: EngineInterface, program: string, args: string[], projectPath: string) {
-  return $.process.run([program, ...args], { cwd: projectPath, env: { PROJECT_PM_LANG: getLang() }, timeoutMs: INSTALL_MS }).catch(() => null)
+  return (await startCore($, program, args, projectPath)).ran
+}
+
+/**
+ * What git says that stands in the way of a setup here, asked before anything is downloaded (T-164): `noGit` where this
+ * computer has none that works, `notGit` where the folder is in no git project. Null where it is in one, and where git
+ * did not say (too slow, an owner it does not trust): setup goes on then, and the core asks for itself.
+ */
+async function gitTrouble($: EngineInterface, projectPath: string): Promise<'noGit' | 'notGit' | null> {
+  try {
+    // LC_ALL: its words are read, so they have to be the English ones.
+    const { exitCode, stderr } = await $.process.run(['git', 'rev-parse', '--git-dir'], { cwd: projectPath, env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
+    if (exitCode === 0) return null
+    // A Mac without Apple's developer tools has a `git` that only asks to install them.
+    if (/^xcode-select: .*no developer tools|^xcrun: error: invalid active developer path/im.test(stderr)) return 'noGit'
+
+    return /^fatal: not a git repository \(or any/m.test(stderr) ? 'notGit' : null
+  } catch (error) {
+    // Where the folder itself is gone, git does not start either, by the same code.
+    return startFailure(error) === 'ENOENT' && (await $.fs.exists(projectPath).catch(() => false)) ? 'noGit' : null
+  }
 }
 
 export const busyPhases = new Set<Setup['phase']>(['fetching', 'applying', 'removing'])
@@ -628,14 +663,19 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   const { mine, stop, step } = await begin($, projectKey, () => ({ phase: 'fetching', project: projectKey, changes: [], notes: [], error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
+  const trouble = await gitTrouble($, projectPath)
+  if (trouble) return stop(trouble)
+  if (!(await step())) return
   // While curl downloads, the card says so: from where, about how big, and with what.
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   if (!(await step())) return
-  const ran = await runCore($, program, ['init', '--json'], projectPath)
+  const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
-  if (!out) return stop('init')
-  if (out.error === 'notGit') return stop('notGit')
+  // Gone as it was started: an antivirus took it away.
+  if (!out) return stop(isRefused || !(await $.fs.exists(program).catch(() => true)) ? 'cannotRun' : 'init')
+  // Git was asked before the download, and did not say that: the core only got no answer from it.
+  if (out.error === 'notGit') return stop('gitUnclear')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
   await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
@@ -697,8 +737,13 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     if (!(await step({}, true))) return null
     // A look alone sets nothing up.
     if (args[0] === 'update' || args.includes('--yes')) markSetUpHere()
-    const ran = await runCore($, program, args, projectPath)
+    const { ran, isRefused } = await startCore($, program, args, projectPath)
     forgetCore()
+    if (isRefused) {
+      await stop('cannotRun')
+
+      return null
+    }
 
     return { out: ran ? jsonOf(ran.stdout) : null, exitCode: ran?.exitCode }
   }
@@ -776,9 +821,10 @@ async function removeRun($: EngineInterface, projectPath: string, projectKey: st
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
   if (!(await isStillTheSame($, program, places))) return stop('checksum')
   if (!(await step({}, true))) return
-  const ran = await runCore($, program, ['uninstall', '--yes', '--json'], projectPath)
+  const { ran, isRefused } = await startCore($, program, ['uninstall', '--yes', '--json'], projectPath)
   const out = ran ? jsonOf(ran.stdout) : null
   forgetCore()
+  if (isRefused) return stop('cannotRun')
   const left = texts(out?.failed)
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)

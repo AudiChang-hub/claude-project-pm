@@ -342,9 +342,10 @@ export type Scope = 'project' | 'all'
 /**
  * Why one-click setup stopped (hooks/setup.ts): offline, the host's network policy refused the release, the download
  * failed (or was too big), the file did not match SHA256SUMS, no program for this computer, not a git project, init or
- * uninstall did not finish.
+ * uninstall did not finish. T-164: no git that works here, git did not say whether this is a git project, this computer
+ * would not let the checked program run.
  */
-export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'platform' | 'notGit' | 'init' | 'remove' | 'log'
+export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
 
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's
