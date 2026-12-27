@@ -1790,4 +1790,261 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([verbs(w), await isShown(ui, asks.checksum)]).toEqual([[CHECK], true])
     await ui.unmount()
   })
+
+  // ── What the acceptance of that found (T-137) ──
+
+  /** A value of the state that outlives the mod being loaded anew, until this copy writes it. */
+  const outlives = (on: On, key: 'setup' | 'autoUpdate', held: object) => {
+    let isWritten = false
+    on('state.get', { plugin: 'project-pm', key: key as 'setup' }, async ($, e, next) => {
+      const got = (await next(e)) as { value: object }
+
+      return (isWritten ? got : { ...got, value: { ...got.value, value: held } }) as never
+    })
+    on('state.set', { plugin: 'project-pm', key: key as 'setup' }, ($, e, next) => {
+      isWritten = true
+
+      return next(e)
+    })
+  }
+  const keptAsk = { project: KEY, from: '1.1.0', to: '1.2.0', state: 'ask', at: NOW - HOUR, error: null, lines: [MCP_CHANGED], tries: 0, nextAt: NOW + 23 * HOUR, bytes: null }
+  const asksOne = { ...question, lines: [MCP_CHANGED] }
+  /** The question is nowhere on the card, a press puts it there and writes nothing, and only the next one makes the update. */
+  const isListedFirst = async (w: World, ui: Ui, ran: string[]) => {
+    expect([await isShown(ui, MCP_CHANGED), await isShown(ui, texts.ask), await label(ui)]).toEqual([false, false, offered])
+    const before = disk(w)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui, asksOne.lines)
+    expect([verbs(w), disk(w)]).toEqual([[...ran, CHECK], before])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, upgraded)]).toEqual([[...ran, CHECK, CHECK, INIT], true])
+  }
+
+  for (const [when, ms] of [['at once', 1000], ['some minutes on', 6 * MINUTE]] as const) {
+    asking(`automatic updates turned off in /config after one had asked: the card does not list it, so a press (${when}) lists it first`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      outlives(on, 'autoUpdate', keptAsk)
+      const w = world(on, { core: argv => (argv[0] === 'update' ? said(asksOne) : done(w)) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await clock.advance(1000)
+      if (ms > 1000) await pass(clock, ms)
+      await isListedFirst(w, ui, [])
+      await ui.unmount()
+    })
+  }
+
+  asking('automatic updates turned off on the card while the core looks: what it then asks is not on the card, so a press lists it first', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let answer = () => {}
+    const w = world(on, {
+      core: async argv => {
+        if (argv[0] !== 'update') return done(w)
+        if (w.runs.length === 1) await new Promise<void>(resolve => (answer = resolve))
+
+        return said(asksOne)
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect(verbs(w)).toEqual([CHECK])
+    await ui.press({ key: 'setup:auto' })
+    answer()
+    await pass(clock, MINUTE)
+    await isListedFirst(w, ui, [CHECK])
+    await ui.unmount()
+  })
+
+  asking('automatic updates turned off in another window after this one had asked: the list is gone from the card, so a press lists it first', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, core: argv => (argv[0] === 'update' ? said(asksOne) : done(w, NOW + 13 * MINUTE)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect(await isShown(ui, MCP_CHANGED)).toBe(true)
+    w.option = false
+    await pass(clock, 6 * MINUTE)
+    await isListedFirst(w, ui, [CHECK])
+    await ui.unmount()
+  })
+
+  for (const [since, log] of [['an older core', olderLog], ['this version', newerLog]] as const) {
+    asking(`the project was set up by ${since} since the card listed what a first setup would change: a press of Set up writes nothing, and the card is looked at anew`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { files: new Map([[LOG, JSON.stringify(NOTHING_SET_UP)]]), core: argv => (argv[0] === 'update' ? said(asksOne) : argv.includes('--yes') ? done(w) : listed) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect(verbs(w)).toEqual(['init --json'])
+      w.files.set(LOG, JSON.stringify(log))
+      await ui.press({ key: 'setup:apply' })
+      expect(verbs(w)).toEqual(['init --json'])
+      if (log === olderLog) await isListedFirst(w, ui, ['init --json'])
+      else expect([await label(ui), await isShown(ui, isEn ? 'Project PM is set up.' : 'Project PM 已經設定好。')]).toEqual([undefined, true])
+      await ui.unmount()
+    })
+  }
+
+  asking('what a press listed for another version of the mod is not agreed to for this one: it is listed again, under this one\'s number', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    outlives(on, 'setup', { ...base, phase: 'ready', upgrade: { from: '1.1.0', to: '1.1.5' }, asks: asksOne.lines, notes: [KEPT_FIRST] })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said(asksOne) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await clock.advance(1000)
+    expect(await isShown(ui, MCP_CHANGED)).toBe(true)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui, asksOne.lines)
+    expect(verbs(w)).toEqual([CHECK])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, upgraded)]).toEqual([[CHECK, CHECK, INIT], true])
+    await ui.unmount()
+  })
+
+  for (const how of ['in /config', 'on the card'] as const) {
+    asking(`automatic updates turned off ${how} after one had failed: where the original is kept is still on the card, and once it is updated`, how === 'on the card', async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const failure = [WHY, SAVED]
+      if (how === 'in /config') outlives(on, 'autoUpdate', { ...keptAsk, state: 'failed', error: 'init', lines: failure, tries: 1 })
+      const w = world(on, { core: () => (w.runs.length === 1 && how === 'on the card' ? said({ state: 'failed', lines: failure, notes: [] }, 1) : (done(w), said({ state: 'updated', lines: [], notes: [] }))) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      if (how === 'on the card') await ui.press({ key: 'setup:auto' })
+      expect([await saysOnce(ui, SAVED), await saysOnce(ui, third.before), await isShown(ui, texts.failed)]).toEqual([1, 1, false])
+      await ui.press({ key: 'setup:apply' })
+      expect([await isShown(ui, upgraded), await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]).toEqual([true, 1, 1])
+      await ui.unmount()
+    })
+  }
+
+  const HOOK_LEFT = 'Acme: the check line of pre-push is not known, so it was left alone'
+  const MOD_IS_HERE = isEn ? 'Project PM\'s desktop mod (1.1 or later) is installed here: it uses the core\'s tools' : '這台電腦裝了 Project PM 的桌面版 mod（1.1 以上）：它會改用這裡加入的核心工具'
+  for (const [how, first] of [
+    ['made by the look itself', { state: 'updated', lines: [], notes: [HOOK_LEFT] }],
+    ['with someone at work', { ...busy, notes: ['Acme: of the look alone'] }],
+    ['agreed to', question],
+  ] as const) {
+    asking(`an update that worked (${how}) says what the core left alone, as the automatic one does`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { core: argv => (done(w), argv[0] === 'update' ? (w.files.set(LOG, JSON.stringify(first.state === 'updated' ? newerLog : olderLog)), said(first)) : said({ changes: [], notes: [MOD_IS_HERE, HOOK_LEFT], failed: [] })) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      if (how === 'agreed to') await ui.press({ key: 'setup:apply' })
+      // Nothing but that: not what was asked, nor that the mod is there, which is no news.
+      expect([await isShown(ui, upgraded), await isShown(ui, `${texts.notes}\n${HOOK_LEFT}`)]).toEqual([true, true])
+      await ui.unmount()
+    })
+  }
+
+  asking('where the original is kept, as a failed press says it, is still said after Try again, after another failure, and once it is updated', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const answers = [said({ state: 'failed', lines: [WHY, SAVED], notes: [] }, 1), said({ state: 'failed', lines: ['Acme: a second reason', PUT_BACK], notes: [] }, 1)]
+    const w = world(on, { core: () => answers.shift() ?? (done(w), said({ state: 'updated', lines: [], notes: [] })) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const says = async () => [await saysOnce(ui, SAVED), await saysOnce(ui, third.before)]
+    await ui.press({ key: 'setup:apply' })
+    expect(await says()).toEqual([1, 0])
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await says()]).toEqual([offered, [1, 1]])
+    await ui.press({ key: 'setup:apply' })
+    expect([await isShown(ui, third.allPutBack), await isShown(ui, 'Acme: a second reason'), await says()]).toEqual([true, true, [1, 1]])
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await says(), await isShown(ui, new RegExp(PUT_BACK))]).toEqual([offered, [1, 1], false])
+    await ui.press({ key: 'setup:apply' })
+    expect([await isShown(ui, upgraded), await says()]).toEqual([true, [1, 1]])
+    await ui.unmount()
+  })
+
+  asking('a failed press whose every change was put back leaves nothing to say after Try again', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    world(on, { core: () => said({ state: 'failed', lines: [WHY, PUT_BACK], notes: [] }, 1) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    await ui.press({ key: 'setup:retry' })
+    expect([await label(ui), await saysOnce(ui, WHY), await saysOnce(ui, third.before)]).toEqual([offered, 0, 0])
+    await ui.unmount()
+  })
+
+  asking('a press takes the old download off the card: Update anyway, which downloads nothing, does not say that it does', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let finish = () => {}
+    const downloading = isEn ? /^Downloading the core v1\.2\.0/ : /^正在從 GitHub 下載核心 v1\.2\.0/
+    const seen: boolean[] = []
+    const w = world(on, {
+      curl: async () => {
+        seen.push(await isShown(ui, downloading))
+
+        return '200 '
+      },
+      core: async argv => {
+        if (argv[0] === 'update') return said(question)
+        await new Promise<void>(resolve => (finish = resolve))
+
+        return done(w)
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect(seen).toEqual([true])
+    const press = ui.press({ key: 'setup:apply' })
+    await pass(clock, MINUTE)
+    expect([verbs(w), await cardOf(ui), await isShown(ui, downloading)]).toEqual([[CHECK, CHECK, INIT], AT_WORK, false])
+    finish()
+    await press
+    expect([w.curls.length, await isShown(ui, upgraded)]).toEqual([1, true])
+    await ui.unmount()
+  })
+
+  asking('a press takes the old list off the card: once it failed, the same question of an automatic update is news, and told', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said(question) : said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    await isAsking(ui)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, SAVED), await isShown(ui, MCP_CHANGED), w.toasts]).toEqual([[CHECK, CHECK, INIT], true, false, []])
+    w.sessions = [row('local_a')]
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), w.toasts.length, await isShown(ui, texts.ask), await isShown(ui, MCP_CHANGED)]).toEqual([3, 1, true, true])
+    await ui.unmount()
+  })
+
+  for (const how of ['by a press', 'by itself'] as const) {
+    asking(`an update that fails ${how} with a value of the person's in the MCP entry: neither the card nor anything the mod keeps holds it`, how === 'by itself', async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const SECRET = 'acme-value-of-mine'
+      const kept = 'C:/home/.project-pm/backups/1/a1b2c3-project-pm-mcp.json'
+      const where = isEn ? `What it held before is in ${kept}` : `原本的內容在 ${kept}`
+      const written: string[] = []
+      for (const key of ['setup', 'autoUpdate', 'notice'] as const) {
+        on('state.set', { plugin: 'project-pm', key: key as 'setup' }, ($, e, next) => {
+          written.push(JSON.stringify(e.value))
+
+          return next(e)
+        })
+      }
+      const w = world(on, { files: new Map([[LOG, JSON.stringify(olderLog)], ['C:/home/.claude.json', JSON.stringify({ mcpServers: { 'project-pm': { command: 'project-pm', args: ['mcp', '--acme-key', SECRET] } } })]]), core: () => said({ state: 'failed', lines: [WHY, where], notes: [] }, 1) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, how === 'by itself' ? 6 * MINUTE : MINUTE)
+      if (how === 'by a press') await ui.press({ key: 'setup:apply' })
+      expect(await isShown(ui, where)).toBe(true)
+      expect(written.join('\n')).toContain(kept)
+      const card = (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
+      expect([card, ...written, JSON.stringify([...w.store]), w.files.get(LOG)!, ...w.toasts].filter(text => text.includes(SECRET))).toEqual([])
+      await ui.unmount()
+    })
+  }
 }

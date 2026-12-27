@@ -27,7 +27,7 @@ import { installedCoreVersion, isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, placesOf, programOf, readInstallLog, recordKey, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, runCore, saidIn, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -93,7 +93,7 @@ export async function saveAutoUpdate($: EngineInterface, value: boolean): Promis
   setAutoUpdate(value)
   nextLook = 0
   if (!value) {
-    await update($, auto, () => null)
+    await putAway($)
     await clearAll($)
   }
 
@@ -143,8 +143,22 @@ function isOver(held: AutoUpdate, log: object | null): boolean {
   return at !== null && at > held.at && (held.state === 'ask' || (held.state === 'failed' && held.error !== null))
 }
 
-/** What the card shows of it; the same again draws nothing. */
+/**
+ * Off, the card shows nothing of an automatic update any more, so none is kept as if it did (T-137): not what it asked,
+ * above all. Where something of the person's is kept, by the one held or by `last`, goes on among the card's own notes.
+ */
+async function putAway($: EngineInterface, last: AutoUpdate | null = null) {
+  const held = await read($, auto)
+  for (const one of [held, last]) {
+    const said = leftOf(one)
+    if (one && said.length) await update($, setup, (s): Setup => (s.project === one.project || s.phase === 'unknown' ? { ...s, project: one.project, notes: notesOf(s.notes, said) } : s))
+  }
+  if (held) await update($, auto, () => null)
+}
+
+/** What the card shows of it; the same again draws nothing. Turned off meanwhile, it shows none. */
 async function show($: EngineInterface, now: AutoUpdate | null) {
+  if (!isAutoUpdateOn()) return putAway($, now)
   await update($, auto, held => (JSON.stringify(held) === JSON.stringify(now) ? held : now))
 }
 
@@ -316,13 +330,13 @@ async function sweep($: EngineInterface, self: Me, now: number, to: string, isUp
  * `isAuto`: it was updated automatically, by this window or another.
  */
 async function settle($: EngineInterface, project: string, from: string, to: string, isAuto: boolean, held: AutoUpdate | null, said: string[] = []) {
-  const notes = [...said, ...leftOf(held)]
+  const notes = notesOf(said, leftOf(held))
   sweptAt = 0
   await $.store.delete(recordKey(project)).catch(() => undefined)
   await show($, null)
   // One that says so already, by a press, stays; what the core had to say goes on it too.
   const isSaid = (s: Setup) => s.phase === 'done' && s.project === project && s.upgrade?.to === to
-  await update($, setup, (s): Setup => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes } : s) : { phase: 'done', project, changes: [], notes: [...notes, ...leftOfPress(s, project)], error: null, failed: [], upgrade: { from, to }, ...(isAuto ? { isAuto } : {}) }))
+  await update($, setup, (s): Setup => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes: notesOf(notes, s.notes) } : s) : { phase: 'done', project, changes: [], notes: notesOf(notes, leftOfPress(s, project), s.project === project ? saidIn(s.notes) : []), error: null, failed: [], upgrade: { from, to }, ...(isAuto ? { isAuto } : {}) }))
 }
 
 /**
@@ -341,7 +355,7 @@ async function offer($: EngineInterface, project: string, upgrade: { from: strin
       return card === s && s.upgrade.from === upgrade.from && !!s.isHidden === isHidden ? s : { ...card, upgrade, isHidden }
     }
 
-    return { phase: 'ready', project, changes: [], notes: [], error: null, failed: [], upgrade }
+    return { phase: 'ready', project, changes: [], notes: s.phase === 'ready' ? saidIn(s.notes) : [], error: null, failed: [], upgrade }
   })
 }
 
@@ -579,8 +593,8 @@ let isLooking = false
 let nextLook = 0
 
 /**
- * The poll's part of it, one look at a time. Off, it only empties what downloads there are, once: `/config` loads the
- * mod anew as it turns it off, and nothing else would.
+ * The poll's part of it, one look at a time. Off, it only puts away what is kept of it and empties what downloads there
+ * are, once: `/config` loads the mod anew as it turns it off, and nothing else would.
  */
 export async function autoUpdateRound($: EngineInterface): Promise<void> {
   if (isLooking || (!isOn && isCleared)) return
@@ -590,6 +604,7 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
     if (now < nextLook) return
     if (!isOn) {
       nextLook = now + LOOK_MS
+      await putAway($)
       isCleared = await clearAll($)
 
       return

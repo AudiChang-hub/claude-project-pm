@@ -1055,10 +1055,14 @@ async function keepMcp(entry: Record<string, unknown>, ie: InstallEnv): Promise<
   return copy
 }
 
-/** What to do about an entry that could not be put back: the command that does it, or, where a person had set more in it, where it is kept (its values are not said). */
-async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv): Promise<string> {
-  const add = mcpAddOf(entry)
-  if (add?.[1] === '--') return ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(add.slice(2))}` })
+/**
+ * What to do about an entry that could not be put back: the command that does it where it is just as init wrote it for
+ * one of the commands in `wrote`; where a person had changed anything in it, an argument included, where it is kept (its
+ * values are not said: any of them may be a key, T-137).
+ */
+async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv, wrote: string[][]): Promise<string> {
+  const own = wrote.find(command => !mcpEdits(entry, command).length)
+  if (own) return ct('init.howRun', { command: `claude mcp add --scope user project-pm -- ${shCommand(own)}` })
   const file = claudeJson(ie)
   try {
     return ct('init.howMcp', { copy: await keepMcp(entry, ie), file })
@@ -1463,7 +1467,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
         return { what, back, how: async () => (old ? ct(isSet ? 'init.howMcpUnread' : 'init.howMcpUnset', { command: shCommand(old.command) }) : '') }
       }
       const { entry } = was
-      if (entry) return { what, back: () => putMcpBack(entry, ie, ref.path), how: () => howToPutMcpBack(entry, ie) }
+      if (entry) return { what, back: () => putMcpBack(entry, ie, ref.path), how: () => howToPutMcpBack(entry, ie, [...log.entries.flatMap(e => (e.kind === 'mcp' ? [e.command] : [])), change.command]) }
 
       // What it throws says what to run.
       return { what, back: () => undo({ ...change, at: ie.now }, ie), how: async () => '' }

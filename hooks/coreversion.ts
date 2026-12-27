@@ -58,6 +58,12 @@ export function serverCoreVersion(log: unknown): string | null {
 /** How init's last word on an update that failed begins where every change of it was put back (core/src/messages.ts `init.rolledBack`), in both languages. */
 const ALL_PUT_BACK = ['這次的每一項改動都已還原', 'Every change of this run was put back']
 
+/** How init's note begins that the desktop mod uses the core (core/src/messages.ts `init.modOnCore`), in both languages. */
+const MOD_ON_CORE = ['這台電腦裝了 Project PM 的桌面版 mod（1.1 以上）', 'Project PM\'s desktop mod (1.1 or later) is installed here']
+
+/** Whether a note of init's says anything new beside an update made from the mod: that the mod is there does not, and `project-pm update` leaves it out itself (T-137). */
+export const isNews = (note: string) => !MOD_ON_CORE.some(words => note.startsWith(words))
+
 /** Whether init said that a failed update was put back whole (T-125): `failed` is its list. Anything else, or nothing, does not say so. */
 export function isAllPutBack(failed: string[]): boolean {
   const last = failed.at(-1)

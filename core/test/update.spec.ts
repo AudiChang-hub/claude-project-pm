@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
 
-import { installedCoreVersion, isAllPutBack } from '../../hooks/coreversion'
+import { installedCoreVersion, isAllPutBack, isNews } from '../../hooks/coreversion'
 import type { InstallEnv } from '../src/install'
 import { BusyInstallError, END, START, init, readLog, uninstall, underInstallLock, writeLog } from '../src/install'
 import { ct } from '../src/messages'
@@ -698,6 +698,11 @@ for (const lang of LANGS) {
       for (const failed of [[], ['Acme: why'], [ct('init.brokenLink', { reason: 'Acme' })], ['Acme: why', ct('init.rolledBackPartly', { left: ct('init.rolledBack') })]]) assert.ok(!isAllPutBack(failed), failed.join())
     })
 
+    test('that the desktop mod is there is told by what init says of it, as the card leaves it out', () => {
+      assert.ok(!isNews(ct('init.modOnCore')))
+      for (const note of [ct('init.noClaude'), ct('init.modInstalled'), ct('init.hookChanged', { file: 'pre-push', line: '' }), ct('init.skillTaken', { file: 'SKILL.md' })]) assert.ok(isNews(note), note)
+    })
+
     // ── A hooks folder several projects share, and what a press of Update writes over (T-137) ──
 
     describe('a git hooks folder that two projects share', () => {
@@ -789,6 +794,30 @@ for (const lang of LANGS) {
       assert.deepEqual((await init(ref, ie(), { yes: true, ci: false }, () => undefined)).failed, [])
       assert.equal(mcpCopies().length, 1)
     })
+
+    for (const [what, edit] of [
+      ['an argument', entry => ({ ...entry, args: ['mcp', '--acme-key', SECRET] })],
+      ['a program of their own', entry => ({ ...entry, command: `acme-wrap ${SECRET}` })],
+    ] as [string, (entry: Record<string, unknown>) => Record<string, unknown>][]) {
+      test(`an update that fails and cannot put back an MCP entry the person gave ${what} says where the copy is, and no word of the value`, async () => {
+        await setUpOlder()
+        setEntry(edit)
+        const entry = entryNow()
+        const real = fakeClaude(w.home, hostWith())
+        // Claude Code does not list the new one, and does not take the old one back.
+        const run: InstallEnv['run'] = async (argv, cwd, ms) => (argv[0] === 'claude' && argv[2] === 'list' ? '' : argv[0] === 'claude' && argv[2] === 'add' && argv.some(arg => arg.includes(SECRET)) ? null : real(argv, cwd, ms))
+        const said: string[] = []
+        const out = await init(ref, ie({ run }), { yes: true, ci: false }, text => said.push(text))
+        const last = out.failed.at(-1)!
+        assert.ok(last.includes(ct('init.mcpNotBack')), last)
+        const copy = new RegExp(lang === 'en' ? 'held before is in (.+): put that at' : '原本的內容在 (.+)，請把它放回').exec(last)?.[1]
+        assert.ok(copy, last)
+        assert.ok(last.includes(ct('init.howMcp', { copy, file: claudeJson() })), last)
+        assert.deepEqual(JSON.parse(readFileSync(copy, 'utf8')), entry)
+        assert.ok(!JSON.stringify([out, said]).includes(SECRET), JSON.stringify([out, said]))
+        assert.ok(!readFileSync(paths(w.env).installLog, 'utf8').includes(SECRET))
+      })
+    }
 
     test('an MCP entry that cannot be kept is not replaced', async () => {
       await setUpOlder()
