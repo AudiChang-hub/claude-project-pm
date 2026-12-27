@@ -9,9 +9,8 @@ backed by the README, its platform table, the CHANGELOG or [the PM's role](../pm
 - **[Last check after the release]** `docs/images/overview.png` still says "v1.8.0" at the top. Use
   the picture the release updates, and check that the *Limits* below still match the README's
   platform table.
-- Replace the one `[In your own words: …]` spot left, brackets included, or delete it. Example
-  answers are in the Chinese copy below.
-- Check the account's karma: it decides between a post and a comment (next section).
+- **Start with the short comment.** On 2026-12-27 the owner's Reddit account was new, with a karma of
+  1, so the full post waits until it has more than 100 (next section).
 
 ## What the rules say
 
@@ -76,8 +75,6 @@ I wanted someone to check the work for me.
 - The terminal download isn't code-signed, so Windows or macOS may warn you.
 - The PM and its agents use your own Claude usage, and QA by an agent can still miss things.
 
-[In your own words: one thing that still bugs you, or that changed in how you work.]
-
 Repo: https://github.com/AudiChang-hub/claude-project-pm
 
 If you run several sessions, how do you check that "done" is really done?
@@ -137,13 +134,6 @@ If you run several sessions, how do you check that "done" is really done?
 - 終端機版的下載檔沒有程式碼簽章，Windows 或 macOS 可能會跳出警告。
 - PM 和它的 Agent 用的是你自己的 Claude 用量，而且 Agent 做的驗收還是可能有漏。
 
-[用你自己的話：一件還讓你困擾的事，或工作方式有什麼改變。]
-
-> **範例，不是你的真實經驗，請改成自己的話：**
-> - 「第一次設定的步驟，我覺得還可以更簡單。」
-> - 「我現在會先看等我回覆的那幾項，再決定要做什麼。」
-> - 「看板上的資訊有點多，我還在想哪些可以拿掉。」
-
 專案網址：https://github.com/AudiChang-hub/claude-project-pm
 
 如果你也同時開好幾個 Session，你怎麼確認「完成」是真的完成？
@@ -168,7 +158,7 @@ If you run several sessions, how do you check that "done" is really done?
 2. 登入 Reddit，點右上角的頭像，進自己的個人檔案看 Karma。
    - **超過 100**：照第 3 步以後發一篇貼文。
    - **100 以下**：不要發貼文。打開 r/ClaudeAI 置頂的「Show us what you've created with Claude!」（每週會換一篇新的），把「Short comment for the weekly thread」方框裡的英文貼成留言，然後跳到第 9 步。
-3. 把剩下那一處 `[In your own words: …]` 換成自己的話，或整行刪掉。可以先寫中文，再請 Claude 翻成英文，自己確認意思沒變。
+3. 把「Body」從頭讀一遍，確認每一句都符合你的實際情況，不符合就改掉。
 4. 打開 https://www.reddit.com/r/ClaudeAI/submit ，選文字貼文。（Reddit 的畫面沒辦法事先確認，按鈕名稱可能和這裡寫的不同。）
 5. 標題欄（Title）：從「Title」的兩個標題選一個貼上。
 6. 內文欄（Body）：貼上「Body」方框裡的英文。如果畫面上直接出現 `**` 這種符號，把編輯器切換成 Markdown 模式再貼一次。
