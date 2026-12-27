@@ -2668,4 +2668,25 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // `folders`: those on the way that are none, so that the list of the folder above has them.
+  for (const [what, folder, link, folders, hook] of [
+    ['.git/hooks is a link', '.git/hooks', '.git/hooks', ['.git'], null],
+    ['the hook itself is a link', '.git/hooks', '.git/hooks/pre-push', ['.git', '.git/hooks'], null],
+    ['.husky is a link', '.husky/_', '.husky', [], null],
+    ['only the hook that husky\'s own goes on to is a link', '.husky/_', '.husky/pre-push', ['.husky', '.husky/_'], '#!/bin/sh\n. "$(dirname "$0")/h"\n'],
+  ] as const) {
+    pushCheck(`${what}: it is not followed, and as nothing is known of the hook then, nothing is said`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const project = PROJECT.replace(/\\/g, '/')
+      const [hooksDir, led] = [`${project}/${folder}`, `${project}/${link}`]
+      const files: [string, string][] = [[LOG, checkedLog()], ...folders.map((name): [string, string] => [`${project}/${name}`, '']), ...(hook ? [[`${hooksDir}/pre-push`, hook] as [string, string]] : [])]
+      const w = world(on, { files: new Map(files), hooksDir, links: [led] })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect([await says0($, ui), w.gits.length, w.looks.filter(path => path.replace(/\\/g, '/').startsWith(led))]).toEqual([[0, false], 1, []])
+      await ui.unmount()
+    })
+  }
 }

@@ -26,6 +26,9 @@ const FRESH_MS = 60_000
 /** When a project was last looked at, and the record of the setup then. */
 const seen = new Map<string, { at: number; log: number | null }>()
 
+/** A link in the project's own folder, which is not followed: nothing is known of the hook then. */
+class LinkError extends Error {}
+
 /** Whether something on the way from the project's folder to `file` is a link: nothing of it is followed. */
 async function hasLink($: EngineInterface, project: string, file: string): Promise<boolean> {
   const plain = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -48,7 +51,8 @@ async function hasLink($: EngineInterface, project: string, file: string): Promi
  */
 async function hookText($: EngineInterface, project: string, file: string): Promise<string | null> {
   const isWindows = /^[a-z]:/i.test(file)
-  if (!isPlainProgram(file) || (isWindows && (await hasLink($, project, file)))) throw new Error('not looked up')
+  if (!isPlainProgram(file)) throw new Error('not looked up')
+  if (isWindows && (await hasLink($, project, file))) throw new LinkError('not looked up')
   if (!(await $.fs.exists(file))) return null
   if ((await $.fs.stat(file)).kind !== 'file') return null
   if (!isWindows) {
@@ -59,7 +63,11 @@ async function hookText($: EngineInterface, project: string, file: string): Prom
   return $.fs.read(file)
 }
 
-/** Whether git still runs the check in the project; undefined where that cannot be asked now, which leaves it as it was. */
+/**
+ * Whether git still runs the check in the project; undefined where that cannot be asked now, which leaves it as it was.
+ * A hook behind a link that was not followed gives no warning: it may well run the check, and the warning would never go
+ * away. The core's own boards look there, link by link (localpath.ts).
+ */
 async function lostCheckOf($: EngineInterface, key: string, path: string): Promise<LostCheck | null | undefined> {
   const kept = await readInstallLog($)
   if ('unread' in kept) return undefined
@@ -73,7 +81,15 @@ async function lostCheckOf($: EngineInterface, key: string, path: string): Promi
   const folder = said.replace(/[\\/]/g, sep)
   const at = folder.lastIndexOf(sep)
 
-  return lostCheckIn({ folder, file: `${folder}${sep}pre-push`, above: folder.slice(at + 1) === '_' ? `${folder.slice(0, at)}${sep}pre-push` : null, installed: own.file ?? null }, file => hookText($, path, file))
+  let isBehindLink = false
+  const lost = await lostCheckIn({ folder, file: `${folder}${sep}pre-push`, above: folder.slice(at + 1) === '_' ? `${folder.slice(0, at)}${sep}pre-push` : null, installed: own.file ?? null }, file =>
+    hookText($, path, file).catch(err => {
+      isBehindLink ||= err instanceof LinkError
+      throw err
+    }),
+  )
+
+  return lost?.state === 'unsure' && isBehindLink ? null : lost
 }
 
 /** The poll's part of it, where a board is kept: the PM's session, or one with the pane open. */
