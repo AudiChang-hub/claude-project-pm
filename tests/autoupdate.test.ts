@@ -2530,4 +2530,17 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, 6 * MINUTE)
     expect(w.store.get('autoUpdate:acme-shop-2')).toEqual(asked)
   })
+
+  offOn('a first Set up that works says what was noticed only while it was made, below that it is set up; not what the card had before', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const MOD_NOTE = isEn ? 'Project PM\'s desktop mod (1.1 or later) is installed here, Acme.' : '這台電腦裝了 Project PM 的桌面版 mod（1.1 以上），Acme。'
+    const w = notYet(on, () => [], { core: argv => (argv.includes('--yes') ? (done(w), said({ changes: [], notes: [KEPT_FIRST, 'Acme: noticed only now', MOD_NOTE], failed: [] })) : said({ changes: [TO_CHANGE], notes: [KEPT_FIRST], failed: [], asks: [] })) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect([await saysOnce(ui, KEPT_FIRST), await saysOnce(ui, 'Acme: noticed only now')]).toEqual([1, 0])
+    await ui.press({ key: 'setup:apply' })
+    expect([await isShown(ui, SET_UP_DONE), await isShown(ui, `${texts.notes}\nAcme: noticed only now`), await saysOnce(ui, KEPT_FIRST), await saysOnce(ui, MOD_NOTE)]).toEqual([true, true, 0, 0])
+    await ui.unmount()
+  })
 }

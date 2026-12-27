@@ -729,8 +729,8 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     news = texts(second.out.notes)
   }
   if ((await read($, setup)).upgrade) await markApplied($, projectKey, places.version)
-  // As the automatic update does (T-137). A first setup had its notes on the card before the press.
-  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: s.upgrade ? news.filter(isNews) : [], error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  // As the automatic update does (T-137). What a first setup's card said before the press is not said again: only what came up since (T-151).
+  await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: news.filter(note => isNews(note) && (!!s.upgrade || !s.notes.includes(note))), error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }

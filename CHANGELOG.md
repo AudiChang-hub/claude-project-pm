@@ -17,6 +17,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The value of a git alias `pm` of your own is never printed any more: it may hold a key. The note that `init` leaves it alone names it and says how to look at it, and where **Remove setup** or `uninstall` cannot set it back, you are told where its copy is (T-151).
 - The README's steps for the desktop app now follow Claude Code's current documentation: installing falls back to a command in a terminal where the app does not take `/plugin install`, the menu names are today's, and turning on automatic updates of the mod says where (a terminal) and to reopen the app after. (T-150)
 - Automatic updates switched off and on again no longer bring an old question back: the core looks anew, and the card asks only what still holds for the version offered (T-151).
+- After a first **Set up** that works, the card also says what came up only while it was made, as it does after **Update** (T-151).
 
 ## [1.9.0] - 2026-12-27
 
