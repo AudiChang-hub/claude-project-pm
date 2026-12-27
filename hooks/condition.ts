@@ -5,7 +5,7 @@
 
 import type { Meter } from '../types'
 import { t } from './messages'
-import { HOLD_BELOW, isRecent } from './power'
+import { HOLD_BELOW, isBatteryLow, isRecent } from './power'
 
 /** Food is short from this much of the 5-hour quota left on (percent). */
 export const FOOD_LOW = 20
@@ -42,7 +42,7 @@ export function conditionOf(noted: Meter, now: number): Condition | null {
   const { battery, cpu, isHeld, passedAt } = meterNow(noted, now)
   const cells: BodyCell[] = []
   if (battery) {
-    const isLow = battery.percent < HOLD_BELOW
+    const isLow = isBatteryLow(battery)
     const what = t(isLow ? 'body.batteryLow' : 'body.battery')
     const plug = battery.isPluggedIn === null ? null : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery')
     cells.push({

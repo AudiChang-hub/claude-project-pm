@@ -22,7 +22,7 @@ import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, changePower, letOnePass } from './meter'
-import { HOLD_BELOW } from './power'
+import { HOLD_BELOW, isBatteryLow } from './power'
 import { clockTime, conditionOf, meterNow } from './condition'
 import type { BodyCell, Condition } from './condition'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
@@ -1211,7 +1211,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   /** The account's quota and this computer: only the figures there are. */
   const levelsCard = () => {
     const { limits, battery, cpu } = usage
-    const isLow = !!battery && battery.percent < HOLD_BELOW && battery.isPluggedIn !== true
+    const isLow = !!battery && isBatteryLow(battery)
     const hasComputer = !!battery || cpu !== null || usage.isSaving
     if (!limits.length && !hasComputer) return null
 
