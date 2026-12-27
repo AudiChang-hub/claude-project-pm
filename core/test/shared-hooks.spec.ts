@@ -160,6 +160,19 @@ for (const lang of LANGS) {
       assert.ok(isChecking() && said.includes(`! ${kept(shop.name)}`), said.join('\n'))
     })
 
+    test('a project on a drive that is not there now, or off this computer\'s disks, still counts by its record', async () => {
+      await setUp(shop)
+      await setUp(blog)
+      const drive = [...'QRSTUVWXYZ'].find(letter => !existsSync(`${letter}:\\`)) ?? 'B'
+      const away = process.platform === 'win32' ? [`${drive}:\\acme-shop`, '\\\\acme-host\\work\\acme-shop'] : [process.platform === 'darwin' ? '/Volumes/acme-drive/acme-shop' : '/mnt/acme-drive/acme-shop', '//acme-host/work/acme-shop']
+      const log = await readLog(w.env)
+      for (const folder of away) {
+        await writeLog(w.env, { ...log, entries: log.entries.map(e => (e.project !== shop.key ? e : e.kind === 'alias' ? { ...e, repo: folder } : { ...e, root: folder })) })
+        await takeOut(blog, { yes: false })
+        assert.ok(said.includes(kept(shop.name)), said.join('\n'))
+      }
+    })
+
     for (const [what, leave] of [
       ['deleted', (folder: string) => rmSync(folder, { recursive: true, force: true })],
       ['moved away', (folder: string) => {
