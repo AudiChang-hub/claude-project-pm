@@ -13,6 +13,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The tests in three parts at the same time: together they take more than the 10 minutes a job has. `others` is
+        # every test file the parts before it do not name, so a new one is always run.
+        part: [pm, autoupdate, others]
     env:
       # The Claude Code version the plugin is tested with; neither command needs a login or an API key.
       CLAUDE_CODE_VERSION: 2.1.328
@@ -56,7 +62,19 @@ jobs:
       - name: Run the tests
         # The command ends before a pipe has taken all it said, and a step's output is one: the last lines, with the
         # totals, were lost. A file takes all of it. The step's result is the command's own exit code.
+        # `claude plugin test` takes no file names: a part runs in this checkout with the other parts' files removed.
+        env:
+          PART: ${{ matrix.part }}
         run: |
+          for file in tests/*.test.ts; do
+            case "$file" in
+              tests/pm.test.ts) part=pm ;;
+              tests/autoupdate.*) part=autoupdate ;;
+              *) part=others ;;
+            esac
+            [ "$part" = "$PART" ] || rm "$file"
+          done
+          echo "Part $PART:" tests/*.test.ts
           out="$RUNNER_TEMP/plugin-test.txt"
           code=0
           claude plugin test . > "$out" 2>&1 || code=$?
