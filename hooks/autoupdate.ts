@@ -72,14 +72,17 @@ export const isAutoUpdateOn = () => isOn && !isOffElsewhere
  * what this copy was loaded with. An update the core is at already is not stopped.
  */
 async function isStillOn($: EngineInterface): Promise<boolean> {
-  try {
-    const row = (await $.config.list()).find(one => one.key === AUTO_ROW)
-    if (row) isOffElsewhere = row.value !== true
-  } catch {
-    // Not to be told: as it was.
-  }
+  const row = await rowNow($)
+  if (row !== null) isOffElsewhere = !row
 
   return isAutoUpdateOn()
+}
+
+/** What the `/config` row says now; null where that cannot be told. */
+async function rowNow($: EngineInterface): Promise<boolean | null> {
+  const row = (await $.config.list().catch(() => [])).find(one => one.key === AUTO_ROW)
+
+  return row ? row.value === true : null
 }
 
 /** Turns it on or off for this computer, as the `/config` row does: null, or why it was not saved. */
@@ -93,7 +96,7 @@ export async function saveAutoUpdate($: EngineInterface, value: boolean): Promis
   setAutoUpdate(value)
   nextLook = 0
   if (!value) {
-    await putAway($)
+    await putAway($, null, true)
     await clearAll($)
   }
 
@@ -140,11 +143,29 @@ function isOver(held: AutoUpdate, log: object | null): boolean {
 /**
  * Off, the card shows nothing of an automatic update any more, so none is kept as if it did (T-137): not what it asked,
  * above all. Where something of the person's is kept, by the one held or by `last`, goes on among the card's own notes.
+ * `isJustOff`: the person turned them off here, right now.
  */
-async function putAway($: EngineInterface, last: AutoUpdate | null = null) {
+async function putAway($: EngineInterface, last: AutoUpdate | null = null, isJustOff = false) {
   const held = await read($, auto)
   for (const one of [held, last]) if (one) await keepOnCard($, one.project, leftOf(one))
+  // A window loaded while they were off may come here after they are on again: what is asked by then is new.
+  if (isJustOff || isOn || !(await rowNow($))) await dropQuestions($, [held, last].flatMap(one => (one ? [one.project] : [])))
   if (held) await update($, auto, () => null)
+}
+
+/**
+ * What an automatic update asked, of any project, is over once they are turned off (T-151): on again, the core is asked
+ * anew, and asks only what still holds. `projects`: looked at too where the store does not list what it keeps.
+ */
+async function dropQuestions($: EngineInterface, projects: string[]) {
+  const self = (await read($, me))?.projectKey
+  const kept = (await $.store.keys().catch(() => [] as string[])).flatMap(key => (key.startsWith(recordKey('')) ? [key.slice(recordKey('').length)] : []))
+  for (const project of new Set([...(self ? [self] : []), ...projects, ...kept])) {
+    const record = await recordOf($, project)
+    if (record?.state !== 'ask') continue
+    const rest = restOf(record)
+    await (rest ? $.store.set(recordKey(project), rest) : $.store.delete(recordKey(project))).catch(() => undefined)
+  }
 }
 
 /** What the card shows of it; the same again draws nothing. Turned off meanwhile, it shows none. */

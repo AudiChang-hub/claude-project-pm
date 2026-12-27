@@ -2473,4 +2473,61 @@ for (const lang of ['zh-TW', 'en'] as const) {
       })
     }
   }
+
+  // ── Switched off and on again, an old question is not brought back (T-151) ──
+
+  const offOn = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-151 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: isOn } }, body)
+  const pm = ($: Parameters<TestBody>[0], args: string) => $.command.run({ command: 'pm', args: `auto-update ${args}` } as never)
+  const askedOf = (project: string, lines: string[] = [HOOK_CHANGED]) => ({ project, from: '1.1.0', to: '1.2.0', state: 'ask', at: NOW - HOUR, error: null, lines, tries: 1, nextAt: NOW + 23 * HOUR, bytes: null })
+
+  for (const where of ['here', 'in another window'] as const) {
+    for (const isTrue of [false, true]) {
+      offOn(`automatic updates switched off and on again ${where}: ${isTrue ? 'what the core still asks is asked' : 'a question that no longer holds does not come back'}`, true, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        const w = world(on, { option: true, answers: [{ state: 'ask', lines: [HOOK_CHANGED] }, isTrue ? { state: 'ask', lines: [HOOK_CHANGED] } : { state: 'updated' }] })
+        await $.session.start(START)
+        const ui = await paneOf($)
+        await pass(clock, 6 * MINUTE)
+        expect([updates(w), await isShown(ui, texts.ask), await saysOnce(ui, HOOK_CHANGED)]).toEqual([1, true, 1])
+        const set = async (isOn: boolean) => {
+          if (where === 'here') await pm($, isOn ? 'on' : 'off')
+          w.option = isOn
+          await pass(clock, 6 * MINUTE)
+        }
+        await set(false)
+        expect([await isShown(ui, texts.ask), await isShown(ui, HOOK_CHANGED)]).toEqual([false, false])
+        await set(true)
+        expect([updates(w), await isShown(ui, texts.ask), await saysOnce(ui, HOOK_CHANGED), await isShown(ui, texts.done)]).toEqual([2, isTrue, isTrue ? 1 : 0, !isTrue])
+        await ui.unmount()
+      })
+    }
+  }
+
+  offOn('off as the mod is loaded, the questions kept of every project go, but not where something is kept, nor a failure', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const others = { shop: askedOf('acme-shop-2'), kept: askedOf('acme-kept', [HOOK_CHANGED, third.before, ...LEFT]), failed: { ...askedOf('acme-failed'), state: 'failed', error: 'checksum', lines: [] } }
+    const w = world(on, { option: false, store: new Map<string, unknown>([askedOf(KEY), ...Object.values(others)].map(one => [`autoUpdate:${one.project}`, one])) })
+    on('store.keys', () => ({ value: [...w.store.keys()] }))
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.store.has(`autoUpdate:${KEY}`), w.store.has('autoUpdate:acme-shop-2')]).toEqual([false, false])
+    expect(w.store.get('autoUpdate:acme-failed')).toEqual(others.failed)
+    expect((w.store.get('autoUpdate:acme-kept') as { state: string; lines: string[] }).lines).toEqual([third.before, ...LEFT])
+    w.option = true
+    await pm($, 'on')
+    await pass(clock, 6 * MINUTE)
+    expect([updates(w), await isShown(ui, HOOK_CHANGED), await isShown(ui, texts.done)]).toEqual([1, false, true])
+    await ui.unmount()
+  })
+
+  offOn('a window that was loaded while they were off leaves a question that was asked since they are on again', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const asked = askedOf('acme-shop-2')
+    const w = world(on, { option: true, store: new Map<string, unknown>([['autoUpdate:acme-shop-2', asked]]) })
+    on('store.keys', () => ({ value: [...w.store.keys()] }))
+    await $.session.start(START)
+    await pass(clock, 6 * MINUTE)
+    expect(w.store.get('autoUpdate:acme-shop-2')).toEqual(asked)
+  })
 }
