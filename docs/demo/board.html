@@ -1306,6 +1306,7 @@ var LINUX = [
 ].join("; ");
 var SKEW_MS = 6e4;
 var isRecent = (at, now) => at !== null && at - now <= SKEW_MS && now - at <= HOLD_KEPT_MS;
+var isBatteryLow = (battery) => battery.percent < HOLD_BELOW && battery.isPluggedIn !== true;
 
 // ../hooks/condition.ts
 var FOOD_LOW = 20;
@@ -1322,7 +1323,7 @@ function conditionOf(noted, now) {
   const { battery, cpu, isHeld, passedAt } = meterNow(noted, now);
   const cells = [];
   if (battery) {
-    const isLow = battery.percent < HOLD_BELOW;
+    const isLow = isBatteryLow(battery);
     const what = t(isLow ? "body.batteryLow" : "body.battery");
     const plug = battery.isPluggedIn === null ? null : t(battery.isPluggedIn ? "usage.pluggedIn" : "usage.onBattery");
     cells.push({

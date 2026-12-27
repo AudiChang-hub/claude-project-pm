@@ -173,6 +173,12 @@ export const isWithin = (at: number, now: number, ms: number): boolean => now >=
 export const isRecent = (at: number | null, now: number): boolean => at !== null && at - now <= SKEW_MS && now - at <= HOLD_KEPT_MS
 
 /**
+ * Whether a charge is one to warn of, on the board and in the band alike: below HOLD_BELOW, unless the computer is
+ * plugged in, for then it is on its way up.
+ */
+export const isBatteryLow = (battery: Battery): boolean => battery.percent < HOLD_BELOW && battery.isPluggedIn !== true
+
+/**
  * Whether new dispatches are held after a look at the battery, `wasHeld` before it (a hold still counting: isRecent).
  * The hold begins below HOLD_BELOW and only while the computer is known not to be plugged in; it ends at RESUME_AT:
  * plugging in does not end it by itself, for a computer at work may take more than its charger gives. Plugged in and

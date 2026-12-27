@@ -15,10 +15,12 @@ import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { CosmosInput, CosmosItem, CosmosSession } from '../../hooks/galaxy'
+import { conditionOf } from '../../hooks/condition'
 import { setLang } from '../../hooks/messages'
 import { LIST_ROWS, bandHeight, growthOf, kardashevOf, organismBand, stageOf } from '../../hooks/organism'
 import type { Growth, LaidBox, OrganismLeaf } from '../../hooks/organism'
 import { bandWidth } from '../../hooks/sky'
+import type { Meter } from '../../types'
 import { browserPath, openBrowser } from './browser'
 
 const DAY = 86_400_000
@@ -117,6 +119,14 @@ const MEASURE = `(async () => {
   return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, frames: out }
 })()`
 
+/**
+ * The same where the creature is moved up as a whole, to make room for its body's figures (T-160): getBBox gives a word's
+ * place within the part that was moved, so that part's own shift is added.
+ */
+const BBOX = 'const b = t.getBBox();'
+assert.ok(MEASURE.includes(BBOX))
+const MEASURE_MOVED = MEASURE.replace(BBOX, 'const own = t.getBBox(), at = t.getCTM(), b = new DOMRect(own.x + at.e, own.y + at.f, own.width, own.height);')
+
 /** The conversation column widths asked for, the band's room in each (its padding and [-]) and its cells at 8 px. */
 const COLUMNS = [1000, 760, 600] as const
 const bandBox = (column: number) => column - 56
@@ -203,6 +213,44 @@ describe('the creature in the PM\'s band as the desktop app draws it (T-92)', ()
         assert.deepEqual(faults, [])
       })
     })
+
+  // One browser and twelve pictures for both languages: this runs on every push.
+  test('with the body\'s figures under it, well, asleep, and short of food and hot, wide and at its narrowest: no taller than its list allows, every word of 11 px and more in its laid-out box, off every other and every organ, in both languages (T-160)', async t => {
+    const well: Meter = { limits: [{ kind: 'five_hour', percent: 38, resetsAt: NOW + 9_000_000 }], limitsAt: NOW, battery: { percent: 86, isPluggedIn: true }, lookedAt: NOW, cpu: 12, isSaving: true, isHeld: false, passedAt: null, rows: [], why: null, isReading: false }
+    const states: [string, Meter][] = [
+      ['well', well],
+      ['asleep', { ...well, battery: { percent: 42, isPluggedIn: false }, isHeld: true }],
+      ['short of food and hot', { ...well, limits: [{ ...well.limits[0]!, percent: 88 }], cpu: 71 }],
+    ]
+    const steps = [[50, 'ciFailed'], [50, 'asking'], [70, 'waitingQa'], [25, 'started'], [70, 'waitingQa']] as const
+    const input = acme()
+    input.items = input.items.map((one, i) => ({ ...one, progress: { percent: steps[i]![0], step: steps[i]![1] } }))
+    const pictures = [1000, 375].flatMap(column =>
+      (['en', 'zh-TW'] as const).flatMap(lang =>
+        states.map(([state, meter]) => {
+          setLang(lang)
+          const band = organismBand(input, growthAt(-1), 'acme-storefront', 'Acme Storefront', bandWidth(cellsOf(bandBox(column))), { condition: conditionOf(meter, NOW) })
+
+          return { where: `${lang} column ${column} ${state}`, leaf: { ...band.leaf, boxes: band.boxes } }
+        }),
+      ),
+    )
+    setLang('en')
+    for (const { where, leaf } of pictures) assert.equal(leaf.source.match(/data-cell=/g)?.length, 3, `${where}: not all three figures`)
+    await withBrowser(t, async (browser, dir) => {
+      const file = join(dir, 'body.html')
+      writeFileSync(file, page(pictures.map(one => one.leaf), 1000))
+      const seen = await browser.evaluate<Seen>(pathToFileURL(file).href, 'window.framed === true', MEASURE_MOVED, { width: 1000 })
+      const faults = seen.frames.flatMap((f, i) => [
+        ...(f.scale !== 1 ? [`scaled ${f.scale}`] : []),
+        ...(f.h > bandHeight(LIST_ROWS) ? [`${f.h} px tall`] : []),
+        ...(f.smallest < 11 ? [`a word at ${f.smallest.toFixed(1)} px`] : []),
+        ...f.faults,
+      ].map(fault => `${pictures[i]!.where}: ${fault}`))
+      assert.equal(seen.frames.length, pictures.length)
+      assert.deepEqual(faults, [])
+    })
+  })
 
   test('with reduce motion nothing in the band moves, the evolution moment and a finished item\'s pulse included (T-92)', async t => {
     setLang('en')

@@ -73,7 +73,9 @@ test('the three figures say in words what they are, in both languages (T-160)', 
 test('low stamina, food nearly out and running hot begin where they should, and say so in words (T-160)', {}, async () => {
   setLang('zh-TW')
   const energy = (percent: number, isPluggedIn: boolean | null = false) => cell(conditionOf(meter({ battery: { percent, isPluggedIn } }), NOW), 'energy')!
-  expect([energy(50).isLow, energy(49).isLow, energy(49, true).isLow]).toEqual([false, true, true])
+  expect([energy(50).isLow, energy(49).isLow, energy(49, true).isLow]).toEqual([false, true, false])
+  // Plugged in it is no warning, as on the board, whatever the charge; where the system does not say, it is one.
+  expect(energy(9, true).details).toEqual(['電腦電量，已接電源', '已接電源'])
   expect(energy(49, null).details[0]).toBe('電腦電量偏低')
   expect(energy(80, null).details).toEqual(['電腦電量'])
   const food = (percent: number, resetsAt: number | null = FIVE) => cell(conditionOf(meter({ limits: [{ kind: 'five_hour', percent, resetsAt }] }), NOW), 'food')!
@@ -152,6 +154,9 @@ test('each figure is drawn with its words in its color, amber where it is low, h
     expect(said).toMatch(new RegExp(`fill="${HUE.ask}"[^>]*>${value}</text>`))
     expect(said.replace(/<title>.*?<\/title>/, '')).toContain(words)
   }
+  const charging = draw(conditionOf(meter({ battery: { percent: 47, isPluggedIn: true } }), NOW)).leaf
+  expect(part(charging.source, 'energy')).toMatch(new RegExp(`fill="${BODY_HUE.energy}"[^>]*>47%</text>`))
+  expect(part(charging.source, 'energy') + charging.alt).not.toContain('偏低')
   // Those who hear the band get all of it.
   expect(poor.alt).toContain('體力 47%（電腦電量偏低，沒有接電源）')
   // One left out: the others take its place, evenly.
