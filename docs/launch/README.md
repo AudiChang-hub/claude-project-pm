@@ -1,8 +1,10 @@
 # Launch kit
 
 Drafts and steps for making the repository public-facing. Each step is a public action, run only
-after the owner has approved it. Steps 1–3 are done (v0.9.0 is the latest release); v0.9.1 (step 4)
-and v1.0.0 (step 5) are prepared, not released; the posts have not been made.
+after the owner has approved it. Steps 1–5 are done and kept as a record: releases have come from
+their tag since v1.0.0 (step 5), and the newest is on the
+[Releases page](https://github.com/AudiChang-hub/claude-project-pm/releases). What is left are the
+posts (steps 6 and 7), which the owner makes by hand.
 
 | File | What it is | Status |
 | --- | --- | --- |

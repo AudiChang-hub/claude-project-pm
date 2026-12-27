@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.8.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.8.0, automatic updates of the core, off until you turn them on, that ask before they replace a setting you changed; and the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.9.0 at a glance: you talk to the PM from the Claude Code desktop app or the CLI, both on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history; a sketch of the desktop window: the creature with its vital signs and growth panel (form, K, next form, how much is left, mood) above the prompt, and, new in v1.7, how far along each work item is, as a ring and a bar, the pane on the right the board alone, while the web board keeps the galaxy and the cosmic timeline; in v1.9.0, Update lists what it would write over and asks first, and the PM asks you before it spends, deletes or publishes; and the measured cost of each hand-off." width="100%">
 </p>
 
 ## Why
@@ -22,9 +22,15 @@ With several sessions open on one project, work slips: a question waits an hour 
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
 
+## New in v1.9
+
+- **Update asks before it writes over your changes.** If it would replace something you changed yourself, the setup card lists it by name and changes nothing until you press **Update anyway**. An automatic update (new in v1.8, off by default) asks too.
+- **You know what the PM decides and what it asks.** It handles who does the work, the order and QA by itself. It asks you first about trade-offs, major changes, spending money, deleting data and publishing. [The PM's role](docs/pm-role.md) is one page.
+- **Ask how far along things are, and the PM answers with the board's percent** and step for each work item, not an estimate of its own.
+
 ## New in v1.7
 
-- **How far along every work item is, in percent.** In the desktop app each open item has a ring round it on the creature, and a list under the creature gives its number, a bar, the percent and the step it is at ("waiting for QA"). The percent counts the steps an item has really passed, from assigned to closed; it is not a guess at the time left.
+- **How far along every work item is, in percent.** In the desktop app each open item has a ring round it on the creature, and a list under the creature gives its number, a bar, the percent and the step it is at ("waiting for QA"). The web board shows the percent too. The percent counts the steps an item has really passed, from assigned to closed; it is not a guess at the time left.
 - **Harder to close work that isn't done.** An agent that left code without a commit, and an owner that was archived before it finished, now hold the close, and the board says what to do.
 - **Your list survives a crash.** A data file damaged by a power cut is kept under another name instead of being written over, and the board tells you.
 
@@ -48,7 +54,7 @@ Or **+** next to the prompt box → **Plugins** → **Add marketplace** → `Aud
 
 Then open a new session in your project and make it the PM (the button above the prompt box, or `/pm`). At the top of the board, press **Set up** (設定). That's all: the board lists what will change first, and **Remove setup** (移除設定) undoes it. If you're offline, or the download fails, the board says so and offers **Try again**. Opening the board in a project that isn't set up starts the core's download (about 100 MB) on its own; nothing changes until you press **Set up**.
 
-To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**. When the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. To skip that press, choose **Turn on automatic updates** (開啟自動更新) on the same card: from then on, every project already set up on this computer gets the new core by itself. It is downloaded in the background, checked by SHA256 and applied while the project is idle; one that fails is put back, and you are asked first before it changes a setting you never agreed to, or one you edited yourself. It is off by default. After any update, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
+To keep it updated: `claude` → `/plugin` → **Marketplaces** → `claude-project-pm` → **Enable auto-update**. When the core is older than the mod, the board's setup card offers **Update** (更新), and nothing is downloaded until you press it. If the update would write over something you changed yourself, the card lists it and waits for **Update anyway** (仍要更新). To skip that press, choose **Turn on automatic updates** (開啟自動更新) on the same card: from then on, every project already set up on this computer gets the new core by itself. It is downloaded in the background, checked by SHA256 and applied while the project is idle; one that fails is put back, and you are asked first before it changes a setting you never agreed to, or one you edited yourself. It is off by default. After any update, reopen the sessions already open (the PM too), since `/reload-plugins` does not replace the core; until then the board (from this version on) says so at the top of *Needs attention*.
 
 **Claude Code CLI** (no desktop app): download the file for your computer from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) and run it with `init` in your project's folder. It changes nothing until you add `--yes`. Or put the file in your project's folder and double-click it: it lists what will change, sets up when you press Enter, and opens the board once set up. Setup copies the program to `~/.project-pm/bin`, so you can then delete the file from your project's folder. An npm version (`npx`) comes in a later release.
 
@@ -78,12 +84,12 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 ⁵ Off until you turn them on. They update the core, which the CLI uses too.
 
-As of v1.8.0. Updated with every release.
+As of v1.9.0. Updated with every release.
 
 ## What the PM guards
 
 - **Waiting on you comes first**, with the question quoted.
-- **CI isn't done until GitHub says so**: the PM checks the run with `gh`.
+- **CI isn't done until GitHub says so**: in the desktop app the PM checks the run with `gh`. The CLI checks git but not CI results.
 - **Not shipped isn't done**: git decides what is committed and pushed, and a session's report says what is released.
 - **The ledger won't close unfinished or unchecked work** unless you say so.
 

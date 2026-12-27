@@ -6,9 +6,8 @@ backed by the README, its platform table, the CHANGELOG or [the PM's role](../pm
 **Before posting:**
 
 - Post only after v1.9.0 is on the [Releases page](https://github.com/AudiChang-hub/claude-project-pm/releases).
-- **[Last check after the release]** `docs/images/overview.png` still says "v1.8.0" at the top. Use
-  the picture the release updates, and check that the *Limits* below still match the README's
-  platform table.
+- **[Last check after the release]** Use the `docs/images/overview.png` of the newest release, and
+  check that the *Limits* below still match the README's platform table.
 - **Start with the short comment.** On 2026-12-27 the owner's Reddit account was new, with a karma of
   1, so the full post waits until it has more than 100 (next section).
 

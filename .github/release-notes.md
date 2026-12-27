@@ -1,8 +1,8 @@
 ## project-pm {{VERSION}}
 
-**New: automatic updates of the core.** They are off until you turn them on: press **Turn on automatic updates** on the setup card above the board once, and every project already set up on this computer gets the core of the mod's version by itself, while nothing is at work there. That takes the project's PM session, or one with the board open, in the desktop app; a project with neither is updated once you open one. An update that would replace a setting you changed asks first, and one that fails is put back. Update the mod from the marketplace as before. Everything that changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
+**New: Update asks before it writes over your changes.** If an update would replace something you changed yourself, the setup card lists it by name and changes nothing until you press **Update anyway**. The PM also has its role on one page: what it decides by itself, and what it always asks you first (trade-offs, major changes, spending, deleting data, publishing). Asked how things stand, it gives the board's percent for each work item. If you are on 1.7.3 or older, automatic updates are new to you too: they stay off until you press **Turn on automatic updates** on the setup card. Update the mod from the marketplace as before. Everything that changed: [CHANGELOG.md](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
 
-**新增：核心自動更新。** 預設關閉：在看板上方的設定卡片按一次**開啟自動更新**，這台電腦上已設定的專案就會在沒有工作進行時，自己換成和 mod 同一版的核心。桌面版裡要開著那個專案的 PM Session，或有 Session 開著看板；兩者都沒有的專案，等你開啟其中一個才會更新。要換掉你改過的設定時會先問，更新失敗會還原。mod 照原本的方式從 marketplace 更新。
+**新增：更新前會先問，不會直接蓋掉你改過的東西。** 如果更新要換掉你自己改過的設定，設定卡片會逐項列出名稱，等你按**仍要更新**才動手。另外有一頁寫清楚 PM 的角色：它自己決定什麼，什麼一定先問你（取捨、重大修改、花錢、刪資料、發布）。問它進度時，它會照看板回答每個工作項目的百分比。如果你從 1.7.3 或更早的版本升級，自動更新對你也是新的：預設關閉，在設定卡片按**開啟自動更新**才會啟用。mod 照原本的方式從 marketplace 更新。
 
 You only need the files below to set the core up by hand (the CLI without the desktop app). 只有要自己手動安裝核心時（只用 CLI、沒有桌面版），才需要下面的檔案。
 

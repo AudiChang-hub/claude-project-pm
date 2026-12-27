@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
 ### Added
 - [The PM's role](docs/pm-role.md), one page in English and Traditional Chinese: what the PM is responsible for, what it decides itself, what it always asks you first, and how it reports and improves (T-124).
 - The board the PM reads says each work item's percent and step on its row, and the PM reports them instead of an estimate of its own. The percent is the one the band and the web board show; the web board's words for the step may differ for a while, where a desktop session's record is behind and its last message asks you something (it says in progress, not waiting for you). An item whose agent the board has no record of has neither as long as nothing but its owner is known; a commit, a QA result, or that agent's delivery on its own PM's board gives them (T-124).
