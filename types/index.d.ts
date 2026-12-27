@@ -399,6 +399,29 @@ export type AutoUpdate = {
   bytes: number | null
 }
 
+/**
+ * What the board's "Usage and power" area says (T-159, hooks/meter.ts): facts alone, for whatever draws them. What could
+ * not be read is null, or missing from its list; never 0.
+ */
+export type Meter = {
+  /** The account's quota windows (`five_hour`, `seven_day`): the percent used, and when each resets, ms. */
+  limits: { kind: 'five_hour' | 'seven_day'; percent: number; resetsAt: number | null }[]
+  /** The battery's charge, and whether the computer is plugged in (null: it does not say). */
+  battery: { percent: number; isPluggedIn: boolean | null } | null
+  /** How much of the whole processor Claude's processes used between the last two looks, 0 to 100. */
+  cpu: number | null
+  /** Power-saving mode (off unless the person turned it on), whether it holds new dispatches now, and whether the person let the next one through. */
+  isSaving: boolean
+  isHeld: boolean
+  isPassing: boolean
+  /** Where the project's last 7 days went, an estimate: whole percents, `reread` the share spent reading the context again. */
+  rows: { kind: 'item' | 'pm' | 'other'; id?: number; percent: number; reread: number }[]
+  /** What the records prove of why the largest is the largest; null for nothing. */
+  why: { kind: 'item' | 'pm'; id?: number; fails: number; reread: number } | null
+  /** The records are being read for the first time. */
+  isReading: boolean
+}
+
 /** Git no longer runs the push check init put in (T-107): no hook where it takes them from, or another program's, of which that cannot be told. */
 export type LostCheck = { state: 'missing'; folder: string } | { state: 'unsure'; file: string }
 
@@ -440,6 +463,8 @@ declare module 'claude-code' {
       setup: Setup
       /** Its automatic update, where one is under way or stopped (T-125). */
       autoUpdate: AutoUpdate | null
+      /** The board's usage and power (T-159). */
+      meter: Meter
     }
   }
 }

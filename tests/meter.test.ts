@@ -1,0 +1,397 @@
+import { expect, mock, test as kitTest } from 'claude-code/testing'
+import type { TestBody, TestOptions } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { keyFile, projectKey } from '../hooks/sessions'
+import { setLang, t } from '../hooks/messages'
+import { resetWords } from '../hooks/view'
+
+// T-159: the board's usage and power as the PM's session reads and draws it, and power-saving mode at the PM's
+// dispatches. The disk, the computer's answers and the clock are made up (Acme Storefront).
+const NOW = Date.UTC(2026, 11, 1, 12)
+const HOUR = 3_600_000
+const PROJECT = '/work/acme-storefront'
+const HOME = '/home/dev'
+const DIR = `${HOME}/.claude/project-pm`
+const RECORDS = `${HOME}/.claude/projects`
+const OWN = `${RECORDS}/-work-acme-storefront`
+const STATS = `${DIR}/usage/${keyFile(projectKey(PROJECT))}.json`
+const POLL = 30_000
+
+const test = (name: string, options: TestOptions, body: TestBody) => kitTest(name, { timeoutMs: 15_000, ...options }, body)
+const ZH = { options: { language: 'zh-TW' } } as const
+const SAVING = { options: { language: 'zh-TW', powerSaving: true } } as const
+
+type World = {
+  files: Map<string, string>
+  /** What the computer answers each look, or null for a command that fails. */
+  power: string | null
+  looks: number
+  reads: { path: string; offset: number; length: number }[]
+  /** What reached the engine: the agents and sessions really started. */
+  started: string[]
+  toasts: string[]
+  config: Record<string, unknown>
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  isOpen: boolean
+  startFails?: boolean
+}
+
+/** ps on Linux: one Claude process with `cpu` seconds used, on 8 cores. */
+const computer = (percent: number | null, status: string, cpu = '00:01:00') =>
+  `${percent === null ? '' : `supply|Battery|||${percent}|${status}\n`}cores 8\n  4312 Tue Dec  1 09:12:44 2026 ${cpu} claude\n`
+const line = (id: string, usage: object, hoursAgo = 1) => `${JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - hoursAgo * HOUR).toISOString(), message: { id, model: 'claude-opus-5-6', usage } })}\n`
+const item = (id: number, text: string, extra: object = {}) => ({ id, text, owner: null, status: 'open', note: '', createdAt: NOW - 50 * HOUR, updatedAt: NOW - 50 * HOUR, ...extra })
+
+function world(on: On, w: Partial<World> = {}): World {
+  const made: World = { files: new Map(), power: computer(90, 'Discharging'), looks: 0, reads: [], started: [], toasts: [], config: {}, limits: [], isOpen: true, ...w }
+  const ledger = [item(6, 'Fix the checkout tax rounding'), item(11, 'Festive banner on the home page', { owner: 'local_s11' })]
+  made.files.set(`${DIR}/projects/${keyFile(projectKey(PROJECT))}.json`, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme Storefront', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger, nextId: 12 }))
+  made.files.set(`${DIR}/transcripts.json`, JSON.stringify({ rec11: 'local_s11' }))
+  // The test host spells paths its own way: from the drive or the root on.
+  const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*?(?=\/(?:home\/dev|work)\/)/, '')
+  const bytes = (text: string) => new TextEncoder().encode(text)
+  let panes = made.isOpen ? [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }] : []
+  mock.env(on, { HOME })
+  mock.store(on)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: PROJECT }))
+  on('session.id', () => ({ value: 'recpm' }))
+  on('session.info', () => ({ value: { transcriptPath: `${OWN}/recpm.jsonl`, platform: 'linux' } }) as never)
+  on('session.usage', () => ({ value: { startedAt: NOW, context: {}, rateLimits: made.limits } }) as never)
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('tool.register', ($, e) => ({ value: { tool: `mcp__project-pm__${e.name}` } }))
+  on('tool.list', () => ({ value: [] }))
+  on('ui.open', ($, e) => {
+    if (made.isOpen) panes = [{ id: e.id, title: e.title ?? e.id, isShown: true, isFocused: false, isPlaced: true }]
+
+    return { value: { isPlaced: made.isOpen } } as never
+  })
+  on('ui.panes', () => ({ value: [...panes] }))
+  on('ui.toast', ($, e) => {
+    made.toasts.push(String((e as unknown as { text: string }).text))
+
+    return { value: undefined } as never
+  })
+  on('config.set', ($, e) => {
+    made.config[e.key] = e.value
+
+    return { value: e.value } as never
+  })
+  on('config.list', () => ({ value: [] }))
+  on('process.run', ($, e) => {
+    if (!e.argv.join(' ').includes('power_supply')) throw new Error('command not found')
+    made.looks += 1
+    if (made.power === null) throw new Error('timed out')
+
+    return { value: { exitCode: 0, stdout: made.power, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.exists', ($, e) => ({ value: made.files.has(norm(e.path)) || [...made.files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  on('fs.stat', ($, e) => {
+    const text = made.files.get(norm(e.path))
+    if (text === undefined) throw new Error(`${e.path} failed: ENOENT`)
+
+    return { value: { kind: 'file' as const, size: bytes(text).length, mtimeMs: NOW, isLink: false, version: 1 } } as never
+  })
+  on('fs.read', ($, e) => {
+    const path = norm(e.path)
+    const text = made.files.get(path)
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    if (e.offset === undefined && e.length === undefined) return { value: text }
+    const offset = e.offset ?? 0
+    const piece = bytes(text).slice(offset, offset + (e.length ?? Infinity))
+    made.reads.push({ path: path.slice(RECORDS.length + 1), offset, length: piece.length })
+
+    return { value: new TextDecoder().decode(piece) }
+  })
+  on('fs.write', ($, e) => {
+    made.files.set(norm(e.path), e.text)
+
+    return { value: undefined }
+  })
+  on('fs.list', ($, e) => {
+    const dir = `${norm(e.path)}/`
+    const inside = [...made.files.keys()].filter(k => k.startsWith(dir)).map(k => k.slice(dir.length))
+    if (!inside.length) throw new Error(`ENOENT ${e.path}`)
+    const names = [...new Set(inside.map(k => k.split('/')[0]!))]
+
+    return {
+      value: names.map(name => {
+        const text = made.files.get(dir + name)
+
+        return text === undefined ? { name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false } : { name, kind: 'file' as const, size: bytes(text).length, mtimeMs: NOW, isLink: false }
+      }),
+    }
+  })
+  on('mcp.call', ($, e) => {
+    const text = (value: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(value) }], isError: false } })
+    if (e.tool === 'get_session') return text({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT })
+    if (e.tool === 'list_sessions') return text([])
+
+    return { value: { content: [{ type: 'text' as const, text: 'unknown' }], isError: true } }
+  })
+  on('tool.call', { tool: 'Agent' }, ($, e) => {
+    if (made.startFails) return { deny: 'no such agent type' }
+    made.started.push(String((e as unknown as { description: string }).description))
+
+    return { result: { status: 'async_launched', isAsync: true, agentId: `a${made.started.length}` } } as never
+  })
+  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, ($, e) => {
+    made.started.push(String((e as unknown as { title: string }).title))
+
+    return { result: 'Started local_new' } as never
+  })
+
+  return made
+}
+
+const START = { cwd: PROJECT, surface: 'desktop', isInteractive: true } as const
+type Engine = Parameters<TestBody>[0]
+/** A read-only agent: it needs no worktree, which this disk has none of. */
+const dispatch = async ($: Engine, description: string) =>
+  (await $.tool.call({ tool: 'Agent', tool_use_id: `call-${description}`, description, prompt: 'Look', subagent_type: 'Explore' } as never)) as { deny?: string }
+const session = async ($: Engine, title: string, prompt = 'Go') => (await $.tool.call({ tool: 'mcp__ccd_session__start_session', title, prompt } as never)) as { deny?: string }
+const pane = ($: Engine, surface: 'desktop' | 'terminal' = 'desktop') =>
+  $.ui.mount({ plugin: 'project-pm', surface, component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never)
+type Pane = Awaited<ReturnType<typeof pane>>
+const words = async (ui: Pane) => (await ui.findAll({ type: 'Text' })).map(one => String(one.text)).join('\n')
+
+/** A record for the PM, for local_s11's session, and for two agents of the PM's, one of them a QA of both items. */
+function records(files: Map<string, string>) {
+  files.set(`${OWN}/recpm.jsonl`, line('msg_pm', { input_tokens: 1_900 }))
+  files.set(`${OWN}/recpm/subagents/agent-a1.jsonl`, line('msg_a1', { cache_read_input_tokens: 60_000, input_tokens: 1_400 }).repeat(3))
+  files.set(`${OWN}/recpm/subagents/agent-a1.meta.json`, JSON.stringify({ agentType: 'general-purpose', description: 'T-06 Fix the checkout tax rounding' }))
+  files.set(`${OWN}/recpm/subagents/agent-q1.jsonl`, line('msg_q1', { input_tokens: 2_000 }))
+  files.set(`${OWN}/recpm/subagents/agent-q1.meta.json`, JSON.stringify({ agentType: 'general-purpose', description: 'T-06 T-11 QA' }))
+  // In a worktree of the project's.
+  files.set(`${RECORDS}/-work-acme-storefront--claude-worktrees-banner/rec11.jsonl`, line('msg_s11', { input_tokens: 700 }))
+  // Another project's, whose name begins alike.
+  files.set(`${RECORDS}/-work-acme-storefront-old/recx.jsonl`, line('msg_x', { input_tokens: 9_000_000 }))
+}
+
+for (const language of ['zh-TW', 'en'] as const) {
+  test(`the PM's board shows the quota, this computer and where the last 7 days went (T-159, ${language})`, { options: { language } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const five = NOW + 2.5 * HOUR
+    const seven = NOW + 50 * HOUR
+    const w = world(on, {
+      power: computer(47, 'Discharging'),
+      limits: [{ kind: 'five_hour', percentUsed: 61.6, resetsAt: new Date(five).toISOString() }, { kind: 'seven_day', percentUsed: 38, resetsAt: new Date(seven).toISOString() }, { kind: 'spend_limit', percentUsed: 5 }],
+    })
+    records(w.files)
+    await $.session.start(START)
+    await clock.advance(2_000)
+    // The second look, 29.2 s after the first: 27 s more of processor time, on 8 cores.
+    w.power = computer(47, 'Discharging', '00:01:27')
+    await clock.advance(POLL)
+    const ui = await pane($)
+    setLang(language)
+    const text = await words(ui)
+    for (const said of [t('usage.title'), t('usage.quota'), '62%', resetWords(five, NOW), '38%', resetWords(seven, NOW), t('usage.computer'), '47%', t('usage.onBattery'), '12%', t('usage.byClaude'), t('usage.where'), t('usage.estimate')]) expect(text).toContain(said)
+    expect(text).toContain(t('power.modeOff'))
+    expect(text).not.toContain(t('power.heldTitle'))
+    // Of 9,000 tokens' worth: T-06 its agent's 4,400 and half the QA, T-11 its session's 700 and the other half, the PM's 1,900.
+    const share = async (key: string) => (await ui.findAll({ key: `share:${key}` })).map(one => String(one.text)).join(' ')
+    expect(await share('item:6')).toContain('60%')
+    expect(await share('item:11')).toContain('19%')
+    expect(await share('pm:')).toContain('21%')
+    expect(await share('other:')).toBe('')
+    // Reading its context again: 3,000 of T-06's 5,400.
+    expect(text).toContain(t('usage.why', { name: 'T-06' }))
+    expect(text).toContain(t('usage.whyReread', { percent: 56 }))
+    // The statistics hold figures and ids alone.
+    expect(w.files.get(STATS)).not.toContain('tax')
+    await ui.unmount()
+  })
+}
+
+test('what cannot be read is left out, never shown as 0 (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { power: null })
+  await $.session.start(START)
+  await clock.advance(2_000 + 10 * 60_000)
+  // A computer that answers nothing is not asked every time.
+  expect(w.looks).toBe(1)
+  let ui = await pane($)
+  setLang('zh-TW')
+  expect(await ui.find({ key: 'usage' })).toBeUndefined()
+  expect(await ui.find({ key: 'shares' })).toBeUndefined()
+  await ui.unmount()
+  // A desktop computer has no battery: the processor alone. A quota window that started over since says nothing of now.
+  w.limits = [{ kind: 'five_hour', percentUsed: 80, resetsAt: new Date(NOW).toISOString() }, { kind: 'seven_day', percentUsed: 0 }]
+  w.power = computer(null, '')
+  await clock.advance(20 * 60_000 + POLL)
+  w.power = computer(null, '', '00:01:10')
+  await clock.advance(2 * 60_000 + POLL)
+  ui = await pane($)
+  const text = await words(ui)
+  expect(text).toContain(t('usage.cpu'))
+  expect(text).toContain(t('usage.seven_day'))
+  expect(text).not.toContain('80%')
+  for (const key of ['usage.battery', 'power.modeOff'] as const) expect(text).not.toContain(t(key))
+  await ui.unmount()
+})
+
+test('a surface that draws no picture gets its bars as text (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  world(on, { power: computer(50, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  const ui = await pane($, 'terminal')
+  expect(await words(ui)).toContain('━━━━━─────')
+  await ui.unmount()
+})
+
+test('records are read on from where they were left, and what a shorter one repeats does not count again (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on)
+  records(w.files)
+  const path = `${OWN}/recpm.jsonl`
+  const stats = () => JSON.parse(w.files.get(STATS)!) as { read: Record<string, number>; sources: Record<string, { hours: Record<string, [number, number]> }> }
+  const spent = () => Object.values(stats().sources.recpm!.hours).reduce((n, [total]) => n + total, 0)
+  await $.session.start(START)
+  await clock.advance(2_000)
+  const size = w.files.get(path)!.length
+  expect(spent()).toBe(1_900 * 4)
+  expect(stats().read['-work-acme-storefront/recpm.jsonl']).toBe(size)
+  // Nothing written since: nothing is read, however many rounds go by.
+  w.reads.length = 0
+  await clock.advance(5 * 60_000 + POLL)
+  expect(w.reads).toEqual([])
+  // It grows by a line and a half: only what is new is read, and the half waits for its end.
+  const whole = line('msg_pm2', { input_tokens: 100 })
+  const next = line('msg_首頁', { input_tokens: 10 })
+  w.files.set(path, w.files.get(path)! + whole + next.slice(0, 60))
+  await clock.advance(5 * 60_000 + POLL)
+  expect(w.reads).toEqual([{ path: '-work-acme-storefront/recpm.jsonl', offset: size, length: whole.length + 60 }])
+  expect(spent()).toBe(2_000 * 4)
+  w.files.set(path, w.files.get(path)! + next.slice(60))
+  await clock.advance(5 * 60_000 + POLL)
+  expect(spent()).toBe(2_010 * 4)
+  // Cut short and written anew, with a message it had before: from its start again.
+  w.files.set(path, line('msg_pm', { input_tokens: 1_900 }) + line('msg_3', { input_tokens: 1 }))
+  await clock.advance(5 * 60_000 + POLL)
+  expect(spent()).toBe(2_011 * 4)
+  // A resumed session's record that begins with a copy of this one's.
+  w.files.set(`${OWN}/recnew.jsonl`, w.files.get(path)! + line('msg_4', { input_tokens: 5 }))
+  await clock.advance(5 * 60_000 + POLL)
+  expect(spent()).toBe(2_011 * 4)
+  expect(Object.values(stats().sources.recnew!.hours)).toEqual([[20, 0]])
+})
+
+test('a long record is read from where the last 7 days begin, a piece at a time (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on)
+  // 24 MB of an old conversation, then today's; and a line longer than one piece between two of today's.
+  const old = `${JSON.stringify({ type: 'user', timestamp: new Date(NOW - 400 * HOUR).toISOString(), text: 'x'.repeat(60_000) })}\n`
+  const picture = `${JSON.stringify({ type: 'user', timestamp: new Date(NOW).toISOString(), text: 'p'.repeat(9_000_000) })}\n`
+  w.files.set(`${OWN}/recpm.jsonl`, old.repeat(400) + line('msg_1', { input_tokens: 100 }) + picture + line('msg_2', { input_tokens: 10 }))
+  await $.session.start(START)
+  await clock.advance(2_000)
+  const stats = JSON.parse(w.files.get(STATS)!) as { sources: Record<string, { hours: Record<string, [number, number]> }> }
+  expect(Object.values(stats.sources.recpm!.hours)).toEqual([[440, 0]])
+  const pieces = w.reads.filter(one => one.length > 256 * 1024)
+  expect(Math.min(...pieces.map(one => one.offset))).toBeGreaterThan(12_000_000)
+  expect(Math.max(...pieces.map(one => one.length))).toBe(4 * 1024 * 1024)
+})
+
+test('with the board closed nothing is looked at or read (T-159)', ZH, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(10, 'Discharging') })
+  records(w.files)
+  await $.session.start(START)
+  await clock.advance(20 * 60_000)
+  expect(w.looks).toBe(0)
+  expect(w.reads).toEqual([])
+  expect(w.files.has(STATS)).toBe(false)
+  // Off, the mode asks nothing at a dispatch either, and holds nothing at 10%.
+  expect((await dispatch($, 'T-06 Look')).deny).toBeUndefined()
+  expect((await session($, 'T-11 Banner')).deny).toBeUndefined()
+  expect(w.looks).toBe(0)
+  expect(w.started).toEqual(['T-06 Look', 'T-11 Banner'])
+})
+
+test('power-saving mode holds the PM\'s new agents and sessions below 50% off mains, until 75% (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(50, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  setLang('zh-TW')
+  const at = async (percent: number | null, status: string) => {
+    w.power = percent === null ? null : computer(percent, status)
+    await clock.advance(60_000)
+
+    return (await dispatch($, `T-06 ${percent}`)).deny
+  }
+  expect(await at(50, 'Discharging')).toBeUndefined()
+  expect(await at(49, 'Discharging')).toBe(t('power.held', { percent: 49 }))
+  expect((await session($, 'T-11 Banner')).deny).toBe(t('power.held', { percent: 49 }))
+  // Plugged in, it goes on being held until 75.
+  expect(await at(74, 'Charging')).toBe(t('power.held', { percent: 74 }))
+  expect(await at(75, 'Charging')).toBeUndefined()
+  expect(w.toasts).toContain(t('power.resumed', { percent: 75 }))
+  // Never held since: any charge will do, plugged in; and off mains down to 50.
+  expect(await at(60, 'Discharging')).toBeUndefined()
+  expect(await at(30, 'Charging')).toBeUndefined()
+  expect(await at(30, 'Discharging')).toBe(t('power.held', { percent: 30 }))
+  // The battery cannot be read, or there is none: never held.
+  expect(await at(null, '')).toBeUndefined()
+  w.power = computer(null, '')
+  await clock.advance(60_000)
+  expect((await dispatch($, 'T-06 no battery')).deny).toBeUndefined()
+  expect(w.started).not.toContain('T-11 Banner')
+  // The PM's hand-over of itself is no new work.
+  expect(await at(30, 'Discharging')).toBeDefined()
+  expect((await session($, 'PM', '[project-pm:handover-from local_pm] go on')).deny).toBeUndefined()
+})
+
+test('the person lets one dispatch through, and one alone; a dispatch that did not start gives the pass back (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { power: computer(47, 'Discharging') })
+  await $.session.start(START)
+  await clock.advance(2_000)
+  setLang('zh-TW')
+  const ui = await pane($)
+  let text = await words(ui)
+  for (const key of ['power.heldTitle', 'power.heldText', 'power.modeOn'] as const) expect(text).toContain(t(key))
+  expect((await dispatch($, 'T-06 before')).deny).toBeDefined()
+  await ui.press({ key: 'power:pass' })
+  expect(await words(ui)).toContain(t('power.passing'))
+  w.startFails = true
+  expect((await dispatch($, 'T-06 fails')).deny).toBe('no such agent type')
+  w.startFails = false
+  // Two at once: one of them takes it.
+  const both = await Promise.all([dispatch($, 'T-06 one'), dispatch($, 'T-06 two')])
+  expect(both.filter(one => one.deny === undefined).length).toBe(1)
+  expect(w.started.length).toBe(1)
+  expect((await dispatch($, 'T-06 after')).deny).toBeDefined()
+  // Above 50 again but not yet at 75: the card says so, and does not say it is below 50.
+  w.power = computer(60, 'Charging')
+  await clock.advance(2 * 60_000 + POLL)
+  text = await words(ui)
+  expect(text).toContain(t('power.heldStill'))
+  expect(text).not.toContain(t('power.heldTitle'))
+  // Turned off from the board: nothing is held any more.
+  await ui.press({ key: 'power:switch' })
+  expect(w.config).toEqual({ 'project-pm.powerSaving': false })
+  expect(await words(ui)).toContain(t('power.modeOff'))
+  expect((await dispatch($, 'T-06 off')).deny).toBeUndefined()
+  await ui.unmount()
+})
+
+test('/pm power turns the mode on and off, lets one through, and says how it stands (T-159)', ZH, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(20, 'Discharging') })
+  await $.session.start(START)
+  setLang('zh-TW')
+  const say = async (args: string) => (await $.command.run({ command: 'pm', args } as never)) as { text?: string }
+  expect((await say('power')).text).toBe(t('power.usage', { now: t('auto.nowOff') }))
+  expect((await say('power once')).text).toBe(t('power.onceOff'))
+  expect((await say('power on')).text).toBe(t('power.turnedOn'))
+  expect(w.config).toEqual({ 'project-pm.powerSaving': true })
+  expect((await dispatch($, 'T-06 held')).deny).toBeDefined()
+  expect((await say('power once')).text).toBe(t('power.passing'))
+  expect((await dispatch($, 'T-06 passes')).deny).toBeUndefined()
+  expect((await say('power off')).text).toBe(t('power.turnedOff'))
+  expect((await dispatch($, 'T-06 free')).deny).toBeUndefined()
+})

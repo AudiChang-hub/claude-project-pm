@@ -1,0 +1,409 @@
+// Usage and power (T-159), the hooks' side: what the board's area says is read here, the records a piece at a time, and
+// power-saving mode holds the PM's new dispatches. It asks no model anything. While the board is closed nothing is read
+// but the battery, when the PM dispatches with the mode on. The rules are in usage.ts and power.ts; view.tsx draws.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
+import { PANE, dataDir, readJson, reason, sameJson } from './actions'
+import { handoverFromOf } from './context'
+import { t } from './messages'
+import { CPU_APART_MS, commandFor, cpuShare, holdAfter, readingOf } from './power'
+import type { Battery, Reading, System } from './power'
+import { keyFile } from './sessions'
+import { bookOf, codesOf, countSpent, failsOf, forgetOld, hourIn, seenIds, shareRows, sharesOf, sinceHour, spentIn, whyLargest } from './usage'
+import type { Source, UsageBook } from './usage'
+
+export const NO_METER: Meter = { limits: [], battery: null, cpu: null, isSaving: false, isHeld: false, isPassing: false, rows: [], why: null, isReading: false }
+
+// The engine reads each module's state refs from its own source: these name the same values as the other modules'.
+const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
+const tracks = atom({ plugin: 'project-pm', key: 'tracks' } as const, {} as Record<string, Track>)
+const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
+const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
+const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
+
+const HOUR = 3_600_000
+/** How often the computer is looked at while the board is open: each look starts a program. */
+export const LOOK_MS = 2 * 60_000
+/** The second look, which the processor's share needs, comes with the next round. */
+const SECOND_LOOK_MS = 25_000
+/** A computer that answered nothing at all is not asked every time: only the board's figures wait for this, a dispatch does not. */
+export const SILENT_MS = 30 * 60_000
+/** Two looks further apart than this say nothing of now. */
+const LOOKS_APART_MS = 5 * 60_000
+/** A look this fresh is good enough to decide a dispatch by. */
+const FRESH_MS = 30_000
+const LOOK_TIMEOUT_MS = 15_000
+/** How often the records are read on while the board is open. */
+export const RECORDS_MS = 5 * 60_000
+/** One read of a record: `$.fs.read`'s most. */
+const PIECE = 4 * 1024 * 1024
+/** A record longer than this is not read from its start: where the last 7 days begin is looked for first. */
+const LONG = 8 * 1024 * 1024
+const PROBE = 256 * 1024
+
+/** Writes what changed into the board's state, and nothing where nothing did: a write draws the board again. */
+async function note($: EngineInterface, change: Partial<Meter>) {
+  const now = await read($, meter)
+  if (!sameJson(now, { ...now, ...change })) await update($, meter, was => ({ ...was, ...change }))
+}
+
+// ── Power-saving mode: the option ──
+
+/** The `/config` row of the `powerSaving` option. */
+const POWER_ROW = 'project-pm.powerSaving'
+/** The mod's store: new dispatches are held, for every window and the next process. */
+const HOLD_KEY = 'powerHold'
+
+let isOn = false
+/** The hold as this copy of the module last left it: for a store that cannot be read. */
+let isHeldHere = false
+/** The PM was refused a dispatch since the hold began: it is told when it ends. */
+let wasRefused = false
+
+/** The `powerSaving` option as this copy of the module was loaded with it: anything but true is off. */
+export function setPowerSaving(value: unknown) {
+  isOn = value === true
+}
+
+export const isPowerSavingOn = () => isOn
+
+/** Turns it on or off, as the `/config` row does: null, or why it was not saved (it is then left as it was). */
+export async function savePowerSaving($: EngineInterface, value: boolean): Promise<string | null> {
+  try {
+    const result = await $.config.set({ key: POWER_ROW, value })
+    if ('deny' in result && result.deny) return result.deny
+  } catch (err) {
+    return reason(err)
+  }
+  isOn = value
+  wasRefused = false
+  if (!value) await keepHold($, false)
+  await note($, { isSaving: value, isPassing: false, isHeld: value ? await holdNow($, (await read($, meter)).battery) : false })
+
+  return null
+}
+
+/** The person lets the next dispatch through (`isPassing`), or takes that back. */
+export async function letOnePass($: EngineInterface, isPassing: boolean) {
+  await note($, { isPassing })
+}
+
+/** `/pm power on|off|once`; alone, it says how it stands. */
+export async function changePower($: EngineInterface, wanted: string): Promise<string> {
+  if (/^(once|這次|一次)$/i.test(wanted)) {
+    if (!isOn) return t('power.onceOff')
+    await letOnePass($, true)
+
+    return t('power.passing')
+  }
+  const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
+  if (value === null) return t('power.usage', { now: t(isOn ? 'auto.nowOn' : 'auto.nowOff') })
+  const failure = await savePowerSaving($, value)
+  if (failure !== null) return t('power.notSaved', { reason: failure })
+
+  return t(value ? 'power.turnedOn' : 'power.turnedOff')
+}
+
+// ── The computer ──
+
+async function keepHold($: EngineInterface, isHeld: boolean) {
+  isHeldHere = isHeld
+  await (isHeld ? $.store.set(HOLD_KEY, true) : $.store.delete(HOLD_KEY)).catch(() => undefined)
+}
+
+/** Whether new dispatches are held by this look at the battery, kept for the next. None that reads: never held, and what was kept stays. */
+async function holdNow($: EngineInterface, battery: Battery | null): Promise<boolean> {
+  if (!isOn || !battery) return false
+  const was = await $.store.get(HOLD_KEY).then(kept => kept === true, () => isHeldHere)
+  const isHeld = holdAfter(was, battery)
+  if (isHeld !== was) await keepHold($, isHeld)
+
+  return isHeld
+}
+
+/** The system this session runs on, and Windows' folder. */
+async function systemOf($: EngineInterface): Promise<{ system: System; root?: string }> {
+  const root = (await $.env.get('SystemRoot'))?.trim() || undefined
+  const platform = await $.session.info().then(info => info.platform, () => undefined)
+  if (platform === 'windows') return { system: 'windows', root }
+  if (platform === 'macos') return { system: 'macos' }
+  if (platform === 'linux' || platform === 'wsl') return { system: 'linux' }
+  if (root) return { system: 'windows', root }
+
+  return { system: (await $.fs.exists('/usr/bin/open').catch(() => false)) ? 'macos' : 'linux' }
+}
+
+/** The last look and when; `isPaired` once a look before it gave a processor's share, or could have. */
+let last: { at: number; reading: Reading; isPaired: boolean } | null = null
+const saysNothing = (reading: Reading) => !reading.battery && !Object.keys(reading.cpu).length
+const nextLookIn = (one: NonNullable<typeof last>) => (saysNothing(one.reading) ? SILENT_MS : one.isPaired ? LOOK_MS : SECOND_LOOK_MS)
+/** The look under way: a dispatch and a round that come together share one. */
+let looking: Promise<Battery | null> | null = null
+
+/** One look at the computer, and what the board and the hold make of it. Null where the battery cannot be read, or there is none. */
+function look($: EngineInterface): Promise<Battery | null> {
+  looking ??= takeLook($).finally(() => {
+    looking = null
+  })
+
+  return looking
+}
+
+async function takeLook($: EngineInterface): Promise<Battery | null> {
+  const { system, root } = await systemOf($)
+  const answer = await $.process.run(commandFor(system, root), { timeoutMs: LOOK_TIMEOUT_MS }).catch(() => null)
+  const at = await $.clock.now()
+  const reading = readingOf(system, answer?.stdout ?? '')
+  const before = last && at - last.at <= LOOKS_APART_MS ? last : null
+  // Two right after each other: the share shown stays, and the older look stays the one to measure from.
+  const isTooSoon = !!before && at - before.at < CPU_APART_MS
+  if (!isTooSoon) last = { at, reading, isPaired: !!before }
+  else last = { ...before, reading: { ...before.reading, battery: reading.battery } }
+  const wasHeld = (await read($, meter)).isHeld
+  const isHeld = await holdNow($, reading.battery)
+  await note($, {
+    battery: reading.battery,
+    ...(isTooSoon ? {} : { cpu: cpuShare(before, { at, reading }) }),
+    isSaving: isOn,
+    isHeld,
+    // Let through once is for the hold there was: with it over, there is nothing to pass.
+    ...(isHeld ? {} : { isPassing: false }),
+  })
+  if (wasHeld && !isHeld && reading.battery) {
+    if (wasRefused) $.ui.toast(t('power.resumed', { percent: reading.battery.percent }))
+    wasRefused = false
+  }
+
+  return reading.battery
+}
+
+/**
+ * Whether the PM's new dispatch (an Agent call, or a start_session with `prompt`) waits for the battery: why, in words
+ * for the PM; else whether it took the one pass the person gave (`isPassed`). The PM's hand-over of itself is no new
+ * work and never waits. Whatever fails here holds nothing.
+ */
+export async function heldDispatch($: EngineInterface, prompt = ''): Promise<{ deny: string } | { isPassed: boolean }> {
+  const free = { isPassed: false }
+  try {
+    const self = await read($, me)
+    if (!isOn || !self?.isPm || (self.id && handoverFromOf(prompt) === self.id)) return free
+    const now = await $.clock.now()
+    const battery = last && now - last.at < FRESH_MS ? last.reading.battery : await look($)
+    if (!battery || !(await holdNow($, battery))) return free
+    // One dispatch alone takes the pass, however many ask at once.
+    let isPassed = false
+    await update($, meter, was => {
+      isPassed = was.isPassing
+
+      return isPassed ? { ...was, isPassing: false } : was
+    })
+    if (isPassed) return { isPassed }
+    wasRefused = true
+
+    return { deny: t('power.held', { percent: battery.percent }) }
+  } catch (err) {
+    $.ui.log(`project-pm: power: ${reason(err)}`)
+
+    return free
+  }
+}
+
+// ── The account's quota ──
+
+/** The quota windows the engine has a reading of. One whose window has started over since says nothing of now. */
+async function limitsNow($: EngineInterface, now: number): Promise<Meter['limits']> {
+  const { rateLimits } = await $.session.usage()
+
+  return (['five_hour', 'seven_day'] as const).flatMap(kind => {
+    const one = (rateLimits ?? []).find(limit => limit.kind === kind)
+    if (typeof one?.percentUsed !== 'number' || !Number.isFinite(one.percentUsed)) return []
+    const at = one.resetsAt ? Date.parse(one.resetsAt) : NaN
+    if (at <= now) return []
+
+    return [{ kind, percent: Math.round(one.percentUsed), resetsAt: Number.isFinite(at) ? at : null }]
+  })
+}
+
+// ── The records ──
+
+type RecordFile = { path: string; key: string; size: number; mtimeMs: number; name: string; session: string; agent?: string }
+
+/** Claude Code's folder of session records, and this session's own record, by its transcript's path. */
+async function recordsHome($: EngineInterface): Promise<{ root: string; own: string; folder: string | null }> {
+  const path = await $.session.info().then(info => info.transcriptPath.replace(/\\/g, '/'), () => '')
+  const parts = path.split('/')
+  if (parts.length > 2 && path.endsWith('.jsonl')) return { root: parts.slice(0, -2).join('/'), own: parts.at(-1)!.slice(0, -'.jsonl'.length), folder: parts.at(-2)! }
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR'))?.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+
+  return { root: `${config || (await dataDir($)).replace(/\/project-pm$/, '')}/projects`, own: await $.session.id(), folder: null }
+}
+
+/**
+ * The records written to since `since` (ms) by this project's sessions, and by the agents they started: in the folder
+ * Claude Code names after the project's path (whatever is no letter or digit as `-`), and those of its worktrees. The
+ * sessions' come first, the oldest first: an agent forked from a session, or a session from another, copies what the
+ * first one said, and it counts where it was said.
+ */
+async function recordFiles($: EngineInterface, root: string, folder: string | null, projectPath: string, since: number): Promise<RecordFile[]> {
+  const named = projectPath.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase()
+  const isOurs = (name: string) => name === folder || name.toLowerCase() === named || [`${named}--claude-worktrees-`, `${named}--worktrees-`].some(start => name.toLowerCase().startsWith(start))
+  const list = (path: string) => $.fs.list(path).catch(() => [])
+  const sessions: RecordFile[] = []
+  const started: RecordFile[] = []
+  for (const { name: dir } of (await list(root)).filter(one => one.kind !== 'file' && isOurs(one.name))) {
+    const entries = await list(`${root}/${dir}`)
+    const folders = new Set(entries.filter(one => one.kind !== 'file').map(one => one.name))
+    for (const { name: file, kind, size, mtimeMs } of entries) {
+      if (kind !== 'file' || !file.endsWith('.jsonl') || mtimeMs < since) continue
+      const session = file.slice(0, -'.jsonl'.length)
+      sessions.push({ path: `${root}/${dir}/${file}`, key: `${dir}/${file}`, size, mtimeMs, name: session, session })
+      if (!folders.has(session)) continue
+      const own = `${dir}/${session}/subagents`
+      for (const one of await list(`${root}/${own}`)) {
+        const agent = /^agent-(.+)\.jsonl$/.exec(one.name)?.[1]
+        if (one.kind === 'file' && agent && one.mtimeMs >= since) started.push({ path: `${root}/${own}/${one.name}`, key: `${own}/${one.name}`, size: one.size, mtimeMs: one.mtimeMs, name: `agent:${agent}`, session, agent })
+      }
+    }
+  }
+  const byAge = (a: RecordFile, b: RecordFile) => a.mtimeMs - b.mtimeMs
+
+  return [...sessions.sort(byAge), ...started.sort(byAge)]
+}
+
+/**
+ * Where a long record's last 7 days begin, or a little before: it is written in order of time, so halving it a few
+ * times finds the place. A piece that does not say when it was written is taken as wanted: rather too much is read.
+ */
+async function startOf($: EngineInterface, path: string, size: number, since: number): Promise<number> {
+  let [from, to] = [0, size]
+  while (to - from > LONG) {
+    const middle = Math.floor((from + to) / 2)
+    const hour = hourIn(await $.fs.read(path, { offset: middle, length: PROBE }))
+    if (hour !== null && hour < since) from = middle
+    else to = middle
+  }
+
+  return from
+}
+
+/** Reads one record on from where it was left. One shorter than that was written anew: from its start, where what was counted does not count again. */
+async function readOn($: EngineInterface, one: RecordFile, source: Omit<Source, 'hours'>, stats: UsageBook, seen: Set<string>, since: number) {
+  let at = stats.read[one.key] ?? (one.size > LONG ? await startOf($, one.path, one.size, since) : 0)
+  if (at > one.size) at = 0
+  while (at < one.size) {
+    const length = Math.min(PIECE, one.size - at)
+    const text = await $.fs.read(one.path, { offset: at, length })
+    const { found, rest } = spentIn(text)
+    countSpent(stats, seen, one.name, source, found, since)
+    // A line longer than a piece (a picture) is stepped over: an assistant's never is that long.
+    if (text.includes('\n')) at += length - Math.min(rest, length - 1)
+    else if (length === PIECE) at += length
+    stats.read[one.key] = at
+    if (length < PIECE) break
+  }
+}
+
+/** Whose an agent's record is: the codes its description leads with, and the agent that started it. Nothing else of it is kept. */
+async function agentSource($: EngineInterface, one: RecordFile): Promise<Omit<Source, 'hours'>> {
+  const meta = await readJson<{ description?: unknown; parentAgentId?: unknown }>($, one.path.replace(/\.jsonl$/, '.meta.json'))
+
+  return {
+    session: one.session,
+    codes: codesOf(typeof meta?.description === 'string' ? meta.description : ''),
+    ...(typeof meta?.parentAgentId === 'string' ? { parent: meta.parentAgentId } : {}),
+  }
+}
+
+/** The statistics as this copy of the module holds them, by their file. */
+let held: { file: string; stats: UsageBook; seen: Set<string>; desktop: Record<string, unknown> | null } | null = null
+let recordsAt = 0
+
+/** Reads what the records say since the last time, and keeps the statistics file. */
+async function readRecords($: EngineInterface, self: Me, now: number) {
+  const file = `${await dataDir($)}/usage/${keyFile(self.projectKey)}.json`
+  if (held?.file !== file) {
+    const stats = bookOf(await readJson($, file))
+    held = { file, stats, seen: seenIds(stats), desktop: null }
+    if (!Object.keys(stats.read).length) await note($, { isReading: true })
+  }
+  const { stats, seen } = held
+  const before = JSON.stringify(stats)
+  const { root, own, folder } = await recordsHome($)
+  const since = sinceHour(now)
+  if (!stats.pms.includes(own)) stats.pms.push(own)
+  const files = await recordFiles($, root, folder, self.projectPath, since * HOUR)
+  forgetOld(stats, seen, since, new Set(files.map(one => one.key)))
+  for (const one of files) {
+    if (stats.read[one.key] === one.size) continue
+    try {
+      const known = stats.sources[one.name]
+      await readOn($, one, known ?? (one.agent ? await agentSource($, one) : { session: one.session }), stats, seen, since)
+    } catch (err) {
+      // One that does not open now is read on the next time.
+      $.ui.log(`project-pm: usage: ${reason(err)}`)
+    }
+  }
+  const text = JSON.stringify(stats)
+  if (text === before && held.desktop) return
+  // Whose transcript is whose (the desktop app's ids): a session new to it has written a record since.
+  held.desktop = (await readJson<Record<string, unknown>>($, `${await dataDir($)}/transcripts.json`)) ?? {}
+  if (text !== before) await $.fs.write(file, text)
+}
+
+/** The shares as the ledger stands now: an item given an owner later takes what that owner had spent on it. */
+async function noteShares($: EngineInterface, self: Me, now: number) {
+  if (!held) return
+  const { stats } = held
+  const desktop = held.desktop ?? {}
+  const since = sinceHour(now)
+  const project = (await read($, projects))[self.projectKey]
+  const all = await read($, tracks)
+  const idsOf = (record: string) => [desktop[record], `claude-code:${record}`].filter(id => typeof id === 'string')
+  // A PM, now or before: this session's own records, the project's PM by its id, and one that handed itself over.
+  const isPm = (record: string) => stats.pms.includes(record) || idsOf(record).some(id => id === project?.pmId || !!all[id]?.selfHandoff?.to)
+  const ledger = project?.ledger ?? []
+  const rows = shareRows(sharesOf(stats, { ledger, isPm, idsOf }, since))
+  const mine = await read($, agents)
+  const why = whyLargest(rows, id => {
+    const item = ledger.find(one => one.id === id)
+
+    return item ? failsOf(item, mine, since * HOUR) : 0
+  })
+  await note($, { rows, why })
+}
+
+// ── The round ──
+
+/** A round is under way: the first reading of the records may take longer than the poll. */
+let isBusy = false
+
+/** The poll's part of it, for the PM's board while it is open; closed, nothing is read. */
+export async function meterRound($: EngineInterface): Promise<void> {
+  if (isBusy) return
+  isBusy = true
+  try {
+    await readAll($)
+  } finally {
+    isBusy = false
+  }
+}
+
+async function readAll($: EngineInterface) {
+  const self = await read($, me)
+  if (!self?.id || !self.isPm || self.isScratch) return
+  if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)) return
+  // Each part by itself: one that fails leaves the others.
+  const part = (run: () => Promise<unknown>) => run().catch(err => $.ui.log(`project-pm: usage: ${reason(err)}`))
+  const now = await $.clock.now()
+  await part(async () => note($, { limits: await limitsNow($, now), isSaving: isOn }))
+  if (!last || now - last.at >= nextLookIn(last)) await part(() => look($))
+  if (!held || now - recordsAt >= RECORDS_MS) {
+    recordsAt = now
+    await part(() => readRecords($, self, now))
+  }
+  await part(() => noteShares($, self, now))
+  await part(() => note($, { isReading: false }))
+}

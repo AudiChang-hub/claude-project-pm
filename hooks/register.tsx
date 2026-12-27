@@ -60,6 +60,7 @@ import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
 import { pushCheckRound } from './pushcheck'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
+import { changePower, heldDispatch, letOnePass, meterRound, setPowerSaving } from './meter'
 import { renderBand, renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -254,6 +255,9 @@ async function start($: EngineInterface) {
   // On its own clock, and not waited for: getting the program may take minutes. Off, it does nothing (T-125).
   $.clock.every(POLL_MS, () => void autoUpdateRound($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`)))
   $.clock.every(POLL_MS, () => void pushCheckRound($).catch(err => $.ui.log(`project-pm: push check: ${reason(err)}`)))
+  // Usage and power, on its own clock too: the first reading of the records takes a while (meter.ts).
+  $.clock.every(POLL_MS, () => void meterRound($).catch(() => undefined))
+  $.clock.after(800, () => void meterRound($).catch(() => undefined))
   refreshSoon($, 300)
   $.clock.after(1_000, () => void reloadIfUpdated($).catch(() => undefined))
   // The quota's first round (quota.ts) once the first round has the sessions; the poll's after that.
@@ -269,6 +273,7 @@ export const register: Register = (on, options) => {
   guidelinesOption = typeof options.guidelines === 'string' ? options.guidelines : ''
   setThresholds(options.context)
   setAutoUpdate(options.autoUpdate)
+  setPowerSaving(options.powerSaving)
 
   on('session.start', async ($, e, next) => {
     await start($)
@@ -333,7 +338,12 @@ export const register: Register = (on, options) => {
     const input = e as unknown as Record<string, unknown>
     const made = await agentCallInput($, input)
     if ('deny' in made) return { deny: made.deny }
+    // Power-saving mode: a new agent waits while the battery is low (meter.ts).
+    const power = await heldDispatch($)
+    if ('deny' in power) return { deny: power.deny }
     const result = await next(made.input as unknown as typeof e)
+    // Nothing started: the person's one pass is still good.
+    if (power.isPassed && (result.deny !== undefined || result.isError === true)) await letOnePass($, true).catch(() => undefined)
     if (result.deny === undefined && result.isError !== true) await startAgent($, made.input, result.result, str(input.tool_use_id) ?? '')
 
     return result
@@ -505,9 +515,13 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
-  // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts).
+  // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts). In
+  // power-saving mode a new session waits while the battery is low (meter.ts).
   on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
+    const power = (await isPmCall($, e.agentId)) ? await heldDispatch($, str((e as unknown as Record<string, unknown>).prompt)) : { isPassed: false }
+    if ('deny' in power) return { deny: power.deny }
     const result = await next(e)
+    if (power.isPassed && (result.deny !== undefined || result.isError === true)) await letOnePass($, true).catch(() => undefined)
     if (e.agentId === undefined) await afterStartSession($, e as unknown as Record<string, unknown>, result).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
 
     return result
@@ -644,6 +658,8 @@ export const register: Register = (on, options) => {
     if (context) return { text: await changeContext($, context[1] ?? '') }
     const auto = /^\s*(?:auto-?update|自動更新)(?:\s+(\S+))?\s*$/i.exec(e.args)
     if (auto) return { text: await changeAutoUpdate($, auto[1] ?? '') }
+    const power = /^\s*(?:power|省電)(?:\s+(\S+))?\s*$/i.exec(e.args)
+    if (power) return { text: await changePower($, power[1] ?? '') }
     const { text, isDone } = await claim($)
     const self = await read($, me)
     if (!isDone || !self?.isPm) return { text }

@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Meter, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
@@ -21,6 +21,8 @@ import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
+import { NO_METER, changePower, letOnePass } from './meter'
+import { HOLD_BELOW } from './power'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
 import type { CosmosInput } from './galaxy'
@@ -53,6 +55,7 @@ const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, 
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 const autoUpdate = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
+const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
 
 /** An agent state's look, in the hues of the session statuses that mean the same (hooks/sessions.ts AGENT_STATUS). */
 const AGENT_LOOK = Object.fromEntries(
@@ -204,6 +207,46 @@ async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
   const text = isUndo ? await undoAutoCompact($) : await setAutoCompact($)
   const isBad = text.startsWith(t(isUndo ? 'context.buttonNotUndone' : 'context.buttonFailed', { reason: '' }).trim())
   await update($, notice, () => ({ tone: isBad ? 'bad' : 'good', text }))
+}
+
+// ── Usage and power (T-159): what it says is read by meter.ts; here it is only drawn ──
+
+/** A bar's fill, by its theme color and as the marks' hex (STATUS): quota blue, a work item violet, the PM and the rest gray. */
+const FILL = {
+  quota: { color: 'suggestion', hex: STATUS.waiting.hex },
+  item: { color: 'permission', hex: STATUS.ci.hex },
+  rest: { color: 'inactive', hex: STATUS.done.hex },
+  good: { color: 'success', hex: STATUS.running.hex },
+  low: { color: 'warning', hex: STATUS.asking.hex },
+} as const
+type Fill = (typeof FILL)[keyof typeof FILL]
+
+/** A level bar as a picture `width` px wide: its track reads on a light pane and on a dark one. */
+function barSvg(percent: number, hex: string, width: number): string {
+  const filled = percent > 0 ? Math.max(7, Math.round((Math.min(100, percent) / 100) * width)) : 0
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="7" viewBox="0 0 ${width} 7"><rect width="${width}" height="7" rx="3.5" fill="#808080" fill-opacity=".22"/><rect width="${filled}" height="7" rx="3.5" fill="${hex}"/></svg>`
+}
+
+/** When a quota window resets: the time within a day, else the day of the week; both by this computer's clock. */
+export function resetWords(at: number, now: number): string {
+  const when = new Date(at)
+  if (at - now >= 24 * 3_600_000) return t('usage.resetsOn', { day: t('usage.days').split(' ')[when.getDay()]! })
+
+  return t('usage.resetsAt', { time: `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` })
+}
+
+/** Why the largest is the largest, in words: only what the records prove (usage.ts whyLargest). */
+function whyWords(why: NonNullable<Meter['why']>): string {
+  const params = { n: why.fails, percent: why.reread }
+
+  return t(why.fails && why.reread ? 'usage.whyBoth' : why.fails ? 'usage.whyFails' : 'usage.whyReread', params)
+}
+
+/** Power-saving mode turned on or off from the board: what it does now, or why it was not saved, in the pane's notice. */
+async function pressPower($: EngineInterface, isOn: boolean) {
+  const text = await changePower($, isOn ? 'on' : 'off')
+  await update($, notice, () => ({ tone: text === t(isOn ? 'power.turnedOn' : 'power.turnedOff') ? ('good' as const) : ('bad' as const), text }))
 }
 
 /** What the pane and the band read to draw the board and its galaxy. */
@@ -384,6 +427,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const isWebHelp = await read($, webHelp)
   const setupNow = await read($, setup)
   const autoNow = await read($, autoUpdate)
+  const usage = await read($, meter)
 
   if (state.fetchedAt === 0 && !state.error) {
     return (
@@ -1049,6 +1093,174 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     )
   }
 
+  // ── Usage and power (T-159), on the PM's own board ──
+
+  /** The pane's width in CSS px, at the fewest a cell takes (sky.ts), less a card's borders and padding. */
+  const room = Math.floor(e.props.bodyColumns * 7.2) - 34
+  /** A level bar: a picture `width` px wide; `cells` characters in a terminal, which draws none and shows nothing for one. */
+  const bar = (key: string, percent: number, fill: Fill, width: number, cells: number) => {
+    const filled = Math.round((Math.min(100, percent) / 100) * cells)
+
+    return (
+      (e.surface === 'terminal' ? null : svg(key, barSvg(percent, fill.hex, width), `${Math.round(percent)}%`, { width, height: 7 })) ?? (
+        <Text key={key}>
+          <Text color={fill.color}>{'━'.repeat(filled)}</Text>
+          <Text dimColor>{'─'.repeat(cells - filled)}</Text>
+        </Text>
+      )
+    )
+  }
+  /** A thin line between two parts of a card, as faint as a bar's track. */
+  const rule = (key: string) =>
+    (e.surface === 'terminal' ? null : svg(key, `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(96, room)}" height="1"><rect width="100%" height="1" fill="#808080" fill-opacity=".35"/></svg>`, '', { width: Math.max(96, room), height: 1 })) ?? (
+      <Text key={key} dimColor wrap="truncate-end">
+        {'─'.repeat(Math.max(10, e.props.bodyColumns - 6))}
+      </Text>
+    )
+  /** One figure of the first card: what it is, its percent, its bar, and what there is to say beside it. One `isMeasured` between two looks is never known to be 0. */
+  const levelRow = (key: string, label: string, percent: number, fill: Fill, detail: string, isMeasured = false) => (
+    <Box key={key} flexDirection="row" alignItems="center" columnGap="sm">
+      <Box width={9} flexShrink={0}>
+        <Text size="footnote" wrap="truncate-end">
+          {label}
+        </Text>
+      </Box>
+      <Box width={5} flexShrink={0}>
+        <Text weight="semibold" tabular color={fill === FILL.low ? 'warning' : undefined}>
+          {isMeasured && percent < 0.5 ? '<1%' : `${Math.round(percent)}%`}
+        </Text>
+      </Box>
+      <Box flexShrink={0}>{bar(`${key}:bar`, percent, fill, Math.max(48, Math.min(200, room - 250)), 10)}</Box>
+      <Box flexGrow={1} flexShrink={1} flexDirection="row" justifyContent="flex-end">
+        <Text size="caption" dimColor tabular wrap="truncate-end">
+          {detail}
+        </Text>
+      </Box>
+    </Box>
+  )
+
+  const powerSwitch = () => (
+    <Button key="power:switch" plain dimColor label={t(usage.isSaving ? 'power.turnOff' : 'power.turnOn')} onPress={() => pressPower($, !usage.isSaving)} />
+  )
+  const powerMode = () => (
+    <Text size="caption" dimColor>
+      {t(usage.isSaving ? 'power.modeOn' : 'power.modeOff')}
+    </Text>
+  )
+  /** New dispatches are held: why, until when, and the person's pass for one. */
+  const heldCard = () => (
+    <Box key="power:held" flexDirection="column" rowGap="xs" borderStyle="round" borderColor="warning" paddingX="sm" paddingY="xs">
+      <Text size="footnote" weight="semibold" color="warning" wrap="wrap">
+        {t(usage.battery && usage.battery.percent >= HOLD_BELOW ? 'power.heldStill' : 'power.heldTitle')}
+      </Text>
+      <Text size="footnote" wrap="wrap">
+        {t(usage.isPassing ? 'power.passing' : 'power.heldText')}
+      </Text>
+      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap="sm" rowGap="xs">
+        <Box flexDirection="row" alignItems="center" columnGap="xs">
+          {powerMode()}
+          {powerSwitch()}
+        </Box>
+        {!usage.isPassing && <Button key="power:pass" variant="secondary" label={t('power.pass')} onPress={() => letOnePass($, true)} />}
+      </Box>
+    </Box>
+  )
+
+  /** The account's quota and this computer: only the figures there are. */
+  const levelsCard = () => {
+    const { limits, battery, cpu } = usage
+    const isLow = !!battery && battery.percent < HOLD_BELOW && battery.isPluggedIn !== true
+    const hasComputer = !!battery || cpu !== null || usage.isSaving
+    if (!limits.length && !hasComputer) return null
+
+    return (
+      <Box key="usage" flexDirection="column" rowGap="xs">
+        {sectionTitle('h:usage', t('usage.title'), '')}
+        <Box key="usage:levels" flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="md" paddingY="sm">
+          {limits.length > 0 && (
+            <Text key="usage:quota" size="footnote" weight="semibold">
+              {t('usage.quota')}
+            </Text>
+          )}
+          {limits.map(one => levelRow(`usage:${one.kind}`, t(`usage.${one.kind}`), one.percent, FILL.quota, one.resetsAt === null ? '' : resetWords(one.resetsAt, now)))}
+          {limits.length > 0 && hasComputer && rule('usage:rule')}
+          {hasComputer && (
+            <Text key="usage:computer" size="footnote" weight="semibold">
+              {t('usage.computer')}
+            </Text>
+          )}
+          {battery && levelRow('usage:battery', t('usage.battery'), battery.percent, isLow ? FILL.low : FILL.good, battery.isPluggedIn === null ? '' : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery'))}
+          {cpu !== null && levelRow('usage:cpu', t('usage.cpu'), cpu, FILL.good, t('usage.byClaude'), true)}
+          {usage.isHeld
+            ? heldCard()
+            : (battery || usage.isSaving) && (
+                <Box key="power:mode" flexDirection="row" alignItems="center" columnGap="xs">
+                  {powerMode()}
+                  {powerSwitch()}
+                </Box>
+              )}
+        </Box>
+      </Box>
+    )
+  }
+
+  /** Where the project's last 7 days went, the most first: an estimate, and said so. */
+  const sharesCard = () => {
+    if (isAll || (!usage.rows.length && !usage.isReading)) return null
+    const nameOf = (one: Meter['rows'][number]) => (one.kind === 'item' ? (pmFile?.ledger.find(item => item.id === one.id)?.text ?? '') : t(one.kind === 'pm' ? 'usage.pm' : 'usage.other'))
+    const codeOf = (one: { kind: string; id?: number }) => (one.id !== undefined ? itemCode(one.id) : one.kind === 'pm' ? 'PM' : '')
+
+    return (
+      <Box key="shares" flexDirection="column" rowGap="xs">
+        {sectionTitle('h:shares', t('usage.where'), t('usage.estimate'))}
+        <Box key="shares:rows" flexDirection="column" rowGap="sm" borderStyle="round" borderDimColor paddingX="md" paddingY="sm">
+          {usage.rows.length === 0 && (
+            <Text key="shares:reading" size="footnote" dimColor wrap="wrap">
+              {t('usage.reading')}
+            </Text>
+          )}
+          {usage.rows.map(one => {
+            const key = `share:${one.kind}:${one.id ?? ''}`
+
+            return (
+              <Box key={key} flexDirection="row" columnGap="sm">
+                <Box width={6} flexShrink={0}>
+                  <Text size="caption" mono dimColor>
+                    {codeOf(one)}
+                  </Text>
+                </Box>
+                <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                  <Box flexDirection="row" alignItems="center" columnGap="sm">
+                    <Box flexGrow={1} flexShrink={1}>
+                      <Text size="footnote" wrap="truncate-end">
+                        {nameOf(one)}
+                      </Text>
+                    </Box>
+                    <Text weight="semibold" tabular>
+                      {`${one.percent}%`}
+                    </Text>
+                  </Box>
+                  {bar(`${key}:bar`, one.percent, one.kind === 'item' ? FILL.item : FILL.rest, Math.max(96, room - 60), Math.max(10, e.props.bodyColumns - 14))}
+                </Box>
+              </Box>
+            )
+          })}
+          {usage.why && rule('shares:rule')}
+          {usage.why && (
+            <Box key="shares:why" flexDirection="column">
+              <Text size="footnote" weight="semibold">
+                {t('usage.why', { name: codeOf(usage.why) })}
+              </Text>
+              <Text size="footnote" wrap="wrap">
+                {whyWords(usage.why)}
+              </Text>
+            </Box>
+          )}
+        </Box>
+      </Box>
+    )
+  }
+
   const endedTotal = shown.reduce((n, p) => n + ended(p.sessions).length, 0)
   const liveTotal = everyone.length - endedTotal
   const canClaim = !!self?.id && !self.isScratch && !self.isPm && !isAll && !pmFile?.pmId && !wrong[self.projectKey]?.blocked
@@ -1091,6 +1303,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           <Button key="claim" variant="secondary" label={t('band.claim')} onPress={() => claimOffered($)} />
         </Box>
       )}
+      {self?.isPm && levelsCard()}
+      {self?.isPm && sharesCard()}
       {ledgers.length > 0 && sectionTitle('h:ledger', t('pane.items'), t('pane.itemsOpen', { n: ledgers.length }))}
       {ledgers.map(ledgerRow)}
       {listedAgents.length > 0 && sectionTitle('h:agents', t('pane.agents'), t('pane.agentsMeta', { running: runningAgents, ended: myAgents.length - runningAgents }))}

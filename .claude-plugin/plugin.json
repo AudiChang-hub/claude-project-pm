@@ -31,6 +31,12 @@
       "title": "Automatic updates of the core",
       "description": "On: a project already set up by an older core gets this mod's version by itself. It is downloaded from GitHub in the background, checked by SHA256 and applied while the project is idle; anything you have not agreed to before is asked first. Off (the default): nothing is downloaded or applied until you press Update. /pm auto-update on|off sets it too.",
       "default": false
+    },
+    "powerSaving": {
+      "type": "boolean",
+      "title": "Power-saving mode",
+      "description": "While the computer runs on its battery below 50%, the PM starts no new agent or session; it may again from 75% on. Work already running goes on. Off by default. The board and /pm power set it too.",
+      "default": false
     }
   }
 }
