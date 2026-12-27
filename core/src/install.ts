@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { hookMayTell, installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
@@ -1914,7 +1914,10 @@ async function inPlaceOf(file: string, hooks: HookDone[]): Promise<HookDone[]> {
   return hooks.filter((_, i) => same[i])
 }
 
-/** Where a drive is mounted on macOS and Linux: a folder missing below one of these may be on a drive that is not connected now. */
+/**
+ * Where a drive is mounted on macOS and Linux: a folder missing below one of these may be on a drive that is not connected
+ * now. One mounted anywhere else (in the home folder, or on Windows in a folder of another drive) is not known as such.
+ */
 const MOUNTS = ['/Volumes', '/media', '/mnt', '/run/media']
 
 /**
@@ -1927,24 +1930,39 @@ async function isGone(folder: string): Promise<boolean> {
   const real = await localRealpath(folder).catch(() => undefined)
   const start = real === null && !isWindows ? plainLocalPath(folder, folder) : real
   if (!start) return false
-  /** What is there: a link that could not be followed says nothing of where it leads. */
-  const lookAt = (path: string) => lstat(path).then(
+
+  // A link that could not be followed says nothing of where it leads.
+  return isGoneFrom(start, path => lstat(path).then(
     found => (found.isSymbolicLink() ? 'unsure' as const : found),
     (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? null : 'unsure' as const),
-  )
+  ))
+}
+
+/** What stands at a path: the disk it is on (its `dev`), null for nothing, or that this cannot be told. */
+type Found = { dev: number } | 'unsure' | null
+
+/**
+ * isGone, by what `lookAt` finds at each path on the way up from `start`. Below one of MOUNTS the drive is there only
+ * where what is left of the way is below it too, and on another disk than it: /run, say, is a disk of its own at all
+ * times, and so may /mnt be, so that being on another one than `/` says nothing.
+ */
+export async function isGoneFrom(start: string, lookAt: (path: string) => Promise<Found>, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  const { dirname: above } = platform === 'win32' ? win32 : posix
   if ((await lookAt(start)) !== null) return false
   let at = start
-  let found: Awaited<ReturnType<typeof lookAt>> = null
+  let found: Found = null
   while (found === null) {
-    if (dirname(at) === at) return false
-    at = dirname(at)
+    if (above(at) === at) return false
+    at = above(at)
     found = await lookAt(at)
   }
   if (found === 'unsure') return false
-  if (isWindows || !MOUNTS.some(mount => start.startsWith(`${mount}/`))) return true
-  const root = await lookAt('/')
+  const mounts = platform === 'win32' ? undefined : MOUNTS.find(mount => start.startsWith(`${mount}/`))
+  if (!mounts) return true
+  if (!at.startsWith(`${mounts}/`)) return false
+  const holder = await lookAt(mounts)
 
-  return root !== null && root !== 'unsure' && root.dev !== found.dev
+  return holder !== null && holder !== 'unsure' && holder.dev !== found.dev
 }
 
 /**

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { doubleClick } from '../src/commands'
 import type { Done, InstallEnv, InstallLog } from '../src/install'
-import { init, readLog, uninstall, writeLog } from '../src/install'
+import { init, isGoneFrom, readLog, uninstall, writeLog } from '../src/install'
 import { ct } from '../src/messages'
 import { prePushHook, prePushInstalled } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
@@ -22,6 +22,47 @@ import type { World } from './helpers'
 import { LANGS, fakeClaude, git, hostWith, serverCommand, world } from './helpers'
 
 const THEIRS = '#!/bin/sh\nacme-lint\n'
+
+// What is there is made up, so that macOS' and Linux' mounts are judged wherever the tests run.
+describe('whether a project\'s folder is certainly gone, by what is left on the way to it', () => {
+  const [ROOT, RUN, DISK, STICK] = [1, 2, 3, 4]
+  const MADE_UP: { what: string; folder: string; there: Record<string, number | 'unsure'>; isGone: boolean }[] = [
+    { what: '/run/media/<user> is there, and the stick is not in', folder: '/run/media/dev/STICK/acme-shop', there: { '/run': RUN, '/run/media': RUN, '/run/media/dev': RUN }, isGone: false },
+    { what: 'no stick was in since the start: not even /run/media is there', folder: '/run/media/dev/STICK/acme-shop', there: { '/run': RUN }, isGone: false },
+    { what: '/run/media is there, and nothing of the user\'s in it', folder: '/run/media/dev/STICK/acme-shop', there: { '/run': RUN, '/run/media': RUN }, isGone: false },
+    { what: '/mnt is a disk of its own, and /mnt/usb, a folder on it, has nothing mounted', folder: '/mnt/usb/acme-shop', there: { '/mnt': DISK, '/mnt/usb': DISK }, isGone: false },
+    { what: '/mnt is a disk of its own, without /mnt/usb', folder: '/mnt/usb/acme-shop', there: { '/mnt': DISK }, isGone: false },
+    { what: '/mnt is on the main disk, and nothing is mounted', folder: '/mnt/usb/acme-shop', there: { '/mnt': ROOT, '/mnt/usb': ROOT }, isGone: false },
+    { what: '/media/<user> is there, and the stick is not in', folder: '/media/dev/STICK/acme-shop', there: { '/media': ROOT, '/media/dev': ROOT }, isGone: false },
+    { what: 'a Mac\'s drive is not in', folder: '/Volumes/STICK/acme-shop', there: { '/Volumes': ROOT }, isGone: false },
+    { what: 'what is mounted cannot be looked at', folder: '/run/media/dev/STICK/acme-shop', there: { '/run': RUN, '/run/media': 'unsure', '/run/media/dev': RUN, '/run/media/dev/STICK': STICK }, isGone: false },
+    { what: 'a folder on the way cannot be looked at', folder: '/home/dev/work/acme-shop', there: { '/home': ROOT, '/home/dev': 'unsure' }, isGone: false },
+    { what: 'the folder is there', folder: '/home/dev/acme-shop', there: { '/home': ROOT, '/home/dev': ROOT, '/home/dev/acme-shop': ROOT }, isGone: false },
+    { what: 'the stick is in, and the folder deleted', folder: '/run/media/dev/STICK/acme-shop', there: { '/run': RUN, '/run/media': RUN, '/run/media/dev': RUN, '/run/media/dev/STICK': STICK }, isGone: true },
+    { what: 'the disk in /mnt/usb is mounted, and the folder deleted with the one it was in', folder: '/mnt/usb/work/acme-shop', there: { '/mnt': DISK, '/mnt/usb': STICK }, isGone: true },
+    { what: 'a Mac\'s drive is in, and the folder deleted', folder: '/Volumes/STICK/acme-shop', there: { '/Volumes': ROOT, '/Volumes/STICK': STICK }, isGone: true },
+    { what: 'deleted in the home folder', folder: '/home/dev/acme-shop', there: { '/home': ROOT, '/home/dev': ROOT }, isGone: true },
+    { what: 'a folder whose name only begins as a mount\'s', folder: '/mnt-acme/acme-shop', there: { '/mnt-acme': ROOT }, isGone: true },
+  ]
+  for (const { what, folder, there, isGone } of MADE_UP) {
+    for (const platform of ['linux', 'darwin'] as const) {
+      test(`${isGone ? 'gone' : 'not certain'}: ${what} (${platform})`, async () => {
+        const found = new Map<string, number | 'unsure'>([['/', ROOT], ...Object.entries(there)])
+        const lookAt = async (path: string) => {
+          const dev = found.get(path)
+
+          return dev === undefined ? null : dev === 'unsure' ? dev : { dev }
+        }
+        assert.equal(await isGoneFrom(folder, lookAt, platform), isGone)
+      })
+    }
+  }
+  for (const [what, drive, isGone] of [['the drive is there', 'C:\\', true], ['the drive is not', 'D:\\', false]] as const) {
+    test(`${isGone ? 'gone' : 'not certain'}: ${what} (win32)`, async () => {
+      assert.equal(await isGoneFrom('C:\\work\\acme-shop', async path => (path === drive ? { dev: DISK } : null), 'win32'), isGone)
+    })
+  }
+})
 
 for (const lang of LANGS) {
   describe(`a git hooks folder that several projects share (${lang})`, () => {
