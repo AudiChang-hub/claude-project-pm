@@ -1038,7 +1038,7 @@ export function mcpEdits(entry: Record<string, unknown>, [program, ...args]: str
  * What a person changed in the MCP entry since init wrote it with `command`, as mcpEdits names it. Init wrote the one of a
  * settings folder that is in use again for the program its hooks there start, which may be an older one (T-143).
  */
-export function mcpChanges(entry: Record<string, unknown>, ie: InstallEnv, log: InstallLog, command: string[]): string[] {
+function mcpChanges(entry: Record<string, unknown>, ie: InstallEnv, log: InstallLog, command: string[]): string[] {
   const { command: program, args } = inFull(entry)
   const words = [program, ...(Array.isArray(args) ? args : [])]
   const settings = join(claudeDir(ie), 'settings.json')
@@ -1047,6 +1047,64 @@ export function mcpChanges(entry: Record<string, unknown>, ie: InstallEnv, log: 
 
   return mcpEdits(entry, isOfHooks ? words : command)
 }
+
+/** The log's entry of `kind` for this project, or for the whole computer, that `isIt` says is the one: the person agreed to that setting. */
+export const recorded = <K extends Done['kind']>(log: InstallLog, ref: ProjectRef, kind: K, isIt: (e: Done & { kind: K }) => boolean) =>
+  log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
+
+/**
+ * What a person changed of a setting init made, and this change of init's would write over (T-125, T-141), in words that
+ * hold no value of it, and the name of the copy kept of it first; null where they changed nothing, or init has no record of
+ * the setting. Changed is what is neither as the log says it was set up, nor as this version would write it.
+ */
+export async function changedSince(change: Change, ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ why: string; copy?: string } | null> {
+  const isAt = (file: string) => (e: { file: string }) => relative(e.file, file) === ''
+  switch (change.kind) {
+    case 'mcp': {
+      const old = recorded(log, ref, 'mcp', () => true)
+      if (!old) return null
+      const now = await mcpNow(ie, ref.path)
+      if ('unread' in now) return { why: ct('update.askUnread', { reason: now.unread }) }
+      const edits = now.entry && mcpEdits(now.entry, change.command).length ? mcpChanges(now.entry, ie, log, old.command) : []
+
+      return edits.length ? { why: ct('update.askChanged', { what: edits.join(', ') }), copy: MCP_COPY } : null
+    }
+    case 'hooks': {
+      const old = recorded(log, ref, 'hooks', isAt(change.file))
+      const edits = old ? hookEdits(change.file, await textOf(change.file), [old.command, change.command]) : []
+
+      return edits.length ? { why: ct('update.askChanged', { what: edits.join('; ') }), copy: basename(change.file) } : null
+    }
+    case 'text': {
+      const old = recorded(log, ref, 'text', isAt(change.file))
+      const now = old ? blockText((await textOf(change.file)) ?? '') : null
+
+      return now === null || now === old!.block || now === change.block ? null : { why: ct('update.askEdited'), copy: basename(change.file) }
+    }
+    case 'prepush': {
+      // Several projects may share a hooks folder (core.hooksPath), and `entries` has one record of the file: that of the
+      // project set up last. Whichever it names, what is there was agreed to (T-137).
+      const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isAt(change.file)(e) ? [e.command] : []))
+      const now = olds.length ? await lookedInto(change.file) : null
+
+      return !now?.includes(SH_START) || isCheckOf(now, [...olds, change.command]) ? null : { why: ct('update.askChanged', { what: ct('update.checkLine') }) }
+    }
+    case 'alias': {
+      const old = recorded(log, ref, 'alias', e => e.repo === change.repo)
+      const now = old ? await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo) : null
+
+      return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited') }
+    }
+    default:
+      return null
+  }
+}
+
+/** A change with why the person is asked about it first. */
+export const askLine = (change: Change, why: string) => ct('update.ask', { what: describe(change).split('\n')[0]!.replace(/^• /, ''), why })
+
+/** That what was changed is copied to the backups before it is written over, and where: `copies` are the names. */
+export const keptFirst = (copies: string[], ie: InstallEnv) => ct('update.keptFirst', { what: copies.join(', '), backups: join(paths(ie.env).home, 'backups') })
 
 /** `claude mcp add`'s arguments for an entry it can write whole; null for one that has more set in it, which takes add-json. */
 function mcpAddOf(entry: Record<string, unknown>): string[] | null {
@@ -1439,7 +1497,8 @@ export async function underInstallLock<T>(env: NodeJS.ProcessEnv, fn: () => Prom
   }
 }
 
-export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[] }
+/** `asks`: what the person changed and init writes over, by name (T-141); left out where init stopped before it looked. */
+export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[]; asks?: string[] }
 
 /** One step of the way back from an update that failed: `back` throws where it does not work, and `how` then says what a person can do (T-126). */
 type WayBack = { what: string; back: () => Promise<unknown>; how: () => Promise<string> }
@@ -1564,7 +1623,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
   }
 }
 
-/** init: lists the changes; with `yes`, applies them, records them, and checks Claude Code sees the server. */
+/** init: lists the changes, and what of the person's own they write over (T-141); with `yes`, applies them, records them, and checks Claude Code sees the server. */
 export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: boolean; ci: boolean }, say: (text: string) => void): Promise<InitResult> {
   const refuse = (why: string): InitResult => {
     say(why)
@@ -1575,9 +1634,16 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   if (ie.isPassing) return refuse(ct('init.npxCache'))
   let plan: Awaited<ReturnType<typeof planInstall>>
   let log: InstallLog
+  const asks: string[] = []
+  const copies: string[] = []
   try {
     plan = await planInstall(ref, ie, { ci: options.ci })
     log = await readLog(ie.env)
+    for (const change of plan.changes) {
+      const found = await changedSince(change, ref, ie, log)
+      if (found) asks.push(askLine(change, found.why))
+      if (found?.copy) copies.push(found.copy)
+    }
   } catch (err) {
     if (err instanceof UnreadFileError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
@@ -1585,6 +1651,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     return refuse(ct('init.brokenLink', { reason: err.message }))
   }
   const { changes, notes } = plan
+  if (copies.length) notes.push(keptFirst(copies, ie))
   say(ct('init.heading', { project: ref.name, path: ref.path }))
   for (const change of changes) say(describe(change))
   for (const note of notes) say(`! ${note}`)
@@ -1597,10 +1664,11 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     say(fill)
     listed.push(fill)
   }
+  if (asks.length) for (const line of [ct('init.asks'), ...asks.map(ask => `• ${ask}`)]) say(line)
   if (!options.yes) {
     say(ct('init.dryRun'))
 
-    return { applied: [], notes, failed: [], changes: listed }
+    return { applied: [], notes, failed: [], changes: listed, asks }
   }
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
@@ -1706,7 +1774,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   }
   say(failed.length ? ct('init.partly', { n: isReinstall ? 0 : applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
 
-  return { applied, notes, failed, changes: listed }
+  return { applied, notes, failed, changes: listed, asks }
 }
 
 function sameTarget(a: Done | Change, b: Done | Change): boolean {

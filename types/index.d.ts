@@ -364,7 +364,10 @@ export type Setup = {
   checked?: { version: string; bytes: number | null }
   /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
   upgrade?: { from: string; to: string }
-  /** What the person has to agree to before `upgrade` is made, as `project-pm update` lists it (T-137): shown until 仍要更新 or 先不要. */
+  /**
+   * What the person has to agree to before `upgrade` is made, as `project-pm update` lists it (T-137): shown until 仍要更新
+   * or 先不要. Without `upgrade`: what of the person's own a first setup writes over, as `init --json` lists it (T-141).
+   */
   asks?: string[]
   /** What is under way while `fetching`, `applying` or `removing` (T-135): `id` names it, `at` is when its last step began, `isInit` whether that is init (or uninstall) itself. */
   run?: { id: number; at: number; isInit?: boolean }

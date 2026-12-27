@@ -18,8 +18,8 @@ import { basename, dirname, join, relative } from 'node:path'
 import { isOlderVersion } from '../../hooks/coreversion'
 import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
 import { isOfProject } from './actors'
-import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, MCP_COPY, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, installedVersion, isCheckOf, lookedInto, mcpChanges, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
+import type { Change, InstallEnv, InstallLog } from './install'
+import { BusyInstallError, HOOK_EVENTS, SH_START, START, askLine, blockText, changedSince, hookEventsIn, init, installedVersion, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -77,94 +77,74 @@ const STARTS = ['mcp', 'hooks', 'alias']
 /**
  * What the person has to agree to before this version is set up, in words; none when they agreed to all of it. Agreed is
  * what the log holds for this project (or for the whole computer), at the same place, and what is still there: a
- * setting someone took out, or one someone changed, is not put back or written over without asking. Changed is what is
- * neither as the log says it was set up, nor as this version would write it. The notes say which of what was changed is
- * copied to the backups before it is written over, and where that is (T-137).
+ * setting someone took out, or one someone changed (changedSince), is not put back or written over without asking. The
+ * notes say which of what was changed is copied to the backups before it is written over, and where that is (T-137).
  */
 async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<{ asks: string[]; notes: string[] }> {
   const { changes, notes, command } = await planInstall(ref, ie, { ci: false })
   const asks: string[] = []
   const kept: string[] = []
-  const agreed = <K extends Done['kind']>(kind: K, isIt: (e: Done & { kind: K }) => boolean) => log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
   const isSame = (a: string, b: string) => relative(a, b) === ''
+  const changed = async (change: Change): Promise<string | null> => {
+    const found = await changedSince(change, ref, ie, log)
+    if (found?.copy) kept.push(found.copy)
+
+    return found?.why ?? null
+  }
   const why = async (change: Change): Promise<string | null> => {
     if ('link' in change && change.link?.isOutside) return ct('update.askLink')
     switch (change.kind) {
       case 'copy':
-        return agreed('copy', e => isSame(dirname(e.file), dirname(change.file))) ? null : ct('update.askNew')
+        return recorded(log, ref, 'copy', e => isSame(dirname(e.file), dirname(change.file))) ? null : ct('update.askNew')
       case 'mcp': {
-        const old = agreed('mcp', () => true)
-        if (!old) return ct('update.askNew')
+        if (!recorded(log, ref, 'mcp', () => true)) return ct('update.askNew')
         const now = await mcpNow(ie, ref.path)
-        if ('unread' in now) return ct('update.askUnread', { reason: now.unread })
-        const { entry } = now
-        if (!entry) return ct('update.askGone')
-        const edits = mcpChanges(entry, ie, log, old.command)
-        if (!edits.length || !mcpEdits(entry, change.command).length) return null
-        kept.push(MCP_COPY)
 
-        return ct('update.askChanged', { what: edits.join(', ') })
+        return 'entry' in now && !now.entry ? ct('update.askGone') : changed(change)
       }
       case 'hooks': {
-        const old = agreed('hooks', e => isSame(e.file, change.file))
-        if (!old) return ct('update.askNew')
-        const text = await textOf(change.file)
-        const there = hookEventsIn(change.file, text, command)
+        if (!recorded(log, ref, 'hooks', e => isSame(e.file, change.file))) return ct('update.askNew')
+        const there = hookEventsIn(change.file, await textOf(change.file), command)
         const missing = Object.keys(HOOK_EVENTS).filter(event => !there.includes(event))
-        const edits = hookEdits(change.file, text, [old.command, change.command])
-        if (edits.length) kept.push(basename(change.file))
-        const reasons = [...(missing.length ? [ct('update.askEvents', { events: missing.join(', ') })] : []), ...(edits.length ? [ct('update.askChanged', { what: edits.join('; ') })] : [])]
+        const reasons = [missing.length ? ct('update.askEvents', { events: missing.join(', ') }) : null, await changed(change)]
 
-        return reasons.join(' / ') || null
+        return reasons.filter(reason => reason !== null).join(' / ') || null
       }
       case 'text': {
-        const old = agreed('text', e => isSame(e.file, change.file))
-        if (!old) return ct('update.askNew')
-        const now = blockText((await textOf(change.file)) ?? '')
-        if (now === null) return ct('update.askGone')
+        if (!recorded(log, ref, 'text', e => isSame(e.file, change.file))) return ct('update.askNew')
 
-        if (now === old.block || now === change.block) return null
-        kept.push(basename(change.file))
-
-        return ct('update.askEdited')
+        return blockText((await textOf(change.file)) ?? '') === null ? ct('update.askGone') : changed(change)
       }
       case 'whole':
-        if (!agreed('whole', e => isSame(e.file, change.file))) return ct('update.askNew')
+        if (!recorded(log, ref, 'whole', e => isSame(e.file, change.file))) return ct('update.askNew')
 
         return (await lookedInto(change.file))?.includes(START) ? null : ct('update.askGone')
       case 'prepush': {
-        // Several projects may share a hooks folder (core.hooksPath), and init keeps one record of the file: that of the
-        // project set up last. Whichever it names, what is there was agreed to (T-137).
-        const olds = log.entries.flatMap(e => (e.kind === 'prepush' && isSame(e.file, change.file) ? [e.command] : []))
-        if (!olds.length) return ct('update.askNew')
-        const now = await lookedInto(change.file)
-        if (!now?.includes(SH_START)) return ct('update.askGone')
+        // Whichever project the record of the file names (T-137, changedSince).
+        if (!log.entries.some(e => e.kind === 'prepush' && isSame(e.file, change.file))) return ct('update.askNew')
 
-        return isCheckOf(now, [...olds, change.command]) ? null : ct('update.askChanged', { what: ct('update.checkLine') })
+        return (await lookedInto(change.file))?.includes(SH_START) ? changed(change) : ct('update.askGone')
       }
       case 'alias': {
-        const old = agreed('alias', e => e.repo === change.repo)
-        if (!old) return ct('update.askNew')
-        const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+        if (!recorded(log, ref, 'alias', e => e.repo === change.repo)) return ct('update.askNew')
 
-        return now === old.value || now === change.value ? null : ct(now === null ? 'update.askGone' : 'update.askEdited')
+        return (await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === null ? ct('update.askGone') : changed(change)
       }
       case 'retire':
         return ct('update.askNew')
     }
   }
-  const line = (change: Change, reason: string) => ct('update.ask', { what: describe(change).split('\n')[0]!.replace(/^• /, ''), why: reason })
   for (const change of changes) {
     const reason = await why(change)
-    if (reason) asks.push(line(change, reason))
+    if (reason) asks.push(askLine(change, reason))
   }
   for (const old of log.entries) {
-    if (STARTS.includes(old.kind) && (!old.project || old.project === ref.key) && !changes.some(change => change.kind === old.kind)) asks.push(line(old, ct('update.askLeft')))
+    if (STARTS.includes(old.kind) && (!old.project || old.project === ref.key) && !changes.some(change => change.kind === old.kind)) asks.push(askLine(old, ct('update.askLeft')))
   }
   const missing = await closedAtMissing(ref, ie.env)
   if (missing) asks.push(ct('init.fillClosedAt', { items: missing, backups: `${basename(paths(ie.env).home)}/backups` }).replace(/^• /, ''))
 
-  if (kept.length) notes.push(ct('update.keptFirst', { what: kept.join(', '), backups: join(paths(ie.env).home, 'backups') }))
+  if (kept.length) notes.push(keptFirst(kept, ie))
 
   return { asks, notes }
 }

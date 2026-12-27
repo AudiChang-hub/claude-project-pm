@@ -135,8 +135,8 @@ COMMANDS.init = async args => {
   const ci = args.includes('--ci')
   const tell = isJson ? () => undefined : say
   const out = isYes ? await initAlone(ref, installEnv(), { ci }, tell) : await init(ref, installEnv(), { yes: false, ci }, tell)
-  // --json: the list of changes (each as init words it), its notes, and what failed, in one line; else the words.
-  if (isJson) sayJson({ project: ref.path, changes: out.changes, notes: out.notes, applied: out.applied.length, failed: out.failed })
+  // --json: the list of changes (each as init words it), its notes, what of the person's own it writes over (T-141), and what failed, in one line; else the words.
+  if (isJson) sayJson({ project: ref.path, changes: out.changes, notes: out.notes, asks: out.asks ?? [], applied: out.applied.length, failed: out.failed })
 
   return out.failed.length ? 1 : 0
 }

@@ -77,8 +77,15 @@ function keptOf(s: Setup, project: string): string[] {
   return notesOf(isLeft ? asBefore(s.failed) : [], saidIn(s.notes))
 }
 
-/** The card without the question a press of 更新 put on it, as the person said not now, or something newer is asked. */
-export const withoutAsks = ({ asks, ...s }: Setup): Setup => (asks ? { ...s, notes: saidIn(s.notes) } : s)
+/**
+ * The card without the question a press of 更新 put on it, as the person said not now, or something newer is asked. What a
+ * first setup asks is part of its list, and stays with it (T-141).
+ */
+export const withoutAsks = (card: Setup): Setup => {
+  const { asks, ...s } = card
+
+  return asks && s.upgrade ? { ...s, notes: saidIn(s.notes) } : card
+}
 
 /**
  * The same of an automatic update that failed, for the next one's question or failure, or a success, takes that one's
@@ -540,7 +547,10 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
   }
 }
 
-/** Gets the program and reads what init would change (`init --json`, which changes nothing). `said`: what the card still has to say from before. */
+/** What init asks about first, for the card: nothing of it where there is nothing (T-141). */
+const asksOf = (lines: string[]): Pick<Setup, 'asks'> => (lines.length ? { asks: lines } : {})
+
+/** Gets the program and reads what init would change (`init --json`, which changes nothing), with what of the person's own it would write over (T-141). `said`: what the card still has to say from before. */
 async function preview($: EngineInterface, projectPath: string, projectKey: string, said: string[] = []) {
   const { mine, stop, step } = await begin($, projectKey, () => ({ phase: 'fetching', project: projectKey, changes: [], notes: said, error: null, failed: [] }))
   const places = await placesOf($)
@@ -555,7 +565,7 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   if (out.error === 'notGit') return stop('notGit')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
-  await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: notesOf(texts(out.notes), said), error: null, failed: [], checked }))
+  await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: notesOf(texts(out.notes), said), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
 }
 
 /**
@@ -564,7 +574,8 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
  *
  * 更新 has the core look first whether it would write over anything the person changed or never agreed to (T-137):
  * `project-pm update`, which makes the update itself where there is nothing to ask. Else the card lists it, and only a
- * press with that list on the card, whoever put it there (an earlier press, or the automatic update), makes it.
+ * press with that list on the card, whoever put it there (an earlier press, or the automatic update), makes it. 設定 does
+ * the same with `init --json` (T-141), whose list is on the card before the first press.
  *
  * `listed` is that list as the card that was pressed has it drawn: what is only kept somewhere, and not on the card, is
  * no list the person saw. Where it is not given, the card's own question alone counts.
@@ -584,7 +595,7 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
     const held = await read($, auto)
     // What the card said until now of where something is kept: a success is no reason to take it away (T-138).
     const said = notesOf(leftOf(held?.project === projectKey ? held : null), leftOfPress(now, projectKey), saidIn(now.notes))
-    await applyRun($, projectPath, projectKey, said, { to, lines: listed ?? now.asks ?? [] }, upgrade)
+    await applyRun($, projectPath, projectKey, said, { to: to ?? now.checked?.version, lines: listed ?? now.asks ?? [] }, upgrade)
   } finally {
     isPressedHere = false
   }
@@ -599,6 +610,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
   // The mod may be a newer one than the card was drawn for: the card names what is made now, and another version's list is not this one's.
   await mine(s => (s.upgrade && s.upgrade.to !== places.version ? { ...s, upgrade: { ...s.upgrade, to: places.version } } : s))
   const agreed = listed.to === places.version ? listed.lines : []
+  const isAgreed = (lines: string[]) => lines.every(line => agreed.includes(line))
   // An update (T-74) gets the program only now: the card says so while curl downloads.
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
@@ -611,7 +623,8 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
       return null
     }
     if (!(await step({}, true))) return null
-    markSetUpHere()
+    // A look alone sets nothing up.
+    if (args[0] === 'update' || args.includes('--yes')) markSetUpHere()
     const ran = await runCore($, program, args, projectPath)
     forgetCore()
 
@@ -626,7 +639,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     const { state, isLocked } = first.out ?? {}
     const lines = texts(first.out?.lines)
     isUpdated = state === 'updated' || state === 'current'
-    if (state === 'ask' && !(lines.length && lines.every(line => agreed.includes(line)))) {
+    if (state === 'ask' && !(lines.length && isAgreed(lines))) {
       return mine(s => ({ ...s, phase: 'ready', isHidden: false, asks: lines, notes: notesOf(texts(first.out?.notes), said) }))
     }
     if (state === 'notSetUp') {
@@ -640,6 +653,19 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     // to ask about. Another window at the settings is no such thing: nothing was looked at yet.
     if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', lines)
     if (isUpdated) news = texts(first.out?.notes)
+  } else {
+    // A first setup writes over what the person changed of what every project shares (T-141): looked at once more, as the
+    // list on the card may be hours old.
+    const look = await run(['init', '--json'])
+    if (!look) return
+    const failed = texts(look.out?.failed)
+    if (!look.out || failed.length) return stop('init', failed)
+    const { changes, notes, asks } = look.out
+    if (!isAgreed(texts(asks))) {
+      const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
+
+      return mine(s => ({ ...s, phase: 'ready', isHidden: false, changes: texts(changes), notes: notesOf(texts(notes), said), checked: { version: places.version, bytes }, ...asksOf(texts(asks)) }))
+    }
   }
   if (!isUpdated) {
     // An update that fails takes its changes back itself (core init, T-74): the older core's setup still stands.

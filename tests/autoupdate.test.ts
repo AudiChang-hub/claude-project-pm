@@ -2112,4 +2112,112 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([w.gits, w.runs]).toEqual([[], []])
     await ui.unmount()
   })
+
+  // ── What a first setup would write over of the person's (T-141) ──
+
+  const first = (name: string, body: TestBody) => kitTest(`T-141 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: false } }, body)
+  const LOOK = 'init --json'
+  const [SET_UP_FIRST, SET_UP_ANYWAY, SET_UP_DONE] = isEn ? ['Set up', 'Set up anyway', /^All set\./] : ['設定', '仍要設定', /^設定好了。/]
+  const NOTHING_WRITTEN = isEn ? /nothing has been changed\. Setting it up would write over something you changed/ : /現在什麼都還沒動。設定會蓋掉你改過的東西/
+  const TO_CHANGE = 'Acme: SKILL.md'
+  /** The project is not set up, and init's list has `lines()` as what it asks about. */
+  const notYet = (on: On, lines: () => string[], given: Partial<World> = {}) => {
+    const w: World = world(on, { files: new Map([[LOG, JSON.stringify(NOTHING_SET_UP)]]), core: argv => (argv.includes('--yes') ? done(w) : said({ changes: [TO_CHANGE], notes: lines().length ? [KEPT_FIRST] : [], failed: [], asks: lines() })), ...given })
+
+    return w
+  }
+  const isAskingFirst = async (ui: Ui, lines: readonly string[]) => {
+    for (const text of [NOTHING_WRITTEN, ...lines, new RegExp(TO_CHANGE), new RegExp(KEPT_FIRST)]) expect(await isShown(ui, text)).toBe(true)
+    expect([await label(ui), await label(ui, 'setup:hide')]).toEqual([SET_UP_ANYWAY, asks.hide])
+  }
+
+  first('what the person changed is on the card before the first press; nothing is written until Set up anyway, and that one press makes it', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = notYet(on, () => question.lines)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    const before = [...w.files]
+    await isAskingFirst(ui, question.lines)
+    await pass(clock, 10 * MINUTE)
+    expect([verbs(w), [...w.files]]).toEqual([[LOOK], before])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, SET_UP_DONE), await isShown(ui, MCP_CHANGED)]).toEqual([[LOOK, LOOK, INIT], true, false])
+    await ui.unmount()
+  })
+
+  first('nothing the person changed: the card is as before, and one press sets up', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = notYet(on, () => [])
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect([await label(ui), await isShown(ui, NOTHING_WRITTEN), await isShown(ui, new RegExp(TO_CHANGE)), await ui.find({ key: 'setup-ask:0' })]).toEqual([SET_UP_FIRST, false, true, undefined])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w).filter(verb => verb !== LOOK), await isShown(ui, SET_UP_DONE)]).toEqual([[INIT], true])
+    await ui.unmount()
+  })
+
+  first('something changed once the list was on the card: a press lists it and writes nothing, and only the next one sets up', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let lines: string[] = []
+    const w = notYet(on, () => lines)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    for (const more of [[MCP_CHANGED], question.lines]) {
+      lines = more
+      const before = disk(w)
+      await ui.press({ key: 'setup:apply' })
+      await isAskingFirst(ui, more)
+      expect([verbs(w).includes(INIT), disk(w)]).toEqual([false, before])
+    }
+    // Less of it than was agreed to is no new question.
+    lines = [HOOK_CHANGED]
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w).filter(verb => verb !== LOOK), await isShown(ui, SET_UP_DONE)]).toEqual([[INIT], true])
+    await ui.unmount()
+  })
+
+  first('Not now leaves everything as it was, and puts the card away', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = notYet(on, () => question.lines)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    const before = disk(w)
+    await ui.press({ key: 'setup:hide' })
+    await pass(clock, 10 * MINUTE)
+    expect([verbs(w), disk(w), await ui.find({ key: 'setup' })]).toEqual([[LOOK], before, undefined])
+    await ui.unmount()
+  })
+
+  first('a list drawn by another version of the mod is not agreed to for this one: it is listed again, once', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    outlives(on, 'setup', { ...base, phase: 'ready', changes: [TO_CHANGE], notes: [KEPT_FIRST], asks: question.lines, checked: { version: '1.1.5', bytes: 1 } })
+    const w = notYet(on, () => question.lines)
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await clock.advance(1000)
+    await isAskingFirst(ui, question.lines)
+    await ui.press({ key: 'setup:apply' })
+    await isAskingFirst(ui, question.lines)
+    expect(verbs(w)).toEqual([LOOK])
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, SET_UP_DONE)]).toEqual([[LOOK, LOOK, INIT], true])
+    await ui.unmount()
+  })
+
+  first('where the look a press makes gives no answer, or says why not, nothing is written and the card says so', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let answer: ReturnType<typeof said> | null = null
+    const w = notYet(on, () => [], { core: argv => answer ?? (argv.includes('--yes') ? done(w) : said({ changes: [TO_CHANGE], notes: [], failed: [], asks: [] })) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    answer = said({ changes: [], notes: ['Acme: cannot be read'], failed: ['Acme: cannot be read'], asks: [] }, 1)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, 'Acme: cannot be read'), await label(ui, 'setup:retry') !== undefined]).toEqual([[LOOK, LOOK], true, true])
+    await ui.unmount()
+  })
 }

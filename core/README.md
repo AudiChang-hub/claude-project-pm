@@ -44,7 +44,7 @@ In a terminal, go to your project's folder (a git repository) and run:
 ./project-pm-windows-x64.exe init
 ```
 
-(use your file's name). It lists every file it would change and **changes nothing**. When the list looks right, run it again with `--yes`. Add `--ci` to also get the QA workflow for GitHub Actions.
+(use your file's name). It lists every file it would change and **changes nothing**. If you changed something of Project PM's own since an earlier setup, in this project or another (an `env` or an argument of the `project-pm` MCP server, a `timeout` of its hook, say), the end of the list names what would be written over and where a copy goes. When the list looks right, run it again with `--yes`: that agrees to those too. Add `--ci` to also get the QA workflow for GitHub Actions.
 
 `init` copies the program to `~/.project-pm/bin/` and points every setting at that copy, so you can delete the download afterwards. It does not change your PATH, install anything else, or need administrator rights.
 
