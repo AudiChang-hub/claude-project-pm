@@ -9,7 +9,7 @@ import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
 import { PANE, dataDir, readJson, reason, sameJson } from './actions'
 import { handoverFromOf, isHandoverBrief } from './context'
 import { t } from './messages'
-import { CPU_APART_MS, HOLD_KEPT_MS, RESUME_AT, commandFor, cpuShare, holdAfter, isRecent, isWithin, readingOf } from './power'
+import { CPU_APART_MS, RESUME_AT, commandFor, cpuShare, holdAfter, isRecent, isWithin, readingOf } from './power'
 import type { Battery, Reading, System } from './power'
 import { keyFile } from './sessions'
 import { bookOf, codesOf, countSpent, failsOf, forgetOld, hourIn, seenIds, shareRows, sharesOf, sinceHour, spentIn, whyLargest } from './usage'
@@ -187,8 +187,8 @@ async function holdKept($: EngineInterface): Promise<Hold | null> {
 
 /**
  * The hold on new dispatches by the battery as it was read at `at`, kept for the next look; null for none. A hold that
- * no look has confirmed for a while is over (isRecent), and the pass given for it: the charge now decides alone. A
- * battery that cannot be read never holds, and changes nothing that is kept.
+ * no look has confirmed for a while is over (isRecent): the charge now decides alone. A battery that cannot
+ * be read never holds, and changes nothing that is kept.
  */
 async function holdNow($: EngineInterface, battery: Battery | null, at: number): Promise<Hold | null> {
   if (!isPowerSavingOn() || !battery) return null
@@ -196,13 +196,9 @@ async function holdNow($: EngineInterface, battery: Battery | null, at: number):
   const isGoing = !!kept && isRecent(kept.at, at)
   const hold = holdAfter(isGoing, battery) ? { since: isGoing ? kept.since : at, at: isGoing ? Math.max(kept.at, at) : at } : null
   if (!sameJson(kept, hold)) await keepHold($, hold)
-  const isPassGood = (passedAt: number) => {
-    if (!hold) return false
-    // Given for this hold, however long it goes on; or for one about to begin, a short while ago.
-    if (isGoing && passedAt >= hold.since) return true
-
-    return isRecent(passedAt, at) && !(kept && !isGoing && passedAt <= kept.at + HOLD_KEPT_MS)
-  }
+  // Given for this hold, a pass is good as long as it goes on; else for a while from when it was given, also where the
+  // hold was only forgotten meanwhile. The battery back, it is over with its hold.
+  const isPassGood = (passedAt: number) => battery.percent < RESUME_AT && ((isGoing && !!hold && passedAt >= hold.since) || isRecent(passedAt, at))
   await update($, meter, was => (was.passedAt !== null && !isPassGood(was.passedAt) ? { ...was, passedAt: null } : was))
 
   return hold

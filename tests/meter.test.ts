@@ -702,6 +702,38 @@ test('a pass goes with the hold it was given for: a new hold hours later is held
   expect(await held($, 'T-06 much later')).toBe(true)
 })
 
+test('a pass is good for 30 minutes from when it was given, also where its hold was forgotten meanwhile (T-159)', SAVING, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { isOpen: false, power: computer(45, 'Discharging') })
+  const once = () => $.command.run({ command: 'pm', args: 'power once' } as never)
+  await $.session.start(START)
+  expect(await held($, 'T-06 at 0')).toBe(true)
+  await clock.advance(20 * 60_000)
+  await once()
+  await clock.advance(11 * 60_000)
+  expect(await held($, 'T-06 at 31')).toBe(false)
+  // One dispatch alone, as ever.
+  expect(await held($, 'T-06 again at 31')).toBe(true)
+  // Nobody looked for longer than that after it was given: it is over.
+  await clock.advance(20 * 60_000)
+  await once()
+  await clock.advance(30 * 60_000 + 1)
+  expect(await held($, 'T-06 too late')).toBe(true)
+  // The battery was back at 75% within the 30 minutes: that hold is over, and its pass with it.
+  await once()
+  w.power = computer(75, 'Charging')
+  await clock.advance(5 * 60_000)
+  expect(await held($, 'T-06 at 75%')).toBe(false)
+  w.power = computer(45, 'Discharging')
+  await clock.advance(5 * 60_000)
+  expect(await held($, 'T-06 low again')).toBe(true)
+  // So does turning the mode off.
+  await once()
+  await $.command.run({ command: 'pm', args: 'power off' } as never)
+  await $.command.run({ command: 'pm', args: 'power on' } as never)
+  expect(await held($, 'T-06 on again')).toBe(true)
+})
+
 test('a pass is not given back once the mode was turned off, or the hold is over (T-159)', SAVING, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on, { isOpen: false, row: true, power: computer(45, 'Discharging') })
