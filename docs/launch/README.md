@@ -17,8 +17,8 @@ and v1.0.0 (step 5) are prepared, not released; the posts have not been made.
 | [release-v0.5.1.md](release-v0.5.1.md) | Release notes for `v0.5.1`: fixes to how reports are read | Published 2026-10-20 |
 | [release-v0.5.0.md](release-v0.5.0.md) | Release notes for `v0.5.0`: the English and Traditional Chinese interface | Published 2026-10-19 |
 | [release-v0.4.0.md](release-v0.4.0.md) | Release notes for `v0.4.0`, as published (before the English UI) | Published 2026-10-19 |
-| [reddit-claudeai.md](reddit-claudeai.md) | r/ClaudeAI post: a first-person share (mentions the English and Traditional Chinese UI), with a Traditional Chinese reading copy | Two spots for the owner's own words |
-| [awesome-claude-code.md](awesome-claude-code.md) | Notes for the awesome-claude-code "Recommend a Resource" web form | On or after 2026-10-31, by the owner |
+| [reddit-claudeai.md](reddit-claudeai.md) | r/ClaudeAI post for v1.9.0: a first-person share, with a Traditional Chinese reading copy and steps for posting | Rewritten 2026-12-27; after v1.9.0 is released, by the owner; two spots for the owner's own words |
+| [awesome-claude-code.md](awesome-claude-code.md) | Notes for the awesome-claude-code "Recommend a Resource" web form, with steps for filling it in | Rewritten 2026-12-27; after v1.9.0 is released, by the owner |
 | [show-hn.md](show-hn.md) | Show HN title and first comment | On hold, not posting |
 
 ## Order
@@ -64,11 +64,11 @@ and v1.0.0 (step 5) are prepared, not released; the posts have not been made.
    git tag v1.0.0 && git push origin v1.0.0
    ```
 
-6. **r/ClaudeAI**: the English interface the draft mentions shipped in `v0.5.0`, so it can go out
-   now. Fill in the two `[In your own words: …]` spots in [reddit-claudeai.md](reddit-claudeai.md), check the subreddit's rules and flair, then post by hand.
+6. **r/ClaudeAI**, after v1.9.0 is released: check the subreddit's rules and flair, fill in the two
+   `[In your own words: …]` spots in [reddit-claudeai.md](reddit-claudeai.md), then post by hand.
 
-7. **awesome-claude-code**, on or after **2026-10-31** (14 days after the first commit, 2026-10-17):
-   the owner fills in the web form by hand; pull requests and `gh` submissions are not accepted.
-   See [awesome-claude-code.md](awesome-claude-code.md).
+7. **awesome-claude-code**, after v1.9.0 is released (the list's 14-day rule has been met since
+   2026-10-31): the owner fills in the web form by hand; pull requests and `gh` submissions are not
+   accepted. See [awesome-claude-code.md](awesome-claude-code.md).
 
 Show HN is on hold; [show-hn.md](show-hn.md) is kept for later.
