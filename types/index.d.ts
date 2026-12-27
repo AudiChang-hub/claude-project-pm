@@ -409,6 +409,8 @@ export type AutoUpdate = {
 export type Meter = {
   /** The account's quota windows (`five_hour`, `seven_day`): the percent used, and when each resets, ms. */
   limits: { kind: 'five_hour' | 'seven_day'; percent: number; resetsAt: number | null }[]
+  /** When they were last read, ms (to within ten minutes: hooks/meter.ts): the band draws them long after the board closed. */
+  limitsAt: number | null
   /** The battery's charge, and whether the computer is plugged in (null: it does not say). */
   battery: { percent: number; isPluggedIn: boolean | null } | null
   /** When the computer was last looked at, ms: what is said of it holds for a while alone (power.ts isRecent). */

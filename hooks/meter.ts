@@ -1,6 +1,7 @@
 // Usage and power (T-159), the hooks' side: what the board's area says is read here, the records a piece at a time, and
 // power-saving mode holds the PM's new dispatches. It asks no model anything. While the board is closed nothing is read
-// but the battery, when the PM dispatches with the mode on. The rules are in usage.ts and power.ts; view.tsx draws.
+// but the battery, when the PM dispatches with the mode on, and the computer and the quota as a turn of the PM's ends, for
+// its band (T-160). The rules are in usage.ts and power.ts; view.tsx draws.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
@@ -8,6 +9,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
 import { PANE, dataDir, readJson, reason, sameJson } from './actions'
 import { handoverFromOf, isHandoverBrief } from './context'
+import { limitsStill, meterNow } from './condition'
 import { t } from './messages'
 import { CPU_APART_MS, HOLD_KEPT_MS, RESUME_AT, commandFor, cpuShare, holdAfter, isRecent, isWithin, readingOf } from './power'
 import type { Battery, Reading, System } from './power'
@@ -15,7 +17,7 @@ import { keyFile } from './sessions'
 import { bookOf, codesOf, countSpent, failsOf, forgetOld, hourIn, seenIds, shareRows, sharesOf, sinceHour, spentIn, whyLargest } from './usage'
 import type { Source, UsageBook } from './usage'
 
-export const NO_METER: Meter = { limits: [], battery: null, lookedAt: null, cpu: null, isSaving: false, isHeld: false, passedAt: null, rows: [], why: null, isReading: false }
+export const NO_METER: Meter = { limits: [], limitsAt: null, battery: null, lookedAt: null, cpu: null, isSaving: false, isHeld: false, passedAt: null, rows: [], why: null, isReading: false }
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -27,6 +29,8 @@ const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
 const HOUR = 3_600_000
 /** How often the computer is looked at while the board is open: each look starts a program. */
 export const LOOK_MS = 2 * 60_000
+/** … and as a turn of the PM's ends, while it is closed: what was read less than this ago is still good (T-160). */
+export const TURN_LOOK_MS = 10 * 60_000
 /** The second look, which the processor's share needs, comes with the next round. */
 const SECOND_LOOK_MS = 25_000
 /** A computer that never answered is not asked every time: only the board's figures wait for this, a dispatch does not. */
@@ -315,6 +319,17 @@ async function limitsNow($: EngineInterface, now: number): Promise<Meter['limits
   })
 }
 
+/**
+ * Reads the quota into the board's state. When it was read is noted anew only every so often: each note draws the board
+ * and the band again.
+ */
+async function readLimits($: EngineInterface, now: number) {
+  const limits = await limitsNow($, now)
+  const was = await read($, meter)
+  const isStamped = was.limitsAt !== null && isWithin(was.limitsAt, now, TURN_LOOK_MS) && sameJson(was.limits, limits)
+  await note($, { limits, limitsAt: isStamped ? was.limitsAt : now })
+}
+
 // ── The records ──
 
 type RecordFile = { path: string; key: string; size: number; mtimeMs: number; name: string; session: string; agent?: string }
@@ -479,20 +494,44 @@ export async function meterRound($: EngineInterface): Promise<void> {
   }
 }
 
+/** Each part by itself: one that fails leaves the others. */
+async function part($: EngineInterface, run: () => Promise<unknown>) {
+  await run().catch(err => $.ui.log(`project-pm: usage: ${reason(err)}`))
+}
+
+/** The figures too old to say anything of now go from the state, so that a band nothing else draws again drops them (T-160). */
+async function forgetStale($: EngineInterface, now: number) {
+  const noted = await read($, meter)
+  const { battery, cpu, isHeld } = meterNow(noted, now)
+  await note($, { battery, cpu, isHeld, limits: limitsStill(noted, now) })
+}
+
+/**
+ * A turn of the PM's ended: its band shows this computer and the quota with the board closed too (T-160). The quota is the
+ * engine's to say; the computer is looked at, which starts a program, only once the last look is a while ago.
+ */
+export async function meterAfterTurn($: EngineInterface): Promise<void> {
+  const self = await read($, me)
+  if (!self?.id || !self.isPm || self.isScratch) return
+  const now = await $.clock.now()
+  await part($, () => readLimits($, now))
+  await part($, async () => note($, { isSaving: await modeNow($) }))
+  if (!last || !isWithin(last.at, now, Math.max(TURN_LOOK_MS, nextLookIn(last)))) await part($, () => look($))
+}
+
 async function readAll($: EngineInterface) {
   const self = await read($, me)
   if (!self?.id || !self.isPm || self.isScratch) return
-  if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)) return
-  // Each part by itself: one that fails leaves the others.
-  const part = (run: () => Promise<unknown>) => run().catch(err => $.ui.log(`project-pm: usage: ${reason(err)}`))
   const now = await $.clock.now()
-  await part(async () => note($, { limits: await limitsNow($, now) }))
-  await part(async () => note($, { isSaving: await modeNow($) }))
-  if (!last || !isWithin(last.at, now, nextLookIn(last))) await part(() => look($))
+  await part($, () => forgetStale($, now))
+  if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)) return
+  await part($, () => readLimits($, now))
+  await part($, async () => note($, { isSaving: await modeNow($) }))
+  if (!last || !isWithin(last.at, now, nextLookIn(last))) await part($, () => look($))
   if (!held || !isWithin(recordsAt, now, RECORDS_MS)) {
     recordsAt = now
-    await part(() => readRecords($, self, now))
+    await part($, () => readRecords($, self, now))
   }
-  await part(() => noteShares($, self, now))
-  await part(() => note($, { isReading: false }))
+  await part($, () => noteShares($, self, now))
+  await part($, () => note($, { isReading: false }))
 }

@@ -22,7 +22,9 @@ import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, changePower, letOnePass } from './meter'
-import { HOLD_BELOW, isRecent } from './power'
+import { HOLD_BELOW } from './power'
+import { clockTime, conditionOf, meterNow } from './condition'
+import type { BodyCell, Condition } from './condition'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
 import type { CosmosInput } from './galaxy'
@@ -122,12 +124,19 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
 
 /**
  * The PM's band (T-88, T-92): its project as a creature above the prompt, as wide as the conversation, live; the person
- * collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read.
+ * collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read; one that
+ * draws none has its body in words alone (bodyWords, T-160), and nothing where nothing of it can be read.
  */
 async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
   const els = $.ui.resolve(e)
-  const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
-  if (!Svg) return pass()
+  // The terminal's table may name an Svg it does not draw.
+  const Svg = e.surface !== 'terminal' && 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
+  const noted = await read($, meter)
+  if (!Svg) {
+    const condition = conditionOf(noted, await $.clock.now())
+
+    return condition ? bodyWords($, e, condition) : pass()
+  }
   const inputs = await readPaneInputs($)
   if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
   const { cosmosInput } = paneModel(inputs, 'project')
@@ -139,10 +148,12 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
   const { evolve, pulse } = await onceOf($, key, growth, now, done)
   const width = bandWidth(e.props.bodyColumns)
+  const condition = conditionOf(noted, now)
   const draw = (age: (at: number) => number) =>
     organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, width, {
       evolve: evolve && { from: evolve.from, age: age(evolve.at) },
       pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
+      condition,
     }).leaf
   // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
   const plain = draw(() => 0)
@@ -154,6 +165,37 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   return (
     <Box key="pm:sky" flexDirection="row" justifyContent="center">
       <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+    </Box>
+  )
+}
+
+/** Each figure's theme color while all is well; one that is low, or hot, is amber. */
+const BODY_COLOR: Record<BodyCell['key'], string> = { energy: 'success', food: 'suggestion', heat: 'success' }
+
+/** The creature's body where no picture is drawn (the terminal): its figures in words, one after another, and why it sleeps. */
+function bodyWords($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, { cells, sleep }: Condition) {
+  const { Box, Text } = $.ui.resolve(e)
+
+  return (
+    <Box key="pm:body" flexDirection="column">
+      {cells.length > 0 && (
+        <Box key="body:cells" flexDirection="row" flexWrap="wrap" columnGap="md">
+          {cells.map(one => (
+            <Text key={`body:${one.key}`} wrap="wrap">
+              {`${one.name} `}
+              <Text color={one.isLow ? 'warning' : BODY_COLOR[one.key]} weight="semibold">
+                {one.value}
+              </Text>
+              <Text dimColor>{` ${one.details[0]}`}</Text>
+            </Text>
+          ))}
+        </Box>
+      )}
+      {sleep && (
+        <Text key="body:sleep" color="warning" wrap="wrap">
+          {`zzZ ${sleep.text}`}
+        </Text>
+      )}
     </Box>
   )
 }
@@ -230,10 +272,9 @@ function barSvg(percent: number, hex: string, width: number): string {
 
 /** When a quota window resets: the time within a day, else the day of the week; both by this computer's clock. */
 export function resetWords(at: number, now: number): string {
-  const when = new Date(at)
-  if (at - now >= 24 * 3_600_000) return t('usage.resetsOn', { day: t('usage.days').split(' ')[when.getDay()]! })
+  if (at - now >= 24 * 3_600_000) return t('usage.resetsOn', { day: t('usage.days').split(' ')[new Date(at).getDay()]! })
 
-  return t('usage.resetsAt', { time: `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` })
+  return t('usage.resetsAt', { time: clockTime(at) })
 }
 
 /** Why the largest is the largest, in words: only what the records prove (usage.ts whyLargest). */
@@ -428,8 +469,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const setupNow = await read($, setup)
   const autoNow = await read($, autoUpdate)
   const noted = await read($, meter)
-  // What the last look at the computer said a while ago (a board opened again) says nothing of now: the next look does.
-  const usage: Meter = isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, cpu: null, isHeld: false }
+  const usage = meterNow(noted, now)
 
   if (state.fetchedAt === 0 && !state.error) {
     return (

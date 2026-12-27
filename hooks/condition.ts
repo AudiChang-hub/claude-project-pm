@@ -1,0 +1,92 @@
+// The creature's body (T-160): what the band over the prompt says of the computer and the quota, for someone who knows
+// neither. Its stamina is the battery, its food what is left of the 5-hour quota, its heat the processor Claude uses; and
+// while power-saving mode holds new work, it sleeps. Pure: the figures are the board's own (meter.ts reads them), and
+// organism.ts and view.tsx draw what is said here.
+
+import type { Meter } from '../types'
+import { t } from './messages'
+import { HOLD_BELOW, isRecent } from './power'
+
+/** Food is short from this much of the 5-hour quota left on (percent). */
+export const FOOD_LOW = 20
+/** It runs hot from this share of the whole processor on: Claude alone keeps half the computer busy. */
+export const HOT_AT = 50
+
+/** One figure of its body. `details` say it in words, the fullest first, for the room there is; `fill` is its bar, 0 to 100. */
+export type BodyCell = { key: 'energy' | 'food' | 'heat'; name: string; value: string; fill: number; isLow: boolean; details: string[] }
+/** What the band says of its body: the figures there are, and why it sleeps (null: awake). */
+export type Condition = { cells: BodyCell[]; sleep: { text: string; short: string } | null }
+
+/**
+ * The figures that still say something of now, for the board and the band alike: what the last look at the computer said
+ * a while ago (a board opened again) does not, and holds nothing.
+ */
+export const meterNow = (noted: Meter, now: number): Meter => (isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, cpu: null, isHeld: false })
+
+/** The quota windows the band may still speak of: read a while ago, or started over since, one says nothing of now. */
+export const limitsStill = (noted: Meter, now: number): Meter['limits'] =>
+  isRecent(noted.limitsAt, now) ? noted.limits.filter(one => one.resetsAt === null || one.resetsAt > now) : []
+
+/** A time of day by this computer's clock: 14:30. */
+export function clockTime(at: number): string {
+  const when = new Date(at)
+
+  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
+}
+
+const both = (a: string, b: string) => t('body.and', { a, b })
+const pick = (list: (string | false)[]): string[] => list.filter(one => one !== false)
+
+/** What the band says of its body now; null where nothing can be read, and the band is as it always was. */
+export function conditionOf(noted: Meter, now: number): Condition | null {
+  const { battery, cpu, isHeld, passedAt } = meterNow(noted, now)
+  const cells: BodyCell[] = []
+  if (battery) {
+    const isLow = battery.percent < HOLD_BELOW
+    const what = t(isLow ? 'body.batteryLow' : 'body.battery')
+    const plug = battery.isPluggedIn === null ? null : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery')
+    cells.push({
+      key: 'energy',
+      name: t('body.energy'),
+      value: `${battery.percent}%`,
+      fill: battery.percent,
+      isLow,
+      details: pick([plug === null ? what : both(what, plug), isLow ? plug !== null && both(t('body.low'), plug) : plug ?? false, isLow && t('body.low')]),
+    })
+  }
+  const quota = limitsStill(noted, now).find(one => one.kind === 'five_hour')
+  if (quota) {
+    const left = Math.max(0, Math.min(100, 100 - quota.percent))
+    const isLow = left <= FOOD_LOW
+    const what = t(!isLow ? 'body.quota' : left ? 'body.quotaLow' : 'body.quotaOut')
+    const word = t(left ? 'body.nearlyOut' : 'body.usedUp')
+    const refill = quota.resetsAt === null ? null : t('body.refill', { time: clockTime(quota.resetsAt) })
+    cells.push({
+      key: 'food',
+      name: t('body.food'),
+      value: t('body.left', { percent: left }),
+      fill: left,
+      isLow,
+      details: pick([refill === null ? what : both(what, refill), isLow ? refill !== null && both(word, refill) : refill ?? false, isLow && word]),
+    })
+  }
+  if (cpu !== null) {
+    const isLow = cpu >= HOT_AT
+    // Measured between two looks, it is never known to be 0.
+    const percent = cpu < 0.5 ? '<1' : String(Math.round(cpu))
+    cells.push({ key: 'heat', name: t('body.heat'), value: t(isLow ? 'body.hot' : 'body.normal'), fill: cpu, isLow, details: [t('body.cpu', { percent }), t('body.cpuShort', { percent })] })
+  }
+  // It sleeps as long as new work is held; the person's pass wakes it until the next piece of work has taken it.
+  const isAsleep = isHeld && passedAt === null
+  const isStill = !!battery && battery.percent >= HOLD_BELOW
+  const sleep = isAsleep ? { text: t(isStill ? 'body.sleepStill' : 'body.sleep'), short: t(isStill ? 'body.sleepStillShort' : 'body.sleepShort') } : null
+
+  return cells.length || sleep ? { cells, sleep } : null
+}
+
+/** The same in one sentence each, for those who hear the band. */
+export function conditionAlt({ cells, sleep }: Condition): string {
+  const list = cells.map(one => t('body.said', { name: one.name, value: one.value, detail: one.details[0]! }))
+
+  return (list.length ? t('body.alt', { list: list.join(t('body.joiner')) }) : '') + (sleep ? ` ${sleep.text}` : '')
+}

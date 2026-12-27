@@ -60,7 +60,7 @@ import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
 import { pushCheckRound } from './pushcheck'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { POWER_ROW, changePower, dropHoldWhenOff, givePassBack, heldDispatch, meterRound, powerRowChanged, setPowerSaving } from './meter'
+import { POWER_ROW, changePower, dropHoldWhenOff, givePassBack, heldDispatch, meterAfterTurn, meterRound, powerRowChanged, setPowerSaving } from './meter'
 import { renderBand, renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -469,6 +469,8 @@ export const register: Register = (on, options) => {
       }
       // The context this turn left: the card's figure, the hand-over's and the PM's own compaction's (quota.ts).
       await afterTurn($, e.usage).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
+      // The computer and the quota, for the PM's band (meter.ts): not waited for, a look takes a moment.
+      void meterAfterTurn($).catch(() => undefined)
       refreshSoon($, 500)
       // The PM hears of it now only when the session enters a key state (T-57): this turn's report says where it
       // stands, or the hand-over line its answer opens with; a turn without either leaves the key state it was in.
