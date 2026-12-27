@@ -15,7 +15,7 @@ import type { AutoUpdate, Notice, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
-import { installedCoreVersion, isAllPutBack, isNews, isOlderVersion } from './coreversion'
+import { hookMayTell, installedCoreVersion, isAllPutBack, isNews, isOlderVersion } from './coreversion'
 import { Sha256, fromBase64 } from './sha256'
 import { isPlainProgram } from './webboard'
 
@@ -476,6 +476,19 @@ export async function readInstallLog($: EngineInterface): Promise<{ log: object 
 }
 
 /**
+ * The core's version this project's settings start now: the log's (installedCoreVersion), by the hooks folder git uses and
+ * the settings folder Claude Code does, as the core judges it (core/src/install.ts installedVersion, T-143). Git is asked
+ * only where its answer may matter.
+ */
+export async function coreVersionNow($: EngineInterface, log: unknown, projectPath: string, projectKey: string): Promise<string | null> {
+  const folder = ((await $.env.get('CLAUDE_CONFIG_DIR'))?.trim() || `${await homeOf($)}/.claude`).replace(/[\\/]+$/, '')
+  const asked = hookMayTell(log, projectKey) ? await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null) : null
+  const hooksDir = asked?.exitCode === 0 ? asked.stdout.trim() : ''
+
+  return installedCoreVersion(log, projectKey, { hook: hooksDir ? `${hooksDir}/pre-push` : null, settings: `${folder}/settings.json` })
+}
+
+/**
  * Where setup stands for this project: set up (init's log names it), or not, and then the program is got and init's
  * list read, so the pane can show what 設定 would change. Asked again for another project, or with `isRetry`.
  */
@@ -508,7 +521,7 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
     if (isProjectSetUp(log, projectKey)) {
       // Set up by an older core (T-74): 更新 gets this version's program and runs its init, as 設定 does. Nothing is
       // downloaded before the press.
-      const from = installedCoreVersion(log, projectKey)
+      const from = await coreVersionNow($, log, projectPath, projectKey)
       const to = await modVersion($)
       if (from && to && isOlderVersion(from, to)) {
         await update($, setup, (): Setup => ({ phase: 'ready', project: projectKey, changes: [], notes: said, error: null, failed: [], upgrade: { from, to } }))

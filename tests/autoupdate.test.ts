@@ -63,17 +63,22 @@ type World = {
   option?: boolean
   /** How many times a program was read, to be checked (T-138): in the tests it is one piece. */
   reads: number
+  /** The hooks folder git says it uses (T-143); null or left out: git gives no answer. What it was asked is in `gits`. */
+  hooksDir?: string | null
+  gits: string[][]
+  /** CLAUDE_CONFIG_DIR, where it is set (T-143). */
+  config?: string
   /** When a file last changed, where that matters (T-135). */
   mtimes: Map<string, number>
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, mtimes: new Map(), ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
   if (!files.has(LOG)) files.set(LOG, JSON.stringify(olderLog))
-  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows' })
+  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows', ...(w.config ? { CLAUDE_CONFIG_DIR: w.config } : {}) })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.start', ($, e) => ({ text: e.text, turnId: e.turnId }) as never)
   on('session.cwd', () => ({ value: PROJECT }))
@@ -170,6 +175,11 @@ function world(on: On, given: Partial<World> = {}): World {
       if (said.state === 'updated') files.set(LOG, JSON.stringify(newerLog))
 
       return answer(said.state === 'failed' ? 1 : 0, JSON.stringify({ from: '1.1.0', version: '1.2.0', lines: [], notes: [], failed: [], ...said }))
+    }
+    if (e.argv[0] === 'git' && e.argv.includes('--git-path')) {
+      w.gits.push([e.init?.cwd ?? '', e.argv.slice(1).join(' ')])
+
+      return answer(w.hooksDir ? 0 : 128, w.hooksDir ? `${w.hooksDir}\n` : '')
     }
     throw new Error(`${e.argv[0]}: command not found`)
   })
@@ -2047,4 +2057,59 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // ── Folders switched away and back (T-143): the same judgement as the core's, core/test/switched-folders.spec.ts ──
+
+  const [ownHook, husky] = ['C:\\acme\\.git\\hooks\\pre-push', 'C:\\acme\\.husky\\pre-push']
+  const hooksIn = (file: string, version: string) => ({ kind: 'hooks', file, command: `"C:/home/.project-pm/bin/project-pm-${version}.exe"` })
+  const switched = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-143 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, autoUpdate: isOn } }, body)
+  /** Set up by v1.1.0, then by v1.2.0 with other folders in use: the log names both. */
+  const switchedLog = logAt([{ ...hookOf, file: ownHook }, NOW - 48 * HOUR], [hooksIn('C:\\home\\.claude\\settings.json', '1.1.0'), NOW - 48 * HOUR], [newMcp, NOW - HOUR], [{ ...newHook, file: husky }, NOW - HOUR], [hooksIn('C:\\acme-claude\\settings.json', '1.2.0'), NOW - HOUR])
+
+  for (const [what, hooksDir, config, isOlder] of [
+    ['git is back in the hooks folder an older core wrote', 'C:/acme/.git/hooks', 'C:\\acme-claude', true],
+    ['Claude Code is back in the settings folder an older core wrote', 'C:/acme/.husky', undefined, true],
+    ['both are still the ones this version was set up in', 'C:/acme/.husky', 'C:\\acme-claude', false],
+    ['git does not say', null, 'C:\\acme-claude', false],
+  ] as const) {
+    switched(`${what}: the card ${isOlder ? 'offers Update' : 'says that it is set up'}`, false, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { files: new Map([[LOG, switchedLog]]), hooksDir, config })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, MINUTE)
+      expect([await label(ui), await isShown(ui, isEn ? 'Project PM is set up.' : 'Project PM 已經設定好。')]).toEqual(isOlder ? [offered, false] : [undefined, true])
+      expect(w.gits).toEqual([[PROJECT, 'rev-parse --path-format=absolute --git-path hooks']])
+      await ui.unmount()
+    })
+  }
+
+  switched('with automatic updates on, the older hook git is back at is updated once, and nothing more is done', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, {
+      files: new Map([[LOG, switchedLog]]),
+      hooksDir: 'C:/acme/.git/hooks',
+      config: 'C:\\acme-claude',
+      core: () => {
+        w.files.set(LOG, logAt([newMcp, NOW], [{ ...newHook, file: ownHook }, NOW], [{ ...newHook, file: husky }, NOW - HOUR]))
+
+        return said({ state: 'updated', lines: [], notes: [] })
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 20 * MINUTE)
+    expect([verbs(w), w.toasts.length]).toEqual([[CHECK], 1])
+    await ui.unmount()
+  })
+
+  switched('where the log names one version alone, git is not asked at all', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { files: new Map([[LOG, JSON.stringify(newerLog)]]), hooksDir: 'C:/acme/.husky' })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.gits, w.runs]).toEqual([[], []])
+    await ui.unmount()
+  })
 }

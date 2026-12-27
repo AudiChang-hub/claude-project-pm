@@ -23,11 +23,11 @@ import type { Actor } from '../core/src/types'
 import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
-import { installedCoreVersion, isOlderVersion } from './coreversion'
+import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, runCore, saidIn, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, coreVersionNow, downloadFolder, forgetAuto, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, leftOf, leftOfPress, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, runCore, saidIn, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -407,7 +407,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
     return LOOK_MS
   }
-  const from = installedCoreVersion(kept.log, project)
+  const from = await coreVersionNow($, kept.log, self.projectPath, project)
   if (!from) return LOOK_MS
   const record = await recordOf($, project)
   const held = record && isOver(record, kept.log) ? null : record
@@ -427,7 +427,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const stop = async (change: Partial<AutoUpdate>, toast: string | null) => {
     // A download takes minutes: the person may have updated the project, or removed its setup, meanwhile.
     const stands = hasRun ? kept : await readInstallLog($)
-    if (!('unread' in stands) && !(isProjectSetUp(stands.log, project) && isOlderVersion(installedCoreVersion(stands.log, project) ?? '', to))) return 0
+    if (!('unread' in stands) && !(isProjectSetUp(stands.log, project) && isOlderVersion((await coreVersionNow($, stands.log, self.projectPath, project)) ?? '', to))) return 0
     const record = { ...base, ...change, lines: [...(change.lines ?? []), ...base.lines] }
     await $.store.set(recordKey(project), record)
     await show($, record)
@@ -540,7 +540,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const isUnread = 'unread' in after
   const log = isUnread ? null : after.log
   const isSetUp = isProjectSetUp(log, project)
-  const version = isSetUp ? installedCoreVersion(log, project) : null
+  const version = isSetUp ? await coreVersionNow($, log, self.projectPath, project) : null
   // One that gave no answer (its time was up, say) may have worked all the same.
   const isDone = out?.state === 'updated' || out?.state === 'current' || (!out && version !== null && !isOlderVersion(version, to))
   if (version !== null && isOlderVersion(version, to) && (isDone || out?.state === 'notSetUp')) {

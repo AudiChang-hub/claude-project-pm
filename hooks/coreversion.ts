@@ -26,20 +26,56 @@ export function isOlderVersion(a: string, b: string): boolean {
  * Of each of these only what was set up last counts (T-125). A git hook in a folder git has left since (core.hooksPath),
  * or Claude Code's hooks in a settings folder no longer used, stays recorded beside the new one, for uninstall, with the
  * older program: no update reaches it, so the project would be older for good.
+ *
+ * Unless that folder is the one in use again (T-143): `inUse` says which hook git runs and which settings Claude Code
+ * reads now, and where the log has an entry of that file, that one counts, a git hook another project set up there too.
  */
-export function installedCoreVersion(log: unknown, projectKey: string): string | null {
-  const record = log && typeof log === 'object' ? (log as { version?: unknown; entries?: unknown }) : null
-  const entries = Array.isArray(record?.entries) ? (record.entries as Record<string, unknown>[]) : []
+export function installedCoreVersion(log: unknown, projectKey: string, inUse: InUse = {}): string | null {
+  const { version, entries } = recordOf(log)
   const found: string[] = []
-  const ours = entries.filter(entry => !!entry && typeof entry === 'object' && entry.kind !== 'copy' && (entry.project === undefined || entry.project === projectKey))
-  const setUpAt = (entry: Record<string, unknown>) => (typeof entry.at === 'number' ? entry.at : 0)
-  for (const entry of ours) {
-    if (ours.some(other => other.kind === entry.kind && setUpAt(other) > setUpAt(entry))) continue
-    for (const m of JSON.stringify([entry.command, entry.value]).matchAll(/project-pm-(\d+\.\d+\.\d+)/g)) found.push(m[1]!)
+  const setUpAt = (entry: Entry) => (typeof entry.at === 'number' ? entry.at : 0)
+  const inPlace = entries.filter(entry => (entry.kind === 'prepush' && isSamePath(entry.file, inUse.hook)) || (entry.kind === 'hooks' && isSamePath(entry.file, inUse.settings)))
+  const ours = entries.filter(entry => entry.kind !== 'copy' && (entry.project === undefined || entry.project === projectKey) && !inPlace.some(one => one.kind === entry.kind))
+  const counting = [...ours, ...inPlace]
+  for (const entry of counting) {
+    if (counting.some(other => other.kind === entry.kind && setUpAt(other) > setUpAt(entry))) continue
+    found.push(...programsOf(entry))
   }
   if (found.length) return found.reduce((oldest, one) => (isOlderVersion(one, oldest) ? one : oldest))
 
-  return typeof record?.version === 'string' && versionParts(record.version) ? record.version : null
+  return typeof version === 'string' && versionParts(version) ? version : null
+}
+
+/** The files in use now: the `pre-push` in the folder git takes its hooks from, and Claude Code's settings.json. Null or left out: not known. */
+export type InUse = { hook?: string | null; settings?: string | null }
+
+type Entry = Record<string, unknown>
+
+function recordOf(log: unknown): { version?: unknown; entries: Entry[] } {
+  const record = log && typeof log === 'object' ? (log as { version?: unknown; entries?: unknown }) : null
+
+  return { version: record?.version, entries: Array.isArray(record?.entries) ? (record.entries as Entry[]).filter(entry => !!entry && typeof entry === 'object') : [] }
+}
+
+/** The versions of the programs an entry starts. */
+const programsOf = (entry: Entry) => [...JSON.stringify([entry.command, entry.value]).matchAll(/project-pm-(\d+\.\d+\.\d+)/g)].map(m => m[1]!)
+
+/** Whether two paths are of the same file: with either slash, and on Windows' drives in any case. */
+function isSamePath(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false
+  const plain = (path: string) => path.replace(/\\/g, '/').replace(/^[A-Za-z]:\/.*$/, whole => whole.toLowerCase())
+
+  return plain(a) === plain(b)
+}
+
+/**
+ * Whether which hooks folder git uses now may change what installedCoreVersion says (T-143): a pre-push somewhere starts an
+ * older program than what counts without that. Only then is git worth asking.
+ */
+export function hookMayTell(log: unknown, projectKey: string): boolean {
+  const now = installedCoreVersion(log, projectKey)
+
+  return now !== null && recordOf(log).entries.some(entry => entry.kind === 'prepush' && programsOf(entry).some(one => isOlderVersion(one, now)))
 }
 
 /**

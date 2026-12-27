@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+import { hookMayTell, installedCoreVersion } from '../../hooks/coreversion'
 import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
@@ -648,7 +649,7 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -711,9 +712,9 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     if (skillNow !== null && wrote.length && whereOursIs(skillNow, wrote, text) === null) notes.push(ct('init.partChanged', { file: skill, end: END }))
     else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
   }
-  const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
-  if (hooksDir) {
-    const hook = join(hooksDir, 'pre-push')
+  const hooksDir = await gitHooksDir(ie, ref.path)
+  const hook = hooksDir && join(hooksDir, 'pre-push')
+  if (hook) {
     const taken = await hookTaken(hook, await checkReadable(hook, lookedInto), command)
     if (taken) notes.push(taken)
     else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
@@ -736,7 +737,17 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     }
   }
 
-  return { changes, notes, command }
+  return { changes, notes, command, hook }
+}
+
+/** The folder git takes the hooks of the repository at `cwd` from now; null where it does not say. */
+const gitHooksDir = (ie: InstallEnv, cwd: string) => ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], cwd)
+
+/** The core's version the project's settings start now (installedCoreVersion), by the hooks folder git uses and the settings folder Claude Code does (T-143). The desktop mod asks the same (hooks/setup.ts coreVersionNow). */
+export async function installedVersion(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<string | null> {
+  const hooksDir = hookMayTell(log, ref.key) ? await gitHooksDir(ie, ref.path) : null
+
+  return installedCoreVersion(log, ref.key, { hook: hooksDir && join(hooksDir, 'pre-push'), settings: join(claudeDir(ie), 'settings.json') })
 }
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
@@ -1021,6 +1032,20 @@ export function mcpEdits(entry: Record<string, unknown>, [program, ...args]: str
     ...(names?.length === 0 ? [] : [names ? `env ${names.join(' ')}` : 'env']),
     ...Object.keys(more),
   ]
+}
+
+/**
+ * What a person changed in the MCP entry since init wrote it with `command`, as mcpEdits names it. Init wrote the one of a
+ * settings folder that is in use again for the program its hooks there start, which may be an older one (T-143).
+ */
+export function mcpChanges(entry: Record<string, unknown>, ie: InstallEnv, log: InstallLog, command: string[]): string[] {
+  const { command: program, args } = inFull(entry)
+  const words = [program, ...(Array.isArray(args) ? args : [])]
+  const settings = join(claudeDir(ie), 'settings.json')
+  const hooks = log.entries.find((e): e is Done & { kind: 'hooks' } => e.kind === 'hooks' && relative(e.file, settings) === '')
+  const isOfHooks = !!hooks && words.every(word => typeof word === 'string') && ['', 'cmd /c '].some(by => shCommand(words) === `${by}${hooks.command} mcp`)
+
+  return mcpEdits(entry, isOfHooks ? words : command)
 }
 
 /** `claude mcp add`'s arguments for an entry it can write whole; null for one that has more set in it, which takes add-json. */
@@ -1632,7 +1657,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
       }
     }
     // A hook of a person's that stands where init's was is left there: none of init's is left to update (T-126).
-    if (!changes.some(change => change.kind === 'prepush')) for (const e of log.entries) if (e.kind === 'prepush' && e.project === ref.key) e.command = plan.command
+    if (!changes.some(change => change.kind === 'prepush')) for (const e of log.entries) if (e.kind === 'prepush' && (e.project === ref.key || e.file === plan.hook)) e.command = plan.command
     await writeLog(ie.env, log)
     // Claude Code must now list the server (no model, no cost).
     if (applied.some(d => d.kind === 'mcp')) {
@@ -1730,7 +1755,7 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog): Pr
     const folder = alias?.repo ?? log.entries.find(e => e.kind === 'text' && e.project === project)?.root
     // A folder that leads off this machine's disks is not looked into.
     const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
-    const hooksDir = isLocal ? await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], folder) : null
+    const hooksDir = isLocal ? await gitHooksDir(ie, folder) : null
     if (hooksDir ? relative(join(hooksDir, 'pre-push'), hook.file) !== '' || !(own || alias) : !own) continue
     users.push(own ?? { ...hook, project, at: alias!.at, baseline: await remoteTips(folder!, ie.run) })
   }

@@ -15,11 +15,11 @@
 import { readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
+import { isOlderVersion } from '../../hooks/coreversion'
 import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
 import { isOfProject } from './actors'
 import type { Change, Done, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, MCP_COPY, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, isCheckOf, lookedInto, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, MCP_COPY, SH_START, START, blockText, describe, hookEdits, hookEventsIn, init, installedVersion, isCheckOf, lookedInto, mcpChanges, mcpEdits, mcpNow, planInstall, readLog, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -99,7 +99,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         if ('unread' in now) return ct('update.askUnread', { reason: now.unread })
         const { entry } = now
         if (!entry) return ct('update.askGone')
-        const edits = mcpEdits(entry, old.command)
+        const edits = mcpChanges(entry, ie, log, old.command)
         if (!edits.length || !mcpEdits(entry, change.command).length) return null
         kept.push(MCP_COPY)
 
@@ -178,7 +178,7 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
   const standing = async (): Promise<{ log: InstallLog } | UpdateResult> => {
     const log = await readLog(ie.env)
     if (!log.entries.some(e => e.project === ref.key)) return as('notSetUp')
-    from = installedCoreVersion(log, ref.key)
+    from = await installedVersion(ref, ie, log)
 
     return from && isOlderVersion(from, VERSION) ? { log } : as('current')
   }
