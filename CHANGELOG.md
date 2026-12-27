@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-28
+
 ### Fixed
 - The setup card finds out before it downloads anything (about 100 MB) whether the folder is a git project and whether the computer has git, and says which is missing and what to do: a sentence to paste to Claude, or where to get git (on a Mac, that its own install window will do). It downloaded first, and then said only that the folder is no git project, also where git had not answered at all; that now has a message of its own. **Try again** goes on once it is fixed. Nothing is made of your folder for you (T-164).
 - Where the program is downloaded and checked, but the computer does not let it run (Windows' Smart App Control, a company's rules, an antivirus, also one that takes the program away as it starts), the card says that, and what still works. It said only to try again, which does not help there and may download the program once more. This holds for the first look, **Set up**, **Update** and **Remove setup**; an automatic update in the background still says only that it got no answer (T-164).
