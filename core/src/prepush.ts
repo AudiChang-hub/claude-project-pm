@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import type { HookRecord } from '../../hooks/pushhook'
-import { HOOK_MARKER, hookRecords, lostCheckIn } from '../../hooks/pushhook'
+import { HOOK_MARKER, hookRecords, isTakenOut, lostCheckIn } from '../../hooks/pushhook'
 import { itemCode } from '../../hooks/sessions'
 import type { LostCheck } from '../../types'
 import type { Run } from './host'
@@ -18,7 +18,7 @@ import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { changeProject, listIn, loadProject, paths, readToAdd, withLock, writeAtomic } from './store'
+import { changeProject, listIn, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
 import type { NoteUnread } from './store'
 import type { CoreItem, CoreProject } from './types'
 import { uuidv7 } from './identity'
@@ -58,6 +58,9 @@ export type PushCheck = { ok: true; problems?: string[] } | { ok: false; message
 
 /** Checks git's pre-push input (`<local ref> <local sha> <remote ref> <remote sha>` per line) against the ledger. */
 export async function checkPrePush(ref: ProjectRef, stdin: string, run: Run, env: NodeJS.ProcessEnv = process.env): Promise<PushCheck> {
+  // One whose setup was removed, while the hook stays for the others that share it (T-140), is not stopped. A record that
+  // cannot be read says nothing of that.
+  if (isTakenOut(await readJsonFile<unknown>(paths(env).installLog).catch(() => null), ref.key)) return { ok: true }
   const project = await loadProject(ref, env)
   // A project that does not use the PM is not stopped.
   if (project.ledger.length === 0) return { ok: true }

@@ -3,6 +3,7 @@
  * there (T-140). All in a made-up home folder, with Claude Code stood in for (helpers.ts).
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -10,12 +11,12 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import type { Done, InstallEnv, InstallLog } from '../src/install'
 import { init, readLog, uninstall, writeLog } from '../src/install'
 import { ct } from '../src/messages'
-import { prePushInstalled } from '../src/prepush'
+import { prePushHook, prePushInstalled } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
-import { boardTool } from '../src/tools'
+import { boardTool, ledgerTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, fakeClaude, git, hostWith, world } from './helpers'
+import { LANGS, fakeClaude, git, hostWith, serverCommand, world } from './helpers'
 
 const THEIRS = '#!/bin/sh\nacme-lint\n'
 
@@ -61,6 +62,19 @@ for (const lang of LANGS) {
     const asOlder = async () => {
       const { version, entries } = await readLog(w.env)
       await writeLog(w.env, { version, entries })
+    }
+
+    /** A work item, and a commit no QA has seen: what the check stops a push for. */
+    const addWork = async (at: ProjectRef) => {
+      await ledgerTool(w.ctx('claude-code:pm1', { cwd: at.path }), { action: 'add', text: 'Add the Acme coupon field', criteria: 'ACME10 takes 10% off' })
+      git(at.path, '-c', 'user.name=Acme Dev', '-c', 'user.email=dev@acme.example', 'commit', '-q', '--allow-empty', '-m', 'Add the coupon field')
+    }
+    /** Whether the check stops a push of it, as the hook asks it. */
+    const isStopped = async (at: ProjectRef) => {
+      const { code, stderr } = await prePushHook(at, `refs/heads/main ${git(at.path, 'rev-parse', 'HEAD')} refs/heads/main ${'0'.repeat(40)}\n`, hostWith(), w.env)
+      assert.equal(stderr.includes('Project PM'), code === 1, stderr)
+
+      return code === 1
     }
 
     beforeEach(async () => {
@@ -195,6 +209,115 @@ for (const lang of LANGS) {
       assert.ok((await boardOf(shop)).includes(ct('board.pushCheckUnsure', { file: hook() })), await boardOf(shop))
     })
 
+    // ── A project whose setup was removed, while the hook stays for others ──
+
+    for (const hooksOnly of [false, true]) {
+      test(`once its setup is removed${hooksOnly ? ' (--hooks)' : ''} a project's pushes are not stopped; the other's are, and its own again once it is set up again`, async () => {
+        for (const at of [shop, blog]) {
+          await setUp(at)
+          await addWork(at)
+        }
+        assert.deepEqual([await isStopped(shop), await isStopped(blog)], [true, true])
+        await takeOut(shop, { hooksOnly })
+        assert.ok(isChecking() && said.includes(`! ${kept(blog.name)}`), said.join('\n'))
+        assert.deepEqual([await isStopped(shop), await isStopped(blog)], [false, true])
+        await setUp(shop)
+        assert.deepEqual([await isStopped(shop), await isStopped(blog)], [true, true])
+        // And removed again, the other way round.
+        await takeOut(blog, { hooksOnly })
+        assert.deepEqual([await isStopped(shop), await isStopped(blog)], [true, false])
+      })
+
+      test(`one an older core sets up again after that${hooksOnly ? ' (--hooks)' : ''} is checked again, also where another is set up after it`, async () => {
+        await setUp(shop)
+        await setUp(blog)
+        await addWork(shop)
+        await takeOut(shop, { hooksOnly })
+        assert.equal(await isStopped(shop), false)
+        // Its rows are new; that of the hook goes to the other's next set-up, and with an alias of the person's own none is of the alias.
+        const log = await readLog(w.env)
+        const text = { kind: 'text', file: join(shop.path, 'CLAUDE.md'), block: '', at: Date.now() + 1, root: shop.path, project: shop.key } as Done
+        await writeLog(w.env, { ...log, entries: [...log.entries.filter(e => e.kind !== 'text' || e.project !== shop.key), text] })
+        assert.equal(await isStopped(shop), true)
+        await olderInit(shop)
+        assert.equal(await isStopped(shop), true)
+        await olderInit(blog)
+        assert.equal(await isStopped(shop), true)
+      })
+    }
+
+    test('a record of the hook another project\'s older core wrote over does not keep the removed one from being let through', async () => {
+      await setUp(shop)
+      await setUp(blog)
+      await addWork(shop)
+      await addWork(blog)
+      await asOlder()
+      await takeOut(shop)
+      assert.ok(isChecking() && said.includes(`! ${kept(blog.name)}`), said.join('\n'))
+      assert.deepEqual([await isStopped(shop), await isStopped(blog)], [false, true])
+    })
+
+    test('no record, one that is damaged, or none of the project alone: its pushes are checked as before', async () => {
+      await setUp(shop)
+      await setUp(blog)
+      await addWork(shop)
+      const file = join(w.env.PROJECT_PM_HOME!, 'install-log.json')
+      const { removedProjects: _, ...older } = await readLog(w.env)
+      // As an older core may leave it: no entry of the project at all.
+      writeFileSync(file, JSON.stringify({ ...older, entries: older.entries.filter(e => e.project !== shop.key) }))
+      assert.equal(await isStopped(shop), true)
+      await writeLog(w.env, older)
+      await takeOut(shop)
+      assert.equal(await isStopped(shop), false)
+      const sound = await readLog(w.env)
+      const odd = [
+        '{ "version": "1.9.1", "entries": [',
+        '[]',
+        JSON.stringify({ ...sound, entries: {} }),
+        JSON.stringify({ ...sound, entries: [...sound.entries, null] }),
+        JSON.stringify({ ...sound, removedProjects: 'acme' }),
+        JSON.stringify({ ...sound, removedProjects: [null, { project: shop.key }] }),
+      ]
+      for (const text of odd) {
+        writeFileSync(file, text)
+        assert.equal(await isStopped(shop), true, text.slice(0, 80))
+      }
+      rmSync(file)
+      assert.equal(await isStopped(shop), true)
+    })
+
+    test('where the hook starts an older core, which goes by no such record, it is said that the pushes may still be checked', async () => {
+      const older = { self: [join(w.root, 'project-pm-1.9.0.exe')] }
+      const newer = { self: [join(w.root, 'project-pm-1.9.1.exe')] }
+      const told = ct('uninstall.hookSharedOlder', { file: hook(), projects: blog.name })
+      await setUp(shop, newer)
+      await setUp(blog, older)
+      await takeOut(shop, { yes: false }, newer)
+      assert.ok(said.includes(told) && !said.includes(kept(blog.name)), said.join('\n'))
+      await setUp(blog, newer)
+      await takeOut(shop, {}, newer)
+      assert.ok(said.includes(`! ${kept(blog.name)}`), said.join('\n'))
+    })
+
+    test('real pushes: the removed project\'s goes through and the person\'s own hook still runs for it, the other\'s is held', async () => {
+      const { command, args } = serverCommand()
+      const self = { self: [command, ...args] }
+      writeFileSync(hook(), '#!/bin/sh\ncat > /dev/null\necho acme-lint >> "$(git rev-parse --show-toplevel)/linted.txt"\n', { mode: 0o755 })
+      for (const at of [shop, blog]) {
+        const remote = join(w.root, `${at.name}.git`)
+        git(w.root, 'init', '-q', '--bare', '-b', 'main', remote)
+        git(at.path, 'remote', 'add', 'origin', remote)
+        await setUp(at, self)
+        await addWork(at)
+      }
+      await takeOut(shop, {}, self)
+      const push = (at: ProjectRef) => spawnSync('git', ['push', 'origin', 'main'], { cwd: at.path, env: { ...w.env, PROJECT_PM_LANG: lang }, encoding: 'utf8', windowsHide: true })
+      const [free, held] = [push(shop), push(blog)]
+      assert.equal(free.status, 0, free.stderr)
+      assert.notEqual(held.status, 0, held.stderr)
+      for (const at of [shop, blog]) assert.equal(readFileSync(join(at.path, 'linted.txt'), 'utf8'), 'acme-lint\n')
+    })
+
     // ── What the record says of the hook ──
 
     test('a project left with the hook has the program the hook starts now in its record: its next update asks nothing of it', async () => {
@@ -220,8 +343,10 @@ for (const lang of LANGS) {
         await setUp(blog)
         assert.deepEqual((await readLog(w.env)).entries.flatMap(e => (e.kind === 'prepush' ? [e.file] : [])), [hook(), join(moved, 'pre-push')])
         const [one, other] = isFirstOut ? [shop, blog] : [blog, shop]
+        await addWork(one)
         await takeOut(one)
         assert.ok(isChecking() && said.some(line => line.startsWith('! ') && line.includes(other.name)), said.join('\n'))
+        assert.equal(await isStopped(one), false)
         assert.ok(await prePushInstalled(other, w.env))
         await takeOut(other)
         assert.deepEqual([readFileSync(hook(), 'utf8'), existsSync(`${hook()}.local`)], [THEIRS, false])

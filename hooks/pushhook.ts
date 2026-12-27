@@ -31,6 +31,25 @@ export function hookRecords<T extends HookRecord>(entries: T[], kept: T[] = []):
   return [...whole, ...own.filter(one => !rows.some(row => isSame(one, row)))]
 }
 
+/** A project whose setup was removed while its hook stayed for others (T-140): `at`, and in `left` when each entry of it that is recorded still was written. */
+export type RemovedProject = { project: string; at: number; left: number[] }
+
+/**
+ * Whether the record of the setup says that a project's was removed, while a hook it shares with others stayed (T-140):
+ * its pushes are then not checked. Only what is written there says so: an entry that is missing does not (an older core
+ * keeps one of each file, whosever it is), nor does a record that is damaged anywhere. And only until the project is set
+ * up again: any core writes entries of it then, with a time of their own, also one that does not know this list.
+ */
+export function isTakenOut(log: unknown, project: string): boolean {
+  const { entries, removedProjects } = (log && typeof log === 'object' ? log : {}) as { entries?: unknown; removedProjects?: unknown }
+  if (!Array.isArray(entries) || !entries.every(e => !!e && typeof e === 'object') || !Array.isArray(removedProjects)) return false
+  const mark = (removedProjects as (Partial<RemovedProject> | null)[]).findLast(one => one?.project === project)
+  if (!mark || !Array.isArray(mark.left)) return false
+  const { left } = mark
+
+  return (entries as HookRecord[]).every(e => e.project !== project || (typeof e.at === 'number' && left.includes(e.at)))
+}
+
 /** Whether a hook's text is init's, or calls the check itself (the program by its path, or the alias). */
 const runsCheck = (text: string | null) => !!text && (text.includes(HOOK_MARKER) || /(?:project-pm|\bgit\s+pm\b)[^\n]*\bcheck\s+pre-push\b/.test(commandsOf(text)))
 

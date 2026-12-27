@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { hookMayTell, installedCoreVersion } from '../../hooks/coreversion'
+import { hookMayTell, installedCoreVersion, isOlderVersion } from '../../hooks/coreversion'
 import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
+import type { RemovedProject } from '../../hooks/pushhook'
+import { isTakenOut } from '../../hooks/pushhook'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
@@ -77,8 +79,8 @@ export type Done = Change & {
 
 type HookDone = Done & { kind: 'prepush' }
 
-/** `projectHooks`: each project's own record of its pre-push hook, where `entries` has one of each file (hookRecords, T-140). An older log has none. */
-export type InstallLog = { version: string; entries: Done[]; projectHooks?: HookDone[] }
+/** `projectHooks`: each project's own record of its pre-push hook, where `entries` has one of each file (hookRecords, T-140). `removedProjects`: those whose setup was removed while such a hook stayed for others (isTakenOut). An older log has neither. */
+export type InstallLog = { version: string; entries: Done[]; projectHooks?: HookDone[]; removedProjects?: RemovedProject[] }
 
 export type InstallEnv = {
   env: NodeJS.ProcessEnv
@@ -1767,6 +1769,8 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
         failed.push(`${describe(change).split('\n')[0]}: ${why instanceof Error ? why.message : String(why)}`)
       }
     }
+    // Set up again: its pushes are checked again (T-140).
+    if (applied.length) markRemoved(log, ref.key, null)
     // A hook of a person's that stands where init's was is left there: none of init's is left to update (T-126).
     if (!changes.some(change => change.kind === 'prepush')) for (const e of log.entries) if (e.kind === 'prepush' && (e.project === ref.key || e.file === plan.hook)) e.command = plan.command
     await writeLog(ie.env, log)
@@ -1853,6 +1857,42 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
 
+/** Has the log say of `project` that its setup was removed while the hook stayed, or, with null, no more. */
+function markRemoved(log: InstallLog, project: string, mark: RemovedProject | null) {
+  const others = (Array.isArray(log.removedProjects) ? log.removedProjects : []).filter(one => one?.project !== project)
+  log.removedProjects = mark ? [...others, mark] : others
+  if (!log.removedProjects.length) delete log.removedProjects
+}
+
+/** The first core that lets a project's pushes through once its setup is removed (isTakenOut). */
+const KNOWS_REMOVED = '1.9.1'
+
+/** Whether the hook's check is run by a core that does, as far as its line says: this program, or one whose name has its version. */
+function letsRemovedThrough(text: string | null, ie: InstallEnv): boolean {
+  const command = CHECK_LINE.exec(text ?? '')?.[1]
+  if (!command) return false
+  if (command === shCommand(ie.exe ? [binPath(ie.env)] : ie.self)) return true
+  const version = /project-pm-(\d+\.\d+\.\d+)/.exec(command)?.[1]
+
+  return !!version && !isOlderVersion(version, KNOWS_REMOVED)
+}
+
+/**
+ * This project's record of the hook git runs in it, where an older core wrote another project's over it (T-140): made
+ * from that one, which is of the same hook. Null where the project has its own, has nothing else recorded, or was taken
+ * out of the hook already.
+ */
+async function overwrittenHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<HookDone | null> {
+  const records = hooksOf(log)
+  if (!records.length || records.some(own => own.project === ref.key) || !log.entries.some(e => e.project === ref.key) || isTakenOut(log, ref.key)) return null
+  const hooksDir = await gitHooksDir(ie, ref.path)
+  if (!hooksDir) return null
+  const file = join(hooksDir, 'pre-push')
+  const [same] = await inPlaceOf(file, records)
+
+  return same ? { ...same, file, project: ref.key } : null
+}
+
 /**
  * Where a hook really is: its folder may be reached by more than one path (a junction, say). One that leads off this
  * machine's disks is not looked into, and goes by its own spelling.
@@ -1915,7 +1955,8 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
   const users: HookDone[] = []
   const records = await inPlaceOf(hook.file, hooksOf(log))
   const place = await placeOf(hook.file)
-  for (const project of new Set(log.entries.flatMap(e => (e.project && e.project !== hook.project ? [e.project] : [])))) {
+  const isUser = (project: string | undefined): project is string => !!project && project !== hook.project && !isTakenOut(log, project)
+  for (const project of new Set(log.entries.flatMap(e => (isUser(e.project) ? [e.project] : [])))) {
     const own = records.find(e => e.project === project)
     const alias = log.entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)
     const text = log.entries.find(e => e.kind === 'text' && e.project === project)
@@ -1940,12 +1981,12 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
  * uninstall: undoes what init recorded for this project, the newest first, and the machine-wide changes (the program,
  * the MCP server, Claude Code's hooks, the skill) once no other project still uses them. `hooksOnly` takes out the
  * git hook and the alias alone (6.3). A git hook other projects still run (a hooks folder they share) stays, and goes
- * with the last of them (T-140). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
+ * with the last of them; this project's pushes are not checked from then on (T-140). Throws UnreadLogError, with nothing undone, while that record cannot be read, and
  * UnreadFileError while a file it would change cannot be (T-122): the program would go, and that file still start it.
  */
 export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options: { yes: boolean; hooksOnly: boolean }, say: (text: string) => void): Promise<number> {
   const log = await readLog(ie.env)
-  const lost = ref && (await unrecordedHook(ref, ie, log))
+  const lost = ref && ((await unrecordedHook(ref, ie, log)) ?? (await overwrittenHook(ref, ie, log)))
   if (lost) log.entries.push(lost)
   // Of a hooks folder several projects share, `entries` may have another project's record alone (T-140).
   const records = hooksOf(log)
@@ -1970,7 +2011,12 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
     // A person's own hook that was moved aside for it goes back with the last of them, whoever moved it.
     entry.existed = inPlace.get(entry)!.some(own => own.existed) || entry.existed
   }
-  const stays = [...staying].map(([entry, users]) => ct('uninstall.hookShared', { file: (entry as HookDone).file, projects: users.map(e => basename(e.project!)).join(', ') }))
+  const stays: string[] = []
+  for (const [entry, users] of staying) {
+    const { file } = entry as HookDone
+    const isFree = letsRemovedThrough(await lookedInto(file).catch(() => null), ie)
+    stays.push(ct(isFree ? 'uninstall.hookShared' : 'uninstall.hookSharedOlder', { file, projects: users.map(e => basename(e.project!)).join(', ') }))
+  }
   const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
   if (!chosen.length && !staying.size) {
     say(ct('uninstall.nothing'))
@@ -2035,6 +2081,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
     else log.entries = log.entries.map(e => (isOf(e) ? (heirs.find(heir => heir.project === e.project) ?? e) : e))
   }
   if (!log.projectHooks.length) delete log.projectHooks
+  if (ref && staying.size) markRemoved(log, ref.key, { project: ref.key, at: ie.now, left: log.entries.filter(ofProject).map(e => e.at) })
   await writeLog(ie.env, log)
   say(failed.size ? ct('uninstall.partly', { n: chosen.length - failed.size, left: failed.size }) : ct('uninstall.done', { n: chosen.length }))
   for (const note of notes) say(`! ${note}`)
