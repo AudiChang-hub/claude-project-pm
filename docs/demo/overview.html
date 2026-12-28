@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.12.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.13.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -52,7 +52,8 @@
   v1.12.0 (T-179, T-177) replaces the window's sketch with what the mod draws of the made-up project (drawn.js, written by
   draw.mjs from acme.ts, the same as hero.html's): the small creature beside its two lines, and the board's Work page, the
   first of its three. The notes beside them say what is where; the ones of v1.7 and v1.10 are part of them now. Its line is
-  what the board says to do after a setup or an update.
+  what the board says to do after a setup or an update. v1.13.0 (T-181) replaces the line with power saving, on by itself
+  on a laptop; the notes stay, without their badge.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -232,13 +233,13 @@ const COPY = {
     ],
     whereTitle: 'What you see',
     where: [
-      ['The creature is small now,', 'right above the prompt. Two lines say how much is being worked on, how much waits on you, and what matters most.', 'violet'],
+      ['A small creature', 'sits right above the prompt. Two lines say how much is being worked on, how much waits on you, and what matters most.', 'violet'],
       ['Open', 'shows it large: how it grows, its mood, and its body, with the battery as stamina, your 5-hour quota as food and the processor Claude uses as heat.', 'green'],
       ['The board has three pages.', 'Work starts with what needs you. Each piece of work is there once, with its percent and its state.', 'gold'],
       ['Usage', 'shows your quota, this computer and where the tokens went.', 'red'],
       ['Settings', 'has the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
-    fixes: ['New:', 'After a setup or an update, the board says step by step what to do. There is no hurry, and your chats are still there.'],
+    fixes: ['New:', 'On a laptop, power saving is on by itself: below 50% and falling, even plugged in, no new work starts until 75%.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -273,13 +274,13 @@ const COPY = {
     ],
     whereTitle: '畫面上看到什麼',
     where: [
-      ['生命體變小了，', '就在輸入框上方。旁邊兩行字說有幾件正在做、幾件等你，還有現在最重要的一件。', 'violet'],
+      ['小生命體', '就在輸入框上方。旁邊兩行字說有幾件正在做、幾件等你，還有現在最重要的一件。', 'violet'],
       ['按「展開」', '看大隻的：成長、心情和身體狀況。體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。', 'green'],
       ['看板分成三頁。', '「工作」頁最上面是要你處理的，下面每件工作只出現一次，附上百分比和狀態。', 'gold'],
       ['「用量」頁', '看額度、這台電腦，以及用量花在哪裡。', 'red'],
       ['「設定」頁', '有專案設定、自動更新、省電模式和網頁看板。網頁看板保留星系和宇宙年表。', 'blue'],
     ],
-    fixes: ['新增：', '設定或更新完成後，看板會一步一步告訴你怎麼做。不用急，對話紀錄都還在。'],
+    fixes: ['新增：', '筆電會自動開啟省電模式：電量低於 50% 又在掉時，就算插著電也先不派新工作，充到 75% 再繼續。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -326,7 +327,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.12.0</div>
+      <div class="eyebrow">PROJECT PM · v1.13.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -362,14 +363,14 @@ document.getElementById('poster').innerHTML = `
     <div class="about">
       <div class="app dark band">${DRAWN[lang].band}</div>
       <div>
-        <h3><span class="badge">v1.12.0</span>${c.whereTitle}</h3>
+        <h3>${c.whereTitle}</h3>
         <ul>${c.where.map(([b, t, hue]) => `<li style="--c:var(--${hue})"><b>${b}</b>${lang === 'zh-TW' ? '' : ' '}${t}</li>`).join('')}</ul>
       </div>
     </div>
     <div class="app dark"><div class="pane" id="work">${DRAWN[lang].work}</div></div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.12.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.13.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
