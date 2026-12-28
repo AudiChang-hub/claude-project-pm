@@ -61,7 +61,7 @@ const ID = {
 }
 /** Each session's context, tokens (T-48). */
 const CONTEXT = { coupon: 118_000, tax: 96_000, search: 186_000, banner: 74_000, payouts: 64_000, emails: 52_000 }
-// The project's history (T-80), the same as board.html's: begun AGE days ago, its six done items closed on CLOSED_ON's
+// The project's history (T-80), the same as acme.ts's: begun AGE days ago, its six done items closed on CLOSED_ON's
 // days, and a release on each of RELEASED_ON's days, the made-up git tags v0.1.0 to v0.8.0 that `git` answers below.
 const DAY = 86_400_000
 const AGE = 240
@@ -141,8 +141,8 @@ type Scene = 'board' | 'qa' | 'guidelines'
 async function seed(home: string, lang: Lang, scene: Scene, now: number) {
   const w = WORDS[lang]
   const min = (n: number) => now - n * 60_000
-  // Each session's context at its last turn (T-48), as the core's Stop hook records it: the same made-up figures as
-  // board.html's, all under the 200k hand-over threshold.
+  // Each session's context at its last turn (T-48), as the core's Stop hook records it: made-up figures, all
+  // under the 200k hand-over threshold.
   const actor = (key: keyof typeof ID, at: number, extra: Record<string, unknown>) => ({
     id: ID[key], tool: 'claude-code', title: w.titles[key], cwd: PATH, projectKey: KEY, lastSeenAt: at, turnAt: at,
     context: { tokens: CONTEXT[key], at }, ...extra,
