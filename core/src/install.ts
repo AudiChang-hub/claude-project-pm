@@ -1709,6 +1709,9 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     return { applied: [], notes: [why], failed: [why], changes: [] }
   }
   if (ie.isPassing) return refuse(ct('init.npxCache'))
+  // Run by the program in the core's own folder, there is no other to copy: another project's uninstall, which this one
+  // waited for, may have taken it away (T-168). Every setting would start a program that is not there.
+  if (ie.exe && !existsSync(ie.exe)) return refuse(ct('init.programGone', { file: ie.exe }))
   let plan: Awaited<ReturnType<typeof planInstall>>
   let log: InstallLog
   const asks: string[] = []

@@ -2582,6 +2582,23 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(join(program, '..')))
     })
 
+    test('another project\'s uninstall took the program away while this one waited to be set up: nothing is changed, and it says why and what to do (T-168)', { timeout: 120_000 }, async () => {
+      // Init is run by the program in the bin folder itself, which has nothing to copy.
+      await uninstall(ref, ie({ exe: program }), { yes: true, hooksOnly: false }, () => undefined)
+      assert.ok(!existsSync(program))
+      const before = snapshot(w.home, other.path)
+      const said: string[] = []
+      const gone = ct('init.programGone', { file: program })
+      const out = await init(other, ie({ exe: program }), { yes: true, ci: false }, text => said.push(text))
+      assert.deepEqual(out, { applied: [], notes: [gone], failed: [gone], changes: [] })
+      assert.deepEqual(said, [gone])
+      assert.deepEqual(snapshot(w.home, other.path), before)
+      assert.deepEqual((await readLog(w.env)).entries, [])
+      // From a program that is there, it goes through.
+      assert.deepEqual((await setUp(other)).failed, [])
+      assert.ok(existsSync(program))
+    })
+
     test('another program of the same size: it takes the place of the running one, which goes on, and is cleared away later', { timeout: 120_000 }, async () => {
       const bytes = readFileSync(download)
       bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff
