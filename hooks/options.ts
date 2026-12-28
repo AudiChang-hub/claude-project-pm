@@ -64,15 +64,21 @@ export async function rowTurnedOn($: EngineInterface): Promise<unknown> {
   return (await $.store.get(ROW_ON_KEY)) ?? null
 }
 
-/** Leaves that word; answers what takes it back, for a change that was refused. One that cannot be written is no failure: the row is saved all the same. */
-async function sayRowOn($: EngineInterface, name: OptionName, value: unknown): Promise<() => Promise<void>> {
-  if (name !== 'powerSaving' || value !== true) return async () => undefined
+/**
+ * Leaves that word; answers whether it could, which is no failure (the row is saved all the same), and what takes it back
+ * for a change that was refused, unless another terminal has left its own since.
+ */
+async function sayRowOn($: EngineInterface, name: OptionName, value: unknown): Promise<{ isSaid: boolean; takeBack: () => Promise<void> }> {
+  if (name !== 'powerSaving' || value !== true) return { isSaid: true, takeBack: async () => undefined }
   const before = await rowTurnedOn($).catch(() => null)
-  await $.store.set(ROW_ON_KEY, Math.random().toString(16).slice(2)).catch(() => undefined)
-
-  return async () => {
+  const word = Math.random().toString(16).slice(2)
+  const isSaid = await $.store.set(ROW_ON_KEY, word).then(() => true, () => false)
+  const takeBack = async () => {
+    if ((await rowTurnedOn($).catch(() => null)) !== word) return
     await (before === null ? $.store.delete(ROW_ON_KEY) : $.store.set(ROW_ON_KEY, before as string)).catch(() => undefined)
   }
+
+  return { isSaid, takeBack }
 }
 
 /** What went wrong, for the log; the person is told in plain words what to do. */
@@ -134,17 +140,24 @@ async function swap($: EngineInterface, name: OptionName, from: Shelved, value: 
  */
 const besideRow = (name: OptionName, value: unknown) => (SWITCHES.has(name) && value !== true ? false : undefined)
 
+/** What `/config` shows for it now: another terminal may have saved it meanwhile. */
+async function rowNow($: EngineInterface, name: OptionName): Promise<unknown> {
+  return (await $.config.list()).find(one => one.key === rowOf(name))?.value
+}
+
 /**
- * Has `/config` written to by `save`, and the store brought in line with it, so that the last change counts. The store
- * goes first: the engine loads the mod anew once a row has changed, and what would come after that may never run. Not
- * saved, what the store kept is put back, unless another window has saved since: its word is the later one. Rejects,
- * with nothing written, where an older value would go on counting.
+ * Has `/config` written to by `save`, `was` in its row before, and the store brought in line with it, so that the last
+ * change counts. The store goes first: the engine loads the mod anew once a row has changed, and what would come after
+ * that may never run. Not saved, what the store kept is put back, unless another window has saved since: its word is the
+ * later one. Rejects, with nothing written, where an older value would go on counting.
  */
-async function withRow<T extends Answer>($: EngineInterface, name: OptionName, value: unknown, save: () => Promise<T>): Promise<T> {
+async function withRow<T extends Answer>($: EngineInterface, name: OptionName, value: unknown, was: unknown, save: () => Promise<T>): Promise<T> {
   const left = besideRow(name, value)
   let kept: Shelved | null = null
   /** How the store stands by this change; null where it was left as it was. */
   let ours: Shelved | null = null
+  /** The store takes the word that windows of the desktop app go by. */
+  let isTold = true
   try {
     kept = await shelved($, name)
   } catch (err) {
@@ -164,11 +177,15 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
     if (!isNothing(kept?.value) && !isSame(kept?.value, left)) throw err
     // Nothing older is known there that says otherwise: the row is what this window and the next ones go by.
     logWhy($, name, err)
+    isTold = isSame(kept?.value, left)
   }
-  const unsayRowOn = await sayRowOn($, name, value)
+  const rowOn = await sayRowOn($, name, value)
   const putBack = async () => {
-    await unsayRowOn()
-    if (ours && kept) await swap($, name, ours, kept.value).catch(err => logWhy($, name, err))
+    await rowOn.takeBack()
+    if (!ours || !kept) return
+    // What another terminal turned on or wrote meanwhile may be in the row alone: then what the store kept is the older one.
+    const now = await rowNow($, name).catch(() => was)
+    if (isSame(now, was) || isSame(now, kept.value)) await swap($, name, ours, kept.value).catch(err => logWhy($, name, err))
   }
   let result: T
   try {
@@ -178,25 +195,33 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
     throw err
   }
   if (result.deny !== undefined) await putBack()
-  else if (SWITCHES.has(name)) await settle($, name, value, typeof result.value === 'boolean' ? result.value : value).catch(err => logWhy($, name, err))
+  else if (SWITCHES.has(name)) {
+    // Windows of the desktop app that are open see no row: they go on as they were (T-174).
+    if (!isTold || !rowOn.isSaid) $.ui.toast(t('option.desktopUntold'))
+    await settle($, name, value, typeof result.value === 'boolean' ? result.value : value).catch(err => logWhy($, name, err))
+  }
 
   return result
 }
 
 /**
  * The switch was asked to be `asked` and `/config` holds `held` now. Another plugin may have had something else written;
- * and another window that turned it on in between took the "off" away that belongs beside the row.
+ * and another window that turned it on in between took the "off" away that belongs beside the row. One that turned it on
+ * only after this was saved is the later one: the row says so.
  */
 async function settle($: EngineInterface, name: OptionName, asked: unknown, held: unknown) {
   if (held !== asked) return put($, name, besideRow(name, held))
   if (held === true) return
   const now = await shelved($, name)
-  if (isNothing(now.value)) await swap($, name, now, false)
+  if (isNothing(now.value) && (await rowNow($, name)) !== true) await swap($, name, now, false)
 }
+
+/** How long the reload that a changed row brings may take: it mostly comes at once. */
+const RELOAD_MS = 60_000
 
 /** Saves a `/config` row, `was` before it: a changed one has the engine load the mod anew, and what the board says is still open stays through that (T-178). */
 async function throughReload<T extends Answer>($: EngineInterface, name: OptionName, save: () => Promise<T>, was: unknown): Promise<T> {
-  const keep = (isKept: boolean) => keepNotice($, isKept).catch(err => logWhy($, name, err))
+  const keep = (isKept: boolean) => keepNotice($, name, isKept).catch(err => logWhy($, name, err))
   await keep(true)
   let result: T
   try {
@@ -206,6 +231,8 @@ async function throughReload<T extends Answer>($: EngineInterface, name: OptionN
     throw err
   }
   if (result.deny !== undefined || result.value === was) await keep(false)
+  // Where none comes, the next one is the person's own, or an update.
+  else $.clock.after(RELOAD_MS, () => void keep(false))
 
   return result
 }
@@ -252,7 +279,7 @@ async function writeOption($: EngineInterface, name: OptionName, value: OptionVa
     }
   }
   try {
-    result = isListed ? await withRow($, name, value, save) : await save()
+    result = isListed ? await withRow($, name, value, row?.value, save) : await save()
   } catch (err) {
     if (!rows || isListed) {
       logWhy($, name, err)
@@ -294,7 +321,7 @@ export async function menuSaves<T extends Answer>($: EngineInterface, name: Opti
   if (row?.isLocked) return save()
   let hasBegun = false
   try {
-    return await withRow($, name, value, () => ((hasBegun = true), throughReload($, name, save, row?.value)))
+    return await withRow($, name, value, row?.value, () => ((hasBegun = true), throughReload($, name, save, row?.value)))
   } catch (err) {
     if (hasBegun) throw err
     logWhy($, name, err)

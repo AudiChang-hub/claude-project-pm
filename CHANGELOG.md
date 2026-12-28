@@ -18,6 +18,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - Power saving turned on in a terminal reaches the windows that are open already, the desktop app's too. Until now they kept what they had until they were restarted (T-181)
+- A switch changed in two terminals at nearly the same time stays as the last of them left it. An older "off" could come back when one of the changes was refused, or right after the other had turned it on (T-174)
+- Where a switch changed in a terminal cannot be passed on to windows of the desktop app that are open already, one sentence says so (T-174)
+- A message that something could not be saved stays while another setting is saved in a terminal, whatever else is closed or fails in between; and an old one no longer shows once more after the next update (T-183)
 
 ## [1.12.0] - 2026-12-28
 

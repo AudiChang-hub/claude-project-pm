@@ -198,6 +198,7 @@ function windowOf(w: World, rows: Map<string, unknown> | null) {
       },
     },
     ui: { log: () => undefined },
+    clock: { after: () => undefined },
     config: { list: async () => [...(rows ?? [])].map(([key, value]) => ({ key, value, isLocked: false })), set },
     store: { get: async (key: string) => w.store.get(key), set: async (key: string, value: unknown) => void w.store.set(key, value), delete: async (key: string) => void w.store.delete(key) },
   } as unknown as EngineInterface

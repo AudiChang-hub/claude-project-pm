@@ -19,11 +19,14 @@ let takingOver: Promise<void> | null = null
 const failuresOf = (now: Notice | null): Outcome[] => (now?.tone === 'bad' ? [{ text: now.text, topic: now.topic }, ...(now.others ?? [])] : [])
 const successOf = (now: Notice | null): Outcome | undefined => (now?.tone === 'good' ? { text: now.text, topic: now.topic } : now?.done)
 
+/** The options being saved in `/config` whose reload has not come yet (keepNotice). Not the box's alone to say: there may be none, and one said meanwhile is as unresolved. */
+const keeping = new Set<string>()
+
 /** The box for `failures`, the latest first, and the last success. */
-function boxOf([first, ...others]: Outcome[], done: Outcome | undefined, isKept?: boolean): Notice | null {
+function boxOf([first, ...others]: Outcome[], done: Outcome | undefined): Notice | null {
   if (!first) return done ? { tone: 'good', ...done } : null
 
-  return { tone: 'bad', ...first, ...(others.length ? { others } : {}), ...(done ? { done } : {}), ...(isKept ? { isKept } : {}) }
+  return { tone: 'bad', ...first, ...(others.length ? { others } : {}), ...(done ? { done } : {}), ...(keeping.size ? { isKept: true } : {}) }
 }
 
 /** What an earlier copy left, as this one goes on with it: no failures, unless it was the mod's own saving that reloaded it. */
@@ -52,7 +55,7 @@ export async function say($: EngineInterface, topic: string, tone: Notice['tone'
   await update($, notice, now => {
     const others = failuresOf(now).filter(one => one.topic !== topic)
 
-    return tone === 'bad' ? boxOf([{ text, topic }, ...others], undefined, now?.isKept) : boxOf(others, { text, topic }, now?.isKept)
+    return tone === 'bad' ? boxOf([{ text, topic }, ...others], undefined) : boxOf(others, { text, topic })
   })
 }
 
@@ -62,7 +65,7 @@ export async function unsay($: EngineInterface, topic: string) {
   await update($, notice, now => {
     const done = successOf(now)
 
-    return boxOf(failuresOf(now).filter(one => one.topic !== topic), done?.topic === topic ? undefined : done, now?.isKept)
+    return boxOf(failuresOf(now).filter(one => one.topic !== topic), done?.topic === topic ? undefined : done)
   })
 }
 
@@ -73,10 +76,12 @@ export async function closeNotice($: EngineInterface) {
 }
 
 /**
- * Around the saving of an option in `/config`: the engine loads the mod anew once a row has changed. That is none of the
- * person's reloads, and a failure of something else is as unresolved as before.
+ * Around the saving of an option (`name`) in `/config`: the engine loads the mod anew once a row has changed. That is
+ * none of the person's reloads, and a failure of something else is as unresolved as before.
  */
-export async function keepNotice($: EngineInterface, isKept: boolean) {
+export async function keepNotice($: EngineInterface, name: string, isKept: boolean) {
   await takeOverNotice($)
-  await update($, notice, now => boxOf(failuresOf(now), successOf(now), isKept))
+  if (isKept) keeping.add(name)
+  else keeping.delete(name)
+  await update($, notice, now => boxOf(failuresOf(now), successOf(now)))
 }

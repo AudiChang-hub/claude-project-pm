@@ -193,7 +193,7 @@ function world(on: On, given: Partial<World> = {}): World {
  * A window of the same computer beside the plugin's: its own `/config`, the same store, and the mod's own saving there.
  * `isTerminal`: its `/config` lists the options. `isOld`: an engine that knows no versions of the store's keys.
  */
-function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string; whileAsked?: () => unknown; isOld?: boolean } = {}) {
+function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string; whileAsked?: () => unknown; onceSaved?: () => unknown; isOld?: boolean } = {}) {
   const store = w.store as Shelf
   const { rows } = given
   const own = { ...given }
@@ -202,6 +202,7 @@ function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string;
     await own.whileAsked?.()
     if (own.deny) return { deny: own.deny }
     rows.set(key, value)
+    await own.onceSaved?.()
 
     return { value }
   }
@@ -219,6 +220,7 @@ function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string;
       },
     },
     ui: { log: () => undefined },
+    clock: { after: () => undefined },
     config: { list: async () => [...(rows ?? [])].map(([key, value]) => ({ key, value, isLocked: false })), set },
     store: {
       get: async (key: string, how?: If) => (how?.isVersioned && !own.isOld ? { value: store.get(key), version: store.versionOf(key) } : store.get(key)),
@@ -679,6 +681,36 @@ for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.valu
     expect(atChange).toBe(false)
   })
 
+  for (const how of ['says', 'menu'] as const) {
+    kitTest(`T-174: ${name}, two terminals: turning it on is refused in one just as the other turns it on (${how}): the older "off" does not come back`, { timeoutMs: 30_000, options: { language: 'en', [name]: false } }, async ($, on_) => {
+      mock.clock(on_, { now: NOW })
+      const w = world(on_, { store: new Map<string, unknown>([[key, false], ['option.powerSaving.row', 'acme-before']]) })
+      await $.session.start(START)
+      const rows = new Map<string, unknown>([[row, false]])
+      const [one, other] = [windowOf(w, { rows, deny: 'Acme rules keep this setting' }), windowOf(w, { rows })]
+      let word: unknown
+      one.own.whileAsked = async () => {
+        await other[how](name, true)
+        word = w.store.get('option.powerSaving.row')
+      }
+      await one[how](name, true)
+      expect([rows.get(row), w.store.has(key), (await other.reads(name as 'autoUpdate'))?.isOn]).toEqual([true, false, true])
+      // What tells the desktop app's windows of it is the other terminal's too.
+      expect([w.store.get('option.powerSaving.row'), word === 'acme-before']).toEqual([word, name !== 'powerSaving'])
+    })
+
+    kitTest(`T-174: ${name}, two terminals: turned off in one, and on in the other the moment that was saved (${how}): it is on`, { timeoutMs: 30_000, options: { language: 'en', [name]: true } }, async ($, on_) => {
+      mock.clock(on_, { now: NOW })
+      const w = world(on_)
+      await $.session.start(START)
+      const rows = new Map<string, unknown>([[row, true]])
+      const [one, other] = [windowOf(w, { rows }), windowOf(w, { rows })]
+      one.own.onceSaved = () => other[how](name, true)
+      await one[how](name, false)
+      expect([rows.get(row), w.store.has(key), (await one.reads(name as 'autoUpdate'))?.isOn]).toEqual([true, false, true])
+    })
+  }
+
   for (const held of [true, false]) {
     test(`${name}: a row an organization holds ${held ? 'on' : 'off'} counts, whatever the store keeps, and a change is said not to be saved`, { [name]: held }, async ($, on_) => {
       const clock = mock.clock(on_, { now: NOW })
@@ -695,6 +727,33 @@ for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.valu
     })
   }
 }
+
+kitTest('T-174: the language refused in one terminal just as another saves one: the older one the store kept does not come back', { timeoutMs: 30_000 }, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const w = world(on, { store: new Map([['option.language', 'en']]) })
+  await $.session.start(START)
+  const rows = new Map<string, unknown>([['project-pm.language', 'auto']])
+  const [one, other] = [windowOf(w, { rows, deny: 'Acme rules keep this setting' }), windowOf(w, { rows })]
+  one.own.whileAsked = () => other.says('language', 'zh-TW')
+  await one.says('language', 'auto')
+  expect([rows.get('project-pm.language'), w.store.has('option.language')]).toEqual(['zh-TW', false])
+})
+
+/** Changed in a terminal while the store cannot be written (T-174): `isTold` says whether that would have reached the desktop app's open windows through it. */
+for (const lang of ['zh-TW', 'en'] as const)
+  for (const [name, value, isTold] of [['autoUpdate', false, true], ['newVersionNotice', false, true], ['powerSaving', false, true], ['powerSaving', true, true], ['autoUpdate', true, false], ['language', 'auto', false]] as const)
+    for (const isShut of [true, false])
+      kitTest(`T-174 (${lang}): ${name} set to ${value} in a terminal, the store ${isShut ? 'cannot be written' : 'as ever'}: ${isShut && isTold ? 'one sentence says that open desktop windows do not know of it' : 'nothing more is said'}`, { timeoutMs: 30_000, options: { language: lang, ...(name === 'language' ? {} : { [name]: !value }) } }, async ($, on) => {
+        mock.clock(on, { now: NOW })
+        const row = `project-pm.${name}`
+        const w = world(on, { rows: new Map<string, unknown>([[row, typeof value === 'boolean' ? !value : 'en']]), isStoreShut: { write: isShut } })
+        await $.session.start(START)
+        const previous = w.rows!.get(row)
+        await $.config.set({ key: row, value, previous, provider: { plugin: 'project-pm', tier: 'user' }, origin: { kind: 'composer' } } as never)
+        expect(w.rows!.get(row)).toBe(value)
+        const about = w.toasts.filter(text => (lang === 'en' ? /desktop app/ : /桌面版/).test(text))
+        expect(about.length).toBe(isShut && isTold ? 1 : 0)
+      })
 
 test('a text an organization holds counts over the store’s', { context: '150k 250k' }, async ($, on) => {
   mock.clock(on, { now: NOW })
@@ -956,3 +1015,118 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+// ── The mark that keeps what is unresolved through the reload of the mod's own saving (T-183) ──
+
+for (const [what, begin] of [
+  ['is refused', (w: World) => Object.assign(w, { deny: 'Acme rules keep this setting' })],
+  ['fails', (w: World) => Object.assign(w, { isSetBroken: true })],
+  ['changes nothing', (w: World) => w.rows!.set('project-pm.powerSaving', true)],
+] as const)
+  for (const how of ['/pm', 'the /config menu'] as const)
+    kitTest(`T-183: a saving that ${what} (${how}) brings no reload: what is unresolved is not marked to stay through one`, { timeoutMs: 60_000, options: { language: 'en', autoUpdate: false, powerSaving: false } }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const box = boxOf(on)
+      const row = 'project-pm.powerSaving'
+      const w = world(on, { rows: new Map<string, unknown>([['project-pm.autoUpdate', false], [row, false]]) })
+      await $.session.start({ ...START, surface: 'terminal' })
+      await clock.advance(2_000)
+      const ui = await settingsOf($, 'terminal')
+      w.isSetBroken = true
+      for (const key of SWITCHES[0].on) await ui.press({ key })
+      w.isSetBroken = false
+      const { text } = box.now!
+      expect(box.now).toMatchObject({ tone: 'bad', topic: 'option:autoUpdate' })
+      begin(w)
+      if (how === '/pm') await pm($, 'power on')
+      else await $.config.set({ key: row, value: true, previous: w.rows!.get(row), provider: { plugin: 'project-pm', tier: 'user' }, origin: { kind: 'composer' } } as never).catch(() => undefined)
+      expect(JSON.stringify(box.now)).toContain(text)
+      expect(box.now!.isKept).toBe(undefined)
+      await ui.unmount()
+    })
+
+kitTest('T-183: saved in a terminal, and no reload comes: a minute later what is unresolved is no longer marked, and is still there', { timeoutMs: 60_000, options: { language: 'en', autoUpdate: false, powerSaving: false } }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const box = boxOf(on)
+  const w = world(on, { rows: new Map<string, unknown>([['project-pm.autoUpdate', false], ['project-pm.powerSaving', false]]) })
+  await $.session.start({ ...START, surface: 'terminal' })
+  await clock.advance(2_000)
+  const ui = await settingsOf($, 'terminal')
+  w.isSetBroken = true
+  for (const key of SWITCHES[0].on) await ui.press({ key })
+  w.isSetBroken = false
+  await ui.press({ key: 'power:switch' })
+  expect(box.now).toMatchObject({ topic: 'option:autoUpdate', isKept: true })
+  await pass(clock, 2 * MINUTE)
+  expect(box.now).toMatchObject({ tone: 'bad', topic: 'option:autoUpdate' })
+  expect(box.now!.isKept).toBe(undefined)
+  await ui.unmount()
+})
+
+kitTest('T-183: one option saved, and another refused before the reload comes: what is unresolved is still marked to stay', { timeoutMs: 60_000, options: { language: 'en', autoUpdate: false, powerSaving: false } }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const box = boxOf(on)
+  const w = world(on, { rows: new Map<string, unknown>([['project-pm.autoUpdate', false], ['project-pm.powerSaving', false]]) })
+  await $.session.start({ ...START, surface: 'terminal' })
+  await clock.advance(2_000)
+  const ui = await settingsOf($, 'terminal')
+  // Nothing is said yet as the first is saved: the mark is not the box's alone.
+  await ui.press({ key: 'power:switch' })
+  await ui.press({ key: 'notice:close' })
+  w.deny = 'Acme rules keep this setting'
+  for (const key of SWITCHES[0].on) await ui.press({ key })
+  expect(box.now).toMatchObject({ tone: 'bad', topic: 'option:autoUpdate', isKept: true })
+  await ui.unmount()
+})
+
+for (const one of SWITCHES)
+  kitTest(`T-183 (${one.name}): not saved by its switch, then saved in the /config menu of the same terminal: the failure goes`, { timeoutMs: 60_000, options: { language: 'en', [one.name]: false } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const box = boxOf(on)
+    const row = `project-pm.${one.name}`
+    const w = world(on, { rows: new Map<string, unknown>([[row, false]]) })
+    await $.session.start({ ...START, surface: 'terminal' })
+    await clock.advance(2_000)
+    const ui = await settingsOf($, 'terminal')
+    w.isSetBroken = true
+    for (const key of one.on) await ui.press({ key })
+    w.isSetBroken = false
+    expect(box.now).toMatchObject({ tone: 'bad', topic: `option:${one.name}` })
+    await $.config.set({ key: row, value: true, previous: false, provider: { plugin: 'project-pm', tier: 'user' }, origin: { kind: 'composer' } } as never)
+    expect([w.rows!.get(row), box.now]).toEqual([true, null])
+    await ui.unmount()
+  })
+
+// ── A switch, wherever it is changed and wherever it is looked at (T-174) ──
+
+for (const one of SWITCHES)
+  for (const where of ['desktop', 'terminal'] as const)
+    for (const wanted of [true, false])
+      for (const open of ['desktop', 'terminal'] as const) {
+        // A row turned on in a terminal reaches this window with the reload it brings, and a desktop window with the next start.
+        // Power saving reaches both at once (T-181).
+        const doesFollow = !(where === 'terminal' && wanted && one.name !== 'powerSaving')
+        kitTest(`T-174 (${one.name}): turned ${wanted ? 'on' : 'off'} in the ${where}, the ${open} window that is open ${doesFollow ? 'follows, and what it had said of it goes' : 'stays off until it is loaded anew'}; what is saved says ${wanted ? 'on' : 'off'}`, { timeoutMs: 60_000, options: { language: 'en', [one.name]: !wanted } }, async ($, on) => {
+          const clock = mock.clock(on, { now: NOW })
+          const box = boxOf(on)
+          const row = `project-pm.${one.name}`
+          const rows = new Map<string, unknown>([[row, !wanted]])
+          const w = world(on, { rows: open === 'terminal' ? rows : null })
+          await $.session.start({ ...START, surface: open })
+          await clock.advance(2_000)
+          const ui = await settingsOf($, open)
+          const label = async () => /\b(on|off)$/i.exec(String((await ui.find({ key: one.key }))?.props.label).trim())?.[1]?.toLowerCase()
+          Object.assign(w, { isStoreShut: { write: true }, isSetBroken: true })
+          for (const key of wanted ? one.on : [one.key]) await ui.press({ key })
+          expect(box.now).toMatchObject({ tone: 'bad', topic: `option:${one.name}` })
+          Object.assign(w, { isStoreShut: {}, isSetBroken: false })
+          expect(await windowOf(w, where === 'terminal' ? { rows } : {}).says(one.name, wanted)).toBe(null)
+          await pass(clock, MINUTE)
+          expect(await label()).toBe(doesFollow === wanted ? 'on' : 'off')
+          if (doesFollow) expect(box.now).toBe(null)
+          // A window opened from now on, of either kind.
+          expect((await windowOf(w, { rows }).reads(one.name))?.isOn).toBe(wanted)
+          if (where === 'desktop' || !wanted) expect((await windowOf(w).reads(one.name))?.isOn).toBe(wanted)
+          await ui.unmount()
+        })
+      }
