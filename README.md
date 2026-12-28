@@ -25,7 +25,7 @@ Project PM makes one session the project's PM. It keeps a live board of every se
 ## New in v1.10
 
 - **See what the work costs.** In the PM's chat, the board's **Usage** page shows your account's 5-hour and 7-day quota and when each resets, the computer's battery, how much of its processor Claude uses, and an estimate of which work took your last 7 days of tokens. What can't be read is left out, never shown as 0.
-- **Power-saving mode, off until you turn it on** (on the board's **Settings** page). On battery power below 50% the PM starts no new work until the battery is back at 75%. Work already running goes on, and **Start this one anyway**, under **Needs you** on the **Work** page, lets one through.
+- **Power saving, on by itself on a laptop.** Below 50%, on battery power or when the charge falls though it is plugged in, the PM starts no new work until the battery is back at 75%. Turn it off on the board's **Settings** page and it stays off. Work already running goes on, and **Start this one anyway**, under **Needs you** on the **Work** page, lets one through.
 - **The creature has a body.** Stamina is the battery, food what is left of your 5-hour quota, heat the processor Claude uses. While power-saving mode holds new work, it sleeps. Press **Open** beside the creature to see all three.
 
 ## New in v1.9
@@ -103,7 +103,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ³ Once set up; before that, the desktop app keeps its own.
 ⁴ GitHub Actions, run in your repository on every push and pull request.
 ⁵ Off until you turn them on, on the board's **Settings** page. They update the core, which the CLI uses too.
-⁶ On the board's **Usage** page, in the PM's chat; the web board does not have it. A figure your computer or account does not give is left out. Power-saving mode needs a battery and is off until you turn it on, on the **Settings** page.
+⁶ On the board's **Usage** page, in the PM's chat; the web board does not have it. A figure your computer or account does not give is left out. Power-saving mode needs a battery: with one it is on until you turn it off, on the **Settings** page.
 ⁷ Of the plugin itself, under *Needs you* on the board's **Work** page. On by default, with a switch on **Settings**: it asks GitHub for the latest version number at most once a day, and downloads nothing.
 
 As of v1.12.0. Updated with every release.
@@ -114,7 +114,7 @@ As of v1.12.0. Updated with every release.
 - **CI isn't done until GitHub says so**: in the desktop app the PM checks the run with `gh`. The CLI checks git but not CI results.
 - **Not shipped isn't done**: git decides what is committed and pushed, and a session's report says what is released.
 - **The ledger won't close unfinished or unchecked work** unless you say so.
-- **You see what it costs**: the board's **Usage** page shows your Claude quota, the computer's battery and processor, and an estimate of where the last 7 days of tokens went. Power-saving mode (off until you turn it on) holds new work while the battery is low.
+- **You see what it costs**: the board's **Usage** page shows your Claude quota, the computer's battery and processor, and an estimate of where the last 7 days of tokens went. Power-saving mode (on by itself on a laptop) holds new work while the battery is low.
 - **You see how it feels, too**: the creature above the prompt has stamina (the battery), food (what is left of your 5-hour quota) and heat (the processor Claude uses), shown when you press **Open**, and sleeps while power-saving mode holds new work.
 
 <details>
@@ -139,7 +139,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `zh-TW` · `auto` | Board and PM language; `auto` follows your system. |
 | `/pm auto-update on` · `off` | Automatic updates of the core, for every project set up on this computer. |
-| `/pm power on` · `off` · `once` | Power-saving mode: on battery power below 50%, the PM starts no new work until 75%. `once` lets one through. |
+| `/pm power on` · `off` · `once` | Power-saving mode: below 50%, on battery power or when the charge falls though plugged in, the PM starts no new work until 75%. `once` lets one through. |
 | `/pm new-version on` · `off` | The board's notice of a newer Project PM (see [Requirements](#requirements)). On by default. |
 | `/pm guidelines <file>` · `off` | Gives the PM and its sessions your development rules. |
 

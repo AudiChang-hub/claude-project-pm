@@ -7,6 +7,18 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- **Power saving is on by itself on a laptop.** On a computer whose battery can be read, the PM starts no new work below 50% until the battery is back at 75%, without being asked to; work already running finishes, and **Start this one anyway** lets one through. If you ever turned it off, it stays off. A computer without a battery, or one whose battery cannot be read, works as before. The board's *Settings* page says whether it is on, and why. (T-181)
+- **The charge decides, not the plug.** With a supply too weak for the work, a computer can say that it charges while its charge falls. That now counts as running low: below 50% new work waits. Plugged in with the charge rising or steady, nothing is held. One wrong reading, or a computer that slept, does not mislead it (T-181)
+
+### Added
+- The board's *Usage* page says which way the charge goes, such as *Plugged in, but down 9% in 30 minutes*, once that is known (T-181)
+- While the charge falls between 75% and 50%, the PM is told once to start one piece of work at a time, to leave heavy checks to GitHub or queue them, and not to run several test suites at once (T-181)
+- When new work is held and the charge stays where it is though the computer is plugged in, the board says that it may not reach 75%, and what you can do (T-181)
+
+### Fixed
+- Power saving turned on in a terminal reaches the windows that are open already, the desktop app's too. Until now they kept what they had until they were restarted (T-181)
+
 ## [1.12.0] - 2026-12-28
 
 ### Added
