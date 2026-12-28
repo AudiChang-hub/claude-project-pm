@@ -165,7 +165,13 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
 
   return [
     heading('h:settings', 'Project PM', version ? `v${version}` : ''),
-    isHere && (setup.phase === 'set' || setup.phase === 'removing') ? small('setup:set', isAuto && setup.version ? t('auto.set', { version: setup.version }) : t('setup.set')) : null,
+    isHere && (setup.phase === 'set' || setup.phase === 'removing') ? (
+      <Box key="setup:set">
+        <Text size="caption" dimColor wrap="wrap">
+          {isAuto && setup.version ? t('auto.set', { version: setup.version }) : t('setup.set')}
+        </Text>
+      </Box>
+    ) : null,
     setupCard($, e, { self, isAll, setupNow: setup, autoNow: auto, now }),
     hiddenCard(),
     <Box key="settings" flexDirection="column" rowGap="xs" marginTop="sm">

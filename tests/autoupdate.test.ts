@@ -553,7 +553,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
     expect(w.toasts.length).toBe(1)
-    expect(w.toasts[0]).toMatch(isEn ? /to v1\.2\.0, and there is something to look at on the setup card/ : /到 v1\.2\.0，但還有需要注意的地方，請看看板上方的設定卡片/)
+    expect(w.toasts[0]).toMatch(isEn ? /to v1\.2\.0, and there is something to look at on the board’s Settings page/ : /到 v1\.2\.0，有些地方要你看一下，寫在看板的「設定」頁/)
     expect(await shown(ui, words.upgraded)).toBe(true)
     expect(await shown(ui, `${isEn ? 'Good to know:' : '要注意：'}\n${NOTE}`)).toBe(true)
     await ui.unmount()
@@ -1044,8 +1044,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   // The automatic update's own connections alone, as above: without the notice of new versions (T-169).
   const again = (name: string, autoUpdate: boolean, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, autoUpdate } }, body)
   const texts = isEn
-    ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated by itself: this is v1\.2\.0 now/, notes: 'Good to know:' }
-    : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已自動更新，現在是 v1\.2\.0/, notes: '要注意：' }
+    ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated by itself to v1\.2\.0\. No hurry/, notes: 'Good to know:' }
+    : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已自動更新到 v1\.2\.0。不用急/, notes: '要注意：' }
   const isShown = async (ui: Ui, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
   const base = { project: KEY, changes: [], notes: [], error: null, failed: [] }
   /** What the card may still say when the mod is loaded anew, by a newer version of itself. */
@@ -2603,6 +2603,13 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   // ── The push check git no longer runs, on the desktop board (T-150): the same rules as the core's, core/test/prepush.spec.ts ──
 
+  /** The board on its first page: what needs the person, a lost push check too, is there (T-179). */
+  const workOf = async ($: Parameters<TestBody>[0]) => {
+    const ui = await paneOf($)
+    await ui.press({ key: 'tab:work' })
+
+    return ui
+  }
   const pushCheck = (name: string, body: TestBody) => kitTest(`T-150 (${lang}): ${name}`, { timeoutMs: 60_000, options: { language: lang, autoUpdate: false } }, body)
   const HOOKS_DIR = 'C:/acme-hooks'
   const [HOOK_FILE, FOLDER] = [`${HOOKS_DIR}/pre-push`, 'C:\\acme-hooks']
@@ -2621,7 +2628,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on, { files: new Map([[LOG, checkedLog()]]), hooksDir: HOOKS_DIR })
     await $.session.start(START)
-    const ui = await paneOf($)
+    const ui = await workOf($)
     await pass(clock, MINUTE)
     expect(await warns($, ui, missing)).toEqual([1, true])
     await pass(clock, 9 * MINUTE)
@@ -2646,7 +2653,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const clock = mock.clock(on, { now: NOW })
       world(on, { files: new Map([[LOG, checkedLog()], [HOOK_FILE, text]]), hooksDir: HOOKS_DIR })
       await $.session.start(START)
-      const ui = await paneOf($)
+      const ui = await workOf($)
       await pass(clock, MINUTE)
       expect(isSaid ? await warns($, ui, unsure(`${FOLDER}\\pre-push`)) : await says0($, ui)).toEqual(isSaid ? [1, true] : [0, false])
       await ui.unmount()
@@ -2659,7 +2666,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       // Where this test itself runs on Windows, the engine reads the path from the drive it is on.
       world(on, { files: new Map([[LOG, checkedLog()], ['/acme-hooks/pre-push', OURS], [HOOK_FILE, OURS]]), hooksDir: '/acme-hooks', isExecutable })
       await $.session.start(START)
-      const ui = await paneOf($)
+      const ui = await workOf($)
       await pass(clock, MINUTE)
       expect(isExecutable ? await says0($, ui) : await warns($, ui, missing.replaceAll('C:\\acme-hooks', '/acme-hooks'))).toEqual(isExecutable ? [0, false] : [1, true])
       await ui.unmount()
@@ -2675,7 +2682,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const full = isOwn ? { ...log, entries: [...log.entries, { kind: 'alias', project: KEY, at: NOW }], projectHooks: [own] } : log
       world(on, { files: new Map([[LOG, JSON.stringify(full)]]), hooksDir: HOOKS_DIR, core: () => listed })
       await $.session.start(START)
-      const ui = await paneOf($)
+      const ui = await workOf($)
       await pass(clock, MINUTE)
       expect(isOwn ? await warns($, ui, missing) : await says0($, ui)).toEqual(isOwn ? [1, true] : [0, false])
       await ui.unmount()
@@ -2689,7 +2696,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const clock = mock.clock(on, { now: NOW })
       const w = world(on, { files: new Map([[LOG, checkedLog()], [`${hooksDir}/pre-push`, OURS]]), hooksDir, links: [hooksDir] })
       await $.session.start(START)
-      const ui = await paneOf($)
+      const ui = await workOf($)
       await pass(clock, MINUTE)
       expect([await warns($, ui, unsure(`${hooksDir.replace(/\//g, '\\')}\\pre-push`)), w.looks.filter(path => path.replace(/\\/g, '/').startsWith(hooksDir))]).toEqual([[1, true], []])
       await ui.unmount()
@@ -2710,7 +2717,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const files: [string, string][] = [[LOG, checkedLog()], ...folders.map((name): [string, string] => [`${project}/${name}`, '']), ...(hook ? [[`${hooksDir}/pre-push`, hook] as [string, string]] : [])]
       const w = world(on, { files: new Map(files), hooksDir, links: [led] })
       await $.session.start(START)
-      const ui = await paneOf($)
+      const ui = await workOf($)
       await pass(clock, MINUTE)
       expect([await says0($, ui), w.gits.length, w.looks.filter(path => path.replace(/\\/g, '/').startsWith(led))]).toEqual([[0, false], 1, []])
       await ui.unmount()

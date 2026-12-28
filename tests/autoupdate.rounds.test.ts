@@ -233,7 +233,8 @@ async function live(c: Case) {
   }
   const check = async (when: string) => {
     const words = await wordsOf($)
-    const has = (...lines: string[]) => lines.filter(line => words.split('\n').includes(line))
+    // Whole lines, as many as the text has (T-177: how to change over is in steps, a line each).
+    const has = (...lines: string[]) => lines.filter(line => `\n${words}\n`.includes(`\n${line}\n`))
     const wrong: string[] = []
     const hold = (isSo: boolean, what: string) => {
       if (!isSo) wrong.push(what)
