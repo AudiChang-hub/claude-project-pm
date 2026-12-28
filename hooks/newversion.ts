@@ -9,7 +9,7 @@ import { atom, read, update } from 'claude-code'
 import type { NewVersion, UpdateSteps } from '../types'
 import { PANE } from './actions'
 import { t } from './messages'
-import { keptOption, rowNow, saveOption } from './options'
+import { saveOption, savedSwitch } from './options'
 import { REPO, isOlderVersion, modVersion } from './setup'
 
 const newVersion = atom({ plugin: 'project-pm', key: 'newVersion' } as const, null as NewVersion | null)
@@ -27,12 +27,15 @@ const SETTLE_MS = 1_500
 type Asked = { at: number; by: string; latest: string | null }
 
 let isOn = false
+/** The mod's store had the last word (options.ts). */
+let isByStore = false
 /** A round of this copy of the module is under way. */
 let isBusy = false
 
 /** The `newVersionNotice` option as this copy of the module was loaded with it (the engine fills the default in): anything but true is off. */
 export function setNewVersionNotice(value: unknown) {
   isOn = value === true
+  isByStore = false
 }
 
 /**
@@ -41,10 +44,14 @@ export function setNewVersionNotice(value: unknown) {
  * loaded with. Rejects where the store cannot be read: then nothing is asked.
  */
 async function isOnNow($: EngineInterface): Promise<boolean> {
-  const kept = await keptOption($, 'newVersionNotice')
-  if (kept !== undefined) return kept === true
+  const saved = await savedSwitch($, 'newVersionNotice')
+  if (!saved) return isOn
+  // What the store said is taken back by the row both ways; else a row alone turns nothing on.
+  if (saved.by === 'row' && !isByStore) return isOn && saved.isOn
+  setNewVersionNotice(saved.isOn)
+  isByStore = saved.by === 'store'
 
-  return isOn && (await rowNow($, 'newVersionNotice')) !== false
+  return isOn
 }
 
 /** `/pm new-version on|off`; alone, it says how it stands. */

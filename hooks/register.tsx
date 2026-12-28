@@ -563,7 +563,7 @@ export const register: Register = (on, options) => {
   // here at once and not only in the copy the engine loads next.
   for (const name of OPTIONS)
     on('config.set', { key: rowOf(name) }, async ($, e, next) => {
-      const result = await menuSaves($, name, () => next(e))
+      const result = await menuSaves($, name, () => next(e), e.value)
       if ('value' in result && result.deny === undefined) await goBy($, name, result.value).catch(err => $.ui.log(`project-pm: option ${name}: ${reason(err)}`))
 
       return result

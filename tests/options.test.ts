@@ -1,10 +1,11 @@
 // The six options (T-170, hooks/options.ts): saved where `/config` has no row for a plugin's option, as in the desktop
 // app, there on the next start and in every open window, and as before where there is a row. What downloads or asks the
 // network stays off where that cannot be told. The plugin runs on the test host; the computer is made up (Acme Shop).
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+import { menuSaves, saveOption } from '../hooks/options'
 import { keyFile, projectKey } from '../hooks/sessions'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -18,10 +19,38 @@ const RULES = 'C:/rules/dev.md'
 const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.+\/(?=[a-z]:\/)/i, '')
 
 type Name = 'language' | 'guidelines' | 'context' | 'autoUpdate' | 'powerSaving' | 'newVersionNotice'
+/** The mod's store, shared by every window: each write of a key gives it a version of its own, as the engine does. */
+class Shelf extends Map<string, unknown> {
+  private last = 0
+  private versions = new Map<string, number>()
+  constructor(held: Iterable<readonly [string, unknown]> = []) {
+    super()
+    for (const [key, value] of held) this.set(key, value)
+  }
+  set(key: string, value: unknown) {
+    // While the constructor of Map itself runs, there is nothing to count with yet.
+    this.versions?.set(key, ++this.last)
+
+    return super.set(key, value)
+  }
+  versionOf(key: string) {
+    return this.has(key) ? this.versions.get(key)! : 0
+  }
+  /** A write that holds only while the key stands at `ifVersion`: what the engine answers to it. */
+  change(key: string, ifVersion: number | undefined, write: () => unknown): { isDone: boolean; version: number } {
+    const isDone = ifVersion === undefined || this.versionOf(key) === ifVersion
+    if (isDone) write()
+
+    return { isDone, version: this.versionOf(key) }
+  }
+}
+
 type World = {
   store: Map<string, unknown>
   /** The `/config` rows; null: it lists none of the plugin's, and setting one is refused as the desktop app does it. */
   rows: Map<string, unknown> | null
+  /** The rows an organization's rules hold: shown, and never changed. */
+  locked?: Set<string>
   /** The list of rows, or the change of one, fails for a reason of its own. */
   isListBroken?: boolean
   isSetBroken?: boolean
@@ -42,6 +71,8 @@ type World = {
 
 function world(on: On, given: Partial<World> = {}): World {
   const w: World = { store: new Map(), rows: null, deny: null, platform: 'windows', isStoreShut: {}, fetched: [], logs: [], toasts: [], started: [], ...given }
+  const store = new Shelf(w.store)
+  w.store = store
   const files = new Map<string, string>([
     [PROJECT_FILE, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 })],
     // Set up by an older core: with automatic updates on, there is something to download.
@@ -86,10 +117,11 @@ function world(on: On, given: Partial<World> = {}): World {
   on('config.list', () => {
     if (w.isListBroken) throw new Error('the menu is not there')
 
-    return { value: [...(w.rows ?? [])].map(([key, value]) => ({ key, label: key, kind: typeof value === 'boolean' ? 'boolean' : 'text', value, provider: { kind: 'plugin', name: 'project-pm' }, isLocked: false })) } as never
+    return { value: [...(w.rows ?? [])].map(([key, value]) => ({ key, label: key, kind: typeof value === 'boolean' ? 'boolean' : 'text', value, provider: { kind: 'plugin', name: 'project-pm' }, isLocked: !!w.locked?.has(key) })) } as never
   })
   on('config.set', ($, e) => {
     if (w.deny) return { deny: w.deny }
+    if (w.locked?.has(e.key)) return { deny: 'set by your organization' }
     if (w.isSetBroken) throw new Error('EIO')
     if (!w.rows?.has(e.key)) throw new Error(`project-pm: $.config.set: no /config row with key ${e.key} ($.config.list names them)`)
     w.rows.set(e.key, e.value)
@@ -100,19 +132,21 @@ function world(on: On, given: Partial<World> = {}): World {
     await w.until
     if (w.isStoreShut.read) throw new Error('EBUSY')
 
-    return { value: w.store.has(e.key) ? w.store.get(e.key) : w.nothing }
+    const value = store.has(e.key) ? store.get(e.key) : w.nothing
+
+    return (e.isVersioned ? { value, version: store.versionOf(e.key) } : { value }) as never
   })
   on('store.set', ($, e) => {
     if (w.isStoreShut.write) throw new Error('EBUSY')
-    w.store.set(e.key, JSON.parse(JSON.stringify(e.value)))
+    const { isDone, version } = store.change(e.key, e.ifVersion, () => store.set(e.key, JSON.parse(JSON.stringify(e.value))))
 
-    return { value: undefined }
+    return { value: e.ifVersion === undefined ? undefined : { isSet: isDone, version } } as never
   })
   on('store.delete', ($, e) => {
     if (w.isStoreShut.write) throw new Error('EBUSY')
-    w.store.delete(e.key)
+    const { isDone, version } = store.change(e.key, e.ifVersion, () => store.delete(e.key))
 
-    return { value: undefined }
+    return { value: e.ifVersion === undefined ? undefined : { isDeleted: isDone, version } } as never
   })
   on('store.keys', () => ({ value: [...w.store.keys()] }))
   on('fs.exists', ($, e) => ({ value: files.has(norm(e.path)) }))
@@ -149,6 +183,50 @@ function world(on: On, given: Partial<World> = {}): World {
   })
 
   return w
+}
+
+/**
+ * A window of the same computer beside the plugin's: its own `/config`, the same store, and the mod's own saving there.
+ * `isTerminal`: its `/config` lists the options. `isOld`: an engine that knows no versions of the store's keys.
+ */
+function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string; whileAsked?: () => unknown; isOld?: boolean } = {}) {
+  const store = w.store as Shelf
+  const { rows } = given
+  const own = { ...given }
+  const set = async ({ key, value }: { key: string; value: unknown }) => {
+    if (!rows?.has(key)) throw new Error(`$.config.set: no /config row with key ${key}`)
+    await own.whileAsked?.()
+    if (own.deny) return { deny: own.deny }
+    rows.set(key, value)
+
+    return { value }
+  }
+  type If = { ifVersion?: number; isVersioned?: true }
+  const $ = {
+    ui: { log: () => undefined },
+    config: { list: async () => [...(rows ?? [])].map(([key, value]) => ({ key, value, isLocked: false })), set },
+    store: {
+      get: async (key: string, how?: If) => (how?.isVersioned && !own.isOld ? { value: store.get(key), version: store.versionOf(key) } : store.get(key)),
+      set: async (key: string, value: unknown, how?: If) => {
+        const { isDone, version } = store.change(key, how?.ifVersion, () => store.set(key, value))
+
+        return how ? { isSet: isDone, version } : undefined
+      },
+      delete: async (key: string, how?: If) => {
+        const { isDone, version } = store.change(key, how?.ifVersion, () => store.delete(key))
+
+        return how ? { isDeleted: isDone, version } : undefined
+      },
+    },
+  } as unknown as EngineInterface
+
+  return {
+    own,
+    /** `/pm`, or the board's button. */
+    says: (name: Name, value: string | boolean) => saveOption($, name, value),
+    /** The menu itself. */
+    menu: (name: Name, value: string | boolean) => menuSaves($, name, () => set({ key: `project-pm.${name}`, value }) as Promise<{ deny?: string; value?: unknown }>, value),
+  }
 }
 
 type Engine = Parameters<TestBody>[0]
@@ -213,12 +291,13 @@ for (const one of cases) {
     expect(await pm($, one.ask)).toMatch(one.on)
   })
 
-  test('where there is a row, the row is what is saved, and an older value of the store’s is gone', async ($, on) => {
+  // A switch that is off stays in the store as well: the desktop app's windows see no row (the two windows below).
+  test(`where there is a row, the row is what is saved, and an older value of the store’s is ${one.value === false ? 'off too' : 'gone'}`, async ($, on) => {
     mock.clock(on, { now: NOW })
     const w = world(on, { rows: new Map([[row, one.other]]), store: new Map([[key, one.other]]) })
     await $.session.start(START)
     expect(await pm($, one.type)).not.toMatch(REFUSAL)
-    expect([w.rows!.get(row), w.store.has(key)]).toEqual([one.value, false])
+    expect([w.rows!.get(row), w.store.get(key)]).toEqual([one.value, one.value === false ? false : undefined])
     expect(await pm($, one.ask)).toMatch(one.on)
   })
 
@@ -253,7 +332,7 @@ for (const one of cases) {
     expect(w.rows!.get(row)).toBe(isSwitch ? one.other : one.value)
   })
 
-  test('changed in the /config menu, the last change counts: the store’s value is gone; refused there, it stays', async ($, on) => {
+  test('changed in the /config menu, the last change counts, over the store’s value; refused there, it stays', async ($, on) => {
     mock.clock(on, { now: NOW })
     const w = world(on, { rows: new Map([[row, one.value]]), store: new Map([[key, one.value]]), deny: 'Acme rules keep this setting' })
     await $.session.start(START)
@@ -262,7 +341,7 @@ for (const one of cases) {
     expect(w.store.get(key)).toBe(one.value)
     w.deny = null
     await menu()
-    expect([w.rows!.get(row), w.store.has(key)]).toEqual([one.other, false])
+    expect([w.rows!.get(row), w.store.get(key)]).toEqual([one.other, one.other === false ? false : undefined])
     // At once, with no reload, also where the engine does not say what the row holds.
     w.rows = null
     expect(await pm($, one.ask)).toMatch(one.off)
@@ -436,6 +515,109 @@ test('a value of the wrong kind in the store turns nothing on', { newVersionNoti
   expect((await dispatch($, 'T-01 free')).deny).toBeUndefined()
   expect(await pm($, 'context')).toMatch(/200k 300k/)
 })
+
+// ── Two windows: a terminal, whose /config lists the options, and the desktop app's, whose does not ──
+
+for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.value === false)) {
+  const row = `project-pm.${name}`
+  const key = `option.${name}`
+  /** What a switch does while it is on, in the plugin's window: a request, or a dispatch held. */
+  const isAtWork = async ($: Engine, w: World, clock: ReturnType<typeof mock.clock>) => {
+    if (name === 'powerSaving') return (await dispatch($, `T-01 ${clock.now()}`)).deny !== undefined
+    const count = name === 'autoUpdate' ? updates : questions
+    const before = count(w)
+    w.store.delete('newVersionAsked')
+    await pass(clock, 70 * MINUTE)
+
+    return count(w) > before
+  }
+  const two = (what: string, isLoadedOn: boolean, body: TestBody) => test(`${name}, a terminal and the desktop app: ${what}`, { [name]: isLoadedOn }, body)
+
+  for (const how of ['says', 'menu'] as const) {
+    const by = how === 'says' ? 'by /pm or on the board' : 'in the /config menu'
+    two(`turned off in the terminal ${by}, the desktop window that is open stops`, true, async ($, on_) => {
+      const clock = mock.clock(on_, { now: NOW })
+      const w = world(on_, { platform: name === 'powerSaving' ? 'linux' : 'windows' })
+      await $.session.start(START)
+      expect(await isAtWork($, w, clock)).toBe(true)
+      const rows = new Map<string, unknown>([[row, true]])
+      expect((await windowOf(w, { rows })[how](name, false)) ?? {}).not.toHaveProperty('deny')
+      expect([rows.get(row), w.store.get(key)]).toEqual([false, false])
+      expect(await pm($, ask)).toMatch(off)
+      expect(await isAtWork($, w, clock)).toBe(false)
+    })
+
+    two(`off in the desktop app already, the terminal still shows on: turned off there too ${by}, it stays off; on again there, it is on`, true, async ($, on_) => {
+      const clock = mock.clock(on_, { now: NOW })
+      const w = world(on_, { platform: name === 'powerSaving' ? 'linux' : 'windows' })
+      await $.session.start(START)
+      await pm($, type)
+      const rows = new Map<string, unknown>([[row, true]])
+      const terminal = windowOf(w, { rows })
+      await terminal[how](name, false)
+      expect([rows.get(row), w.store.get(key)]).toEqual([false, false])
+      expect(await pm($, ask)).toMatch(off)
+      expect(await isAtWork($, w, clock)).toBe(false)
+      await terminal[how](name, true)
+      expect([rows.get(row), w.store.has(key)]).toEqual([true, false])
+    })
+
+    two(`turned on in the desktop app and off in the terminal ${by}: the desktop window stops`, false, async ($, on_) => {
+      const clock = mock.clock(on_, { now: NOW })
+      const w = world(on_, { platform: name === 'powerSaving' ? 'linux' : 'windows' })
+      await $.session.start(START)
+      await pm($, type.replace('off', 'on'))
+      const rows = new Map<string, unknown>([[row, true]])
+      await windowOf(w, { rows })[how](name, false)
+      expect(await pm($, ask)).toMatch(off)
+      expect(await isAtWork($, w, clock)).toBe(false)
+    })
+
+    for (const isOld of [false, true]) {
+      two(`refused in the terminal ${by}, nothing is left of it${isOld ? ' (an engine without versions)' : ''}`, true, async ($, on_) => {
+        mock.clock(on_, { now: NOW })
+        const w = world(on_)
+        await $.session.start(START)
+        const terminal = windowOf(w, { rows: new Map([[row, true]]), deny: 'Acme rules keep this setting', isOld })
+        await terminal[how](name, false)
+        expect(w.store.has(key)).toBe(false)
+        for (const kept of [true, false]) {
+          w.store.set(key, kept)
+          await terminal[how](name, !kept)
+          expect(w.store.get(key)).toBe(kept)
+        }
+      })
+    }
+  }
+
+  for (const isLoadedOn of [true, false]) {
+    test(`${name}, two terminals: turned off and on again in the other, this one is on again (loaded ${isLoadedOn ? 'on' : 'off'})`, { [name]: isLoadedOn }, async ($, on_) => {
+      mock.clock(on_, { now: NOW })
+      const w = world(on_, { rows: new Map([[row, isLoadedOn]]) })
+      await $.session.start(START)
+      const other = windowOf(w, { rows: w.rows! })
+      await other.menu(name, false)
+      expect(await pm($, ask)).toMatch(off)
+      await other.menu(name, true)
+      expect(await pm($, ask)).toMatch(on)
+    })
+  }
+
+  test(`${name}: the engine may load the mod anew the moment the row has changed: off, the store has said so by then`, { [name]: true }, async ($, on_) => {
+    mock.clock(on_, { now: NOW })
+    const w = world(on_)
+    await $.session.start(START)
+    const rows = new Map<string, unknown>([[row, true]])
+    const terminal = windowOf(w, { rows })
+    let atChange: unknown
+    terminal.own.whileAsked = () => (atChange = w.store.get(key))
+    await terminal.menu(name, false)
+    expect(atChange).toBe(false)
+    terminal.own.whileAsked = () => (atChange = w.store.has(key))
+    await terminal.menu(name, true)
+    expect(atChange).toBe(false)
+  })
+}
 
 kitTest('T-170: with the options as they come, nothing is kept in the store for them, and the board downloads nothing', { timeoutMs: 60_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })

@@ -29,8 +29,8 @@ import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
 import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
-import { isSavedOn, keptOption, rowNow, saveOption } from './options'
-import type { OptionValue } from './options'
+import { isSavedOn, saveOption, savedSwitch } from './options'
+import type { SavedSwitch } from './options'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
@@ -76,26 +76,25 @@ export const isAutoUpdateOn = () => isOn && !isOffElsewhere && !isStoreUnread
  * update the core is at already is not stopped.
  */
 export async function isStillOn($: EngineInterface): Promise<boolean> {
-  let kept: OptionValue | undefined
+  let saved: SavedSwitch | null
   try {
-    kept = await keptOption($, 'autoUpdate')
+    saved = await savedSwitch($, 'autoUpdate')
     isStoreUnread = false
   } catch {
     isStoreUnread = true
 
     return false
   }
-  if (kept !== undefined) {
-    if (kept === true && !isAutoUpdateOn()) setAutoUpdate(true)
-    isOffElsewhere = kept !== true
-    isByStore = true
+  if (!saved) {
+    // The store's word was taken back by a change in a `/config` this window does not see: which way is not known here.
+    if (isByStore) isOffElsewhere = true
 
     return isAutoUpdateOn()
   }
-  const row = await rowNow($, 'autoUpdate')
-  if (row !== null) isOffElsewhere = !row
-  // The store's word was taken back by a change in a `/config` this window does not see: which way is not known here.
-  else if (isByStore) isOffElsewhere = true
+  // A row alone turns nothing on that was off as this copy was loaded; what the store said is taken back by it both ways.
+  if (saved.isOn && !isAutoUpdateOn() && (saved.by === 'store' || isByStore)) setAutoUpdate(true)
+  isOffElsewhere = !saved.isOn
+  isByStore = saved.by === 'store'
 
   return isAutoUpdateOn()
 }

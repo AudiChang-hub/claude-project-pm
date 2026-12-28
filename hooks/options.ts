@@ -34,16 +34,21 @@ export async function keepsOptions($: EngineInterface): Promise<boolean> {
   return (await $.store.keys().catch(() => [keyOf('language')])).some(key => key.startsWith('option.'))
 }
 
-/** What a switch's `/config` row says now; null where that cannot be told, or there is none. */
-export async function rowNow($: EngineInterface, name: OptionName): Promise<boolean | null> {
+/** What is saved of a switch, and where: the store's word goes before the `/config` row's. */
+export type SavedSwitch = { by: 'store' | 'row'; isOn: boolean }
+
+/** Null where neither says anything: a row that is not listed, or cannot be told. Rejects where the store cannot be read. */
+export async function savedSwitch($: EngineInterface, name: OptionName): Promise<SavedSwitch | null> {
+  const kept = await keptOption($, name)
+  if (kept !== undefined) return { by: 'store', isOn: kept === true }
   const row = (await $.config.list().catch(() => [])).find(one => one.key === rowOf(name))
 
-  return row ? row.value === true : null
+  return row ? { by: 'row', isOn: row.value === true } : null
 }
 
-/** Whether a switch is on by what is saved, the store's word first; false where neither says so. */
+/** Whether a switch is on by what is saved; false where nothing says so. */
 export async function isSavedOn($: EngineInterface, name: OptionName): Promise<boolean> {
-  return ((await keptOption($, name).catch(() => undefined)) ?? (await rowNow($, name))) === true
+  return (await savedSwitch($, name).catch(() => null))?.isOn === true
 }
 
 /** What went wrong, for the log; the person is told in plain words what to do. */
@@ -51,24 +56,51 @@ function logWhy($: EngineInterface, name: OptionName, err: unknown) {
   $.ui.log(`project-pm: option ${name}: ${err instanceof Error ? err.message : String(err)}`)
 }
 
+/** What `$.config.set`, or the menu's own change, answers. */
+type Answer = { value?: unknown; deny?: string }
+
+/** Whether the store's `a` and `b` say the same: nothing kept is null or undefined. */
+const isSame = (a: unknown, b: unknown) => a === b || (isNothing(a) && isNothing(b))
+
+async function put($: EngineInterface, name: OptionName, value: unknown) {
+  await (isNothing(value) ? $.store.delete(keyOf(name)) : $.store.set(keyOf(name), value))
+}
+
 /**
- * Takes the store's value away while `/config` is written to, so that the last change counts; `save` says whether it
- * was. Not saved, the value is put back. It goes first: the engine loads the mod anew once a row has changed, and what
- * would come after that may never run. Rejects, with nothing written, where the value cannot be taken away.
+ * What the store keeps of an option once `/config` holds `value` for it. A switch turned off leaves its `false` there too:
+ * a window of the desktop app that is open sees no row, and would go on. All else is taken away, so that the row counts.
  */
-async function insteadOfKept<T>($: EngineInterface, name: OptionName, save: () => Promise<T>, isSaved: (result: T) => boolean): Promise<T> {
+const besideRow = (name: OptionName, value: unknown) => (SWITCHES.has(name) && value !== true ? false : undefined)
+
+/**
+ * Has `/config` written to by `save`, and the store brought in line with it, so that the last change counts. The store
+ * goes first: the engine loads the mod anew once a row has changed, and what would come after that may never run. Not
+ * saved, what the store kept is put back. Rejects, with nothing written, where an older value would go on counting.
+ */
+async function withRow<T extends Answer>($: EngineInterface, name: OptionName, value: unknown, save: () => Promise<T>): Promise<T> {
+  const left = besideRow(name, value)
   let kept: unknown
   let isUnread = false
   try {
     kept = await $.store.get(keyOf(name))
-  } catch {
+  } catch (err) {
+    // There may be one. A switch said to be off could come on again by it; the others are saved as ever.
+    if (SWITCHES.has(name)) throw err
     isUnread = true
   }
-  if (!isNothing(kept)) await $.store.delete(keyOf(name))
-  // Not read, there may be one. A switch said to be off could then come on again by it; the others are saved as ever.
-  else if (isUnread) await $.store.delete(keyOf(name)).catch(err => (SWITCHES.has(name) ? Promise.reject(err) : logWhy($, name, err)))
+  let isChanged = false
+  if (isUnread || !isSame(kept, left)) {
+    try {
+      await put($, name, left)
+      isChanged = !isUnread
+    } catch (err) {
+      if (!isNothing(kept)) throw err
+      // Nothing older is known there: the row is what this window and the next ones go by.
+      logWhy($, name, err)
+    }
+  }
   const putBack = async () => {
-    if (!isNothing(kept)) await $.store.set(keyOf(name), kept).catch(err => logWhy($, name, err))
+    if (isChanged) await put($, name, kept).catch(err => logWhy($, name, err))
   }
   let result: T
   try {
@@ -77,7 +109,9 @@ async function insteadOfKept<T>($: EngineInterface, name: OptionName, save: () =
     await putBack()
     throw err
   }
-  if (!isSaved(result)) await putBack()
+  if (result.deny !== undefined) await putBack()
+  // Another plugin may have had something else written than was asked for.
+  else if (SWITCHES.has(name) && typeof result.value === 'boolean' && result.value !== value) await put($, name, besideRow(name, result.value)).catch(err => logWhy($, name, err))
 
   return result
 }
@@ -91,9 +125,9 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
   const rows = await $.config.list().catch(() => null)
   const isListed = !!rows?.some(one => one.key === rowOf(name))
   const save = () => $.config.set({ key: rowOf(name), value })
-  let result
+  let result: Answer
   try {
-    result = isListed ? await insteadOfKept($, name, save, one => !one.deny) : await save()
+    result = isListed ? await withRow($, name, value, save) : await save()
   } catch (err) {
     if (!rows || isListed) {
       logWhy($, name, err)
@@ -111,25 +145,26 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
     }
   }
   if (result.deny) return result.deny
-  // Saved though it was not listed: an older value of the store's would still go before it.
-  if (!isListed && !isNothing(await $.store.get(keyOf(name)).catch(() => undefined))) {
+  if (!isListed) {
+    // Saved though it was not listed: the store is brought in line only now, as it was not known before.
+    const kept = await $.store.get(keyOf(name)).catch(() => undefined)
+    const left = besideRow(name, value)
     try {
-      await $.store.delete(keyOf(name))
+      if (!isSame(kept, left)) await put($, name, left)
     } catch (err) {
       logWhy($, name, err)
-
-      return t('option.failed')
+      if (!isNothing(kept)) return t('option.failed')
     }
   }
 
   return null
 }
 
-/** A change made in the `/config` menu, on its way (the `config.set` hook): the store's value goes with it, unless it is refused. */
-export async function menuSaves<T extends { deny?: string }>($: EngineInterface, name: OptionName, save: () => Promise<T>): Promise<T | { deny: string }> {
+/** A change made in the `/config` menu, on its way to `value` (the `config.set` hook): the store goes along with it, unless it is refused. */
+export async function menuSaves<T extends Answer>($: EngineInterface, name: OptionName, save: () => Promise<T>, value: unknown): Promise<T | { deny: string; value?: undefined }> {
   let hasBegun = false
   try {
-    return await insteadOfKept($, name, () => ((hasBegun = true), save()), result => result.deny === undefined)
+    return await withRow($, name, value, () => ((hasBegun = true), save()))
   } catch (err) {
     if (hasBegun) throw err
     logWhy($, name, err)

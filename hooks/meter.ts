@@ -8,7 +8,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
 import { PANE, dataDir, readJson, reason, sameJson } from './actions'
-import { isSavedOn, keptOption, rowNow, saveOption } from './options'
+import { isSavedOn, saveOption, savedSwitch } from './options'
 import { handoverFromOf, isHandoverBrief } from './context'
 import { limitsStill, meterNow } from './condition'
 import { t } from './messages'
@@ -66,6 +66,8 @@ type Hold = { since: number; at: number }
 let isOn = false
 /** Turned off since this copy was loaded, in another window (modeNow), as the automatic updates' (autoupdate.ts). */
 let isOffElsewhere = false
+/** The mod's store had the last word (options.ts). */
+let isByStore = false
 /** The hold as this copy of the module last left it: for a store that cannot be read. */
 let heldHere: Hold | null = null
 /** The PM was refused a dispatch since the hold began: it is told when it ends. */
@@ -75,23 +77,23 @@ let wasRefused = false
 export function setPowerSaving(value: unknown) {
   isOn = value === true
   isOffElsewhere = false
+  isByStore = false
 }
 
 export const isPowerSavingOn = () => isOn && !isOffElsewhere
 
 /**
  * Whether the mode is on now, by what is saved: another window may have changed it since this copy was loaded. The store's
- * word goes first (options.ts). Without one, and off here, the `/config` row is not asked; an engine that does not list it,
- * or a store that cannot be read, leaves it at what it was.
+ * word goes first (options.ts). An engine that does not list the `/config` row, or a store that cannot be read, leaves it
+ * at what it was.
  */
 export async function modeNow($: EngineInterface): Promise<boolean> {
   const wasOn = isPowerSavingOn()
-  const kept = await keptOption($, 'powerSaving').catch(() => undefined)
-  if (kept !== undefined) setPowerSaving(kept)
-  else if (isOn) {
-    const row = await rowNow($, 'powerSaving')
-    if (row !== null) isOffElsewhere = !row
-  }
+  const saved = await savedSwitch($, 'powerSaving').catch(() => null)
+  // What the store said is taken back by the row both ways; else a row alone turns nothing on.
+  if (saved && (saved.by === 'store' || isByStore)) setPowerSaving(saved.isOn)
+  else if (saved) isOffElsewhere = !saved.isOn
+  if (saved) isByStore = saved.by === 'store'
   if (wasOn && !isPowerSavingOn()) await modeChanged($)
   // On since, in another window: a hold it began already stands.
   else if (!wasOn && isPowerSavingOn()) await note($, { isSaving: true })
