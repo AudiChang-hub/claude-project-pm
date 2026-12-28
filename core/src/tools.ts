@@ -616,12 +616,23 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
     const open = project.ledger.filter(i => i.status === 'open').length
 
     return {
-      text: ct('pm.status', { project: ref.name, path: ref.path, pm: project.pmId ?? ct('pm.nobody'), open, total: project.ledger.length, url: url ?? ct('pm.noBoardUrl') }),
+      text: ct('pm.status', { project: ref.name, path: ref.path, pm: project.pmId ?? ct('pm.nobody'), open, total: project.ledger.length, url: url ?? (await howToOpen(ctx, ref)) }),
       structured: { project: ref.name, path: ref.path, pmId: project.pmId, open, total: project.ledger.length, boardUrl: url },
     }
   } catch (err) {
     return failed(err)
   }
+}
+
+/** How to open the web board that is not running: by `git pm`, or by the program itself where that alias is the person's own, which init leaves alone (T-168). */
+async function howToOpen(ctx: Ctx, ref: ProjectRef): Promise<string> {
+  const alias = await ctx.run(['git', 'config', '--get', 'alias.pm'], ref.path)
+  const entries = await listIn<{ kind?: unknown; project?: unknown; value?: unknown; command?: unknown }>(paths(ctx.env).installLog, 'entries')
+  const own = entries.filter(e => e.project === ref.key)
+  const command = own.find(e => e.kind === 'prepush')?.command
+  if (alias === null || typeof command !== 'string' || own.some(e => e.kind === 'alias' && e.value === alias)) return ct('pm.noBoardUrl')
+
+  return ct('pm.noBoardUrlOwn', { command: `${command} open` })
 }
 
 /**

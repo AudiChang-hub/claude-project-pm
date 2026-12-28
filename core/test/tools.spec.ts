@@ -8,12 +8,14 @@ import { stepWord } from '../../hooks/progress'
 import type { ProgressStep } from '../../hooks/progress'
 import { ct } from '../src/messages'
 import type { Run } from '../src/host'
+import type { Done } from '../src/install'
+import { writeLog } from '../src/install'
 import { resolveProject } from '../src/project'
 import { changeActor, loadProject, paths } from '../src/store'
 import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreProject } from '../src/types'
 import type { World } from './helpers'
-import { LANGS, NOW, PROBE_HOST, hostWith, patchFs, watchFs, world } from './helpers'
+import { LANGS, NOW, PROBE_HOST, git, hostWith, patchFs, watchFs, world } from './helpers'
 
 /** Words each language must say, written out, so a test fails when a message loses its meaning, not only its key. */
 const SAYS = {
@@ -426,6 +428,25 @@ for (const lang of LANGS) {
     test('report with a bad status changes nothing', async () => {
       const out = await reportTool(w.ctx('claude-code:dev1'), { status: 'finished', summary: 'x' })
       assert.equal(out.text, t('report.badStatus'))
+    })
+
+    test('with a git alias pm of the person\'s own, status does not say to open the board by it, but by the program itself (T-168)', async () => {
+      const status = async () => (await pmTool(w.ctx(), { action: 'status' })).text
+      const { key } = (await resolveProject(w.repo))!
+      const command = 'C:/Acme/project-pm-1.0.0.exe'
+      const hook: Done = { kind: 'prepush', file: join(w.repo, '.git', 'hooks', 'pre-push'), command, at: 1, existed: false, project: key }
+      const alias: Done = { kind: 'alias', repo: w.repo, value: `!${command}`, at: 1, existed: false, project: key }
+      git(w.repo, 'config', '--local', 'alias.pm', '!acme-pm')
+      await writeLog(w.env, { version: '1.0.0', entries: [hook] })
+      const text = await status()
+      assert.ok(text.includes(ct('pm.noBoardUrlOwn', { command: `${command} open` })) && !text.includes('git pm open'), text)
+      // Init's own, whichever version made it.
+      git(w.repo, 'config', '--local', 'alias.pm', alias.value)
+      await writeLog(w.env, { version: '1.0.0', entries: [hook, alias] })
+      assert.ok((await status()).includes(ct('pm.noBoardUrl')))
+      // Changed by the person since.
+      git(w.repo, 'config', '--local', 'alias.pm', '!acme-pm')
+      assert.ok(!(await status()).includes('git pm open'))
     })
 
     test('pm claim hands over the instructions; release and status follow', async () => {
