@@ -206,7 +206,18 @@ function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string;
     return { value }
   }
   type If = { ifVersion?: number; isVersioned?: true }
+  // A window's board state is its own (T-178: saving takes back what that window's board said of the option).
+  const state = new Map<string, { value: unknown; version: number }>()
   const $ = {
+    state: {
+      get: async ({ key }: { key: string }) => state.get(key) ?? { value: undefined, version: 0 },
+      set: async ({ key }: { key: string }, value: unknown) => {
+        const version = (state.get(key)?.version ?? 0) + 1
+        state.set(key, { value, version })
+
+        return { isSet: true, version }
+      },
+    },
     ui: { log: () => undefined },
     config: { list: async () => [...(rows ?? [])].map(([key, value]) => ({ key, value, isLocked: false })), set },
     store: {

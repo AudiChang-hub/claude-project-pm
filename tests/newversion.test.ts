@@ -352,14 +352,14 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const w = world(on, { until: new Promise<void>(resolve => (answer = resolve)) })
     await $.session.start(START)
     const ui = await paneOf($)
-    const synced = isEn ? /^Synced/ : /^同步於/
+    const synced = isEn ? /^Synced/ : /同步$/
     await pass(clock, 4)
-    expect([w.fetched.length, (await partsOf(ui))[0]]).toEqual([1, 'header'])
+    expect([w.fetched.length, (await partsOf(ui))[0], await ui.find({ key: 'new-version' })]).toEqual([1, 'header', undefined])
     await ui.press({ key: 'refresh' })
     expect(await ui.find({ type: 'Text', text: synced })).toBeDefined()
     answer()
     await pass(clock, 1)
-    expect((await partsOf(ui))[0]).toBe('new-version')
+    expect(await ui.find({ key: 'new-version' })).toBeDefined()
     await ui.unmount()
   })
 
@@ -409,14 +409,16 @@ for (const isDefault of [false, true]) {
   })
 }
 
-kitTest('T-169: beside the card of an older core both are shown, the plugin’s own at the very top', { timeoutMs: 30_000 }, async ($, on) => {
+kitTest('T-169: beside an older core both are told of among what needs the person, and the core’s card is on the settings page', { timeoutMs: 30_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
   w.files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.1.0', entries: [{ kind: 'text', project: KEY, at: NOW }] }))
   await $.session.start(START)
   const ui = await paneOf($)
   await pass(clock, 3)
-  expect((await partsOf(ui)).filter(key => ['new-version', 'header', 'setup'].includes(key))).toEqual(['new-version', 'header', 'setup'])
+  const drawn = JSON.stringify(await ui.find({ key: 'asks' }))
+  for (const key of ['ask:setup', 'new-version']) expect(drawn).toContain(`"${key}"`)
+  await ui.press({ key: 'ask:setup-open' })
   expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
   await ui.unmount()
 })
