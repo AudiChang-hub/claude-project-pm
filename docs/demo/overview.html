@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.11.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.12.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -49,6 +49,10 @@
   computer does not let the program run. v1.10.2 (T-167) had two of its own: Remove setup finishes while Claude is open,
   and no false warning that the push check is missing. v1.11.0 has its two changes: the board says when a newer version of
   the plugin is out (T-169), and the desktop app keeps the settings (T-170).
+  v1.12.0 (T-179, T-177) replaces the window's sketch with what the mod draws of the made-up project (drawn.js, written by
+  draw.mjs from acme.ts, the same as hero.html's): the small creature beside its two lines, and the board's Work page, the
+  first of its three. The notes beside them say what is where; the ones of v1.7 and v1.10 are part of them now. Its line is
+  what the board says to do after a setup or an update.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -69,6 +73,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800;900&family=Noto+Sans+TC:wght@400;500;700;900&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link href="pane.css" rel="stylesheet">
 <style>
   :root {
     --bg: #0e1322; --panel: #182038; --line: #3a4565; --ink: #eef1f8; --ink-2: #b7bfd3; --ink-3: #8e97ae;
@@ -168,40 +173,13 @@
   .piece code { font: 500 17px/1 var(--num); color: var(--violet); }
   .piece p { margin: 0; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
 
-  /* Where the desktop app shows what (T-88, T-92): a schematic window, the creature in the band above the prompt, the board in the pane. */
-  .where { display: grid; grid-template-columns: 500px minmax(0, 1fr); gap: 36px; align-items: center; background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 28px; }
-  .win { border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
-  .win .bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 2px solid var(--line); }
-  .win .bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-  .win .main { display: grid; grid-template-columns: minmax(0, 1fr) 150px; height: 334px; }
-  .win .chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-  .win .msg { height: 10px; border-radius: 5px; background: #2a3350; }
-  .win .msg.me { width: 46%; align-self: flex-end; background: #34406a; }
-  .win .sky { border: 3px solid var(--violet); border-radius: 10px; background: #060a12; padding: 10px; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; align-items: center; }
-  .win .sky svg { display: block; }
-  .win .ro { display: flex; flex-direction: column; gap: 6px; }
-  .win .ro i { height: 6px; border-radius: 3px; background: #3a4565; display: block; }
-  .win .ro i.lime { background: #c4f550; width: 60%; }
-  .win .ecg { display: block; }
-  .win .kbar { height: 9px; border-radius: 5px; border: 1.5px solid #3a4565; padding: 1px; }
-  .win .kbar b { display: block; width: 26%; height: 100%; border-radius: 3px; background: #e8dc7a; }
-  .win .prog { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
-  .win .prog span { height: 6px; border-radius: 3px; background: #242e4a; }
-  .win .prog u { display: block; width: var(--w); height: 100%; border-radius: 3px; background: var(--h); }
-  .win .body { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding-top: 8px; border-top: 1.5px solid #242e4a; }
-  .win .body span { display: flex; align-items: center; gap: 5px; }
-  .win .body svg { flex: none; }
-  .win .body em { flex: 1; height: 7px; border-radius: 4px; border: 1.5px solid #3a4565; padding: 1px; }
-  .win .body u { display: block; width: var(--w); height: 100%; border-radius: 2px; background: var(--h); }
-  .win .prompt { height: 30px; border: 2px solid var(--line); border-radius: 8px; }
-  .win .pane { border-left: 2px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #141b30; }
-  .win .pane b { font-size: 15px; color: var(--blue); }
-  .win .pane i { height: 24px; border-radius: 6px; border: 2px solid #2a3350; display: block; }
-  .win .pane i.k { height: 40px; border-color: rgba(106, 168, 255, .5); }
-  .win .tag { margin-top: auto; font-size: 15px; font-weight: 700; color: var(--violet); }
+  /* What is where in the desktop app: the band and the board's Work page as the mod draws them (T-179), and notes on both. */
+  .where { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: start; background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 28px; }
+  .where .about { display: flex; flex-direction: column; gap: 26px; }
+  .where .band { background: #262522; border-radius: 12px; }
   .where h3 { margin: 0 0 14px; font-size: 28px; font-weight: 800; display: flex; align-items: center; gap: 12px; }
-  .where ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
-  .where li { font-size: 19px; line-height: 1.45; color: var(--ink-2); padding-left: 22px; position: relative; }
+  .where ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; }
+  .where li { font-size: 20px; line-height: 1.45; color: var(--ink-2); padding-left: 22px; position: relative; }
   .where li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--violet)); }
   .where li b { color: var(--ink); font-weight: 700; }
   /* The patch release's fixes and changes (T-96, T-98, T-100, T-106, T-108, T-113, T-114, T-118, T-120, T-122, T-126, T-125): one line, a badge and the words of a .where note. */
@@ -225,6 +203,8 @@
 </head>
 <body>
 <div class="poster" id="poster"></div>
+<script src="drawn.js"></script>
+<script src="rows.js"></script>
 <script>
 const COPY = {
   en: {
@@ -250,16 +230,15 @@ const COPY = {
       ['It evolves: Kardashev', 'K = log₃(1 + X/216)', 'Done work, releases and age raise K: spore, colony, organism, hive-mind, then Type I planetary, II stellar, III galactic and III+, without end.'],
       ['A genome of its own', 'one per project', 'Every project grows a different creature. Releases, done items and scars grow plates, eyes, spines and armour on it, and each new form plays once.'],
     ],
-    whereTitle: 'Alive above the prompt',
+    whereTitle: 'What you see',
     where: [
-      ['The creature', 'lives in the PM’s band, right above the prompt, with its vital signs: heartbeat, energy, active, waiting on you, lesions.', 'violet'],
-      ['The growth panel', 'shows its form, K, the next form and how much is left, and its mood.', 'green'],
-      ['New in v1.7: progress in percent,', 'a ring round each work item and a list under the creature, counted from the steps it has really passed.', 'gold'],
-      ['New in v1.10: how it feels.', 'Stamina is the computer’s battery, food your 5-hour quota, heat the processor Claude uses. It sleeps while power-saving mode holds new work.', 'red'],
-      ['The pane is the board alone;', 'the web board keeps the galaxy and the cosmic timeline.', 'blue'],
+      ['The creature is small now,', 'right above the prompt. Two lines say how much is being worked on, how much waits on you, and what matters most.', 'violet'],
+      ['Open', 'shows it large: how it grows, its mood, and its body, with the battery as stamina, your 5-hour quota as food and the processor Claude uses as heat.', 'green'],
+      ['The board has three pages.', 'Work starts with what needs you. Each piece of work is there once, with its percent and its state.', 'gold'],
+      ['Usage', 'shows your quota, this computer and where the tokens went.', 'red'],
+      ['Settings', 'has the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
-    whereLabels: ['PM band', 'Board'],
-    fixes: ['New:', 'The board tells you when a newer Project PM is out, and how to update. Settings you change in the desktop app are saved now.'],
+    fixes: ['New:', 'After a setup or an update, the board says step by step what to do. There is no hurry, and your chats are still there.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -292,16 +271,15 @@ const COPY = {
       ['卡達舍夫演化', 'K = log₃(1 + X/216)', '完成的工作、發布和專案年齡讓 K 往上：孢子、菌落、生物體、群體意識，接著是第一型行星、第二型恆星、第三型星系文明和<span class="nowrap">第三型+，沒有盡頭。</span>'],
       ['每個專案一套基因', '一個專案一種長相', '每個專案長成不同的生命體。發布、完成的工作和疤痕讓它長出甲殼、眼睛、棘和護甲；每次進化的那一刻<span class="nowrap">只播一次。</span>'],
     ],
-    whereTitle: '輸入框上方的生命體',
+    whereTitle: '畫面上看到什麼',
     where: [
-      ['生命體', '住在 PM 的輸入框正上方，旁邊是生命徵象：心跳、能量、活躍、等你、病灶。', 'violet'],
-      ['養成欄', '寫出目前的形態、K、下一個形態、還差多少，以及心情。', 'green'],
-      ['v1.7 新增：進度百分比，', '每個工作項目外圍有圓環，生命體下方有清單，依實際走完的步驟計算。', 'gold'],
-      ['v1.10 新增：身體狀況。', '體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。省電模式暫停派工時，它會休眠。', 'red'],
-      ['右邊面板只放看板；', '網頁看板保留星系和宇宙年表。', 'blue'],
+      ['生命體變小了，', '就在輸入框上方。旁邊兩行字說有幾件正在做、幾件等你，還有現在最重要的一件。', 'violet'],
+      ['按「展開」', '看大隻的：成長、心情和身體狀況。體力是電腦電量，糧食是 5 小時額度，體溫是 Claude 用掉的處理器。', 'green'],
+      ['看板分成三頁。', '「工作」頁最上面是要你處理的，下面每件工作只出現一次，附上百分比和狀態。', 'gold'],
+      ['「用量」頁', '看額度、這台電腦，以及用量花在哪裡。', 'red'],
+      ['「設定」頁', '有專案設定、自動更新、省電模式和網頁看板。網頁看板保留星系和宇宙年表。', 'blue'],
     ],
-    whereLabels: ['輸入框上方', '看板'],
-    fixes: ['新增：', 'Project PM 有新版時，看板會提醒你，也告訴你怎麼更新。桌面版改的設定，現在存得住了。'],
+    fixes: ['新增：', '設定或更新完成後，看板會一步一步告訴你怎麼做。不用急，對話紀錄都還在。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -338,12 +316,6 @@ const ICON = {
     '<path d="M3 20h5v-5h5v-5h5V4"></path><path d="m15.5 6.5 2.5-2.5 2.5 2.5"></path>',
     '<path d="M7 3c0 4 10 5 10 9s-10 5-10 9"></path><path d="M17 3c0 4-10 5-10 9s10 5 10 9"></path><path d="M8.6 6h6.8M10 9h4M10 15h4M8.6 18h6.8"></path>',
   ],
-  // The creature's body (T-160): a battery (stamina), a bowl (food), a thermometer (heat), each with its bar and color.
-  body: [
-    ['<rect x="2" y="7" width="17" height="10" rx="2"></rect><path d="M22 10.5v3M6 10.5v3M10 10.5v3"></path>', 86, '#5ee0a8'],
-    ['<path d="M3 11h18a9 9 0 0 1-18 0zM9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"></path>', 62, '#6aa8ff'],
-    ['<path d="M9 13.5V5a3 3 0 0 1 6 0v8.5a5 5 0 1 1-6 0zM12 9v8"></path>', 12, '#5ee0a8'],
-  ],
   stats: [
     '<circle cx="12" cy="12" r="3"></circle><circle cx="12" cy="12" r="8"></circle>',
     '<path d="M12 4 20 12 12 20 4 12z"></path>',
@@ -354,7 +326,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.11.0</div>
+      <div class="eyebrow">PROJECT PM · v1.12.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -387,40 +359,27 @@ document.getElementById('poster').innerHTML = `
   </div>
 
   <div class="where">
-    <div class="win" aria-hidden="true">
-      <div class="bar"><i></i><i></i><i></i></div>
-      <div class="main">
-        <div class="chat">
-          <div class="msg me"></div><div class="msg" style="width:88%"></div><div class="msg" style="width:70%"></div>
-          <div class="tag">${c.whereLabels[0]}</div>
-          <div class="sky">
-            <svg width="116" height="75" viewBox="0 0 96 62"><g fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M48 31C38 24 30 17 21 13" stroke="#9fd8a8"/><path d="M48 31C60 22 68 16 76 12" stroke="#9fd8a8"/><path d="M48 31C36 38 26 42 17 44" stroke="#9fd8a8"/><path d="M48 31C60 40 70 44 79 46" stroke="#9fd8a8"/><path d="M48 31C47 42 46 47 45 52" stroke="#ff8a8a"/></g><circle cx="48" cy="31" r="21" fill="rgba(232,220,122,.08)"/><circle cx="48" cy="31" r="12" fill="#2a2a14" stroke="#e8dc7a" stroke-width="2"/><path d="M41 27l7-3 7 3M40 34l8 3 8-3M48 24v13" fill="none" stroke="#e8dc7a" stroke-width="1" opacity=".6"/><circle cx="44" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="48" cy="18.8" r="1.6" fill="#e8dc7a"/><circle cx="52" cy="19.6" r="1.6" fill="#e8dc7a"/><circle cx="20" cy="12" r="4.4" fill="#060a12" stroke="#f5b44a" stroke-width="1.6"/><path d="M20 9.6v2.6" stroke="#f5b44a" stroke-width="1.5" stroke-linecap="round"/><circle cx="20" cy="14.3" r=".8" fill="#f5b44a"/><circle cx="77" cy="11" r="3.6" fill="#3fe0ff"/><ellipse cx="16" cy="44.5" rx="2.4" ry="4.2" transform="rotate(30 16 44.5)" fill="#c4f550"/><ellipse cx="80" cy="46.5" rx="2.4" ry="4.2" transform="rotate(-30 80 46.5)" fill="#c4f550"/><path d="m44 51 4 1.5-.5 4.5-4.5-.5-1.5-3z" fill="none" stroke="#ff8a8a" stroke-width="1.6" stroke-linejoin="round"/><g fill="none" stroke-width="1.5" stroke-linecap="round"><circle cx="16" cy="44.5" r="6.6" stroke="#3a4565"/><path d="M16 37.9a6.6 6.6 0 1 1-6.3 4.6" stroke="#c4f550"/><circle cx="80" cy="46.5" r="6.6" stroke="#3a4565"/><path d="M80 39.9a6.6 6.6 0 0 1 0 13.2" stroke="#f5b44a"/></g></svg>
-            <div class="ro">
-              <svg class="ecg" width="100%" height="14" viewBox="0 0 120 14" preserveAspectRatio="none"><path d="M0 8h14l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h20l3-6 3 10 3-4h10" fill="none" stroke="#e8dc7a" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
-              <i style="width:80%"></i><i style="width:56%"></i><i class="lime"></i>
-              <div class="kbar"><b></b></div></div>
-            <div class="prog"><span><u style="--w:85%;--h:#c4f550"></u></span><span><u style="--w:50%;--h:#f5b44a"></u></span><span><u style="--w:70%;--h:#3fe0ff"></u></span><span><u style="--w:25%;--h:#9fd8a8"></u></span></div>
-            <div class="body">${ICON.body.map(([d, w, h]) => `<span>${svg(16, h, 2.2, d)}<em><u style="--w:${w}%;--h:${h}"></u></em></span>`).join('')}</div>
-          </div>
-          <div class="prompt"></div>
-        </div>
-        <div class="pane"><b>${c.whereLabels[1]}</b><i class="k"></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="about">
+      <div class="app dark band">${DRAWN[lang].band}</div>
+      <div>
+        <h3><span class="badge">v1.12.0</span>${c.whereTitle}</h3>
+        <ul>${c.where.map(([b, t, hue]) => `<li style="--c:var(--${hue})"><b>${b}</b>${lang === 'zh-TW' ? '' : ' '}${t}</li>`).join('')}</ul>
       </div>
     </div>
-    <div>
-      <h3><span class="badge">v1.6</span>${c.whereTitle}</h3>
-      <ul>${c.where.map(([b, t, hue]) => `<li style="--c:var(--${hue})"><b>${b}</b>${lang === 'zh-TW' ? '' : ' '}${t}</li>`).join('')}</ul>
-    </div>
+    <div class="app dark"><div class="pane" id="work">${DRAWN[lang].work}</div></div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.11.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.12.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
     <div class="four">${c.stats.map(([n, t, tag], i) => `<div class="stat${i === 3 ? ' hot' : ''}"><div class="top">${svg(44, i === 3 ? '#ff8f7a' : '#ffd84a', 1.8, ICON.stats[i])}${tag ? `<span class="tag">${tag}</span>` : ''}</div><b>${n}</b><p>${t}</p></div>`).join('')}</div>
   </div>
 
-  <div class="row foot"><div>${c.foot}</div><div class="repo">AudiChang-hub/claude-project-pm</div></div>`
+  <div class="row foot"><div>${c.foot}</div><div class="repo">claude-project-pm</div></div>`
+// The Work page down to the row that ends where the notes beside it do, or just below.
+const work = document.getElementById('work')
+document.fonts.ready.then(() => (work.style.height = `${keepRowsWithin(work, 710)}px`))
 </script>
 </body>
 </html>

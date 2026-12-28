@@ -35,7 +35,7 @@ const zhTW = {
   'board.noSessionsRead': '（讀不到 Session 紀錄：{error}；交辦清單照常列出）',
   'board.ciChecking': '（CI 狀態查詢中，稍後再看一次看板）',
   'board.serverNotClosed': '[看板鑰匙沒有鎖好] Windows 沒能把 {file} 設成只有你能讀。裡面是網頁看板的鑰匙，拿到的人能打開看板、改工作清單。這台電腦只有你一個人用的話，可以不用處理；有其他人的帳號時，請對這個檔案按右鍵 →「內容」→「安全性」，確認只有你和系統管理員能讀。看板的伺服器停止後，這把鑰匙就失效。',
-  'board.coreOutdated': '[核心是舊版] 回答這個看板的核心是 v{running}，但設定已經改用 v{configured}：這個 Session 是在更新之前開的，它的 project-pm 工具還在用舊版（/reload-plugins 不會換掉）。看板可能列出已封存的 Session 或漏掉後來的修正，請重新開啟這個 Session。',
+  'board.coreOutdated': '[核心是舊版] 已經更新到 v{configured}，但這個對話是更新前開的，還在用 v{running}。不用急，舊版照常能用，等進行中的工作做完再換：完全結束 Claude（只關視窗不算：Windows 從右下角系統匣的 Claude 圖示結束，Mac 從選單結束），再打開 Claude，點回同一個對話，紀錄都還在。',
   // What the board looks through for something to warn of, when it cannot be read (T-122).
   'board.installLogUnread': '[讀不到安裝紀錄] init 的紀錄檔 {file} 讀不到（{reason}），所以看板現在說不出 push 前的檢查有沒有裝好、有沒有 push 跳過檢查，以及這個核心是不是舊版。{next}',
   'board.pushProblemsUnread': '[讀不到 push 的提醒] {file} 讀不到（{reason}）。裡面記著最近沒檢查到的 push，看板可能少列了這些提醒。{next}',
@@ -357,7 +357,7 @@ const en: Record<CoreKey, string> = {
   'board.noSessionsRead': '(The session records could not be read: {error}; the ledger is listed as usual.)',
   'board.ciChecking': '(Still asking GitHub about CI; look at the board again shortly.)',
   'board.serverNotClosed': '[web board key not closed] Windows did not let Project PM make {file} readable by you alone. It holds the key to the web board: whoever has it can open the board and change the work list. If nobody else has an account on this computer, there is nothing to do. If someone does, right-click the file, choose Properties, then Security, and check that only you and the administrators can read it. The key stops working when the board\'s server stops.',
-  'board.coreOutdated': '[old core] This board comes from core v{running}, but the settings now start v{configured}: this session was opened before the update, and its project-pm tools still run the old one (/reload-plugins does not replace it). The board may list archived sessions or miss later fixes; reopen this session.',
+  'board.coreOutdated': '[old core] Project PM was updated to v{configured}, but this chat was opened before that and still uses v{running}. No hurry, the old one goes on working. Once the work under way is finished, change over: quit Claude completely (closing the window is not enough: on Windows quit from the Claude icon in the system tray, at the bottom right; on a Mac quit from the menu), open it again and click back into the same chat. Everything in it is still there.',
   'board.installLogUnread': "[init's record cannot be read] The record of what init changed, {file}, cannot be read ({reason}), so the board cannot tell now whether the push check is in place, whether a push went past it, or whether this core is an old one. {next}",
   'board.pushProblemsUnread': '[push warnings cannot be read] {file} cannot be read ({reason}). It lists the latest pushes that were not checked, so the board may be missing some of these warnings. {next}',
   'board.alertsUnread': '[guidelines warnings cannot be read] {file} cannot be read ({reason}). It lists the latest changes to the guidelines file you had not agreed to, so the board may be missing some of these warnings. {next}',

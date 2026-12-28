@@ -1,9 +1,9 @@
 <!doctype html>
 <!--
-  Offline demo for the top of each README: the PM's conversation in the Claude Code desktop app, the PM's band above the
-  prompt (since T-88; since T-92 it draws the project's creature) and the board pane beside it. Fixture data only (the made-up
-  "Acme Storefront" of board.html, which this page shows in its band and its pane): the PM's answer reports exactly what
-  that pane shows. It is a schematic window, not a copy of the app's own look.
+  The top of each README: the PM's conversation in the Claude Code desktop app, the PM's band above the prompt with the
+  project's small creature, and the board's Work page beside it. The band and the page are what the mod draws of the
+  made-up "Acme Storefront" (drawn.js, written by draw.mjs from acme.ts); the window around them is a sketch, not a copy
+  of the app's own look. The PM's answer is written here: keep it in step with acme.ts.
   Views:  hero.html?lang=en&theme=light      docs/images/hero-light.png
           hero.html?lang=en&theme=dark       docs/images/hero-dark.png
           lang=zh-TW for docs/images/hero-*-zh-TW.png
@@ -17,6 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Noto+Sans+TC:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="pane.css" rel="stylesheet">
 <style>
   :root {
     --window: #f4f1ea; --chat: #fbfaf7; --ink: #1c1b18; --ink-2: #4a4740; --ink-3: #7d796f;
@@ -32,8 +33,8 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: transparent; color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
-  .frame { padding: 2px; width: 1204px; }
-  .window { width: 1200px; height: 870px; background: var(--window); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
+  .frame { padding: 2px; width: 1084px; }
+  .window { width: 1080px; height: 783px; background: var(--window); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
   .bar { height: 46px; flex: none; display: flex; align-items: center; column-gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); }
   .lights { display: flex; column-gap: 7px; }
   .lights i { width: 11px; height: 11px; border-radius: 50%; background: var(--line); display: block; }
@@ -46,7 +47,7 @@
   .tool { display: inline-flex; align-items: center; column-gap: 8px; align-self: flex-start; font-size: 12px; color: var(--ink-3); background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; }
   .tool code { font: 500 11.5px/1 var(--mono); color: var(--ink-2); }
   .tool b { width: 6px; height: 6px; border-radius: 50%; background: var(--success); display: block; }
-  .pm { font-size: 14.5px; line-height: 1.58; color: var(--ink); display: flex; flex-direction: column; row-gap: 6px; max-width: 610px; }
+  .pm { font-size: 14.5px; line-height: 1.58; color: var(--ink); display: flex; flex-direction: column; row-gap: 6px; }
   .pm h4 { font-size: 14.5px; font-weight: 600; margin-top: 4px; }
   .pm ul { list-style: none; display: flex; flex-direction: column; row-gap: 6px; }
   .pm li { position: relative; padding-left: 16px; color: var(--ink-2); }
@@ -54,12 +55,10 @@
   .pm li strong { color: var(--ink); font-weight: 600; }
   .pm code { font: 500 12.5px/1 var(--mono); }
   .pm .end { color: var(--ink-2); }
-  .band { margin: 12px 40px 0; flex: none; }
-  .band iframe { width: 100%; height: 220px; border: 0; display: block; }
+  .band { margin: 0 40px; flex: none; }
   .composer { margin: 10px 40px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--window); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--ink-3); }
   .composer span.send { width: 28px; height: 28px; border-radius: 8px; background: var(--claude); display: grid; place-items: center; }
-  .side { width: 524px; flex: none; border-left: 1px solid var(--line); padding: 10px 10px 0; overflow: hidden; }
-  .side iframe { width: 504px; height: 1400px; border: 0; display: block; }
+  .side { flex: none; padding: 14px 14px 0; border-left: 1px solid var(--line); overflow: hidden; }
 </style>
 </head>
 <body>
@@ -69,44 +68,49 @@
     <div class="main">
       <div class="chat">
         <div class="log" id="log"></div>
-        <div class="band"><iframe id="band" title="PM band" scrolling="no"></iframe></div>
+        <div class="band app" id="band"></div>
         <div class="composer"><span id="placeholder"></span><span class="send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.5v-9M3 6.5l4-4 4 4"/></svg></span></div>
       </div>
-      <div class="side"><iframe id="pane" title="Board" scrolling="no"></iframe></div>
+      <div class="side app"><div class="pane" id="pane"></div></div>
     </div>
   </div>
 </div>
+<script src="drawn.js"></script>
+<script src="rows.js"></script>
 <script>
 const q = new URLSearchParams(location.search)
 const lang = q.get('lang') === 'zh-TW' ? 'zh-TW' : 'en'
 const theme = q.get('theme') === 'dark' ? 'dark' : 'light'
 document.documentElement.lang = lang
 if (theme === 'dark') document.documentElement.dataset.theme = 'dark'
-document.getElementById('pane').src = `board.html?lang=${lang}&theme=${theme}`
-// The PM's band above the prompt (T-88): board.html's band alone, at this conversation column's width (676 px less the
-// 40 px margins), which is narrow enough for its narrow layout. It says how tall it is.
-document.getElementById('band').src = `board.html?lang=${lang}&theme=${theme}&view=band&bare=1&col=596`
-addEventListener('message', e => { if (e.data && e.data.bandHeight) document.getElementById('band').style.height = `${e.data.bandHeight}px` })
+for (const one of document.querySelectorAll('.app')) one.classList.toggle('dark', theme === 'dark')
+document.getElementById('pane').innerHTML = DRAWN[lang].work
+document.getElementById('band').innerHTML = DRAWN[lang].band
+// The page goes on below the window's edge: once the fonts are in, the rows that fit are kept.
+const side = document.querySelector('.side')
+document.fonts.ready.then(() => keepRowsWithin(document.getElementById('pane'), side.getBoundingClientRect().height - 14))
 
-// The PM's answer reports what board.html's fixture shows: status words from hooks/messages.ts, items by their codes.
+// The PM's answer: what the page beside it shows, in the board's own words and colors.
 const dot = name => `style="--dot:var(--${name})"`
 const COPY = {
   en: {
     title: 'Acme Storefront · PM',
     meta: '~/code/acme-storefront',
-    you: 'Is anything slipping? What still needs me?',
+    you: 'What is being worked on, and what needs me?',
     tool: 'Read the board',
     pm: `
-      <p>Two things are waiting on you:</p>
+      <p>One thing waits on you:</p>
       <ul>
-        <li ${dot('warning')}><strong>T-07 Retire the v1 coupon fields</strong> asks: drop the <code>coupon_v1</code> columns in this release, or keep them read-only until 0.9?</li>
-        <li ${dot('planMode')}><strong>T-11 Holiday banner</strong> is merged locally as <code>a3f9c21</code> but not pushed. Say go and it deploys.</li>
+        <li ${dot('warning')}><strong>T-07 Retire the v1 coupon fields:</strong> delete the old coupon fields now, or keep them until the next version?</li>
       </ul>
-      <h4>Not done yet, and being handled</h4>
+      <h4>Being worked on now</h4>
       <ul>
-        <li ${dot('error')}><strong>T-06 Tax rounding:</strong> CI failed on the rounding test; the session is fixing the half-cent case.</li>
-        <li ${dot('claude')}><strong>Search ranking</strong> stopped with 4 steps left. I've asked it to carry on.</li>
-        <li ${dot('planMode')}><strong>T-14 Order email typo:</strong> the agent committed <code>5e2b9c1</code>. It stays open until a T-14 QA agent passes it.</li>
+        <li ${dot('success')}><strong>T-08</strong> in-stock items first in search, and <strong>T-10</strong> October payouts.</li>
+      </ul>
+      <h4>Being checked</h4>
+      <ul>
+        <li ${dot('error')}><strong>T-06 Tax rounding</strong> failed its QA: an order of two items is one cent short. I’ve sent it back.</li>
+        <li ${dot('planMode')}><strong>T-12 Order email typo</strong> waits for QA. <strong>T-11 Holiday banner</strong> has passed.</li>
       </ul>
       <p class="end">Nothing closes before its QA passes.</p>`,
     placeholder: 'Reply to the PM…',
@@ -114,21 +118,23 @@ const COPY = {
   'zh-TW': {
     title: 'Acme Storefront · PM',
     meta: '~/code/acme-storefront',
-    you: '有沒有漏掉的工作？哪些在等我？',
+    you: '哪些正在做？哪些在等我？',
     tool: '讀取看板',
     pm: `
-      <p>有兩件在等你：</p>
+      <p>有一件在等你：</p>
       <ul>
-        <li ${dot('warning')}><strong>T-07 停用 v1 優惠券欄位</strong>在問：這次發布就刪掉 <code>coupon_v1</code> 欄位，還是保留唯讀到 0.9 版？</li>
-        <li ${dot('planMode')}><strong>T-11 首頁節慶橫幅</strong>已在本機合併為 <code>a3f9c21</code>，還沒 push。你說可以就部署。</li>
+        <li ${dot('warning')}><strong>T-07 停用 v1 優惠券欄位：</strong>舊的優惠券欄位現在就刪掉，還是保留到下一版？</li>
       </ul>
-      <h4>還沒完成，有人在處理</h4>
+      <h4>正在做</h4>
       <ul>
-        <li ${dot('error')}><strong>T-06 結帳稅額：</strong>CI 在四捨五入的測試失敗，Session 正在修半分錢的情況。</li>
-        <li ${dot('claude')}><strong>搜尋排序</strong>停在半途，還有 4 個步驟。我已經請它接著做。</li>
-        <li ${dot('planMode')}><strong>T-14 通知信錯字：</strong>Agent 已 commit <code>5e2b9c1</code>，要等「T-14 QA」Agent 驗收通過才結案。</li>
+        <li ${dot('success')}><strong>T-08</strong> 搜尋結果先列有庫存的商品，<strong>T-10</strong> 10 月撥款對帳。</li>
       </ul>
-      <p class="end">QA 沒通過的工作，一項都不會結案。</p>`,
+      <h4>驗收中</h4>
+      <ul>
+        <li ${dot('error')}><strong>T-06 結帳稅額</strong>驗收沒過：買兩件商品時，金額少一元。已經退回去修。</li>
+        <li ${dot('planMode')}><strong>T-12 通知信錯字</strong>等待驗收；<strong>T-11 節慶橫幅</strong>驗收通過了。</li>
+      </ul>
+      <p class="end">驗收沒通過的工作，一項都不會結案。</p>`,
     placeholder: '回覆 PM…',
   },
 }[lang]
