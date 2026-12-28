@@ -8,6 +8,7 @@ import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -2881,6 +2882,114 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
       child.kill()
       await ended
     }
+  })
+
+  describe('the installed program removes the setup itself: the mod has no download of its own, or a person runs it in a terminal (T-167)', { skip: process.platform !== 'win32' && 'Windows only: elsewhere a running program can be deleted' }, () => {
+    let file: string
+    let bin: string
+    const running: ChildProcess[] = []
+    const inBin = () => (existsSync(bin) ? readdirSync(bin) : [])
+    const until = async (done: () => boolean, ms: number) => {
+      for (const end = Date.now() + ms; !done() && Date.now() < end; ) await new Promise(resolve => setTimeout(resolve, 100))
+
+      return done()
+    }
+    const start = async (command: string, args: string[], env: NodeJS.ProcessEnv = w.env) => {
+      const child = spawn(command, args, { cwd: w.repo, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+      running.push(child)
+      await new Promise((resolve, reject) => child.once('spawn', () => resolve(null)).once('error', reject))
+
+      return child
+    }
+    const stop = () => Promise.all(running.splice(0).map(child => new Promise<void>(done => (child.exitCode === null ? child.once('exit', () => done()) && child.kill() : done()))))
+    /** Runs uninstall by the program in the bin folder; `scripts` is what the run has left in the temp folder to delete a file with. */
+    const uninstallItself = () => {
+      const ran = spawnSync(file, serverCommand('uninstall', '--yes', '--json').args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en' }, encoding: 'utf8', windowsHide: true, timeout: 120_000 })
+      const scripts = () => readdirSync(tmpdir()).filter(name => name.startsWith(`project-pm-delete-${ran.pid}-`))
+
+      return { ran, out: JSON.parse(ran.stdout.trim() || '{}') as { undone: number; notes: string[]; failed: string[] }, scripts }
+    }
+    const ASIDE = /^project-pm-\d+\.\d+\.\d+\.exe\.old-[0-9a-f]{8}$/
+
+    beforeEach(async () => {
+      file = binPath(w.env)
+      bin = join(file, '..')
+      mkdirSync(bin, { recursive: true })
+      // The real thing: the program's code, run by the very file that uninstall is to take away.
+      copyFileSync(serverCommand().command, file)
+      await writeLog(w.env, { version: VERSION, entries: [{ kind: 'copy', file, from: file, at: 1, root: paths(w.env).home }] })
+    })
+    afterEach(stop)
+
+    test('a session runs it too: it is out of the way at once, no note is there to open, and it goes once the session has ended', { timeout: 120_000 }, async () => {
+      const session = await start(file, serverCommand('mcp').args)
+      const { ran, out, scripts } = uninstallItself()
+      try {
+        assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+        assert.equal(session.exitCode, null)
+        const left = inBin()
+        assert.equal(left.length, 1, left.join())
+        assert.match(left[0]!, ASIDE)
+        assert.deepEqual(scripts().map(name => name.slice(-4)), ['.cmd'])
+        assert.deepEqual(out, { undone: 1, notes: [ct('uninstall.deleteLater', { file: basename(file), folder: bin })], failed: [] })
+        assert.deepEqual((await readLog(w.env)).entries, [])
+      } finally {
+        await stop()
+        assert.ok(await until(() => !scripts().length, 20_000), 'it is still trying')
+      }
+      assert.ok(!existsSync(bin))
+    })
+
+    test('it is set up again before the session ends: the program put there is not deleted', { timeout: 120_000 }, async () => {
+      await start(file, serverCommand('mcp').args)
+      const { ran, scripts } = uninstallItself()
+      try {
+        assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+        const from = join(w.root, 'acme-download.exe')
+        writeFileSync(from, 'Acme')
+        await apply({ kind: 'copy', file, from }, { env: w.env, run: hostWith(), home: w.home, self: [], exe: from, now: Date.now() }, (await resolveProject(w.repo))!)
+      } finally {
+        await stop()
+        assert.ok(await until(() => !scripts().length, 20_000), 'it is still trying')
+      }
+      assert.ok(existsSync(file), 'the program just set up was deleted')
+      assert.equal(readFileSync(file, 'utf8'), 'Acme')
+    })
+
+    test('nothing else runs it: it is gone a moment later, with its folder', { timeout: 120_000 }, async () => {
+      const { ran, out, scripts } = uninstallItself()
+      const left = inBin()
+      try {
+        assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+        assert.ok(left.every(name => ASIDE.test(name)), left.join())
+        assert.deepEqual(out, { undone: 1, notes: [ct('uninstall.deleteLater', { file: basename(file), folder: bin })], failed: [] })
+      } finally {
+        assert.ok(await until(() => !scripts().length, 20_000), 'it is still trying')
+      }
+      assert.ok(!existsSync(bin))
+    })
+
+    test('it cannot be renamed either: a failure that stays recorded, nothing deletes it later, and the next try takes it away', { timeout: 120_000 }, async () => {
+      // Another program has it open, and lets nobody rename or delete it meanwhile.
+      const holder = await start(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', "$held = [IO.File]::Open($env:ACME_FILE, 'Open', 'Read', 'Read'); 'held'; Start-Sleep 100"], { ...w.env, ACME_FILE: file })
+      await new Promise(done => holder.stdout!.once('data', done))
+      const first = uninstallItself()
+      try {
+        assert.equal(first.ran.status, 1, first.ran.stdout + first.ran.stderr)
+        assert.equal(first.out.undone, 0)
+        assert.equal(first.out.failed.length, 1)
+        assert.match(first.out.notes.join('\n'), /^Could not undo: .*uninstall --yes again, or delete it by hand\.$/)
+        assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['copy'])
+        assert.deepEqual([inBin(), first.scripts()], [[basename(file)], []])
+      } finally {
+        await stop()
+        await until(() => !first.scripts().length, 20_000)
+      }
+      const again = uninstallItself()
+      assert.deepEqual([again.ran.status, again.out.failed], [0, []], again.ran.stdout + again.ran.stderr)
+      assert.ok(await until(() => !again.scripts().length, 20_000), 'it is still trying')
+      assert.ok(!existsSync(bin))
+    })
   })
 
   test('uninstall --json with nothing set up: nothing undone, nothing left', () => {

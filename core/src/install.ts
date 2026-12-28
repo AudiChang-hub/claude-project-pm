@@ -848,11 +848,12 @@ async function isInUse(file: string): Promise<boolean> {
   }
 }
 
-/** Moves the program `file` aside where it is in use and so cannot be deleted; whether it did. It runs on, and nothing starts it by that name. */
-async function moveAsideInUse(file: string): Promise<boolean> {
-  if (!(await isInUse(file))) return false
+/** Moves the program `file` aside where it is in use and so cannot be deleted: where it is now, or null. It runs on, and nothing starts it by that name. */
+async function moveAsideInUse(file: string): Promise<string | null> {
+  if (!isThisProgram(file) && !(await isInUse(file))) return null
+  const aside = `${file}.old-${randomBytes(4).toString('hex')}`
 
-  return rename(file, `${file}.old-${randomBytes(4).toString('hex')}`).then(() => true, () => false)
+  return rename(file, aside).then(() => aside, () => null)
 }
 
 /** Deletes the programs moved aside that nothing runs any more; the rest wait for the next time. */
@@ -1380,13 +1381,20 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       try {
         await rm(done.file, { force: true })
       } catch (err) {
-        // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy.
-        if (isThisProgram(done.file) && deleteAfterExit(done.file, ie.env)) return ct('uninstall.deleteLater', { file: done.file })
-        // Another process runs it, a session's MCP server say (T-167): trying again would not help while that is open. Out
-        // of the way it is in nobody's, a later setup's either, which deletes it (clearMovedAside).
-        if (!(await moveAsideInUse(done.file))) throw err
+        // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy, or one that
+        // another process runs, a session's MCP server say (T-167). Trying again would not help while that is open. Out of
+        // the way it is in nobody's, a later setup's either, which deletes it (clearMovedAside).
+        const isSelf = isThisProgram(done.file)
+        const aside = await moveAsideInUse(done.file)
+        if (!aside) throw err
+        const said = { file: basename(done.file), folder: dirname(done.file) }
+        // This very one ends in a moment, and is deleted then by its new name alone: a program that is set up meanwhile has
+        // the old one. Where a session runs it too, it stays as above, which is no reason to open a note.
+        const scheduled = isSelf ? deleteAfterExit(aside, ie.env, { show: false }) : null
+        if (!scheduled) return ct('uninstall.programInUse', said)
+        rmSync(scheduled.note, { force: true })
 
-        return ct('uninstall.programInUse', { file: basename(done.file), folder: dirname(done.file) })
+        return ct('uninstall.deleteLater', said)
       }
       await clearMovedAside(dirname(done.file))
       await removeEmptyDirs(dirname(done.file), done.root ?? dirname(done.file))
