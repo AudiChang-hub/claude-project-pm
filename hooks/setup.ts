@@ -945,34 +945,55 @@ const PROGRAM_LEFT_KEY = 'programLeft'
 /** What the core calls such a program (core/src/install.ts MOVED_ASIDE); nothing in it means anything to cmd.exe. */
 const LEFT_PROGRAM = /^project-pm-\d+\.\d+\.\d+\.exe\.old-[0-9a-f]{8}$/
 
-/** The programs moved aside in the core's folder, and how much else lies there. */
-async function leftPrograms($: EngineInterface): Promise<{ folder: string; names: string[]; others: number }> {
-  const folder = `${await coreHome($)}/bin`
-  const all = (await $.fs.exists(folder).catch(() => false)) ? (await $.fs.list(folder).catch(() => [])).map(entry => entry.name) : []
-  const names = all.filter(name => LEFT_PROGRAM.test(name))
+/** The names in the core's folder of programs; none where it is not there; null where that cannot be told: its drive is not there now, or it cannot be read. */
+async function programFiles($: EngineInterface, home: string): Promise<string[] | null> {
+  const namesIn = (folder: string) => $.fs.list(folder).then(list => list.map(entry => entry.name), () => null)
+  const all = await namesIn(home)
+  if (all) return all.includes('bin') ? namesIn(`${home}/bin`) : []
+  const drive = /^(?:\/\/[^/]+\/[^/]+|[a-z]:|)(?=\/)/i.exec(home)?.[0]
+  const isThere = (path: string) => $.fs.exists(path).catch(() => null)
 
-  return { folder, names, others: all.length - names.length }
+  return drive !== undefined && (await isThere(`${drive}/`)) && (await isThere(home)) === false ? [] : null
 }
+
+/** The programs moved aside in the core's folder, and how much else lies there; `isRead`: whether it could be told. */
+async function leftPrograms($: EngineInterface): Promise<{ folder: string; names: string[]; others: number; isRead: boolean }> {
+  const home = await coreHome($)
+  const all = await programFiles($, home)
+  const names = (all ?? []).filter(name => LEFT_PROGRAM.test(name))
+
+  return { folder: `${home}/bin`, names, others: (all?.length ?? 0) - names.length, isRead: !!all }
+}
+
+/**
+ * A folder on the network whose path cmd.exe takes as one, and as it is: letters and digits of any script, and what is
+ * named here. Nothing puts quotes round a path but for a space or a tab in it, and cmd.exe cuts one at other blanks too
+ * (an ideographic space, a no-break space): the first half may be a folder of the person's, whose files `del` would
+ * delete. So what is not known to be safe is not run (T-174).
+ */
+const PLAIN_FOR_CMD = /^[\p{L}\p{M}\p{N}\\/ ._$-]+$/u
 
 /**
  * Deletes what Windows would not as setup was removed, a program still in use then (T-167): at the start of a session,
  * for the one that used it has mostly ended by then. What is still in use stays for the next time. By cmd.exe's own `del`,
  * run in that folder: not every Claude Code the mod runs in lets it delete a file. cmd.exe cannot be in a folder on the
- * network, and would take a bare name from Windows' own: there it is given the full path, unless it would read more in it.
+ * network, and would take a bare name from Windows' own: there it is given the full path, if that is plain (PLAIN_FOR_CMD).
+ * Where the folder cannot be read now, the next session looks again. Claude Code (2.1.328 and 2.1.358, as measured) lets a mod
+ * read none by a `\\server\share` path, so there it stays; one by a drive's letter is cleared as any other.
  */
 export async function clearLeftPrograms($: EngineInterface): Promise<void> {
   if ((await $.store.get(PROGRAM_LEFT_KEY).catch(() => null)) !== true) return
   const root = (await $.env.get('SystemRoot'))?.trim()
   if (!root || !isPlainProgram(root)) return
   const cmd = `${root.replace(/[\\/]+$/, '')}\\System32\\cmd.exe`
-  const { folder, names } = await leftPrograms($)
+  const { folder, names, isRead } = await leftPrograms($)
   const isRemote = /^[\\/]{2}/.test(folder)
-  if (isRemote && /[&|<>^%!"*?,;=]/.test(folder)) return
+  if (!isRead || (names.length && isRemote && !PLAIN_FOR_CMD.test(folder))) return
   const full = (name: string) => `${folder}/${name}`.replace(/\//g, '\\')
   const run = (args: string[], cwd: string) => $.process.run([cmd, '/d', '/c', ...args], { cwd: isRemote ? root : cwd, timeoutMs: 10_000 }).catch(() => null)
   if (names.length) await run(['del', '/f', '/q', ...(isRemote ? names.map(full) : names)], folder)
   const now = await leftPrograms($)
-  if (now.names.length) return
+  if (!now.isRead || now.names.length) return
   // An empty folder only: rmdir takes no other.
   if (names.length && !now.others) await run(['rmdir', isRemote ? folder.replace(/\//g, '\\') : 'bin'], folder.slice(0, folder.lastIndexOf('/')))
   await $.store.delete(PROGRAM_LEFT_KEY).catch(() => undefined)

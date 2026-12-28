@@ -26,7 +26,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Automatic updates turned off in another window in the first seconds of a download: the download of the program is not begun any more. One that is well under way still runs to its end, and is not used (T-174)
 - The list of checksums a download is checked against is taken only from GitHub's own hosts, also where it is redirected, as was so for the program itself. This needs a Claude Code that lets a mod follow redirects by itself; an older one still follows them (T-174)
 - With a git older than 2.31, the desktop board's own warning about the push check is right too; and on Windows with a hooks folder written without its drive, such as `/hooks` (T-174)
-- On Windows with the core's folder on a network path, the program left by **Remove setup** is deleted at a later start there too (T-174)
+- On Windows with the core's folder on a drive that is not there as a session starts, the program left by **Remove setup** is not forgotten any more: a later start tries again (T-174)
 - Where the git alias `pm` is your own and the web board cannot be opened, the board says to ask the PM, not to run `git pm open`, which there runs yours (T-174)
 - A work item's title that the desktop app cuts because its letters are wide, such as one in capitals, is there in full once you open the item (T-183)
 - For screen readers, the arrow of each work item says which item's details it shows or hides (T-183)

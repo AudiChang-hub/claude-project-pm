@@ -60,7 +60,17 @@ type World = {
   left: string[]
   /** Whether the program left there is still in use. */
   isInUse: boolean
+  /** The drive this path begins with is not there: nothing below it can be read. */
+  offline?: string
+  /** This drive goes offline with the first thing cmd.exe is asked. */
+  goesOffAt?: string
 }
+
+/**
+ * What cmd.exe makes of the paths after `del /f /q`: Claude Code puts quotes round one with a space or a tab, and cmd.exe
+ * cuts the others at each of these too (measured with the real one, over every character).
+ */
+const cutByCmd = (args: readonly string[]) => args.flatMap(one => (/[ \t]/.test(one) ? [one] : one.split(/[,;=\u0085\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/)))
 
 function world(on: On, given: Partial<World> = {}): World {
   const w: World = { files: new Map(), store: new Map(), ran: [], fetched: [], hooksPath: [], nullDevice: '//./NUL', isOldGit: false, notes: [], left: [], isInUse: true, ...given }
@@ -102,7 +112,8 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return text
   }
-  on('fs.exists', ($, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  const isOff = (path: string) => !!w.offline && norm(path).toLowerCase().startsWith(w.offline.toLowerCase())
+  on('fs.exists', ($, e) => ({ value: !isOff(e.path) && (files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path).replace(/\/+$/, '')}/`))) }))
   on('fs.read', ($, e) => {
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
     const text = textOf(e.path)
@@ -122,6 +133,7 @@ function world(on: On, given: Partial<World> = {}): World {
   })
   on('fs.list', ($, e) => {
     const dir = `${norm(e.path)}/`
+    if (isOff(e.path) || (dir.includes('/.project-pm/') && ![...files.keys()].some(k => k.startsWith(dir)))) return { deny: `ENOENT ${e.path}` } as never
     const names = new Map([...files.keys()].filter(k => k.startsWith(dir)).map(k => [k.slice(dir.length).split('/')[0]!, k.slice(dir.length).includes('/')]))
 
     return { value: [...names].map(([name, isFolder]) => ({ name, kind: isFolder ? ('directory' as const) : ('file' as const), size: 1, mtimeMs: 1, isLink: false })) } as never
@@ -168,7 +180,14 @@ function world(on: On, given: Partial<World> = {}): World {
       return answer(0, '200 ')
     }
     if (argv[0] === CMD) {
-      if (argv[3] === 'del' && !w.isInUse) for (const name of argv.slice(6)) files.delete(name.startsWith('\\\\') ? norm(name) : `${cwd}/${name}`)
+      w.offline ??= w.goesOffAt
+      if (argv[3] === 'del' && !w.isInUse)
+        for (const name of cutByCmd(argv.slice(6))) {
+          const path = name.startsWith('\\\\') ? norm(name) : `${cwd}/${name}`
+          files.delete(path)
+          // Of a folder it deletes the files in it.
+          for (const file of [...files.keys()]) if (file.startsWith(`${path}/`) && !file.slice(path.length + 1).includes('/')) files.delete(file)
+        }
 
       return answer(0)
     }
@@ -209,6 +228,29 @@ const paneOf = async ($: Parameters<TestBody>[0]) => {
 }
 type Ui = Awaited<ReturnType<typeof paneOf>>
 const verbs = (w: World) => w.ran.map(({ argv }) => (argv[0] === CURL ? 'curl' : argv[0] === CMD ? argv.slice(3).join(' ') : argv.slice(1).join(' ')))
+
+/** The core's folder at `home`, with the program that was left in it and the mark that says so. */
+const leftAt = (home: string, more: [string, string][] = []) => ({
+  home,
+  files: new Map([[`${home}/install-log.json`, NOTHING_SET_UP], [`${home}/bin/${LEFT}`, PROGRAM], ...more] as [string, string][]),
+  store: new Map<string, unknown>([[`wasSetUp:${KEY}`, true], ['programLeft', true]]),
+  isInUse: false,
+})
+
+// cmd.exe cuts a path at the first of these, and nothing puts quotes round it: the first half may be a folder of the
+// person's. The others it may read in its own way. Nothing is run for either; the file stays, and the mark (T-174).
+const CUTS = [',', ';', '=', ...[0x85, 0xa0, 0x1680, 0x180e, 0x2000, 0x2003, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000].map(code => String.fromCodePoint(code)), ' (old) \u3000']
+const UNSURE = ['(', ')', "'", '`', '!', '^', '%', '@', '~', '{', '\t', '\u0001', '\u200b', '\ufeff', '\uffe5']
+for (const one of [...CUTS, ...UNSURE])
+  kitTest(`T-174: on a network path with ${[...one].map(c => `U+${c.codePointAt(0)!.toString(16).padStart(4, '0')}`).join(' ')} in it cmd.exe is not run, and the files of a folder beside it stay`, { timeoutMs: 60_000 }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const home = `//nas/share/acme${one}shop/.project-pm`
+    const beside = '//nas/share/acme/plans.txt'
+    const w = world(on, leftAt(home, [[beside, 'Acme plans']]))
+    await $.session.start(START)
+    await pass(clock, 3)
+    expect([w.ran, w.files.has(beside), w.files.has(`${home}/bin/${LEFT}`), w.store.get('programLeft')]).toEqual([[], true, true, true])
+  })
 
 for (const lang of ['zh-TW', 'en'] as const) {
   const isEn = lang === 'en'
@@ -398,6 +440,47 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, 3)
     expect([w.ran, w.store.get('programLeft')]).toEqual([[], true])
   })
+
+  for (const home of ['//nas/共用資料/壓克力 商店/.project-pm', '//nas/share$/Zoë_ёж-𠮷2/.project-pm', '//nas/ショップ/.project-pm'])
+    test(`T-174: a network path in any script is cleared as ever: ${home}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, leftAt(home))
+      await $.session.start(START)
+      await pass(clock, 3)
+      expect(verbs(w)).toEqual([`del /f /q ${home.replace(/\//g, '\\')}\\bin\\${LEFT}`, `rmdir ${home.replace(/\//g, '\\')}\\bin`])
+      expect(w.store.get('programLeft')).toBe(undefined)
+    })
+
+  for (const [home, drive] of [['//nas/acme/.project-pm', '//nas/'], ['Z:/acme/.project-pm', 'Z:/']] as const)
+    test(`T-174: a drive that is not there as a session starts (${drive}): the mark stays, and the next start tries again`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { ...leftAt(home), offline: drive })
+      await $.session.start(START)
+      await pass(clock, 3)
+      // The mark is what the next start goes by (above).
+      expect([w.ran, w.files.has(`${home}/bin/${LEFT}`), w.store.get('programLeft')]).toEqual([[], true, true])
+    })
+
+  test('T-174: the drive goes as the program is deleted: whether it went is not known, and the next start looks again', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { ...leftAt('//nas/acme/.project-pm'), goesOffAt: '//nas/' })
+    await $.session.start(START)
+    await pass(clock, 3)
+    expect([verbs(w).length, w.store.get('programLeft')]).toEqual([1, true])
+  })
+
+  for (const [what, home, files] of [
+    ['the folder is empty or gone', '//nas/acme/.project-pm', [['//nas/acme/.project-pm/install-log.json', NOTHING_SET_UP]]],
+    ['the core folder is gone from a drive that is there', '//nas/acme/.project-pm', [['//nas/acme/plans.txt', 'Acme plans']]],
+    ['the core folder is gone from this computer', 'C:/home/.project-pm', []],
+  ] as [string, string, [string, string][]][])
+    test(`T-174: ${what}: nothing is left to do, and no later start looks again`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { ...leftAt(home), files: new Map(files) })
+      await $.session.start(START)
+      await pass(clock, 3)
+      expect([w.ran, w.store.get('programLeft')]).toEqual([[], undefined])
+    })
 
   test('only a program moved aside is ever deleted, and nothing without a removal that left one', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
