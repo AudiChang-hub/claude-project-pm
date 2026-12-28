@@ -63,6 +63,9 @@ type World = {
   isStoreShut: { read?: boolean; write?: boolean }
   /** Holds the store's answers back until it resolves. */
   until?: Promise<void>
+  /** The core's program, downloaded before: its name. */
+  download?: string
+  emptied: string[]
   fetched: string[]
   logs: string[]
   toasts: string[]
@@ -70,7 +73,7 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { store: new Map(), rows: null, deny: null, platform: 'windows', isStoreShut: {}, fetched: [], logs: [], toasts: [], started: [], ...given }
+  const w: World = { store: new Map(), rows: null, deny: null, platform: 'windows', isStoreShut: {}, emptied: [], fetched: [], logs: [], toasts: [], started: [], ...given }
   const store = new Shelf(w.store)
   w.store = store
   const files = new Map<string, string>([
@@ -153,11 +156,12 @@ function world(on: On, given: Partial<World> = {}): World {
   on('fs.read', ($, e) => ({ value: textOf(e.path) }))
   on('fs.write', ($, e) => {
     files.set(norm(e.path), e.text)
+    if (e.path.endsWith('.exe') && !e.text) w.emptied.push(norm(e.path))
 
     return { value: undefined }
   })
   on('fs.stat', ($, e) => ({ value: { kind: 'file' as const, size: textOf(e.path).length, mtimeMs: 1, isLink: false } }))
-  on('fs.list', () => ({ value: [] }))
+  on('fs.list', ($, e) => ({ value: w.download && norm(e.path).endsWith('/data/project-pm/core') ? [{ name: w.download, kind: 'file' as const, size: 9, mtimeMs: 1, isLink: false }] : [] }))
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
 
@@ -697,6 +701,21 @@ test('the first thing after a reload is an agent of the PM’s: it is given the 
   await $.agent.spawn({ tool_use_id: 'call-1', prompt: 'Look', description: 'T-01 Look', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-6', background: true, fork: false } as never)
   expect(prompt).toContain('one thing a commit')
 })
+
+for (const isLoadedOn of [false, true]) {
+  test(`the store cannot be read, and the mod was loaded with automatic updates ${isLoadedOn ? 'on' : 'off'}: a download kept is left alone`, { autoUpdate: isLoadedOn }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { isStoreShut: { read: true }, store: new Map([['option.autoUpdate', true]]), download: 'auto-local_gone-project-pm-1.2.0.exe' })
+    await $.session.start(START)
+    await pass(clock, 20 * MINUTE)
+    expect(w.emptied).toEqual([])
+    // Read again, it goes by what is kept there: off now, it is emptied.
+    w.store.set('option.autoUpdate', false)
+    w.isStoreShut.read = false
+    await pass(clock, 20 * MINUTE)
+    expect(w.emptied.length).toBeGreaterThan(0)
+  })
+}
 
 kitTest('T-170: with the options as they come, nothing is kept in the store for them, and the board downloads nothing', { timeoutMs: 60_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })

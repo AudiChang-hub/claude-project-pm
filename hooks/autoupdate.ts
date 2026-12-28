@@ -160,7 +160,8 @@ async function putAway($: EngineInterface, last: AutoUpdate | null = null, isJus
   const held = await read($, auto)
   for (const one of [held, last]) if (one) await keepOnCard($, one.project, leftOf(one))
   // A window loaded while they were off may come here after they are on again: what is asked by then is new.
-  if (isJustOff || isOn || !(await isSavedOn($, 'autoUpdate'))) await dropQuestions($, [held, last].flatMap(one => (one ? [one.project] : [])))
+  // While that is not known, it stays asked.
+  if (!isStoreUnread && (isJustOff || isOn || !(await isSavedOn($, 'autoUpdate')))) await dropQuestions($, [held, last].flatMap(one => (one ? [one.project] : [])))
   if (held) await update($, auto, () => null)
 }
 
@@ -641,6 +642,12 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
   try {
     const now = await $.clock.now()
     if (now < nextLook) return
+    // Off as it was loaded says nothing of what is saved: while that is not known, nothing is put away.
+    if (!isOn && !(await isStillOn($)) && isStoreUnread) {
+      nextLook = now + SOON_MS
+
+      return
+    }
     if (!isOn) {
       nextLook = now + LOOK_MS
       await putAway($)
@@ -655,7 +662,7 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
     // Turned off in another window: this one's card says so too.
     if (!(await isStillOn($))) {
       // Not known, for now: nothing is begun, and nothing put away.
-      if (isStoreUnread) return
+      if (isStoreUnread) return void (nextLook = now + SOON_MS)
       await show($, null)
       await clearAll($)
 
@@ -663,7 +670,7 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
     }
     const wait = await look($, self, now)
     nextLook = (await $.clock.now()) + wait
-    if (!isAutoUpdateOn()) await clearAll($)
+    if (!isAutoUpdateOn() && !isStoreUnread) await clearAll($)
   } finally {
     isLooking = false
   }
