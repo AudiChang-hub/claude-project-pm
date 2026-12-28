@@ -55,9 +55,11 @@ export function barSvg(percent: number, hex: string, cells: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="6" viewBox="0 0 ${width} 6" preserveAspectRatio="none"><rect width="${width}" height="6" rx="3" fill="#808080" fill-opacity=".28"/><rect width="${filled}" height="6" rx="3" fill="${hex}"/></svg>`
 }
 
-/** A switch as a picture: which way it stands is in its place and its color, and in the words of its button. */
-const switchSvg = (isOn: boolean) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="20" viewBox="0 0 36 20"><rect width="36" height="20" rx="10" fill="${isOn ? '#1f8a55' : '#7a7a7a'}"/><circle cx="${isOn ? 26 : 10}" cy="10" r="7.5" fill="#ffffff"/></svg>`
+/** A switch in words, for a Button takes no picture: the knob is at the side it stands at, on a color that reads with white. */
+const SWITCH = { on: '#1a7a4a', off: '#6b6b6b' }
+
+/** A space that stays: at the ends of a button's words it is part of what can be pressed. */
+export const GAP = '\u00a0'
 
 export function partsOf($: EngineInterface, e: SiteInput) {
   const els = $.ui.resolve(e)
@@ -109,24 +111,20 @@ export function partsOf($: EngineInterface, e: SiteInput) {
     </Box>
   )
 
+  // A Button holds words alone, never a Box or a picture: Claude Code 2.1.328 draws none of the page otherwise.
+
   /** What a person closed by default: its name, how many are in it, and what of them should be known while it is closed. */
   const fold = (key: string, title: string, notes: { text: string; color?: string }[], isOpen: boolean, onPress: () => unknown) => (
-    <Button key={key} plain onPress={onPress}>
-      <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" columnGap="sm" width={columns} paddingY="xs">
-        <Box flexShrink={0}>
-          <Text>{`${isOpen ? '▾' : '▸'} ${title}`}</Text>
-        </Box>
-        <Box flexShrink={1}>
-          <Text size="caption" tabular wrap="wrap">
-            {notes.map((note, i) => (
-              <Text key={`${key}:${i}`} color={note.color} dimColor={!note.color}>
-                {`${i ? t('items.joiner') : ''}${note.text}`}
-              </Text>
-            ))}
+    <Box key={`place:${key}`} width={columns} paddingY="xs">
+      <Button key={key} plain onPress={onPress}>
+        <Text>{`${isOpen ? '▾' : '▸'} ${title}`}</Text>
+        {notes.map((note, i) => (
+          <Text key={`${key}:${i}`} size="caption" color={note.color} dimColor={!note.color} tabular>
+            {`${i ? t('items.joiner') : '　'}${note.text}`}
           </Text>
-        </Box>
-      </Box>
-    </Button>
+        ))}
+      </Button>
+    </Box>
   )
 
   /** One line of a page: what it is, and at its right what it is at or what to press. */
@@ -139,17 +137,17 @@ export function partsOf($: EngineInterface, e: SiteInput) {
     </Box>
   )
 
-  /** A switch: a picture on the desktop, 開 or 關 in brackets on the terminal. Its button says which one, and how it stands. */
+  /** A switch: a knob on a colored ground on the desktop, 開 or 關 in brackets on the terminal. Its button says which one, and how it stands. */
   const switchButton = (key: string, name: string, isOn: boolean, onPress: () => unknown) => {
     const now = t(isOn ? 'settings.on' : 'settings.off')
-    const picture = svg(`${key}:picture`, switchSvg(isOn), now, { width: 36, height: 20 })
+    if (!Svg) return <Button key={key} label={now} onPress={onPress} />
 
-    return picture ? (
+    return (
       <Button key={key} plain label={t('settings.switch', { name, now })} onPress={onPress}>
-        <Box>{picture}</Box>
+        <Text weight="semibold" color="#ffffff" backgroundColor={isOn ? SWITCH.on : SWITCH.off}>
+          {(isOn ? ['', now, '', '●', ''] : ['', '●', '', now, '']).join(GAP)}
+        </Text>
       </Button>
-    ) : (
-      <Button key={key} label={now} onPress={onPress} />
     )
   }
 

@@ -11,7 +11,7 @@ const SIDES: Record<string, string[]> = { paddingX: ['padding-left', 'padding-ri
 const FLEX: Record<string, string> = { flexDirection: 'flex-direction', flexGrow: 'flex-grow', flexShrink: 'flex-shrink', flexWrap: 'flex-wrap', alignItems: 'align-items', justifyContent: 'justify-content' }
 const KNOWN: Record<string, string[]> = {
   Box: [...Object.keys(SIDES), ...Object.keys(FLEX), 'width', 'backgroundColor', 'borderStyle', 'borderColor', 'borderDimColor'],
-  Text: ['size', 'weight', 'bold', 'color', 'dimColor', 'mono', 'tabular', 'wrap'],
+  Text: ['size', 'weight', 'bold', 'color', 'backgroundColor', 'dimColor', 'mono', 'tabular', 'wrap'],
   Button: ['label', 'plain', 'dimColor', 'variant', 'onPress'],
   Link: ['href'],
   Svg: ['source', 'alt', 'width', 'height', 'isInteractive'],
@@ -39,7 +39,9 @@ function box(p: Element['props'], inside: string): string {
 function text(p: Element['props'], inside: string, isInText: boolean): string {
   const names = [p.size, (p.weight === 'semibold' || p.bold) && 'semibold', p.weight === 'medium' && 'medium', p.dimColor && !p.color && 'dim', p.mono && 'mono', p.tabular && 'tabular', !isInText && (String(p.wrap).startsWith('truncate') ? 'cut' : 'wrap')]
 
-  return styled(isInText ? 'span' : 'div', names.filter(Boolean).join(' '), p.color ? [`color:${color(p.color)}`] : [], inside)
+  const styles = [p.color && `color:${color(p.color)}`, p.backgroundColor && `background:${color(p.backgroundColor)}`].filter(Boolean) as string[]
+
+  return styled(isInText ? 'span' : 'div', names.filter(Boolean).join(' '), styles, inside)
 }
 
 export function toHtml(one: unknown, isInText = false): string {
@@ -54,10 +56,10 @@ export function toHtml(one: unknown, isInText = false): string {
 
     return `<img alt="${escape(String(p.alt ?? ''))}" style="${size.join(';')}" src="data:image/svg+xml;base64,${btoa(String.fromCharCode(...new TextEncoder().encode(String(p.source))))}">`
   }
-  const isText = type === 'Text' || type === 'Link'
-  // A button with a layout of its own shows that, and its label is only read out; any other shows its label.
-  const isLayout = type === 'Button' && [children].flat(3).some(child => !!child && typeof child === 'object')
-  if (type === 'Button' && !isLayout) return styled('span', p.plain ? `plain${p.dimColor ? ' dim' : ''}` : `button ${p.variant ?? 'secondary'}`, [], escape(String(p.label ?? '')))
+  const isText = type === 'Text' || type === 'Link' || type === 'Button'
+  // A button that holds Texts shows them in one line, and its label is only read out; any other shows its label.
+  const isHolding = type === 'Button' && [children].flat(3).some(child => !!child && typeof child === 'object')
+  if (type === 'Button' && !isHolding) return styled('span', p.plain ? `plain${p.dimColor ? ' dim' : ''}` : `button ${p.variant ?? 'secondary'}`, [], escape(String(p.label ?? '')))
   const inside = toHtml(children, isText)
   if (type === 'Text') return text(p, inside, isInText)
   if (type === 'Link') return styled('span', 'link', [], inside)

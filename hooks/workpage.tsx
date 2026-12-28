@@ -27,6 +27,7 @@ import { HOLD_BELOW } from './power'
 import { isAutoUpdateOn } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import type { PaneInputs, PaneModel } from './boardmodel'
+import { clipCells } from './bandwords'
 import { STEP_LOOK } from './paneparts'
 import type { Parts } from './paneparts'
 
@@ -120,7 +121,7 @@ export async function readWorkFacts($: EngineInterface, now: number): Promise<Wo
 }
 
 export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, model: PaneModel, facts: WorkFacts) {
-  const { Box, Text, Button, Link, bar, line, heading, fold, columns } = parts
+  const { Box, Text, Button, Link, bar, line, heading, fold, columns, isTerminal } = parts
   const { self, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
   const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank } = model
   const { asking, working, detail } = facts
@@ -270,43 +271,51 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const { owner, agent, text, time, isKnown } = ownerOf(item, project)
     const qa = qaOfItem(item, project)
     const isOpen = facts.row === key
+    const mark = isOpen ? '▾' : '▸'
+    // Cut here, for how a button cuts its words is the surface's own; the row's details have all of it.
+    const title = clipCells(item.text, columns - 6)
     // A limit says when it resets, as its session's status does.
     const word = step === 'limit' && owner ? labelOf(owner, 'limit') : t(`work.step.${step}` as MessageKey)
 
     return (
       <Box key={`item:${key}`} flexDirection="column" rowGap="xs" paddingY="xs">
-        <Button key={`ledger:${key}`} plain onPress={() => toggleRow(key)}>
-          <Box flexDirection="column" rowGap="xs" width={columns}>
-            <Box flexDirection="row" justifyContent="space-between" alignItems="center" columnGap="sm">
-              <Box flexGrow={1} flexShrink={1}>
-                <Text wrap={isOpen ? 'wrap' : 'truncate-end'}>{item.text}</Text>
-              </Box>
-              {step !== 'unassigned' && (
-                <Box flexShrink={0}>
-                  <Text weight="semibold" tabular>
-                    {`${percent}%`}
-                  </Text>
-                </Box>
-              )}
-            </Box>
-            {step !== 'unassigned' && bar(`bar:${key}`, percent, look)}
-            <Box flexDirection="row" justifyContent="space-between" alignItems="center" columnGap="sm">
-              <Box flexShrink={1}>
-                <Text size="caption" wrap="truncate-end">
-                  <Text color={step === 'unassigned' ? undefined : look.color} dimColor={step === 'unassigned'}>
-                    {word}
-                  </Text>
-                  {time && <Text dimColor>{`${t('items.joiner')}${time}`}</Text>}
-                </Text>
-              </Box>
-              <Text size="caption" dimColor>
-                {isOpen ? '▾' : '▸'}
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" columnGap="sm" width={columns}>
+          <Box flexGrow={1} flexShrink={1}>
+            <Button key={`ledger:${key}`} plain label={item.text} onPress={() => toggleRow(key)}>
+              <Text wrap="truncate-end">{title}</Text>
+            </Button>
+          </Box>
+          {step !== 'unassigned' && (
+            <Box flexShrink={0}>
+              <Text weight="semibold" tabular>
+                {`${percent}%`}
               </Text>
             </Box>
+          )}
+        </Box>
+        {step !== 'unassigned' && bar(`bar:${key}`, percent, look)}
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" columnGap="sm" width={columns}>
+          <Box flexShrink={1}>
+            <Text size="caption" wrap="truncate-end">
+              <Text color={step === 'unassigned' ? undefined : look.color} dimColor={step === 'unassigned'}>
+                {word}
+              </Text>
+              {time && <Text dimColor>{`${t('items.joiner')}${time}`}</Text>}
+            </Text>
           </Box>
-        </Button>
+          {isTerminal ? (
+            <Text dimColor>{mark}</Text>
+          ) : (
+            <Button key={`mark:${key}`} plain label={isOpen ? t('pane.detailHide') : t('pane.detailShow')} onPress={() => toggleRow(key)}>
+              <Text size="caption" dimColor>
+                {mark}
+              </Text>
+            </Button>
+          )}
+        </Box>
         {isOpen &&
           opened(`open:${key}`, [
+            title !== item.text && said(`title:${key}`, item.text),
             <Text key={`owner:${key}`} size="footnote" color={isKnown || !item.owner ? undefined : 'warning'} wrap="wrap">
               {`${itemCode(item.id)}　${text}`}
             </Text>,
@@ -327,15 +336,15 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   const otherRow = (id: string, key: string, name: string, state: string, color: string, time: string, button: unknown, below: unknown) => (
     <Box key={key} flexDirection="column" rowGap="xs">
       <Box flexDirection="row" alignItems="center" justifyContent="space-between" columnGap="sm">
-        <Button key={`row:${id}`} plain onPress={() => toggleRow(id)}>
-          <Box flexDirection="column" width={columns - 8}>
-            <Text wrap="truncate-end">{name}</Text>
-            <Text size="caption" wrap="truncate-end">
-              <Text color={color}>{state}</Text>
-              <Text dimColor>{`${t('items.joiner')}${time}`}</Text>
-            </Text>
-          </Box>
-        </Button>
+        <Box flexDirection="column" width={columns - 8}>
+          <Button key={`row:${id}`} plain label={name} onPress={() => toggleRow(id)}>
+            <Text wrap="truncate-end">{clipCells(name, columns - 8)}</Text>
+          </Button>
+          <Text size="caption" wrap="truncate-end">
+            <Text color={color}>{state}</Text>
+            <Text dimColor>{`${t('items.joiner')}${time}`}</Text>
+          </Text>
+        </Box>
         {button as never}
       </Box>
       {below as never}

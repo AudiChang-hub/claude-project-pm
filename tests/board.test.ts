@@ -10,6 +10,7 @@ import { closeNotice, say, unsay } from '../hooks/notice'
 import { needRank } from '../hooks/progress'
 import { NO_SETUP } from '../hooks/setup'
 import { KEY, MINUTE, NOW, PATH, acmeState, agent, every, item, pretend, report, textOf, track } from './acme'
+import type { Drawn } from './acme'
 
 const LANGS = ['zh-TW', 'en'] as const
 const SURFACES = ['desktop', 'terminal'] as const
@@ -113,6 +114,38 @@ test('all projects: one part for each, set out alike, and no part of setup (T-17
   await settings.press('tab:usage')
   expect((await p.pane()).words()).toContain(t('usage.onlyProject'))
 })
+
+// ── Buttons, as the oldest Claude Code the README names draws them ──
+
+/** What a Button holds that Claude Code 2.1.328 refuses, with the whole page: anything but words and Text, at any depth. */
+const strays = (all: Drawn[]) =>
+  all.filter(one => one.type === 'Button').flatMap(button => every(button.children).filter(one => one.type !== 'Text').map(one => `${button.props?.key} holds <${one.type}>`))
+
+for (const surface of ['desktop', 'terminal'] as const)
+  test(`no button of the board or the band holds anything but words, whatever is open (T-179, ${surface})`, async () => {
+    const set = (more: object) => ({ setup: { ...NO_SETUP, project: KEY, ...more } })
+    const cases: [string, State][] = [
+      ['work', {}],
+      ['work, all open', { openRow: `${KEY}:10`, openFolds: [`waiting:${KEY}`, `others:${KEY}`], confirm: 's_tax' }],
+      ['an agent’s work', { openRow: `${KEY}:11` }],
+      ['all projects', { scope: 'all' }],
+      ['new version', { newVersion: { latest: '1.12.0', current: '1.11.0' }, updateSteps: { copied: 'ask', isCopied: true } }],
+      ['usage', { paneTab: 'usage' }],
+      ['settings', { paneTab: 'settings', webHelp: true, notice: { tone: 'good', text: 'Acme' } }],
+      ['settings, updates asked', { paneTab: 'settings', confirm: 'setup:auto' }],
+      ['settings, removal asked', { paneTab: 'settings', confirm: 'setup:remove' }],
+      ['first setup', { paneTab: 'settings', ...set({ phase: 'ready', changes: ['CLAUDE.md'] }) }],
+      ['failed setup', { paneTab: 'settings', ...set({ phase: 'failed', error: 'offline' }) }],
+      ['not a PM', { me: { ...(acmeState().me as object), id: 's_letter', isPm: false } }],
+      ['band open', { isBandOpen: true }],
+    ]
+    for (const [name, more] of cases) {
+      const p = pretend({ ...acmeState(), ...more })
+      const all = [...(await p.pane({ surface })).all, ...(await p.band({ surface })).all]
+      expect(all.filter(one => one.type === 'Button').length).toBeGreaterThan(3)
+      expect([name, ...strays(all)]).toEqual([name])
+    }
+  })
 
 // ── What needs the person ──
 

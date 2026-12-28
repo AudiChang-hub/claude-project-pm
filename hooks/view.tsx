@@ -11,7 +11,8 @@ import { t } from './messages'
 import { closeNotice, shownNotice } from './notice'
 import { blockedText } from './projectfile'
 import { paneModel, readPaneInputs } from './boardmodel'
-import { FILL, partsOf } from './paneparts'
+import { cellsOf } from './bandwords'
+import { FILL, GAP, partsOf } from './paneparts'
 import type { PaneInput } from './paneparts'
 import { readWorkFacts, workPage } from './workpage'
 import { usagePage } from './usagepage'
@@ -94,19 +95,22 @@ export async function renderPane($: EngineInterface, e: PaneInput) {
     const waits = one === 'work' && !isOn ? work.asks.length : 0
     if (isTerminal) return <Button key={`tab:${one}`} variant={isOn ? 'primary' : 'secondary'} label={`${nameOf(one)}${waits ? ` ${waits}` : ''}`} onPress={() => show(one)} />
 
+    const cells = Math.floor((columns - 2) / TABS.length)
+    const edge = GAP.repeat(Math.max(1, Math.floor((cells - cellsOf(nameOf(one)) - 2) * 0.75)))
+
     return (
-      <Button key={`tab:${one}`} plain label={isOn ? t('tab.here', { name: nameOf(one) }) : waits ? t('tab.asks', { name: nameOf(one), n: waits }) : nameOf(one)} onPress={() => show(one)}>
-        <Box width={Math.floor((columns - 2) / TABS.length)} justifyContent="center" paddingY="xs" backgroundColor={isOn ? '#80808047' : undefined}>
+      <Box key={`place:tab:${one}`} width={cells} justifyContent="center" paddingY="xs" backgroundColor={isOn ? '#80808047' : undefined}>
+        <Button key={`tab:${one}`} plain label={isOn ? t('tab.here', { name: nameOf(one) }) : waits ? t('tab.asks', { name: nameOf(one), n: waits }) : nameOf(one)} onPress={() => show(one)}>
           <Text weight={isOn ? 'semibold' : undefined} dimColor={!isOn}>
-            {nameOf(one)}
+            {`${edge}${nameOf(one)}${waits ? '' : edge}`}
           </Text>
           {waits > 0 && (
             <Text color="warning" weight="semibold" tabular>
-              {` ${waits}`}
+              {` ${waits}${edge}`}
             </Text>
           )}
-        </Box>
-      </Button>
+        </Button>
+      </Box>
     )
   }
 
