@@ -384,6 +384,8 @@ export const register: Register = (on, options) => {
   // What the PM's agent is told beside its task: how to report, where to write the rest, and the guidelines; a QA
   // agent ("T-12 QA") also the checklist. One that only reads has no detail file: its reply holds the rest.
   on('agent.spawn', async ($, e, next) => {
+    // An agent may be the first thing this copy of the module hears of: the guidelines it is given, and the brief's language.
+    await readOptions($)
     if (e.parentAgentId !== undefined || e.workflow || !(await isPmCall($, undefined))) return next(e)
     const self = await read($, me)
     const isIsolated = !READ_ONLY_TYPES.includes(e.subagentType)

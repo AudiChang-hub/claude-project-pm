@@ -679,6 +679,25 @@ test('a row an organization holds and that cannot be set at all is said to be he
   expect(w.store.has('option.guidelines')).toBe(false)
 })
 
+test('the first thing after a reload is an agent of the PM’s: it is given the guidelines the store keeps', {}, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  world(on, { store: new Map([['option.guidelines', RULES]]) })
+  // Who the session is outlives the reload; what the store keeps is not read yet.
+  on('state.get', { plugin: 'project-pm', key: 'me' }, async ($, e, next) => {
+    const got = (await next(e)) as { value: object }
+
+    return { ...got, value: { ...got.value, value: { id: 'local_pm', isPm: true, projectKey: KEY, projectName: 'Acme Shop', projectPath: PROJECT } } } as never
+  })
+  let prompt = ''
+  on('agent.spawn', ($, e) => {
+    prompt = e.prompt
+
+    return { model: 'claude-opus-5-6' } as never
+  })
+  await $.agent.spawn({ tool_use_id: 'call-1', prompt: 'Look', description: 'T-01 Look', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-6', background: true, fork: false } as never)
+  expect(prompt).toContain('one thing a commit')
+})
+
 kitTest('T-170: with the options as they come, nothing is kept in the store for them, and the board downloads nothing', { timeoutMs: 60_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on)
