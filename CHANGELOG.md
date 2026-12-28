@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-28
+
 ### Fixed
 - **Remove setup** finishes on Windows while a Claude session is still open. That session runs the core's program, and Windows does not let such a file be deleted: the card said that the removal had not finished and to try again, which could not help. It now says that setup was removed, that the program file is still in use, and which folder you can delete once Claude is closed. You can also leave it: a session you start later tries again to delete it, and so does setting up again. Anything else that cannot be undone is still said to be a failure (T-167).
 - After **Remove setup** the board gets nothing ready and downloads nothing by itself, in that session or a later one: it says that the project is not set up, and **Set up** gets the program and lists the changes. It went straight on to getting the program again. A project that was never set up is as before (T-167).
