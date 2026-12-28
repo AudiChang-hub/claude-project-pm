@@ -11,10 +11,11 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
-import type { AutoUpdate, LostCheck, Notice, Setup, SetupError } from '../types'
+import type { AutoUpdate, LostCheck, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
+import { say, unsay } from './notice'
 import { hookMayTell, installedCoreVersion, isAllPutBack, isNews, isOlderVersion } from './coreversion'
 import { isTakenOut } from './pushhook'
 import { Sha256, fromBase64 } from './sha256'
@@ -22,7 +23,6 @@ import { isPlainProgram } from './webboard'
 
 export { installedCoreVersion, isOlderVersion }
 
-const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
 /** Setup before it is checked. */
 export const NO_SETUP: Setup = { phase: 'unknown', project: '', changes: [], notes: [], error: null, failed: [] }
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
@@ -869,6 +869,8 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
   if ((await read($, setup)).upgrade) await markApplied($, projectKey, places.version)
   // As the automatic update does (T-137). What a first setup's card said before the press is not said again: only what came up since (T-151).
   await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: news.filter(note => isNews(note) && (!!s.upgrade || !s.notes.includes(note))), error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  // Set up again after 移除設定: that it was removed is no longer so (T-178).
+  await unsay($, 'setup')
   // Claude Code may take the new server into this session too; when it does not, new sessions have it.
   await $.mcp.connect(CORE_SERVER).catch(() => undefined)
 }
@@ -913,7 +915,7 @@ async function removeRun($: EngineInterface, projectPath: string, projectKey: st
     notes.push(t('setup.programLater', { folder: folder.replace(/\//g, '\\') }))
   }
   if (!(await isMine())) return
-  await update($, notice, () => ({ tone: 'good', text: notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed') }))
+  await say($, 'setup', 'good', notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed'))
   // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167).
   await mine(() => removedCard(projectKey))
 }

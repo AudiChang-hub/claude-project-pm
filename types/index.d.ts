@@ -335,7 +335,8 @@ export type Me = {
   isPm: boolean
 }
 
-export type Notice = { tone: 'good' | 'bad'; text: string }
+/** What a press on the board came to. `topic`: what it is about, so that it goes once that stands otherwise (hooks/notice.ts); absent in one an older mod left. */
+export type Notice = { tone: 'good' | 'bad'; text: string; topic?: string }
 
 export type Scope = 'project' | 'all'
 
@@ -463,7 +464,14 @@ declare module 'claude-code' {
       busy: string | null
       notice: Notice | null
       isBandHidden: boolean
-      isEndedShown: boolean
+      /** The board's page on show: `work`, `usage` or `settings` (T-179); anything else is read as `work`. */
+      paneTab: string
+      /** The folded lists that are open, each `waiting:` or `others:` and its project's key (T-179); closed at first. */
+      openFolds: string[]
+      /** The one row that is open to its details: a work item, a session or an agent (T-179). */
+      openRow: string | null
+      /** The PM's band shows the creature large, with its growth and its body (T-179); small at first. */
+      isBandOpen: boolean
       /** A report's detail file shown open on its card: the session and the file's text. */
       detailShown: { id: string; text: string } | null
       /** The PM's agents, as its track holds them: drawn on its board. */

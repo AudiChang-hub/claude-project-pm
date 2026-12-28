@@ -190,6 +190,22 @@ const session = async ($: Engine, title: string, prompt = 'Go') => (await $.tool
 const pane = ($: Engine, surface: 'desktop' | 'terminal' = 'desktop') =>
   $.ui.mount({ plugin: 'project-pm', surface, component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never)
 type Pane = Awaited<ReturnType<typeof pane>>
+/** The board on its usage page (T-179): the quota, this computer, and where the last 7 days went. */
+const usagePage = async ($: Engine, surface: 'desktop' | 'terminal' = 'desktop') => {
+  const ui = await pane($, surface)
+  await ui.press({ key: 'tab:usage' })
+
+  return ui
+}
+/** How the mode stands, by its switch on the settings page (T-179); the page that was open is shown again. */
+const switchOf = async (ui: Pane, back: 'work' | 'usage' = 'usage') => {
+  await ui.press({ key: 'tab:settings' })
+  const label = String((await ui.find({ key: 'power:switch' }))?.props.label ?? '')
+  await ui.press({ key: `tab:${back}` })
+
+  return label
+}
+const [ON, OFF] = [() => t('settings.switch', { name: t('settings.power'), now: t('settings.on') }), () => t('settings.switch', { name: t('settings.power'), now: t('settings.off') })]
 const words = async (ui: Pane) => (await ui.findAll({ type: 'Text' })).map(one => String(one.text)).join('\n')
 
 /** A record for the PM, for local_s11's session, and for two agents of the PM's, one of them a QA of both items. */
@@ -220,11 +236,11 @@ for (const language of ['zh-TW', 'en'] as const) {
     // The second look, 29.2 s after the first: 27 s more of processor time, on 8 cores.
     w.power = computer(47, 'Discharging', '00:01:27')
     await clock.advance(POLL)
-    const ui = await pane($)
+    const ui = await usagePage($)
     setLang(language)
     const text = await words(ui)
-    for (const said of [t('usage.title'), t('usage.quota'), '62%', resetWords(five, NOW), '38%', resetWords(seven, NOW), t('usage.computer'), '47%', t('usage.onBattery'), '12%', t('usage.byClaude'), t('usage.where'), t('usage.estimate')]) expect(text).toContain(said)
-    expect(text).toContain(t('power.modeOff'))
+    for (const said of [t('usage.now'), t('usage.five_hour'), t('usage.seven_day'), t('usage.battery'), t('usage.cpu'), '62%', resetWords(five, NOW), '38%', resetWords(seven, NOW), '47%', t('usage.onBattery'), '12%', t('usage.byClaude'), t('usage.where'), t('usage.estimate')]) expect(text).toContain(said)
+    expect(await switchOf(ui)).toBe(OFF())
     expect(text).not.toContain(t('power.heldTitle'))
     // Of 9,000 tokens' worth: T-06 its agent's 4,400 and half the QA, T-11 its session's 700 and the other half, the PM's 1,900.
     const share = async (key: string) => (await ui.findAll({ key: `share:${key}` })).map(one => String(one.text)).join(' ')
@@ -233,7 +249,7 @@ for (const language of ['zh-TW', 'en'] as const) {
     expect(await share('pm:')).toContain('21%')
     expect(await share('other:')).toBe('')
     // Reading its context again: 3,000 of T-06's 5,400.
-    expect(text).toContain(t('usage.why', { name: 'T-06' }))
+    expect(text).toContain(t('usage.why', { name: 'Fix the checkout tax rounding' }))
     expect(text).toContain(t('usage.whyReread', { percent: 56 }))
     // The statistics hold figures and ids alone.
     expect(w.files.get(STATS)).not.toContain('tax')
@@ -248,9 +264,11 @@ test('what cannot be read is left out, never shown as 0 (T-159)', ZH, async ($, 
   await clock.advance(2_000 + 10 * 60_000)
   // A computer that answers nothing is not asked every time.
   expect(w.looks).toBe(1)
-  let ui = await pane($)
+  let ui = await usagePage($)
   setLang('zh-TW')
-  expect(await ui.find({ key: 'usage' })).toBeUndefined()
+  // Nothing read: said, with no figure at all.
+  expect(await words(ui)).toContain(t('usage.none'))
+  for (const key of ['five_hour', 'seven_day', 'battery', 'cpu']) expect(await ui.find({ key: `usage:${key}` })).toBeUndefined()
   expect(await ui.find({ key: 'shares' })).toBeUndefined()
   await ui.unmount()
   // A desktop computer has no battery: the processor alone. A quota window that started over since says nothing of now.
@@ -259,12 +277,12 @@ test('what cannot be read is left out, never shown as 0 (T-159)', ZH, async ($, 
   await clock.advance(20 * 60_000 + POLL)
   w.power = computer(null, '', '00:01:10')
   await clock.advance(2 * 60_000 + POLL)
-  ui = await pane($)
+  ui = await usagePage($)
   const text = await words(ui)
   expect(text).toContain(t('usage.cpu'))
   expect(text).toContain(t('usage.seven_day'))
   expect(text).not.toContain('80%')
-  for (const key of ['usage.battery', 'power.modeOff'] as const) expect(text).not.toContain(t(key))
+  expect(text).not.toContain(t('usage.battery'))
   await ui.unmount()
 })
 
@@ -273,8 +291,11 @@ test('a surface that draws no picture gets its bars as text (T-159)', ZH, async 
   world(on, { power: computer(50, 'Discharging') })
   await $.session.start(START)
   await clock.advance(2_000)
-  const ui = await pane($, 'terminal')
-  expect(await words(ui)).toContain('━━━━━─────')
+  const ui = await usagePage($, 'terminal')
+  // Half of it full, at whatever length the page has.
+  const bar = /(━+)(─+)/.exec(String((await ui.find({ key: 'usage:battery' }))?.text))
+  expect(bar?.[1]?.length).toBeGreaterThan(4)
+  expect(bar?.[1]?.length).toBe(bar?.[2]?.length)
   await ui.unmount()
 })
 
@@ -389,7 +410,8 @@ test('the person lets one dispatch through, and one alone; a dispatch that did n
   setLang('zh-TW')
   const ui = await pane($)
   let text = await words(ui)
-  for (const key of ['power.heldTitle', 'power.heldText', 'power.modeOn'] as const) expect(text).toContain(t(key))
+  for (const key of ['power.heldTitle', 'power.heldText'] as const) expect(text).toContain(t(key))
+  expect(await switchOf(ui, 'work')).toBe(ON())
   expect((await dispatch($, 'T-06 before')).deny).toBeDefined()
   await ui.press({ key: 'power:pass' })
   expect(await words(ui)).toContain(t('power.passing'))
@@ -408,9 +430,11 @@ test('the person lets one dispatch through, and one alone; a dispatch that did n
   expect(text).toContain(t('power.heldStill'))
   expect(text).not.toContain(t('power.heldTitle'))
   // Turned off from the board: nothing is held any more.
+  await ui.press({ key: 'tab:settings' })
   await ui.press({ key: 'power:switch' })
   expect(w.config).toEqual({ 'project-pm.powerSaving': false })
-  expect(await words(ui)).toContain(t('power.modeOff'))
+  expect(await switchOf(ui, 'work')).toBe(OFF())
+  expect(await words(ui)).not.toContain(t('power.heldStill'))
   expect((await dispatch($, 'T-06 off')).deny).toBeUndefined()
   await ui.unmount()
 })
@@ -518,7 +542,7 @@ test('turned off in another window, the mode holds nothing in this one, and its 
   expect(await held($, 'T-06 off')).toBe(false)
   let ui = await pane($)
   let text = await words(ui)
-  expect(text).toContain(t('power.modeOff'))
+  expect(await switchOf(ui)).toBe(OFF())
   expect(text).not.toContain(t('power.heldTitle'))
   await ui.unmount()
   // On again there: on here too, and without the hold there was.
@@ -530,8 +554,9 @@ test('turned off in another window, the mode holds nothing in this one, and its 
   w.row = false
   await clock.advance(POLL)
   ui = await pane($)
+  expect(await switchOf(ui)).toBe(OFF())
   text = await words(ui)
-  expect(text).toContain(t('power.modeOff'))
+  expect(text).not.toContain(t('power.heldTitle'))
   await ui.unmount()
 })
 
@@ -635,7 +660,7 @@ for (const back of [10 * 60_000, 3 * HOUR]) {
     // The board's next round looks, and goes on from there.
     await clock.advance(POLL)
     expect(w.looks).toBe(looks + 1)
-    const ui = await pane($)
+    const ui = await usagePage($)
     expect(await words(ui)).toContain('100%')
     await ui.unmount()
     await clock.advance(5 * 60_000)
@@ -818,7 +843,7 @@ test('the quota that cannot be read does not keep the board from seeing the mode
   await clock.advance(POLL)
   const ui = await pane($)
   const text = await words(ui)
-  expect(text).toContain(t('power.modeOff'))
+  expect(await switchOf(ui)).toBe(OFF())
   expect(text).not.toContain(t('power.heldTitle'))
   await ui.unmount()
 })

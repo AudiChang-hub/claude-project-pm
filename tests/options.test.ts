@@ -5,7 +5,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { menuSaves, saveOption } from '../hooks/options'
+import { menuSaves, saveOption, savedSwitch } from '../hooks/options'
 import { keyFile, projectKey } from '../hooks/sessions'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -206,7 +206,18 @@ function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string;
     return { value }
   }
   type If = { ifVersion?: number; isVersioned?: true }
+  // A window's board state is its own (T-178: saving takes back what that window's board said of the option).
+  const state = new Map<string, { value: unknown; version: number }>()
   const $ = {
+    state: {
+      get: async ({ key }: { key: string }) => state.get(key) ?? { value: undefined, version: 0 },
+      set: async ({ key }: { key: string }, value: unknown) => {
+        const version = (state.get(key)?.version ?? 0) + 1
+        state.set(key, { value, version })
+
+        return { isSet: true, version }
+      },
+    },
     ui: { log: () => undefined },
     config: { list: async () => [...(rows ?? [])].map(([key, value]) => ({ key, value, isLocked: false })), set },
     store: {
@@ -228,6 +239,8 @@ function windowOf(w: World, given: { rows?: Map<string, unknown>; deny?: string;
     own,
     /** `/pm`, or the board's button. */
     says: (name: Name, value: string | boolean) => saveOption($, name, value),
+    /** What it goes by, as it reads it now. */
+    reads: (name: 'autoUpdate' | 'powerSaving' | 'newVersionNotice') => savedSwitch($, name),
     /** The menu itself. */
     menu: (name: Name, value: string | boolean) => menuSaves($, name, () => set({ key: `project-pm.${name}`, value }) as Promise<{ deny?: string; value?: unknown }>, value),
   }
@@ -393,11 +406,12 @@ for (const one of cases) {
 const test = (name: string, options: Record<string, string | boolean>, body: TestBody) => kitTest(`T-170: ${name}`, { timeoutMs: 60_000, options: { language: 'en', ...options } }, body)
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the setup card’s button turns automatic updates on and off where /config has no row (${language})`, { language }, async ($, on) => {
+  test(`the settings page’s switch turns automatic updates on and off where /config has no row (${language})`, { language }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on)
     await $.session.start(START)
     const ui = await paneOf($)
+    await ui.press({ key: 'tab:settings' })
     await pass(clock, MINUTE)
     const label = async () => String((await ui.find({ key: 'setup:auto' }))?.props.label)
     const wasOff = await label()
@@ -745,3 +759,90 @@ kitTest('T-170: with the options as they come, nothing is kept in the store for 
   expect([updates(w), questions(w)]).toEqual([0, 1])
   expect(w.toasts).toEqual([])
 })
+
+// ── The settings page's switches (T-179): each saved in two places, on two surfaces, with another window open beside it ──
+
+const SWITCHES = [
+  { name: 'autoUpdate', key: 'setup:auto', on: ['setup:auto', 'setup:auto-yes'], ask: 'auto-update', says: /^Automatic updates: (on|off)\./ },
+  { name: 'powerSaving', key: 'power:switch', on: ['power:switch'], ask: 'power', says: /mode: (on|off)\./i },
+  { name: 'newVersionNotice', key: 'version:switch', on: ['version:switch'], ask: 'new-version', says: /^Notice of new versions: (on|off)\./ },
+] as const
+const settingsOf = async ($: Engine, surface: 'desktop' | 'terminal') => {
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface, component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
+  await ui.press({ key: 'tab:settings' })
+
+  return ui
+}
+
+for (const one of SWITCHES)
+  for (const surface of ['desktop', 'terminal'] as const)
+    for (const wanted of [true, false]) {
+      const how = wanted ? 'on' : 'off'
+      const row = `project-pm.${one.name}`
+      const loaded = { language: 'en', [one.name]: !wanted }
+      /** A desktop window's `/config` lists nothing of the plugin's; every terminal has the same rows. */
+      const rowsOf = () => (surface === 'desktop' ? null : new Map<string, unknown>([[row, !wanted]]))
+      const label = async (ui: Awaited<ReturnType<typeof settingsOf>>) => /\b(on|off)$/i.exec(String((await ui.find({ key: one.key }))?.props.label).trim())?.[1]?.toLowerCase()
+
+      kitTest(`T-179 (${one.name}, ${surface}, ${how}): pressed on the settings page it is saved, shown, and so in another window`, { timeoutMs: 60_000, options: loaded }, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        const w = world(on, { rows: rowsOf() })
+        const other = windowOf(w, w.rows ? { rows: w.rows } : {})
+        await $.session.start({ ...START, surface })
+        await clock.advance(2_000)
+        const ui = await settingsOf($, surface)
+        expect(await label(ui)).toBe(wanted ? 'off' : 'on')
+        for (const key of wanted ? one.on : [one.key]) await ui.press({ key })
+        expect(await label(ui)).toBe(how)
+        expect(one.says.exec(await pm($, one.ask))?.[1]?.toLowerCase()).toBe(how)
+        expect((await ui.find({ key: 'notice' }))?.props.borderColor).toBe('success')
+        // Where each surface keeps it, and what the window beside this one reads there.
+        if (surface === 'desktop') expect(w.store.get(`option.${one.name}`)).toBe(wanted)
+        else expect(w.rows!.get(row)).toBe(wanted)
+        expect((await other.reads(one.name))?.isOn).toBe(wanted)
+        await ui.unmount()
+      })
+
+      kitTest(`T-179 (${one.name}, ${surface}, ${how}): changed in another window, the page here follows, and what it said of it goes`, { timeoutMs: 60_000, options: loaded }, async ($, on) => {
+        const clock = mock.clock(on, { now: NOW })
+        const w = world(on, { rows: rowsOf() })
+        await $.session.start({ ...START, surface })
+        await clock.advance(2_000)
+        const ui = await settingsOf($, surface)
+        // Not saved here first: that is said, and the switch stays as it was.
+        w.isStoreShut = { write: true }
+        w.isSetBroken = true
+        for (const key of wanted ? one.on : [one.key]) await ui.press({ key })
+        expect((await ui.find({ key: 'notice' }))?.props.borderColor).toBe('error')
+        expect(await label(ui)).toBe(wanted ? 'off' : 'on')
+        w.isStoreShut = {}
+        w.isSetBroken = false
+        expect(await windowOf(w, w.rows ? { rows: w.rows } : {}).says(one.name, wanted)).toBe(null)
+        await pass(clock, MINUTE)
+        // A row turned on elsewhere holds once the engine loads the mod anew with it, as it does: until then nothing here is turned on.
+        const isNow = surface === 'terminal' && wanted ? 'off' : how
+        expect(await label(ui)).toBe(isNow)
+        if (isNow === how) expect(await ui.find({ key: 'notice' })).toBeUndefined()
+        await ui.unmount()
+      })
+    }
+
+for (const one of SWITCHES)
+  kitTest(`T-179 (${one.name}): turned off in a terminal, the desktop app's page beside it is off too; turned on in the desktop app, a terminal goes by it`, { timeoutMs: 60_000, options: { language: 'en', [one.name]: true } }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on)
+    const rows = new Map<string, unknown>([[`project-pm.${one.name}`, true]])
+    const terminal = windowOf(w, { rows })
+    await $.session.start(START)
+    await clock.advance(2_000)
+    const ui = await settingsOf($, 'desktop')
+    const label = async () => String((await ui.find({ key: one.key }))?.props.label)
+    expect(await label()).toMatch(/on$/i)
+    expect(await terminal.says(one.name, false)).toBe(null)
+    await pass(clock, MINUTE)
+    expect(await label()).toMatch(/off$/i)
+    for (const key of one.on) await ui.press({ key })
+    expect(await label()).toMatch(/on$/i)
+    expect((await terminal.reads(one.name))?.isOn).toBe(true)
+    await ui.unmount()
+  })

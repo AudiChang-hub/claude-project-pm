@@ -57,15 +57,17 @@ import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
-import { changeNewVersionNotice, newVersionRound, setNewVersionNotice } from './newversion'
-import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption } from './options'
+import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
+import { unsay } from './notice'
+import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
 import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { changePower, dropHoldWhenOff, givePassBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, setPowerSaving } from './meter'
-import { renderBand, renderPane } from './view'
+import { renderBand } from './band'
+import { renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -194,7 +196,11 @@ async function goBy($: EngineInterface, name: OptionName, value: unknown) {
     if (isOther && isStarted) await speak($, String(value))
     else if (isOther) setLang(resolveLang(value, systemLocale()))
   }
+  await unsay($, topicOf(name))
 }
+
+/** The three switches of the board's settings page, as last looked at. */
+const switchesNow = () => ({ autoUpdate: isAutoUpdateOn(), powerSaving: isPowerSavingOn(), newVersionNotice: isNewVersionNoticeOn() })
 
 /**
  * Goes by what the mod's store keeps of the options (options.ts): all of it at the start, before anything is decided by
@@ -205,11 +211,16 @@ async function followOptions($: EngineInterface) {
   if (isStarted && !(await keepsOptions($))) return
   const before = getLang()
   for (const [name, value] of await newlyKept($, ['language', 'guidelines', 'context'])) await goBy($, name, value)
-  const [wasAuto, wasSaving] = [isAutoUpdateOn(), isPowerSavingOn()]
+  const was = switchesNow()
   await isStillOn($)
   await modeNow($)
+  await isNoticeNowOn($).catch(() => undefined)
+  const now = switchesNow()
+  const changed = (['autoUpdate', 'powerSaving', 'newVersionNotice'] as const).filter(name => now[name] !== was[name])
+  // Changed in another window: what this board said of it is no longer so (T-178).
+  for (const name of changed) await unsay($, topicOf(name))
   // The board's words and buttons go by them, and nothing else may have changed.
-  if (isStarted && (getLang() !== before || isAutoUpdateOn() !== wasAuto || isPowerSavingOn() !== wasSaving)) $.ui.invalidate('ui.render')
+  if (isStarted && (getLang() !== before || changed.length)) $.ui.invalidate('ui.render')
 }
 
 /** The first of it, awaited by every hook that goes by an option, however many come at once. */

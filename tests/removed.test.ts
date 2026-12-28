@@ -182,7 +182,13 @@ function world(on: On, given: Partial<World> = {}): World {
 const pass = async (clock: ReturnType<typeof mock.clock>, polls: number) => {
   for (let i = 0; i < polls; i++) await clock.advance(POLL)
 }
-const paneOf = ($: Parameters<TestBody>[0]) => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+/** The board, on its settings page (T-179): the setup card, its updates and the switches are there. */
+const paneOf = async ($: Parameters<TestBody>[0]) => {
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+  await ui.press({ key: 'tab:settings' })
+
+  return ui
+}
 type Ui = Awaited<ReturnType<typeof paneOf>>
 const verbs = (w: World) => w.ran.map(({ argv }) => (argv[0] === CURL ? 'curl' : argv[0] === CMD ? argv.slice(3).join(' ') : argv.slice(1).join(' ')))
 
@@ -192,7 +198,14 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const says = async (ui: Ui, text: RegExp) => !!(await ui.find({ type: 'Text', text }))
   const WARNING = isEn ? /\[push check/ : /\[push 的檢查/
   const missingIn = (folder: string) => (isEn ? `The folder git takes its hooks from now (${folder}) has no` : `git 現在用的 hook 資料夾（${folder}）裡沒有`)
-  const warning = async (ui: Ui) => String((await ui.find({ type: 'Text', text: WARNING }))?.text ?? '')
+  // It is one of the things that need the person, on the board's first page (T-179).
+  const warning = async (ui: Ui) => {
+    await ui.press({ key: 'tab:work' })
+    const said = String((await ui.find({ type: 'Text', text: WARNING }))?.text ?? '')
+    await ui.press({ key: 'tab:settings' })
+
+    return said
+  }
   const AGAIN = isEn ? /^Project PM isn’t set up for this project yet, or its setup was removed\./ : /^這個專案還沒設定 Project PM，或設定已經移除。/
   const FETCHING = /100 MB\)?…|100 MB，使用|100 MB, using/
   const remove = async (ui: Ui) => {

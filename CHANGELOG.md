@@ -7,7 +7,13 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- **The board is three short pages** instead of one long one: *Work*, *Usage* and *Settings*. *Work* starts with **Needs you**, everything that waits on you in one list, each with what to do; below it each work item is there once, with its percent and its state in words, and a press opens its details. Items not started and the other chats are folded, with their count. The setup and the switches (automatic updates, power saving and, new, the notice of new versions) are on *Settings*. What is changed by **Set up** is still listed before you can press it, turning automatic updates on and removing the setup still ask once more, and data that cannot be read is said in red on every page. In a terminal the pages are the same (T-179)
+- **The creature is small** beside two lines of words, how much is in progress or waits on you and the one thing that matters most, with the percent done. **Open** shows it large, with its growth and its body. The small one has the same genome, stage and real states, and says *+N* for the organs that do not fit (T-179)
+- **What to do after a setup or an update** is said step by step: let the work under way finish, there is no hurry; quit Claude completely, and where to do that on Windows and on a Mac, as closing the window is not enough; open it again and go back to the same conversation, where everything still is. It said to reopen the session, which can mean many things (T-177)
+
 ### Fixed
+- A message that something could not be saved goes away once it is saved: turning automatic updates on worked the second time, and the board still said that it had failed. The same holds for power-saving mode, the notice of new versions, tidying up conversations and the other messages of the board, and each has a **Close** button (T-178)
 - Setting up a project while another one's setup is being removed no longer says that it is done with the program gone. Setup now changes nothing, and says why and to set up again (T-168).
 - With a git older than 2.31, the core finds the project and its hooks folder: setup, the push check and the core's own board work there. The desktop board's own warning about the push check still needs git 2.31 (T-168).
 - Removing setup on Windows, run by the installed program itself: it deletes the program afterwards also where a folder on the way is called `%something%`; it finishes, and says what to delete by hand, where Windows' `cmd.exe` is not to be found (it stopped halfway); and it is not called failed because an antivirus holds its note in the temp folder (T-168).

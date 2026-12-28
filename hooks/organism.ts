@@ -655,7 +655,7 @@ function eyesOf(n: number, r: number, mood: Mood, g: Genome, s: number, at = -Ma
 }
 
 /** The body at `stage`: each stage a plan of its own, each drawn from the genome and grown with the traits. */
-function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isFever: boolean): Body {
+function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isFever: boolean, isNamed = true): Body {
   const P = g.palette
   const coreR = (stage === 0 ? 11 : stage === 1 ? 12 : 14) * s
   const pattern = (r: number) => {
@@ -695,7 +695,7 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
 
     return out
   }
-  const core = (r: number) => coreOf(r, g, isFever)
+  const core = (r: number) => coreOf(r, g, isFever, isNamed)
 
   if (stage === 0) {
     // Spore: one cell, its nucleus the PM, a fringe of cilia.
@@ -915,7 +915,7 @@ export function fmtCount(n: number): string {
  * What it takes to reach the next stage, `rem` X away: so many items or releases (a release weighs six). In Chinese a
  * count in 萬 or 億 sits against its measure word: 再 3.2 萬項, not 再 3.2 萬 項.
  */
-function needOf(rem: number, isShort = false): string {
+export function needOf(rem: number, isShort = false): string {
   const said = t(isShort ? 'organism.needShort' : 'organism.need', { n: fmtCount(rem), r: fmtCount(rem / 6) })
 
   return getLang() === 'zh-TW' ? said.replace(/([萬億兆]) /g, '$1') : said
@@ -948,7 +948,16 @@ export type OrganismOptions = {
   pulse?: { codes: string[]; age: number }
   /** Its body (T-160): the computer's and the quota's figures, and whether it sleeps; null, or left out, for none. */
   condition?: Condition | null
+  /**
+   * The creature alone (T-179), for the band that says the rest in its own words: `small` beside two lines of them, its
+   * organs without words; `big` once opened. Neither has panels, figures or a list. Left out: all of it in one picture.
+   */
+  view?: 'small' | 'big'
 }
+/** The small creature: drawn in a field twice its size, with its organs larger against its body, so that they still read. */
+export const SMALL = { width: 104, height: 84, zoom: 2, organs: 1.7 } as const
+/** More organs than these never stand clear in either picture: no more are tried, for each try lays them all out. */
+const MOST_ORGANS = { small: 10, big: 24 } as const
 export type OrganismLeaf = { key: string; source: string; alt: string; width: number; height: number }
 export type Organism = {
   leaf: OrganismLeaf
@@ -956,6 +965,8 @@ export type Organism = {
   dropped: string[]
   boxes: LaidBox[]
   overlaps: string[]
+  /** How many organs had no room and are said as +N (`view`); their names are in its tooltip and the alt. */
+  hidden: number
   genome: Genome
   traits: Traits
   vitals: Vitals
@@ -982,13 +993,16 @@ type Node = {
 const sameId = (a: string | null | undefined, b: string) => !!a && a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /**
- * The band's picture, `width` px wide (hooks/sky.ts bandWidth), ORGANISM_H tall: the creature between its two panels,
+ * The band's picture, `room` px wide (hooks/sky.ts bandWidth), ORGANISM_H tall: the creature between its two panels,
  * raising at the left and the monitor at the right (from 700 px), or beside one column of both (narrower). Under them,
  * while items with a progress are open, their list (bandHeight tall in all). With `condition`, its body's figures and why
  * it sleeps come between the two, and the list gives them a row where all three do not fit. `key` and `name` are the
  * project's: its genome is drawn from the key.
  */
-export function organismBand(input: CosmosInput, growth: Growth, key: string, name: string, width: number, o: OrganismOptions = {}): Organism {
+export function organismBand(input: CosmosInput, growth: Growth, key: string, name: string, room: number, o: OrganismOptions = {}): Organism {
+  const { view } = o
+  const isSmall = view === 'small'
+  const width = isSmall ? SMALL.width * SMALL.zoom : room
   const g = genomeOf(key)
   const v = vitalsOf(input)
   const tr = traitsOf(growth, g)
@@ -996,20 +1010,20 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const isFever = v.lesions > 0
   const P = g.palette
   const PAD = 10
-  const height = ORGANISM_H
-  const isWide = width >= 700
-  const listed = listedOf(input.items)
-  const cells = o.condition?.cells ?? []
+  const height = isSmall ? SMALL.height * SMALL.zoom : ORGANISM_H
+  const isWide = !view && width >= 700
+  const listed = view ? [] : listedOf(input.items)
+  const cells = view ? [] : (o.condition?.cells ?? [])
   const sleep = o.condition?.sleep ?? null
-  const isLifted = cells.length > 0 || !!sleep
-  const sleepRows = sleep ? 1 : 0
+  const isLifted = !view && (cells.length > 0 || !!sleep)
+  const sleepRows = sleep && !view ? 1 : 0
   const list = listed.length ? listLayout(width, listed, isLifted ? Math.min(LIST_ROWS, UNDER_ROWS - sleepRows - (cells.length ? 1 : 0)) : LIST_ROWS) : null
   // The figures take a second row, for their words, where one is left.
   const cellRows = cells.length ? Math.min(2, UNDER_ROWS - sleepRows - (list?.rows ?? 0)) : 0
   const lift = isLifted ? LIFT : 0
   /** The list's first baseline. */
   const listY = isLifted ? UNDER_Y + (cellRows + sleepRows) * LIST_STEP : ORGANISM_H + 8
-  const total = isLifted ? ORGANISM_H + (cellRows + sleepRows + (list?.rows ?? 0) - 1) * LIST_STEP : bandHeight(list?.rows ?? 0)
+  const total = view ? height : isLifted ? ORGANISM_H + (cellRows + sleepRows + (list?.rows ?? 0) - 1) * LIST_STEP : bandHeight(list?.rows ?? 0)
   const boxes: LaidBox[] = []
   const dropped: string[] = []
   const text = (x: number, y: number, words: string, size: number, fill: string, op: { anchor?: 'middle' | 'end'; bold?: boolean } = {}) => {
@@ -1024,9 +1038,9 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
 
   // ── Where things go ──
   const panelA = isWide ? 188 : 0
-  const panelB = isWide ? 172 : 188
+  const panelB = view ? 0 : isWide ? 172 : 188
   const fx0 = isWide ? PAD + panelB + 14 : PAD
-  const fx1 = isWide ? width - PAD - panelA - 14 : width - PAD - panelB - 12
+  const fx1 = view ? width - PAD : isWide ? width - PAD - panelA - 14 : width - PAD - panelB - 12
   const fy0 = PAD
   const fy1 = height - PAD
   const fw = fx1 - fx0
@@ -1034,7 +1048,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const s = (isWide ? 1 : 0.9) * tr.scale
   // Asleep, its eyes are shut whatever its mood.
   const eyes = sleep ? 'sleepy' : mood
-  const body0 = bodyOf(growth.stage, tr, g, eyes, s, isFever)
+  const body0 = bodyOf(growth.stage, tr, g, eyes, s, isFever, !isSmall)
   const cx = fx0 + fw / 2
   const cy = fy0 + fh / 2
   const bodyRx = body0.r * (body0.rx ?? 1)
@@ -1042,78 +1056,99 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   // ── The organs: every session and agent, laid out by the genome's symmetry, those that need you nearest ──
   const owned = (ref: string, isAgent: boolean) => input.items.filter(i => i.kind !== 'unassigned' && (isAgent ? sameId(i.owner, `agent:${ref}`) || sameId(i.owner, ref) : sameId(i.owner, ref)))
   const agentCode = (a: CosmosAgent) => /^\s*(T-\d+)/i.exec(a.name)?.[1]?.toUpperCase() ?? ''
-  const nodes: Node[] = []
+  const everyNode: Node[] = []
   input.sessions.forEach((one, i) => {
     const form = sessionForm(one.status, one.isHandoff)
     // The band's own short words for each state (the monitor's and the organs' share the room with the creature).
     const word = t(one.isHandoff && one.status === 'running' ? 'organism.word.handoff' : (`organism.word.${one.status}` as MessageKey))
-    nodes.push({ key: `s${i}`, ref: one.ref, name: one.name, form, isAgent: false, word, art: formArt(form, false, { background: one.background, seed: one.name, key: `s${i}` }), items: owned(one.ref, false), isAttention: false, isNear: false, x: 0, y: 0 })
+    everyNode.push({ key: `s${i}`, ref: one.ref, name: one.name, form, isAgent: false, word, art: formArt(form, false, { background: one.background, seed: one.name, key: `s${i}` }), items: owned(one.ref, false), isAttention: false, isNear: false, x: 0, y: 0 })
   })
   input.agents.forEach((one, i) => {
     const form = agentForm(one.state)
     if (!form) return
     const state = t(`organism.agent.${one.state}` as MessageKey)
     const code = agentCode(one)
-    nodes.push({ key: `a${i}`, ref: one.ref, name: one.name, form, isAgent: true, word: code ? `${code} ${state}` : state, art: formArt(form, true, { seed: one.name, key: `a${i}` }), items: owned(one.ref, true), isAttention: false, isNear: false, x: 0, y: 0 })
+    everyNode.push({ key: `a${i}`, ref: one.ref, name: one.name, form, isAgent: true, word: code ? `${code} ${state}` : state, art: formArt(form, true, { seed: one.name, key: `a${i}` }), items: owned(one.ref, true), isAttention: false, isNear: false, x: 0, y: 0 })
   })
-  for (const n of nodes) {
+  for (const n of everyNode) {
+    if (isSmall) n.art = { ...n.art, half: n.art.half * SMALL.organs, wide: n.art.wide && n.art.wide * SMALL.organs, svg: `<g transform="scale(${SMALL.organs})">${n.art.svg}</g>` }
     n.isAttention = ATTENTION.includes(n.form)
     n.isNear = n.isAttention || n.form === 'running' || n.form === 'mitosis'
   }
   const rank = (n: Node) => (n.isAttention ? 0 : n.isNear ? 1 : n.form === 'background' ? 2 : n.form === 'cocoon' ? 3 : 4)
-  const order = [...nodes].sort((a, b) => rank(a) - rank(b))
+  const ranked = [...everyNode].sort((a, b) => rank(a) - rank(b))
   const reachX = fw / 2 - 18
   const reachY = fh / 2 - 34
-  const N = order.length
   const clampX = (n: Node, x: number) => Math.max(fx0 + n.art.half + 2, Math.min(fx1 - n.art.half - 2, x))
   const clampY = (n: Node, y: number) => Math.max(fy0 + n.art.half + 2, Math.min(fy1 - n.art.half - 2, y))
-  order.forEach((n, k) => {
-    let a: number
-    let f: number
-    if (g.symmetry === 'spiral') {
-      a = -Math.PI + ((k * 0.618034 + 0.13) % 1) * TAU
-      f = 0.5 + 0.5 * Math.sqrt((k + 1) / N)
-    } else if (g.symmetry === 'bilateral') {
-      const side = k % 2 ? 1 : -1
-      const j = Math.floor(k / 2)
-      const rows = Math.ceil(N / 2)
-      const along = rows > 1 ? (j / (rows - 1)) * 2 - 1 : 0
-      a = (side < 0 ? Math.PI : 0) + side * along * 0.95
-      f = n.isNear ? 0.72 : 1
-    } else {
-      a = -Math.PI + ((k + 0.5) / N) * TAU - Math.PI / 2 + 0.2
-      f = n.isNear ? 0.66 : 1
-    }
-    const rx = Math.max(bodyRx + 34, reachX * f)
-    const ry = Math.max(body0.r + 24, reachY * (0.75 + 0.25 * f))
-    n.x = clampX(n, cx + Math.cos(a) * rx)
-    n.y = clampY(n, cy + Math.sin(a) * ry)
-  })
-  // Organs pushed apart where two would touch, and off the body.
-  for (let pass = 0; pass < 40; pass++)
-    for (const p of nodes) {
-      for (const q of nodes) {
-        if (p === q) continue
-        const need = (p.art.wide ?? p.art.half) + (q.art.wide ?? q.art.half) + 10 + (p.items.length + q.items.length) * 6
-        const dx = q.x - p.x
-        const dy = q.y - p.y
-        const d = Math.hypot(dx, dy) || 1
-        if (d < need) {
-          const push = (need - d) / 2
-          q.x = clampX(q, q.x + (dx / d) * push)
-          q.y = clampY(q, q.y + (dy / d) * push)
+  const layOut = (nodes: Node[]) => {
+    const N = nodes.length
+    nodes.forEach((n, k) => {
+      let a: number
+      let f: number
+      if (g.symmetry === 'spiral') {
+        a = -Math.PI + ((k * 0.618034 + 0.13) % 1) * TAU
+        f = 0.5 + 0.5 * Math.sqrt((k + 1) / N)
+      } else if (g.symmetry === 'bilateral') {
+        const side = k % 2 ? 1 : -1
+        const j = Math.floor(k / 2)
+        const rows = Math.ceil(N / 2)
+        const along = rows > 1 ? (j / (rows - 1)) * 2 - 1 : 0
+        a = (side < 0 ? Math.PI : 0) + side * along * 0.95
+        f = n.isNear ? 0.72 : 1
+      } else {
+        a = -Math.PI + ((k + 0.5) / N) * TAU - Math.PI / 2 + 0.2
+        f = n.isNear ? 0.66 : 1
+      }
+      const rx = Math.max(bodyRx + 34, reachX * f)
+      const ry = Math.max(body0.r + 24, reachY * (0.75 + 0.25 * f))
+      n.x = clampX(n, cx + Math.cos(a) * rx)
+      n.y = clampY(n, cy + Math.sin(a) * ry)
+    })
+    const each = everyNode.filter(n => nodes.includes(n))
+    // Organs pushed apart where two would touch, and off the body.
+    for (let pass = 0; pass < 40; pass++)
+      for (const p of each) {
+        for (const q of each) {
+          if (p === q) continue
+          const need = (p.art.wide ?? p.art.half) + (q.art.wide ?? q.art.half) + 10 + (p.items.length + q.items.length) * 6
+          const dx = q.x - p.x
+          const dy = q.y - p.y
+          const d = Math.hypot(dx, dy) || 1
+          if (d < need) {
+            const push = (need - d) / 2
+            q.x = clampX(q, q.x + (dx / d) * push)
+            q.y = clampY(q, q.y + (dy / d) * push)
+          }
+        }
+        const dx = (p.x - cx) / (bodyRx || 1)
+        const dy = (p.y - cy) / (body0.r || 1)
+        const e = Math.hypot(dx, dy)
+        const room = 1 + (p.art.half + 4) / body0.r
+        if (e < room) {
+          const k = room / (e || 1)
+          p.x = clampX(p, cx + (p.x - cx) * k + (e ? 0 : bodyRx + p.art.half + 4))
+          p.y = clampY(p, cy + (p.y - cy) * k)
         }
       }
-      const dx = (p.x - cx) / (bodyRx || 1)
-      const dy = (p.y - cy) / (body0.r || 1)
-      const e = Math.hypot(dx, dy)
-      const room = 1 + (p.art.half + 4) / body0.r
-      if (e < room) {
-        const k = room / (e || 1)
-        p.x = clampX(p, cx + (p.x - cx) * k + (e ? 0 : bodyRx + p.art.half + 4))
-        p.y = clampY(p, cy + (p.y - cy) * k)
-      }
-    }
+  }
+  /** Whether the organs stand apart from each other and off the body, as laid out. */
+  const isClear = (nodes: Node[]) =>
+    nodes.every((p, i) => Math.hypot((p.x - cx) / bodyRx, (p.y - cy) / body0.r) > 1 + (p.art.half * 0.6) / body0.r && nodes.slice(i + 1).every(q => Math.hypot(p.x - q.x, p.y - q.y) >= p.art.half + q.art.half + 1))
+  /** Where +N may stand: the corner of the picture no organ is in, the lower right first. */
+  const moreSize = 11 * (isSmall ? SMALL.zoom : 1)
+  const cornerFor = (nodes: Node[], words: string): [number, number] | null => {
+    const w = wideMost(words, moreSize, true)
+    const at: [number, number][] = [[fx1 - w, fy1 - DESC * moreSize], [fx0, fy1 - DESC * moreSize], [fx1 - w, fy0 + ASC * moreSize], [fx0, fy0 + ASC * moreSize]]
+
+    return at.find(([x, y]) => nodes.every(n => n.x + n.art.half < x - 2 || n.x - n.art.half > x + w + 2 || n.y + n.art.half < y - ASC * moreSize - 2 || n.y - n.art.half > y + DESC * moreSize + 2)) ?? null
+  }
+  // The creature alone has as many organs as stand clear; the rest, those that need the person least, are counted (+N).
+  let order = view ? ranked.slice(0, MOST_ORGANS[view]) : ranked
+  layOut(order)
+  while (view && order.length > 1 && !(isClear(order) && (order.length === ranked.length || cornerFor(order, `+${ranked.length - order.length}`)))) layOut((order = order.slice(0, -1)))
+  const nodes = everyNode.filter(n => order.includes(n))
+  const left = ranked.slice(order.length)
 
   let organs = ''
   for (const n of nodes) {
@@ -1121,6 +1156,12 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     mark(n.x - (n.art.wide ?? n.art.half), n.y - n.art.half, n.x + (n.art.wide ?? n.art.half), n.y + n.art.half, n.word)
   }
   mark(cx - bodyRx, cy - body0.r, cx + bodyRx, cy + body0.r, 'body')
+  let more = ''
+  if (left.length) {
+    const said = `+${left.length}`
+    const [x, y] = cornerFor(order, said) ?? [fx0, fy1 - DESC * moreSize]
+    more = `<g data-part="more-organs"><title>${escapeText(left.map(n => `${n.name} · ${n.word}`).join('; '))}</title>${text(x, y, said, moreSize, INK, { bold: true })}</g>`
+  }
 
   // ── Asleep: its z's, over the body's shoulder or the free place nearest to it, before any word takes that ──
   let zzz = ''
@@ -1209,6 +1250,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     return null
   }
   const labelNode = (n: Node) => {
+    if (isSmall) return
     const fill = n.isAttention ? n.art.hue : n.form === 'dormant' ? DIM : INK2
     const out = Math.atan2(n.y - cy, n.x - cx)
     const got = labelOf(n.x, n.y, n.art.half, n.word, fill, n.isAttention, out) ?? (n.isAttention ? leadered(n, n.word, fill) : null)
@@ -1303,7 +1345,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
         beads += `<circle cx="${n2(p[0])}" cy="${n2(p[1])}" r="1.4" fill="${HUE.fail}"/>`
       }
     // Work items: buds beside the organ, on a twig off its limb.
-    n.items.forEach((it, i) => {
+    if (!isSmall) n.items.forEach((it, i) => {
       const from = c.at(0.9)
       let tip: Pt | null = null
       const pref = Math.sin(a) >= 0 ? 1 : -1
@@ -1385,13 +1427,13 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const body = `<g data-part="body" transform="translate(${n2(cx)} ${n2(cy)})"><title>${escapeText(`PM · ${stageName(growth.stage, true)}`)}</title><g class="og-new">${body0.svg}</g></g>`
   let evolve = ''
   if (o.evolve && o.evolve.age < EVOLVE_S && o.evolve.from < growth.stage) {
-    const old = bodyOf(o.evolve.from, tr, g, eyes, s, isFever)
+    const old = bodyOf(o.evolve.from, tr, g, eyes, s, isFever, !isSmall)
     evolve = `<g transform="translate(${n2(cx)} ${n2(cy)})"><g class="og-old">${old.svg.replace(/id="og-world"/g, 'id="og-world-old"').replace(/url\(#og-world\)/g, 'url(#og-world-old)')}</g><circle class="og-burst" r="${n2(body0.r)}" fill="none" stroke="${P.core}" stroke-width="2"/><circle class="og-burst og-b2" r="${n2(body0.r)}" fill="none" stroke="${INK}" stroke-width="1"/></g>`
   }
 
   let spores = ''
   const unassigned = input.items.filter(i => i.kind === 'unassigned')
-  if (unassigned.length) {
+  if (unassigned.length && !isSmall) {
     const isRinged = unassigned.every(u => u.progress)
     const said = t('organism.unassigned', { n: unassigned.length })
     const one = (px: number, py: number, isRung: boolean) => {
@@ -1443,7 +1485,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   }
 
   // ── The panels, and the list under them ──
-  const panels = panelsOf()
+  const panels = view ? '' : panelsOf()
   const under = underRows()
   const progress = progressList()
   /** Its body's figures, side by side, each with as much of its words as it has room for; then why it sleeps. */
@@ -1711,17 +1753,19 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   // Asleep, the space dims the creature and its organs; the z's and the words lie over that.
   // In a narrow band that reaches the frame's cut corner, and leaves it out.
   const dimFrom = isWide ? `M${n2(PAD + panelB + 7.5)} ${height - PAD}V${PAD}H${n2(width - PAD - panelA - 7.5)}` : `M1 ${height - PAD}V${PAD + 14}L15 ${PAD}H${n2(width - PAD - panelB - 6.5)}`
-  const dim = sleep ? `<path data-part="dim" d="${dimFrom}V${height - PAD}Z" fill="${SPACE}" fill-opacity="${SLEEP_DIM}"/>` : ''
+  const dimArea = view ? `M1 ${height - 1}V15L15 1H${width - 1}V${height - 15}L${width - 15} ${height - 1}Z` : `${dimFrom}V${height - PAD}Z`
+  const dim = sleep ? `<path data-part="dim" d="${dimArea}" fill="${SPACE}" fill-opacity="${SLEEP_DIM}"/>` : ''
   const isEvolving = !!evolve
   const age = isEvolving ? o.evolve!.age : o.pulse?.age ?? 0
   const title = t('organism.title', { project: name, stage: stageName(growth.stage, true), k: fmtK(growth.K) })
+  const [shownW, shownH] = isSmall ? [SMALL.width, SMALL.height] : [width, total]
   const source =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}${sleep ? ' og-asleep' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
-    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ''}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${lift ? '</g>' : ''}</svg>`
-  const alt = altOf(input, growth, v, mood, moodN, name, nodes) + (o.condition ? conditionAlt(o.condition) : '')
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${shownW}" height="${shownH}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}${sleep ? ' og-asleep' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
+    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ''}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${more}${lift ? '</g>' : ''}</svg>`
+  const alt = altOf(input, growth, v, mood, moodN, name, everyNode) + (o.condition ? conditionAlt(o.condition) : '')
   if (lift) for (const box of boxes) [box[1], box[3]] = [box[1] - lift, box[3] - lift]
 
-  return { leaf: { key: 'band:organism', source, alt, width, height: total }, dropped, boxes, overlaps: overlapsOf(boxes), genome: g, traits: tr, vitals: v, mood, growth }
+  return { leaf: { key: 'band:organism', source, alt, width: shownW, height: shownH }, dropped, boxes, overlaps: overlapsOf(boxes), hidden: left.length, genome: g, traits: tr, vitals: v, mood, growth }
 }
 
 /** The genome in words. */

@@ -6,11 +6,11 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, update } from 'claude-code'
 
-import type { Notice, Setup } from '../types'
+import type { Setup } from '../types'
 import { CORE_SERVER, coreHome } from './core'
 import { t } from './messages'
+import { say } from './notice'
 
-const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
 /** True while the button works: the pane says so, and a second press waits. */
 export const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 /** True when the core is not installed and the pane shows how to install it. */
@@ -139,7 +139,6 @@ async function opener($: EngineInterface, url: string): Promise<string[]> {
  * prints is never read into the pane: it holds the key.
  */
 export async function openWebBoard($: EngineInterface, projectPath: string, projectKey: string | null): Promise<void> {
-  const say = (tone: Notice['tone'], text: string) => update($, notice, () => ({ tone, text }))
   await update($, webOpening, () => true)
   try {
     const board = await webBoardOf($, projectPath, projectKey)
@@ -157,8 +156,8 @@ export async function openWebBoard($: EngineInterface, projectPath: string, proj
     const ran = await $.process.run(argv, { cwd: projectPath, timeoutMs: OPEN_TIMEOUT_MS }).catch(() => null)
     // rundll32 answers 0 or 1 for an opened URL alike; the core's open answers 0 once the browser was asked.
     const isOpened = !!ran && (board.kind === 'running' || ran.exitCode === 0)
-    if (isOpened) await say('good', t(board.kind === 'running' ? 'notice.webOpened' : 'notice.webStarted'))
-    else await say('bad', t('notice.webFailed'))
+    if (isOpened) await say($, 'web', 'good', t(board.kind === 'running' ? 'notice.webOpened' : 'notice.webStarted'))
+    else await say($, 'web', 'bad', t('notice.webFailed'))
   } finally {
     await update($, webOpening, () => false)
   }

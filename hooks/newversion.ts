@@ -29,25 +29,35 @@ type Asked = { at: number; by: string; latest: string | null }
 let isOn = false
 /** The mod's store had the last word (options.ts). */
 let isByStore = false
+/** Turned off since this copy was loaded, in a `/config` row another window changed. */
+let isOffElsewhere = false
 /** A round of this copy of the module is under way. */
 let isBusy = false
 
 /** The `newVersionNotice` option as this copy of the module was loaded with it (the engine fills the default in): anything but true is off. */
 export function setNewVersionNotice(value: unknown) {
   isOn = value === true
+  isOffElsewhere = false
   isByStore = false
 }
 
+/** Whether it is on, as last looked at: what the board's switch shows (T-179). */
+export const isNewVersionNoticeOn = () => isOn && !isOffElsewhere
+
 /**
  * Whether it is on now, by what is saved: another window may have changed it since this copy was loaded. The store's word
- * goes first (options.ts); without one, an engine that does not list the `/config` row leaves it at what this copy was
- * loaded with. Rejects where the store cannot be read: then nothing is asked.
+ * goes first (options.ts); without one, an engine that does not list the `/config` row leaves it at what it was at the
+ * last look. Rejects where the store cannot be read: then nothing is asked.
  */
-async function isOnNow($: EngineInterface): Promise<boolean> {
+export async function isNoticeNowOn($: EngineInterface): Promise<boolean> {
   const saved = await savedSwitch($, 'newVersionNotice')
-  if (!saved) return isOn
+  if (!saved) return isNewVersionNoticeOn()
   // What the store said is taken back by the row both ways; else a row alone turns nothing on.
-  if (saved.by === 'row' && !isByStore) return isOn && saved.isOn
+  if (saved.by === 'row' && !isByStore) {
+    isOffElsewhere = !saved.isOn
+
+    return isNewVersionNoticeOn()
+  }
   setNewVersionNotice(saved.isOn)
   isByStore = saved.by === 'store'
 
@@ -57,7 +67,7 @@ async function isOnNow($: EngineInterface): Promise<boolean> {
 /** `/pm new-version on|off`; alone, it says how it stands. */
 export async function changeNewVersionNotice($: EngineInterface, wanted: string): Promise<string> {
   const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
-  if (value === null) return t('version.usage', { now: t((await isOnNow($).catch(() => false)) ? 'auto.nowOn' : 'auto.nowOff') })
+  if (value === null) return t('version.usage', { now: t((await isNoticeNowOn($).catch(() => false)) ? 'auto.nowOn' : 'auto.nowOff') })
   const failure = await saveOption($, 'newVersionNotice', value)
   if (failure !== null) return t('version.notSaved', { reason: failure })
   setNewVersionNotice(value)
@@ -123,7 +133,7 @@ export async function newVersionRound($: EngineInterface, mayAsk: boolean): Prom
   if (isBusy) return
   isBusy = true
   try {
-    if (!(await isOnNow($))) return await show($, null)
+    if (!(await isNoticeNowOn($))) return await show($, null)
     const isShown = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)
     // A card drawn before the plugin was updated goes, whether the board is on screen or not.
     if (!isShown && !(await read($, newVersion))) return
@@ -135,12 +145,12 @@ export async function newVersionRound($: EngineInterface, mayAsk: boolean): Prom
     const by = `${now}-${Math.floor(Math.random() * 0x100000000).toString(16)}`
     await $.store.set(ASKED_KEY, { at: now, by, latest: before.latest } satisfies Asked)
     await $.clock.sleep(SETTLE_MS)
-    if ((await askedBefore($)).by !== by || !(await isOnNow($))) return
+    if ((await askedBefore($)).by !== by || !(await isNoticeNowOn($))) return
     const latest = await askGithub($)
     if (latest === null) return
     await $.store.set(ASKED_KEY, { at: now, by, latest } satisfies Asked)
     // Turned off while GitHub was answering: nothing is put on the board.
-    if (await isOnNow($)) await show($, await newsOf($, latest))
+    if (await isNoticeNowOn($)) await show($, await newsOf($, latest))
   } finally {
     isBusy = false
   }
