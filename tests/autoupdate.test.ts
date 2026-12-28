@@ -3,10 +3,11 @@
 // disk, GitHub and the core's program are stood in for from memory; what the program itself does is core/test/update.spec.ts.
 import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 
 import { isAutoUpdateOn, setAutoUpdate } from '../hooks/autoupdate'
 import { keyFile, projectKey } from '../hooks/sessions'
+import { sumsByHost } from '../hooks/setup'
 import { Sha256 } from '../hooks/sha256'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -75,8 +76,6 @@ type World = {
   links: string[]
   /** Off Windows: whether a file may be executed, as the shell says it (T-150). */
   isExecutable?: boolean
-  /** Where GitHub sends the one that asks for SHA256SUMS: as the engine does, that is followed unless it was asked not to (T-174). */
-  sumsAt?: string
 }
 
 function world(on: On, given: Partial<World> = {}): World {
@@ -163,8 +162,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
     if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
-    if (w.sumsAt && e.url === SUMS_URL && (e.init as { redirect?: string } | undefined)?.redirect === 'manual') return { value: { status: 302, ok: false, headers: { location: w.sumsAt } as Record<string, string>, text: '' } }
-    const text = [SUMS_URL, w.sumsAt].includes(e.url) && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
+    const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
@@ -675,18 +673,6 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  for (const [where, sumsAt, isTaken] of [['GitHub’s own file host', 'https://release-assets.githubusercontent.com/acme-sums?sig=demo', true], ['anywhere else', 'https://downloads.acme.example/SHA256SUMS', false], ['GitHub without https', 'http://github.com/acme/SHA256SUMS', false]] as const)
-    test(`T-174: the list of checksums redirected to ${where} is ${isTaken ? 'taken' : 'not asked for there, and nothing is downloaded'}`, true, async ($, on) => {
-      const clock = mock.clock(on, { now: NOW })
-      const w = world(on, { sumsAt })
-      await $.session.start(START)
-      const ui = await paneOf($)
-      await pass(clock, 6 * MINUTE)
-      expect(w.fetched.filter(url => url === SUMS_URL || url === sumsAt)).toEqual(isTaken ? [SUMS_URL, sumsAt] : [SUMS_URL])
-      expect([w.curls.length, updates(w)]).toEqual(isTaken ? [1, 1] : [0, 0])
-      await ui.unmount()
-    })
-
   test('turned off here, the download goes, but not while the core is at an update that may be running it', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on, { answers: [{ state: 'ask', lines: ['Acme'] }] })
@@ -732,6 +718,20 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 }
+
+for (const [where, to, isTaken] of [['GitHub’s own file host', 'https://release-assets.githubusercontent.com/acme-sums?sig=demo', true], ['anywhere else', 'https://downloads.acme.example/SHA256SUMS', false], ['GitHub without https', 'http://github.com/acme/SHA256SUMS', false]] as const)
+  kitTest(`T-174: the list of checksums redirected to ${where} is ${isTaken ? 'taken' : 'not asked for there'}`, async () => {
+    const asked: string[] = []
+    // As the engine does it: followed by itself, wherever to, unless it is asked not to. Claude Code 2.1.328 cannot be asked, so the engine itself is not used here.
+    const fetch = async (url: string, init?: { redirect?: string }) => {
+      asked.push(url)
+      if (url === SUMS_URL && init?.redirect === 'manual') return { status: 302, ok: false, headers: { location: to }, text: '' }
+
+      return { status: 200, ok: true, headers: {}, text: 'acme sums' }
+    }
+    expect(await sumsByHost({ http: { fetch } } as unknown as EngineInterface, SUMS_URL)).toBe(isTaken ? 'acme sums' : 'download')
+    expect(asked).toEqual(isTaken ? [SUMS_URL, to] : [SUMS_URL])
+  })
 
 kitTest('T-125: anything but true is off', () => {
   for (const value of [undefined, null, 'true', 1, false]) {
