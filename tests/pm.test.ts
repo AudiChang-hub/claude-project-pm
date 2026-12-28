@@ -353,7 +353,7 @@ for (const language of ['zh-TW', 'en'] as const) {
     // The words to look for, in this test's language.
     setLang(language)
     const rowOf = async (id: number) => String((await ui.find({ key: `item:${projectKey(PROJECT)}:${id}` }))?.text)
-    const colorOf = async (text: string) => (await ui.find({ type: 'Text', text }))?.props.color
+    const colorOf = async (text: string) => (await ui.findAll({ type: 'Text', text })).filter(one => one.text === text).map(one => one.props.color).find(Boolean)
     // Each status said in this language, in its own colour, and the one that waits on the person above the work.
     expect(await rowOf(1)).toContain(t('work.step.asking'))
     expect(await rowOf(2)).toContain(t('work.step.started'))
@@ -1844,7 +1844,7 @@ test('in English: the board, the ledger and the pane', { options: { language: 'e
   } as never)
   expect(await ui.find({ type: 'Text', text: '1 of 3 done' })).toBeDefined()
   const said = await wholeBoard(ui)
-  for (const words of ['Waiting on CI', 'Unfinished', 'Not finished']) expect(said.all).toContain(words)
+  for (const words of ['Waiting on CI', 'Waiting for automatic checks', 'Unfinished', 'In progress', 'Not started']) expect(said.all).toContain(words)
   // Only the data stays as it was written (T-179: the new words are translated too).
   expect(said.all.replace(/商品列表頁|移除舊版優惠欄位|金流對帳|Acme 商店後台|已修好。/g, '')).not.toMatch(/[一-鿿]/)
   await ui.press({ key: 'fold:others' })
@@ -2979,8 +2979,8 @@ test("the PM's agents: in the background, in a worktree unless they only read, f
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } },
   } as never)
-  // The one at work without an item is counted where the other chats are folded, and listed there.
-  expect(String((await ui.find({ key: 'fold:others' }))?.text)).toContain('1 個執行中')
+  // The one at work without an item is counted, with the session that is, where the other chats are folded, and listed there.
+  expect(String((await ui.find({ key: 'fold:others' }))?.text)).toContain('4 個・2 個執行中')
   expect(await ui.find({ key: 'agent:a1' })).toBeUndefined()
   await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
   // An item's agent is in the item's row, opened: its owner, its state, what it used and its detail file.
@@ -7706,8 +7706,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const olderLog = { version: '1.1.0', entries: [{ kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] }, { kind: 'text', project: projectKey(PROJECT) }, { kind: 'prepush', project: projectKey(PROJECT), command: '"C:/home/.project-pm/bin/project-pm-1.1.0.exe"' }] }
   const upgradeWords =
     lang === 'en'
-      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. Sessions you start from now on use it; sessions already open (this PM too) keep the old core for their project-pm tools and board until you reopen them, which /reload-plugins does not do, so reopen them.', failed: /^The update didn’t finish\. Every change it made was put back/ }
-      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。之後開的 Session 會用新版；已經開著的 Session（包括這個 PM）在重新開啟之前，project-pm 工具和看板都還是舊版核心，/reload-plugins 不會換掉它，請把它們重新開啟。', failed: /^更新沒有完成，這次的改動都已還原/ }
+      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. No hurry. Once the work under way is finished, switch to it:\n1. Quit Claude completely. Closing the window is not enough: on Windows quit from the Claude icon in the system tray, at the bottom right; on a Mac quit from the menu.\n2. Open Claude again and click back into the same chat. Everything in it is still there.', failed: /^The update didn’t finish\. Every change it made was put back/ }
+      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。不用急，等進行中的工作做完再換成新版：\n1. 完全結束 Claude。只關視窗不算：Windows 從右下角系統匣的 Claude 圖示結束，Mac 從選單結束。\n2. 再打開 Claude，點回同一個對話，紀錄都還在。', failed: /^更新沒有完成，這次的改動都已還原/ }
 
   test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's update`, options, async ($, on) => {
     const { ui, world: w } = await setupPane($, on, 'fine', undefined, olderLog)
