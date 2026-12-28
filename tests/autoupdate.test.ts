@@ -891,7 +891,9 @@ for (const lang of ['zh-TW', 'en'] as const) {
       w.files.delete(LOCK)
       await pass(clock, MINUTE)
       expect(await stateOf(ui)).toEqual(isGone ? NOT_SET_UP : SET_UP)
-      expect(w.runs.map(argv => argv.slice(1))).toEqual(isGone ? [['init', '--json']] : [])
+      // Its setup was removed: nothing is got ready by itself, and the card says why (T-167).
+      expect([w.curls, w.runs]).toEqual([[], []])
+      expect(!!(await ui.find({ type: 'Text', text: lang === 'en' ? /or its setup was removed\./ : /或設定已經移除。/ }))).toBe(isGone)
       // Nobody set anything up just now.
       expect(!!(await ui.find({ type: 'Text', text: lang === 'en' ? 'Project PM is set up.' : 'Project PM 已經設定好。' }))).toBe(!isGone)
       await ui.unmount()

@@ -43,6 +43,8 @@ type World = {
   store: Map<string, unknown>
   /** What each process was started with, and in which folder. */
   ran: { argv: string[]; cwd: string }[]
+  /** The addresses the mod itself asked for. */
+  fetched: string[]
   /** core.hooksPath as git's settings have it, scope and value in turn, before Claude Code's own. */
   hooksPath: [string, string][]
   /** What Claude Code gives git as the hooks folder: the null device, as git writes it on each system. */
@@ -56,7 +58,7 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), ran: [], hooksPath: [], nullDevice: '//./NUL', notes: [], left: [], isInUse: true, ...given }
+  const w: World = { files: new Map(), store: new Map(), ran: [], fetched: [], hooksPath: [], nullDevice: '//./NUL', notes: [], left: [], isInUse: true, ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -120,6 +122,7 @@ function world(on: On, given: Partial<World> = {}): World {
     return { value: [...names].map(([name, isFolder]) => ({ name, kind: isFolder ? ('directory' as const) : ('file' as const), size: 1, mtimeMs: 1, isLink: false })) } as never
   })
   on('http.fetch', ($, e) => {
+    w.fetched.push(e.url)
     const text = e.url.endsWith('/SHA256SUMS') ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
@@ -269,6 +272,49 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const ui = await paneOf($)
       await pass(clock, 5)
       expect([verbs(w), await says(ui, AGAIN), await says(ui, /SKILL\.md$/)]).toEqual(isRemoved ? [[], true, false] : [['curl', 'init --json'], false, true])
+      await ui.unmount()
+    })
+  }
+
+  for (const [what, held] of [
+    ['the card said so before the mod was loaded anew', { phase: 'set', project: KEY, changes: [], notes: [], error: null, failed: [], version: '1.2.0' }],
+    ['the card listed what Set up would change, and it was set up in a terminal', null],
+  ] as const) {
+    test(`automatic updates off, nothing kept of it yet, and the setup removed in a terminal: a new session gets nothing ready before a press (${what})`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      /** The card as this copy of the mod finds it, until it writes one of its own. */
+      let found: object | null = held
+      on('state.get', { plugin: 'project-pm', key: 'setup' }, async ($, e, next) => {
+        const got = (await next(e)) as { value: object }
+
+        return (found ? { ...got, value: { ...got.value, value: found } } : got) as never
+      })
+      on('state.set', { plugin: 'project-pm', key: 'setup' }, ($, e, next) => {
+        found = null
+
+        return next(e)
+      })
+      const w = world(on, { files: new Map(held ? [[LOG, setUpLog()], [OWN_HOOK, OURS]] : [[LOG, NOTHING_SET_UP]]) })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 3)
+      if (!held) {
+        // Never set up: the program is got, and what it would change is listed, as before.
+        expect([verbs(w), await says(ui, /SKILL\.md$/)]).toEqual([['curl', 'init --json'], true])
+        w.files.set(LOG, setUpLog())
+        w.files.set(OWN_HOOK, OURS)
+      }
+      await pass(clock, 2)
+      w.files.set(LOG, NOTHING_SET_UP)
+      w.files.delete(OWN_HOOK)
+      // Whatever was downloaded is gone too, so that getting ready would mean a download.
+      w.files.delete('C:/home/.claude/plugins/data/project-pm/core/project-pm-1.2.0.exe')
+      await pass(clock, 1)
+      const before = [w.ran.length, w.fetched.length]
+      // A new session: its card is not known yet, and only the store and the disk are as they were.
+      found = { phase: 'unknown', project: '', changes: [], notes: [], error: null, failed: [] }
+      await pass(clock, 25)
+      expect([verbs(w).slice(before[0]), w.fetched.slice(before[1]), await says(ui, AGAIN)]).toEqual([[], [], true])
       await ui.unmount()
     })
   }
