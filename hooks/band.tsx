@@ -114,7 +114,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
     }).leaf
   // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
   const plain = draw(() => 0)
-  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.source}`
+  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.alt}|${plain.source}`
   if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
   const leaf = bandDrawn.leaf
   const { Box, Text, Button } = els
