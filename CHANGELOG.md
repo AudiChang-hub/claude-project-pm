@@ -7,6 +7,14 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Fixed
+- Setting up a project while another one's setup is being removed no longer says that it is done with the program gone. Setup now changes nothing, and says why and to set up again (T-168).
+- With a git older than 2.31, the core finds the project and its hooks folder: setup, the push check and the core's own board work there. The desktop board's own warning about the push check still needs git 2.31 (T-168).
+- Removing setup on Windows, run by the installed program itself: it deletes the program afterwards also where a folder on the way is called `%something%`; it finishes, and says what to delete by hand, where Windows' `cmd.exe` is not to be found (it stopped halfway); and it is not called failed because an antivirus holds its note in the temp folder (T-168).
+- Where the git alias `pm` is your own, the PM's status names the program to open the board with, not `git pm open`, which there runs yours (T-168).
+- On a computer without git, `init`, `skip` and a double-click on the program say that git is missing and where to get it, not to run `git init` (T-168).
+- Removing a project's setup, where several projects share a git hooks folder: a folder recorded as something other than text no longer stops it; projects of the same name are told apart by their folders; and on Linux a project on an autofs network drive that could not be connected still counts as using the hook (T-152).
+
 ## [1.11.0] - 2026-12-28
 
 ### Added
