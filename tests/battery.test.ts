@@ -146,9 +146,12 @@ function world(on: On, given: Partial<World> = {}): World {
 
 type Engine = Parameters<TestBody>[0]
 type Clock = ReturnType<typeof mock.clock>
-/** Never chosen, unless `chosen` says what settings.json holds. */
+/**
+ * Never chosen, unless `chosen` says what settings.json holds. The limit only stops a test that hangs: the hours some of
+ * these go through took 28 seconds on GitHub's computers, and over 30 on a slow day.
+ */
 const test = (name: string, body: TestBody, chosen?: boolean) =>
-  kitTest(`${name} (T-181)`, { timeoutMs: 30_000, options: { language: 'en', ...(chosen === undefined ? {} : { powerSaving: chosen }) } }, async ($, on) => {
+  kitTest(`${name} (T-181)`, { timeoutMs: 120_000, options: { language: 'en', ...(chosen === undefined ? {} : { powerSaving: chosen }) } }, async ($, on) => {
     setLang('en')
     await body($, on)
   })
