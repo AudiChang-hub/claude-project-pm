@@ -10,7 +10,7 @@ import { t } from './messages'
 import type { MessageKey } from './messages'
 import { fmtK, genomeOf, moodOf, mutationOf, needOf, nextOf, stageName, traitsOf, vitalsOf } from './organism'
 import type { Growth } from './organism'
-import { isHeldBack, needRank } from './progress'
+import { isHeldBack, isUnderWay, needRank } from './progress'
 
 /** Words with the theme color they are in; none for the plain one. */
 export type Said = { text: string; color?: string }
@@ -36,7 +36,7 @@ export function clipCells(text: string, max: number): string {
 /** The two lines. `asks` is what the board's 要你處理 holds, by its rows' keys and titles. */
 export function bandLines(items: CosmosInput['items'], asks: readonly { key: string; title: string }[], condition: Condition | null, usage: Meter, now: number): BandLines {
   const waits = asks.filter(one => one.key !== 'power:held')
-  const doing = items.filter(one => one.progress && one.progress.step !== 'unassigned' && one.progress.step !== 'asking').length
+  const doing = items.filter(one => one.progress && isUnderWay(one.progress.step)).length
   const waiting: Said[] = waits.length ? [{ text: t('band.joiner') }, { text: t('band.waiting', { n: waits.length }), color: 'warning' }] : []
   const { battery } = meterNow(usage, now)
   if (condition?.sleep) return { lead: [{ text: t('band.asleep'), color: 'warning' }, ...waiting], title: '', what: { text: battery ? t('band.asleepUntil', { percent: battery.percent }) : condition.sleep.short } }

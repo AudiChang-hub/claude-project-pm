@@ -37,6 +37,8 @@ export type Progress = { percent: number; step: ProgressStep }
 
 /** The steps that hold an item back: drawn broken, whatever their hue. */
 export const isHeldBack = (step: ProgressStep) => step === 'qaFailed' || step === 'ciFailed' || step === 'stopped' || step === 'limit'
+/** The steps at which someone is at work on an item now: what waits for its QA or for CI, was held back, or is only assigned is not. */
+export const isUnderWay = (step: ProgressStep) => step === 'started' || step === 'committed'
 export const stepWord = (step: ProgressStep) => t(`progress.step.${step}` as MessageKey)
 
 /** The order a short list shows items in: what waits on the person, what failed, what stopped, what is due; the rest after. */

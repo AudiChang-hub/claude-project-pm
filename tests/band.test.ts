@@ -104,8 +104,8 @@ for (const lang of LANGS)
     }
     const ask = { key: 'ask:s3', title: 'Acme?' }
     const free = items.filter(one => one.progress!.step !== 'asking')
-    expect(lines([ask])).toEqual([t('band.doing', { n: 2 }) + t('band.joiner') + t('band.waiting', { n: 1 }), `Acme item 3${t('band.of', { what: t('work.step.asking') })}`])
-    expect(lines([], {}, free)).toEqual([t('band.doing', { n: 2 }), t('band.nothing')])
+    expect(lines([ask])).toEqual([t('band.doing', { n: 1 }) + t('band.joiner') + t('band.waiting', { n: 1 }), `Acme item 3${t('band.of', { what: t('work.step.asking') })}`])
+    expect(lines([], {}, free)).toEqual([t('band.doing', { n: 1 }), t('band.nothing')])
     expect(lines([], {}, [])).toEqual([t('band.idle'), t('band.nothing')])
     // One that asks without an item, then the quota and the processor, then the rest that needs a look.
     const limit = (percent: number) => ({ limits: [{ kind: 'five_hour' as const, percent, resetsAt: NOW + HOUR }] })
@@ -119,6 +119,14 @@ for (const lang of LANGS)
     expect(lines([{ key: 'power:held', title: '' }], held, free)).toEqual([t('band.asleep'), t('band.asleepUntil', { percent: 42 })])
     expect(lines([ask, { key: 'power:held', title: '' }], held)[0]).toBe(t('band.asleep') + t('band.joiner') + t('band.waiting', { n: 1 }))
   })
+
+test('only what someone is at work on counts as in progress (T-179)', () => {
+  setLang('zh-TW')
+  const lead = (...steps: ProgressStep[]) => bandLines(steps.map((step, i) => work(i, step)), [], null, meterAt({}), NOW).lead.map(one => one.text).join('')
+  expect(lead('started', 'committed', 'waitingQa')).toBe('2 件正在做')
+  for (const step of ['unassigned', 'assigned', 'waitingQa', 'qaPassed', 'qaSkipped', 'waitingCi', 'ciPassed', 'closed', 'qaFailed', 'ciFailed', 'stopped', 'limit', 'asking'] as const)
+    expect(`${step}: ${lead(step)}`).toBe(`${step}: 現在沒有工作在做`)
+})
 
 for (const lang of LANGS)
   test(`opened, it says how it has grown and how it is, in words (T-179, ${lang})`, () => {
@@ -141,7 +149,7 @@ for (const bodyColumns of [42, 90])
     setLang('zh-TW')
     const p = pretend()
     const closed = await p.band({ bodyColumns })
-    expect(closed.words('band:head')).toContain('4 件正在做，1 件等你')
+    expect(closed.words('band:head')).toContain('1 件正在做，1 件等你')
     expect(closed.words('band:head')).toContain('停用 v1 優惠券欄位：等你回覆')
     expect(closed.words('band:done')).toContain('46% 完成')
     expect(closed.has('band:about')).toBe(false)
