@@ -131,15 +131,16 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
     await put($, name, left).catch(shut => logWhy($, name, shut))
   }
   try {
-    // Another window that saves at this very moment came first: its value is the older one then.
-    for (let tries = 0; kept && !ours && !isSame(kept.value, left); tries++) {
+    // Another window that saves at this very moment came first: its value is the older one then. An "off" is written also
+    // where there is one: that one may be another window's that is refused yet, and goes with it.
+    for (let tries = 0; kept && !ours && !(isNothing(left) && isNothing(kept.value)); tries++) {
       if (tries === 5) throw new Error('other windows keep changing it')
       ours = await swap($, name, kept, left)
       if (!ours) kept = await shelved($, name)
     }
   } catch (err) {
-    if (!isNothing(kept?.value)) throw err
-    // Nothing older is known there: the row is what this window and the next ones go by.
+    if (!isNothing(kept?.value) && !isSame(kept?.value, left)) throw err
+    // Nothing older is known there that says otherwise: the row is what this window and the next ones go by.
     logWhy($, name, err)
   }
   const putBack = async () => {
@@ -153,11 +154,24 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
     throw err
   }
   if (result.deny !== undefined) await putBack()
-  // Another plugin may have had something else written than was asked for.
-  else if (SWITCHES.has(name) && typeof result.value === 'boolean' && result.value !== value) await put($, name, besideRow(name, result.value)).catch(err => logWhy($, name, err))
+  else if (SWITCHES.has(name)) await settle($, name, value, typeof result.value === 'boolean' ? result.value : value).catch(err => logWhy($, name, err))
 
   return result
 }
+
+/**
+ * The switch was asked to be `asked` and `/config` holds `held` now. Another plugin may have had something else written;
+ * and another window that turned it on in between took the "off" away that belongs beside the row.
+ */
+async function settle($: EngineInterface, name: OptionName, asked: unknown, held: unknown) {
+  if (held !== asked) return put($, name, besideRow(name, held))
+  if (held === true) return
+  const now = await shelved($, name)
+  if (isNothing(now.value)) await swap($, name, now, false)
+}
+
+/** What `saveOption` is having written right now: where the mod's own `config.set` hook hears of it, it is the same change. */
+const saving = new Map<OptionName, unknown>()
 
 /**
  * Saves an option: null, or why it was not, in words for the person. `/config` is asked first, always: another plugin's
@@ -168,7 +182,14 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
   const rows = await $.config.list().catch(() => null)
   const row = rows?.find(one => one.key === rowOf(name))
   const isListed = !!row
-  const save = () => $.config.set({ key: rowOf(name), value })
+  const save = async () => {
+    saving.set(name, value)
+    try {
+      return await $.config.set({ key: rowOf(name), value })
+    } finally {
+      saving.delete(name)
+    }
+  }
   let result: Answer
   if (row?.isLocked) {
     // The engine's to refuse, in its own words. The store is left alone: it does not count here.
@@ -216,6 +237,8 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
 
 /** A change made in the `/config` menu, on its way to `value` (the `config.set` hook): the store goes along with it, unless it is refused. */
 export async function menuSaves<T extends Answer>($: EngineInterface, name: OptionName, save: () => Promise<T>, value: unknown): Promise<T | { deny: string; value?: undefined }> {
+  // Of the store `saveOption` takes care itself.
+  if (saving.has(name) && saving.get(name) === value) return save()
   const row = (await $.config.list().catch(() => [])).find(one => one.key === rowOf(name))
   if (row?.isLocked) return save()
   let hasBegun = false

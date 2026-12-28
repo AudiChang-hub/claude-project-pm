@@ -631,6 +631,25 @@ for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.valu
     })
   }
 
+  test(`${name}, two terminals at once: whoever is refused, or comes last, a switch that is off is off in the desktop app too`, { [name]: true }, async ($, on_) => {
+    mock.clock(on_, { now: NOW })
+    const w = world(on_)
+    await $.session.start(START)
+    const rows = new Map<string, unknown>([[row, true]])
+    const [one, other] = [windowOf(w, { rows, deny: 'Acme rules keep this setting' }), windowOf(w, { rows })]
+    // Both turn it off, and the first is refused: the other's word is its own, though it looks the same.
+    one.own.whileAsked = () => other.says(name, false)
+    await one.menu(name, false)
+    expect([rows.get(row), w.store.get(key)]).toEqual([false, false])
+    expect(await pm($, ask)).toMatch(off)
+    // On in the other meanwhile, and off after all: the row is off, and the store says so.
+    rows.set(row, true)
+    delete one.own.deny
+    one.own.whileAsked = () => other.says(name, true)
+    await one.menu(name, false)
+    expect([rows.get(row), w.store.get(key)]).toEqual([false, false])
+  })
+
   test(`${name}: the engine may load the mod anew the moment the row has changed: off, the store has said so by then`, { [name]: true }, async ($, on_) => {
     mock.clock(on_, { now: NOW })
     const w = world(on_)
