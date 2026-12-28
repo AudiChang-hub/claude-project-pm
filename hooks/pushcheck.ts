@@ -11,7 +11,7 @@ import { coreHome } from './core'
 import type { HookRecord } from './pushhook'
 import { hookRecords, lostCheckIn } from './pushhook'
 import { groupProjects } from './sessions'
-import { hooksFolder, readInstallLog } from './setup'
+import { hooksFolder, isProjectSetUp, markWasSetUp, readInstallLog } from './setup'
 import { isPlainProgram } from './webboard'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -71,6 +71,9 @@ async function hookText($: EngineInterface, project: string, file: string): Prom
 async function lostCheckOf($: EngineInterface, key: string, path: string): Promise<LostCheck | null | undefined> {
   const kept = await readInstallLog($)
   if ('unread' in kept) return undefined
+  // Every board reads the record here, automatic updates on or off, and soon after it changed: the setup card looks no
+  // more once it says how things stand, so that a removal in a terminal later is known for one (T-167).
+  if (isProjectSetUp(kept.log, key)) await markWasSetUp($, key)
   const { entries = [], projectHooks } = (kept.log ?? {}) as { entries?: HookRecord[]; projectHooks?: unknown }
   const own = hookRecords(entries, Array.isArray(projectHooks) ? (projectHooks as HookRecord[]) : []).find(one => one.project === key)
   if (typeof own?.at !== 'number') return null
