@@ -809,6 +809,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'notice.webOpened': '已在瀏覽器打開網頁看板。',
   'notice.webStarted': '已啟動網頁看板，並在瀏覽器打開。',
   'notice.webFailed': '打不開網頁看板。請在終端機到專案資料夾執行 git pm open，或問 PM「看板網址」。',
+  'notice.webFailedAsk': '打不開網頁看板。請問 PM「看板網址」，它會告訴你怎麼打開。',
   // Context and quota (T-48)
   'context.size': '上下文 {tokens}',
   'context.joiner': '・',
@@ -1796,6 +1797,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'notice.webOpened': 'Opened the web board in your browser.',
   'notice.webStarted': 'Started the web board and opened it in your browser.',
   'notice.webFailed': 'Could not open the web board. In a terminal, run git pm open in your project’s folder, or ask the PM for "the board link".',
+  'notice.webFailedAsk': 'Could not open the web board. Please ask the PM for "the board link": it tells you how to open it.',
   // Context and quota (T-48)
   'context.size': 'context {tokens}',
   'context.joiner': ' · ',

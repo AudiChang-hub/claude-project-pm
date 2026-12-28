@@ -124,6 +124,13 @@ export async function webBoardOf($: EngineInterface, projectPath: string, projec
   return (hasPageKey(info) ? null : await running()) ?? { kind: 'none' }
 }
 
+/** Whether `git pm` is the core here: init leaves a person's own alias of that name alone, and theirs opens no board (T-174). */
+async function hasOurAlias($: EngineInterface, projectPath: string): Promise<boolean> {
+  const ran = await $.process.run(['git', 'config', '--get', 'alias.pm'], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null)
+
+  return ran?.exitCode === 0 && ran.stdout.includes('project-pm')
+}
+
 /** The system's own program that opens a URL in the person's browser, by its full path. */
 async function opener($: EngineInterface, url: string): Promise<string[]> {
   const root = (await $.env.get('SystemRoot'))?.trim()
@@ -157,7 +164,7 @@ export async function openWebBoard($: EngineInterface, projectPath: string, proj
     // rundll32 answers 0 or 1 for an opened URL alike; the core's open answers 0 once the browser was asked.
     const isOpened = !!ran && (board.kind === 'running' || ran.exitCode === 0)
     if (isOpened) await say($, 'web', 'good', t(board.kind === 'running' ? 'notice.webOpened' : 'notice.webStarted'))
-    else await say($, 'web', 'bad', t('notice.webFailed'))
+    else await say($, 'web', 'bad', t((await hasOurAlias($, projectPath)) ? 'notice.webFailed' : 'notice.webFailedAsk'))
   } finally {
     await update($, webOpening, () => false)
   }

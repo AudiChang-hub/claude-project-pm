@@ -6752,7 +6752,7 @@ const MCP_TOKEN = 'acmeProgramsKey_0123456789abcdefABCDEF'
 const PANE_PROPS = { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } }
 
 /** The pane with the core in one of the button's three cases: what ran, what was fetched, and what was logged. */
-async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | 'older' | 'stopped' | 'none', server: 'answers' | 'gone' = 'answers') {
+async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | 'older' | 'stopped' | 'none', server: 'answers' | 'gone' = 'answers', broken?: { alias: string | null }) {
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   if (kind !== 'none') {
@@ -6785,7 +6785,9 @@ async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | '
   const host: Host = (argv, cwd) => {
     ran.push({ argv, cwd })
 
-    return argv[0] === 'git' || argv[0] === 'gh' ? null : { exitCode: 0, stdout: `http://127.0.0.1:47130/#t=${TOKEN}` }
+    if (broken && argv[0] === 'git' && argv.at(-1) === 'alias.pm') return broken.alias === null ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: `${broken.alias}\n` }
+
+    return argv[0] === 'git' || argv[0] === 'gh' ? null : broken ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: `http://127.0.0.1:47130/#t=${TOKEN}` }
   }
   world(on, 'local_pm', files, [], host, [], [], { reads: 0, calls: [], env: { SystemRoot: 'C:\\Windows' } })
   await $.session.start(START)
@@ -6850,6 +6852,15 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(await ui.find({ type: 'Text', text: words.started })).toBeDefined()
     await ui.unmount()
   })
+
+  for (const [what, alias] of [['Project PM’s own', '!"C:/home/.project-pm/bin/project-pm-1.1.0.exe"'], ['the person’s own', '!acme-tool'], ['not there', null]] as const)
+    test(`T-174 (${lang}): the board does not open, and the git alias pm is ${what}: ${alias?.includes('project-pm') ? 'git pm open is named' : 'only the PM is, as git pm open would not open it'}`, options, async ($, on) => {
+      const { ui } = await webButton($, on, 'stopped', 'answers', { alias })
+      const said = String((await ui.find({ type: 'Text', text: lang === 'en' ? /^Could not open the web board/ : /^打不開網頁看板/ }))?.text ?? '')
+      expect(said).toContain(lang === 'en' ? 'ask the PM for "the board link"' : '問 PM「看板網址」')
+      expect(said.includes('git pm open')).toBe(!!alias?.includes('project-pm'))
+      await ui.unmount()
+    })
 
   test(`T-45 (${lang}): not installed, the button points to Set up and starts nothing`, options, async ($, on) => {
     const { ui, opened, toasts } = await webButton($, on, 'none')

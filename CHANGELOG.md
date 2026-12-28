@@ -25,6 +25,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The list of checksums a download is checked against is taken only from GitHub's own hosts, also where it is redirected, as was so for the program itself. This needs a Claude Code that lets a mod follow redirects by itself; an older one still follows them (T-174)
 - With a git older than 2.31, the desktop board's own warning about the push check is right too; and on Windows with a hooks folder written without its drive, such as `/hooks` (T-174)
 - On Windows with the core's folder on a network path, the program left by **Remove setup** is deleted at a later start there too (T-174)
+- Where the git alias `pm` is your own and the web board cannot be opened, the board says to ask the PM, not to run `git pm open`, which there runs yours (T-174)
 
 ## [1.12.0] - 2026-12-28
 
