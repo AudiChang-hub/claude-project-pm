@@ -833,6 +833,28 @@ async function isSameFile(a: string, b: string): Promise<boolean> {
 /** What a program that was running when another took its place is called until it can be deleted. */
 const MOVED_ASIDE = /^project-pm-.*\.old-[0-9a-f]{8}$/
 
+/**
+ * Whether another program is certainly using `file` now (T-167). Windows gives a program that runs, and one there is no
+ * right to delete, the same refusal (EPERM); only of the first does it say, asked to open it for writing, that it is busy.
+ */
+async function isInUse(file: string): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  try {
+    await (await open(file, 'r+')).close()
+
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EBUSY'
+  }
+}
+
+/** Moves the program `file` aside where it is in use and so cannot be deleted; whether it did. It runs on, and nothing starts it by that name. */
+async function moveAsideInUse(file: string): Promise<boolean> {
+  if (!(await isInUse(file))) return false
+
+  return rename(file, `${file}.old-${randomBytes(4).toString('hex')}`).then(() => true, () => false)
+}
+
 /** Deletes the programs moved aside that nothing runs any more; the rest wait for the next time. */
 async function clearMovedAside(folder: string) {
   for (const name of await readdir(folder).catch(() => [])) if (MOVED_ASIDE.test(name)) await unlink(join(folder, name)).catch(() => {})
@@ -1360,7 +1382,11 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       } catch (err) {
         // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy.
         if (isThisProgram(done.file) && deleteAfterExit(done.file, ie.env)) return ct('uninstall.deleteLater', { file: done.file })
-        throw err
+        // Another process runs it, a session's MCP server say (T-167): trying again would not help while that is open. Out
+        // of the way it is in nobody's, a later setup's either, which deletes it (clearMovedAside).
+        if (!(await moveAsideInUse(done.file))) throw err
+
+        return ct('uninstall.programInUse', { file: basename(done.file), folder: dirname(done.file) })
       }
       await clearMovedAside(dirname(done.file))
       await removeEmptyDirs(dirname(done.file), done.root ?? dirname(done.file))

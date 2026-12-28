@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -2598,6 +2598,61 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(join(program, '..')))
     })
 
+    const onWindows = { skip: process.platform !== 'win32' && 'Windows only: elsewhere a running program can be deleted', timeout: 120_000 }
+    const remove = async (where: ProjectRef) => {
+      const said: string[] = []
+      await uninstall(where, ie(), { yes: true, hooksOnly: false }, text => said.push(text))
+
+      return said
+    }
+
+    test('a session still runs it as setup is removed: all the rest is undone, and it is out of the way of a later setup, which clears it away (T-167)', onWindows, async () => {
+      const said = await remove(ref)
+      assert.deepEqual((await readLog(w.env)).entries, [])
+      assert.equal(running[0]!.exitCode, null)
+      const left = inBin()
+      assert.equal(left.length, 1, left.join())
+      assert.match(left[0]!, /^project-pm-\d+\.\d+\.\d+\.exe\.old-[0-9a-f]{8}$/)
+      const note = ct('uninstall.programInUse', { file: basename(program), folder: join(program, '..') })
+      assert.deepEqual(said.slice(-1), [`! ${note}`])
+      // Nothing to try again, and no command to run.
+      assert.doesNotMatch(note, /try again|uninstall|--yes|再試|再執行|EPERM/i)
+      // Nothing is set up, so there is nothing to remove; and it is set up again while the old one still runs.
+      assert.deepEqual(await remove(ref), [ct('uninstall.nothing')])
+      assert.deepEqual((await setUp(ref)).failed, [])
+      assert.deepEqual(inBin(), [basename(program), left[0]!].sort())
+      await stop()
+      assert.deepEqual((await setUp(other)).failed, [])
+      assert.deepEqual(inBin(), [basename(program)])
+      for (const one of [ref, other]) assert.ok(!(await remove(one)).some(text => text.startsWith('! ')))
+      assert.ok(!existsSync(join(program, '..')))
+    })
+
+    for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+      test(`it cannot be deleted (${code}), and nothing says that it is in use: that is a failure as before, and it stays recorded (T-167)`, { timeout: 120_000 }, async () => {
+        await stop()
+        // Windows goes on holding a program for a moment after it has ended.
+        for (let tries = 0; tries < 100; tries++) {
+          try {
+            closeSync(openSync(program, 'r+'))
+            break
+          } catch {
+            await new Promise(done => setTimeout(done, 100))
+          }
+        }
+        const restore = patchFs(fsp => {
+          const { rm } = fsp as unknown as { rm: (...args: unknown[]) => Promise<void> }
+          Object.assign(fsp, { rm: (file: unknown, ...more: unknown[]) => (file === program ? Promise.reject(Object.assign(new Error(`${code}: acme`), { code })) : rm(file, ...more)) })
+        })
+        const said = await remove(ref).finally(restore)
+        assert.ok(said.some(text => text.startsWith('! ') && text.includes(`${code}: acme`) && text.includes('uninstall --yes')), said.join('\n'))
+        assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['copy'])
+        assert.deepEqual(inBin(), [basename(program)])
+        await remove(ref)
+        assert.ok(!existsSync(join(program, '..')))
+      })
+    }
+
     test('another program, and the one in place can be neither replaced nor moved: said with what to do, and nothing half done', { timeout: 120_000 }, async () => {
       const before = readFileSync(program)
       writeFileSync(download, Buffer.concat([before, Buffer.from('acme')]))
@@ -2807,6 +2862,25 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
     const ran = pm(folder, 'init', '--json')
     assert.equal(ran.status, 1)
     assert.deepEqual(JSON.parse(ran.stdout.trim()), { error: 'notGit' })
+  })
+
+  test('uninstall --json while a session runs the program: nothing failed, and the note says what becomes of the file (T-167)', { skip: process.platform !== 'win32' && 'Windows only: elsewhere a running program can be deleted', timeout: 120_000 }, async () => {
+    const file = binPath(w.env)
+    mkdirSync(join(file, '..'), { recursive: true })
+    copyFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE'), file)
+    await writeLog(w.env, { version: VERSION, entries: [{ kind: 'copy', file, from: file, at: 1, root: paths(w.env).home }] })
+    const child = spawn(file, ['-n', '100', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+    try {
+      await new Promise(done => child.once('spawn', () => done(null)))
+      const ran = pm(w.repo, 'uninstall', '--yes', '--json')
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+      assert.deepEqual(JSON.parse(ran.stdout.trim()), { undone: 1, notes: [ct('uninstall.programInUse', { file: basename(file), folder: join(file, '..') })], failed: [] })
+      assert.equal(child.exitCode, null)
+    } finally {
+      const ended = new Promise(done => child.once('exit', done))
+      child.kill()
+      await ended
+    }
   })
 
   test('uninstall --json with nothing set up: nothing undone, nothing left', () => {
