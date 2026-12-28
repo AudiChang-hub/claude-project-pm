@@ -86,3 +86,4 @@ Project PM **只支援 Claude Code**；它會幫你設定 Claude Code 的命令�
 - 開發準則檔會擋住 AI 用編輯工具去改。繞過這道擋的修改（用指令改、其他 Session 改、你自己用編輯器改），以及準則設定被改（`git rm` 準則檔、改了 `.project-pm.json`、關掉準則），只會在事後被發現，列在看板的「需要處理」；Project PM 不會自動把檔案改回去。要還原的話，警告裡會附上 `~/.project-pm/guidelines/copies/` 裡的唯讀備份，是你上一次說話時這個檔的內容，請 AI 把它複製回去。抓不到的情況：故意繞過偵測的修改，以及背景指令在一輪結束後、你下一次說話前做的修改。
 - Windows 從網路下載後的放行步驟（SmartScreen）還沒實際驗證過。程式本身在 Windows 上建置後實際執行過。
 - Mac 的放行步驟沒有在實機驗證過。Mac 版程式本身有在 GitHub 的 Mac 機器上建置並跑過測試。
+- 好幾個專案共用一個 git hooks 資料夾（`core.hooksPath`）時：最後一個專案移除設定，檢查才會拿掉；資料夾可能只是磁碟沒接上的專案，也算在內。以下情況分不出是磁碟沒接上，還是專案已經刪除：專案直接放在 `/mnt`、`/media`、`/run/media` 或 `/Volumes` 底下、在 Linux 上 autofs 連不上的網路磁碟裡，或紀錄的路徑經過 `/Volumes/Macintosh HD`。這時檢查可能會為了已經不在的專案留著。要拿掉的話，先接上磁碟；或在原來的位置建一個同名的資料夾，在裡面執行 `git init`，再執行 `project-pm uninstall --yes`，然後刪掉那個資料夾。
