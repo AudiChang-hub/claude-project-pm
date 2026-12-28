@@ -41,6 +41,8 @@ type World = {
   row?: boolean
   saved: unknown[]
   isConfigShut: boolean
+  /** The engine lists no row for the option and refuses to set one, as the desktop app's does. */
+  isRowless?: boolean
 }
 
 function world(on: On, given: Partial<World> = {}): World {
@@ -82,6 +84,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('ui.panes', () => ({ value: isPane ? [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }] : [] }))
   on('config.list', () => ({ value: w.row === undefined ? [] : [{ key: 'project-pm.newVersionNotice', label: 'Notice of new versions', kind: 'boolean', value: w.row, provider: { kind: 'plugin', name: 'project-pm' }, isLocked: false }] }) as never)
   on('config.set', ($, e) => {
+    if (w.isRowless) throw new Error(`no /config row with key ${e.key}`)
     if (w.isConfigShut) return { deny: 'the settings file is read only' }
     w.saved.push({ key: e.key, value: e.value })
 
@@ -282,9 +285,9 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  test('where the /config row cannot be saved, as in the desktop app, /pm new-version off holds all the same, until it is turned on again', async ($, on) => {
+  test('where there is no /config row to save to, as in the desktop app, /pm new-version off holds all the same, until it is turned on again', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { isConfigShut: true })
+    const w = world(on, { isRowless: true })
     const said = async (args: string) => String((await $.command.run({ command: 'pm', args } as never) as { text?: string }).text)
     await $.session.start(START)
     const ui = await paneOf($)
@@ -301,7 +304,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect([w.fetched.length, !!(await ui.find({ key: 'new-version' }))]).toEqual([2, true])
     // In the menu of a terminal, where there is a row.
     await said('new-version off')
-    w.isConfigShut = false
+    w.isRowless = false
     await $.config.set({ key: 'project-pm.newVersionNotice', value: true } as never)
     await pass(clock, 1)
     expect(await ui.find({ key: 'new-version' })).toBeDefined()
@@ -561,7 +564,7 @@ alone('off, the round asks nothing in any project', async () => {
 })
 
 alone('turned off in one project where only the store can keep it, the others ask nothing', async () => {
-  const { c, open } = computer({ store: new Map([['newVersionOff', true]]) })
+  const { c, open } = computer({ store: new Map([['option.newVersionNotice', false]]) })
   await open().round()
   await open().round()
   expect(c.asked).toBe(0)
