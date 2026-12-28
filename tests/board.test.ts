@@ -239,9 +239,14 @@ for (const surface of SURFACES)
 test('a project whose work cannot be read is not said to have none (T-113, T-179)', async () => {
   setLang('zh-TW')
   const p = pretend({ ...acmeState(), projects: {}, troubles: { [KEY]: { blocked: { why: 'damaged', files: ['acme.json'] }, damaged: [] } } })
-  const words = (await p.pane()).words()
+  const pane = await p.pane()
+  const words = pane.words()
   for (const none of ['work.empty', 'work.none', 'pane.noItems'] as const) expect(words).not.toContain(t(none))
   expect(words).toContain(t('work.unread'))
+  // Nor how much of it is done: no percent, though the chats' own steps would give one.
+  const header = pane.words('header')
+  expect(header).toContain('—')
+  expect(header).not.toMatch(/\d+%/)
 })
 
 test('before the chats are read, and where they cannot be, no item is drawn, and the other pages still work (T-179)', async () => {
@@ -397,3 +402,24 @@ test('an automatic update at work needs no one; stopped, it does (T-179)', async
   }
   setAutoUpdate(false)
 })
+
+// ── How a new version is taken up (T-177) ──
+
+for (const lang of LANGS)
+  test(`after a setup or an update, the steps: no hurry, quit all of Claude and where, open it again, the same chat (T-177, ${lang})`, async () => {
+    const [soon, quit, closing, tray, menu, again, kept] =
+      lang === 'en'
+        ? [/no hurry.+finished/is, /quit Claude completely/i, /closing the window is not enough/i, /Windows.+system tray.+bottom right/s, /Mac.+menu/s, /open (Claude|it) again.+same chat/is, /still there/]
+        : [/不用急.+做完/s, /完全結束 Claude/, /只關視窗不算/, /Windows.+右下角系統匣/s, /Mac.+選單/s, /再打開.+同一個對話/s, /紀錄都還在/]
+    const words = MESSAGES[lang]
+    for (const key of ['setup.done', 'setup.upgraded', 'auto.upgraded', 'version.after'] as const) {
+      for (const step of [soon, quit, closing, tray, menu, again, kept]) expect(words[key]).toMatch(step!)
+      // In their order, each on a line of its own.
+      expect(words[key].split('\n').filter(line => /^\d\. /.test(line)).map(line => line[0])).toEqual(['1', '2'])
+    }
+    // A toast is one sentence or two: the same steps, without where each system has its button.
+    for (const key of ['auto.toastDone', 'auto.toastDoneNotes'] as const) for (const step of [soon, quit, closing, again, kept]) expect(words[key]).toMatch(step!)
+    // What sounded as if closing a window or a new session would do is gone, and so is the place setup had before.
+    for (const key of ['setup.done', 'setup.upgraded', 'auto.upgraded', 'auto.toastDone', 'auto.toastDoneNotes', 'version.after', 'setup.first', 'pane.webHelp', 'auto.toastFailed', 'auto.toastAsk'] as const)
+      expect(words[key]).not.toMatch(/reload-plugins|重新開啟才會|新的 Session|new session|reopen them|面板上方|top of (the|this) pane/i)
+  })

@@ -163,7 +163,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     ? { title: 'Project PM 1.3.0 is out', text: 'You have 1.2.0. This is only a notice: nothing is downloaded by itself.', buttons: ['How to update', 'Don’t show this version again'], changes: 'See what changed', copied: 'Copied', cannot: /select the text above/, off: /no longer asked/, on: /is on/, usage: (now: string) => `Notice of new versions: ${now}.` }
     : { title: 'Project PM 有新版 1.3.0', text: '你用的是 1.2.0。這裡只提醒，不會自動下載。', buttons: ['怎麼更新', '這版不再提醒'], changes: '看改了什麼', copied: '已複製', cannot: /請直接選取上面的文字/, off: /不會再向 GitHub 問/, on: /已開啟新版提醒/, usage: (now: string) => `新版提醒：${now === 'on' ? '開啟' : '關閉'}。` }
 
-  test('by default, a newer version is told of at the very top of the board; the question carries nothing of the person’s, and nothing is downloaded or run', async ($, on) => {
+  test('by default, a newer version is told of at the top of the board, among what needs the person; the question carries nothing of the person’s, and nothing is downloaded or run', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on)
     await $.session.start(START)
@@ -174,7 +174,9 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(w.fetched).toEqual([])
     await pass(clock, 2)
     expect(w.fetched).toEqual([{ url: LATEST, init: { headers: { accept: 'application/vnd.github+json' } } }])
-    expect((await partsOf(ui)).slice(0, 2)).toEqual(['new-version', 'header'])
+    // Among what needs the person, above the work (T-179).
+    expect((await partsOf(ui)).filter(key => /^(asks|section:.+)$/.test(key)).map(key => key.split(':')[0])).toEqual(['asks', 'section'])
+    expect(await ui.find({ key: 'new-version' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: words.title })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: words.text })).toBeDefined()
     expect([await labelOf(ui, 'version:how'), await labelOf(ui, 'version:hide')]).toEqual(words.buttons)
@@ -205,7 +207,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const card = JSON.stringify(await ui.drawn())
     const order = ['version:ask', 'version:commands', 'version:after'].map(key => card.indexOf(`"${key}"`))
     expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true)
-    expect(await textAt(ui, 'version:after')).toMatch(isEn ? /new session.+Update button.+core/ : /新的 Session.+「更新」.+核心/)
+    expect(await textAt(ui, 'version:after')).toMatch(isEn ? /work under way is finished.+Quit Claude completely.+Closing the window is not enough.+Open Claude again.+same chat.+Update.+core/s : /等進行中的工作做完.+完全結束 Claude.+只關視窗不算.+再打開 Claude.+同一個對話.+「更新」.+核心/s)
 
     await ui.press({ key: 'version:copy-ask' })
     expect(await textAt(ui, 'version:row-ask')).toContain(words.copied)

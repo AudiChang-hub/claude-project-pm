@@ -78,6 +78,7 @@ function pretend(c: Case) {
   put('me', { id: 'local_pm', title: 'PM', projectKey: project, projectName: 'Acme Shop', projectPath: path, isScratch: false, isPm: true })
   put('sessions', { list: [], fetchedAt: 1, error: null })
   put('setup', cards[c.card])
+  put('paneTab', 'settings')
   /** `runs` are all the core's starts; `updates` its own by the automatic update; `done` how many of them worked, and `toasts` what was said, since the project was last set up. */
   const w = { project, path, files, store, answer: c.answer as Case['answer'], fetched: 0, curls: 0, runs: 0, updates: 0, done: 0, toasts: [] as string[], isPressing: false, doesPressFail: false, logs: [] as string[] }
   const say = (value: object, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' })
@@ -200,11 +201,12 @@ async function drawnOf($: EngineInterface, key: string): Promise<Drawn | null> {
   return drawnIn(pane)
 }
 
-/** All that the setup card says, its buttons too; empty where there is none. */
+/** All that the settings page says of setup, the card's buttons too; empty where there is nothing. */
 async function wordsOf($: EngineInterface): Promise<string> {
   const said = (one: unknown): string[] => (typeof one === 'string' ? [one] : Array.isArray(one) ? one.flatMap(said) : one && typeof one === 'object' ? [...((one as Drawn).props?.label ? [`[${(one as Drawn).props!.label}]`] : []), ...said((one as Drawn).children)] : [])
 
-  return said(await drawnOf($, 'setup')).join('\n')
+  // Set up, it is a line of the settings page, and no card (T-179).
+  return [...said(await drawnOf($, 'setup')), ...said(await drawnOf($, 'setup:set'))].join('\n')
 }
 
 /** One case from its beginning to a week on; what does not hold is thrown, with the case. */

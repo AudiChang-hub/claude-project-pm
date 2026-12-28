@@ -224,7 +224,13 @@ const afterWait = async (w: World, clock: Clock, ms: number) => {
   w.store.set(`autoUpdate:${KEY}`, { ...record, nextAt: 0 })
   await pass(clock, 6 * MINUTE)
 }
-const paneOf = ($: Parameters<TestBody>[0]) => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+/** The board, on its settings page (T-179): the setup card, its updates and the switches are there. */
+const paneOf = async ($: Parameters<TestBody>[0]) => {
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+  await ui.press({ key: 'tab:settings' })
+
+  return ui
+}
 const updates = (w: World) => w.runs.filter(argv => argv[1] === 'update').length
 
 for (const lang of ['zh-TW', 'en'] as const) {
@@ -233,8 +239,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const test = (name: string, isOn: boolean | undefined, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
   const words = isEn
     ? {
-        upgraded: 'Updated by itself: this is v1.2.0 now. Sessions already open (this one too) use it once you reopen them, which /reload-plugins does not do; sessions you start from now on have it.',
-        done: 'Project PM in Acme Shop updated itself to v1.2.0. Sessions already open use it once you reopen them.',
+        upgraded: 'Updated by itself to v1.2.0. No hurry. Once the work under way is finished, switch to it:\n1. Quit Claude completely. Closing the window is not enough: on Windows quit from the Claude icon in the system tray, at the bottom right; on a Mac quit from the menu.\n2. Open Claude again and click back into the same chat. Everything in it is still there.',
+        done: 'Project PM in Acme Shop updated itself to v1.2.0. No hurry: once the work is finished, quit Claude completely (closing the window is not enough), open it again and click back into the same chat. Everything is still there.',
         failed: 'The automatic update to v1.2.0 didn’t work, for the reason below.',
         checksum: /^The downloaded file doesn’t match the published one/,
         offline: /^Can’t reach GitHub/,
@@ -247,15 +253,16 @@ for (const lang of ['zh-TW', 'en'] as const) {
         stopped: 'This version is not tried again by itself. Press Update to try once more.',
         again: /^It is tried again in about \d+ h/,
         toastAsk: /needs your OK to update to v1\.2\.0/,
-        on: 'Turn on automatic updates',
-        off: 'Turn off automatic updates',
+        // The switch says how it stands (T-179), no longer what a press does: off where it can be turned on.
+        on: 'Automatic updates: Off',
+        off: 'Automatic updates: On',
         what: /every project already set up on this computer.+about 100 MB.+SHA256.+never set up are not touched.+asked first/,
         usage: /^Automatic updates: off\./,
         set: 'Project PM is set up. The core is v1.2.0, and automatic updates are on.',
       }
     : {
-        upgraded: '已自動更新，現在是 v1.2.0。已經開著的 Session（包括這一個）要重新開啟才會用新版，/reload-plugins 不會換掉它們；之後開的 Session 直接就是新版。',
-        done: 'Acme Shop 的 Project PM 已自動更新到 v1.2.0。已經開著的 Session 要重新開啟才會用新版。',
+        upgraded: '已自動更新到 v1.2.0。不用急，等進行中的工作做完再換成新版：\n1. 完全結束 Claude。只關視窗不算：Windows 從右下角系統匣的 Claude 圖示結束，Mac 從選單結束。\n2. 再打開 Claude，點回同一個對話，紀錄都還在。',
+        done: 'Acme Shop 的 Project PM 已自動更新到 v1.2.0。不用急：等工作做完，完全結束 Claude（只關視窗不算）再打開，點回同一個對話就好，紀錄都還在。',
         failed: '自動更新到 v1.2.0 沒有成功，原因如下。',
         checksum: /^下載的檔案和發布時的不一樣/,
         offline: /^連不上 GitHub/,
@@ -268,8 +275,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
         stopped: '這一版不會再自動嘗試。要再試的話，請按「更新」。',
         again: /^大約 \d+ 小時後會自動再試/,
         toastAsk: /要更新到 v1\.2\.0，需要你先同意/,
-        on: '開啟自動更新',
-        off: '關閉自動更新',
+        on: '自動更新：關',
+        off: '自動更新：開',
         what: /每個已經設定好的專案.+約 100 MB.+SHA256.+沒有設定過的專案不會動到.+先問你/,
         usage: /^自動更新：關閉。/,
         set: 'Project PM 已經設定好，核心是 v1.2.0，自動更新已開啟。',

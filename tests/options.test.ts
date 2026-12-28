@@ -395,11 +395,12 @@ for (const one of cases) {
 const test = (name: string, options: Record<string, string | boolean>, body: TestBody) => kitTest(`T-170: ${name}`, { timeoutMs: 60_000, options: { language: 'en', ...options } }, body)
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the setup card’s button turns automatic updates on and off where /config has no row (${language})`, { language }, async ($, on) => {
+  test(`the settings page’s switch turns automatic updates on and off where /config has no row (${language})`, { language }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on)
     await $.session.start(START)
     const ui = await paneOf($)
+    await ui.press({ key: 'tab:settings' })
     await pass(clock, MINUTE)
     const label = async () => String((await ui.find({ key: 'setup:auto' }))?.props.label)
     const wasOff = await label()

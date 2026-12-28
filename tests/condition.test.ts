@@ -331,6 +331,22 @@ const mount = ($: Engine, surface: 'desktop' | 'terminal' = 'desktop') =>
   $.ui.mount({ plugin: 'project-pm', surface, component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } } } as never)
 type Band = Awaited<ReturnType<typeof mount>>
 const picture = async (ui: Band) => String((await ui.findAll({ type: 'Svg' }))[0]?.props.source ?? '')
+/** The picture's words for those who hear it: how it is, and why it sleeps. */
+const alt = async (ui: Band) => String((await ui.findAll({ type: 'Svg' }))[0]?.props.alt ?? '')
+/** The opened band has its body in rows of words beside the picture (T-179): what `energy`, `food` or `heat` says, '' where there is none. */
+const row = async (ui: Band, key: string) => String((await ui.find({ key: `band:${key}` }))?.text ?? '')
+const rowsOf = async (ui: Band) => {
+  const found: string[] = []
+  for (const key of ['energy', 'food', 'heat']) if (await ui.find({ key: `band:${key}` })) found.push(key)
+
+  return found
+}
+const open = async ($: Engine) => {
+  const ui = await mount($)
+  await ui.press({ key: 'band:toggle' })
+
+  return ui
+}
 /** A turn of the main conversation ends, and what it left running has settled. */
 const endTurn = async ($: Engine, clock: Clock) => {
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
@@ -344,33 +360,33 @@ test('with the board closed the band is read anew as a turn of the PM\'s ends, o
   await $.session.start(START)
   await clock.advance(20 * MINUTE)
   expect(w.looks).toBe(0)
-  const ui = await mount($)
-  expect(await picture(ui)).not.toContain('body-figures')
+  const ui = await open($)
+  expect(await rowsOf(ui)).toEqual([])
   await endTurn($, clock)
   expect(w.looks).toBe(1)
-  expect(await picture(ui)).toContain('>82%</text>')
-  expect(await picture(ui)).toContain('>剩 38%</text>')
+  expect(await row(ui, 'energy')).toContain('82%')
+  expect(await row(ui, 'food')).toContain('剩 38%')
   // One look alone cannot say how much of the processor went since: no heat.
-  expect(await picture(ui)).not.toContain('data-cell="heat"')
+  expect(await rowsOf(ui)).toEqual(['energy', 'food'])
   // Another turn soon after starts no program; the quota is the engine's to say, and is as of now.
   w.power = computer(60, 'Discharging')
   w.five = { percentUsed: 70, resetsAt: new Date(FIVE).toISOString() }
   await clock.advance(5 * MINUTE)
   await endTurn($, clock)
   expect(w.looks).toBe(1)
-  expect(await picture(ui)).toContain('>82%</text>')
-  expect(await picture(ui)).toContain('>剩 30%</text>')
+  expect(await row(ui, 'energy')).toContain('82%')
+  expect(await row(ui, 'food')).toContain('剩 30%')
   await clock.advance(TURN_LOOK_MS)
   expect(w.looks).toBe(1)
   await endTurn($, clock)
   expect(w.looks).toBe(2)
-  expect(await picture(ui)).toContain('>60%</text>')
+  expect(await row(ui, 'energy')).toContain('60%')
   // Idle: no look, and what was read goes once it is too old, though nothing else draws the band again.
   await clock.advance(29 * MINUTE)
-  expect(await picture(ui)).toContain('body-figures')
+  expect(await rowsOf(ui)).not.toEqual([])
   await clock.advance(3 * MINUTE)
   expect(w.looks).toBe(2)
-  expect(await picture(ui)).not.toContain('body-figures')
+  expect(await rowsOf(ui)).toEqual([])
   await ui.unmount()
 })
 
@@ -388,13 +404,12 @@ test('a computer that answers nothing is asked again after half an hour, and the
   const w = world(on, { power: null })
   await $.session.start(START)
   await clock.advance(2_000)
-  const ui = await mount($)
+  const ui = await open($)
   await endTurn($, clock)
   await clock.advance(15 * MINUTE)
   await endTurn($, clock)
   expect(w.looks).toBe(1)
-  const source = await picture(ui)
-  expect([...source.matchAll(/data-cell="(\w+)"/g)].map(m => m[1])).toEqual(['food'])
+  expect(await rowsOf(ui)).toEqual(['food'])
   await clock.advance(16 * MINUTE)
   await endTurn($, clock)
   expect(w.looks).toBe(2)
@@ -409,10 +424,9 @@ test('with the board open the band has the board\'s figures, heat among them (T-
   // 27 s more of processor time in the 29.2 s since the first look, on 8 cores.
   w.power = computer(82, 'Charging', '00:01:27')
   await clock.advance(30_000)
-  const ui = await mount($)
-  const source = await picture(ui)
-  expect([...source.matchAll(/data-cell="(\w+)"/g)].map(m => m[1])).toEqual(['energy', 'food', 'heat'])
-  expect(source).toContain('Claude 用掉 12% 處理器')
+  const ui = await open($)
+  expect(await rowsOf(ui)).toEqual(['energy', 'food', 'heat'])
+  expect(await row(ui, 'heat')).toContain('Claude 用掉 12% 處理器')
   await ui.unmount()
 })
 
@@ -427,7 +441,8 @@ test('it falls asleep as new work is held, wakes for a pass, sleeps again once t
   expect(await isAsleep()).toBe(false)
   expect((await dispatch($)).deny).toBeDefined()
   expect(await isAsleep()).toBe(true)
-  expect(await picture(ui)).toContain(t('body.sleep'))
+  expect(await alt(ui)).toContain(t('body.sleep'))
+  expect(String((await ui.find({ key: 'band:lines' }))?.text)).toContain(t('band.asleep'))
   await $.command.run({ command: 'pm', args: 'power once' } as never)
   expect(await isAsleep()).toBe(false)
   expect((await dispatch($)).deny).toBeUndefined()
@@ -437,8 +452,8 @@ test('it falls asleep as new work is held, wakes for a pass, sleeps again once t
   await clock.advance(11 * MINUTE)
   await endTurn($, clock)
   expect(await isAsleep()).toBe(true)
-  expect(await picture(ui)).toContain(t('body.sleepStill'))
-  expect(await picture(ui)).not.toContain(t('body.sleep'))
+  expect(await alt(ui)).toContain(t('body.sleepStill'))
+  expect(await alt(ui)).not.toContain(t('body.sleep'))
   w.power = computer(75, 'Charging')
   await clock.advance(11 * MINUTE)
   await endTurn($, clock)
@@ -460,10 +475,9 @@ test('with the mode off a low battery never puts it to sleep (T-160)', ZH, async
   await clock.advance(2_000)
   expect((await dispatch($)).deny).toBeUndefined()
   await endTurn($, clock)
-  const ui = await mount($)
-  const source = await picture(ui)
-  expect(source).toContain('>10%</text>')
-  expect(source).not.toMatch(/og-asleep|休眠/)
+  const ui = await open($)
+  expect(await row(ui, 'energy')).toContain('10%')
+  expect(`${await picture(ui)}${await alt(ui)}${String((await ui.find({ key: 'band:lines' }))?.text)}`).not.toMatch(/og-asleep|休眠|休息中/)
   await ui.unmount()
 })
 

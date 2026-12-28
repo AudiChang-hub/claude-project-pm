@@ -16,8 +16,6 @@ import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithu
 import { Sha256, fromBase64 } from '../hooks/sha256'
 import { contextLine, contextOf, effectiveTokens, handoverMarker, idleText, parseThresholds, shouldCompact, thresholdsOf, tokensText, wakeCost, withAutoCompact, withoutAutoCompact } from '../hooks/context'
 import { agentBody, bodyKey } from '../hooks/galaxy'
-import { bandHeight } from '../hooks/organism'
-import { bandWidth } from '../hooks/sky'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
 /** The tests that read the mod's words read them in Traditional Chinese, whatever the machine's language. */
@@ -159,6 +157,43 @@ const START = { cwd: PROJECT, surface: 'desktop', isInteractive: true } as const
 /** The band above the prompt as the desktop app asks for it, in a conversation column of 118 cells (T-88). */
 const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } }
 
+type Mounted = Awaited<ReturnType<Parameters<TestBody>[0]['ui']['mount']>>
+const textsOf = async (ui: Mounted) => (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+/** Every key drawn, in order. */
+const keysOf = (one: unknown): string[] => {
+  if (Array.isArray(one)) return one.flatMap(keysOf)
+  if (!one || typeof one !== 'object') return []
+  const { props, children } = one as { props?: { key?: unknown }; children?: unknown }
+
+  return [...(typeof props?.key === 'string' ? [props.key] : []), ...keysOf(children)]
+}
+/**
+ * All that the board says (T-179), which was one long page before: the texts of its three pages with the folded lists
+ * open and each row opened in turn; and what each work item's row says once open. It is left on its first page, closed.
+ */
+async function wholeBoard(ui: Mounted): Promise<{ texts: string[]; all: string; rows: string[] }> {
+  const texts: string[] = []
+  const rows: string[] = []
+  for (const tab of ['settings', 'usage', 'work']) {
+    await ui.press({ key: `tab:${tab}` })
+    texts.push(...(await textsOf(ui)))
+  }
+  const folds = keysOf(await ui.drawn()).filter(key => key.startsWith('fold:'))
+  for (const key of folds) await ui.press({ key })
+  texts.push(...(await textsOf(ui)))
+  for (const key of keysOf(await ui.drawn()).filter(one => /^(ledger|row):/.test(one))) {
+    await ui.press({ key })
+    texts.push(...(await textsOf(ui)))
+    if (key.startsWith('ledger:')) rows.push(String((await ui.find({ key: key.replace('ledger:', 'item:') }))?.text ?? ''))
+    await ui.press({ key })
+  }
+  for (const key of folds) await ui.press({ key })
+
+  return { texts, all: texts.join('\n'), rows }
+}
+/** How many of the open work items' rows say this. */
+const howMany = (rows: string[], what: string) => rows.filter(row => row.includes(what)).length
+
 test('a session keeps its own task list and recap on disk', ZH, async ($, on) => {
   const files: Files = new Map()
   mock.clock(on, { now: NOW })
@@ -226,12 +261,18 @@ test('the pane shows the project, and archives after a confirm', ZH, async ($, o
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
   expect(await ui.find({ type: 'Text', text: 'Acme 商店後台' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /▸ 加篩選/ })).toBeDefined()
+  // The other chats are folded away, and one at work has nothing to archive it with (T-179).
+  expect(await ui.find({ key: 'row:local_run' })).toBeUndefined()
+  await ui.press({ key: 'fold:others' })
+  expect(await ui.find({ key: 'row:local_run' })).toBeDefined()
   expect(await ui.find({ key: 'archive:local_run' })).toBeUndefined()
+  // Its row says what is left once it is open.
+  await ui.press({ key: `ledger:${projectKey(PROJECT)}:2` })
+  expect(await ui.find({ type: 'Text', text: /▸ 加篩選/ })).toBeDefined()
 
   // Progress counts the ledger, not the sessions' own checklists.
   expect(await ui.find({ type: 'Text', text: '50%' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '工作項目完成 1/2' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '完成 1 / 2 項' })).toBeDefined()
 
   await ui.press({ key: 'archive:local_open' })
   expect(await ui.find({ type: 'Text', text: /尚有 1 項步驟未完成/ })).toBeDefined()
@@ -280,7 +321,7 @@ for (const language of ['zh-TW', 'en'] as const) {
 }
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the pane shows each card's status by its rune and its steps on a sweep ring, and the figures in a honeycomb (T-63, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the pane shows each item's status in words and by its colour, its steps in its opened row, and nothing that moves (T-63, T-179, ${language})`, { options: { language } }, async ($, on) => {
     const files: Files = new Map()
     const item = (id: number, owner: string) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 })
     files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_ask'), item(2, 'local_run')], nextId: 3 }))
@@ -309,32 +350,27 @@ for (const language of ['zh-TW', 'en'] as const) {
       requestId: 'project-pm',
       props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
     } as never)
-    const svgs = (await ui.findAll({ type: 'Svg' })).map(one => ({ alt: String(one.props.alt), source: String(one.props.source), isInteractive: !!one.props.isInteractive }))
     // The words to look for, in this test's language.
     setLang(language)
-    // Each status's rune, said by its label in this language: asking still beats, running turns.
-    const rune = (status: Status) => svgs.find(one => one.alt === t(`status.${status}.label` as MessageKey) && one.source.includes('viewBox="-3 -3 30 30"'))
-    for (const status of ['asking', 'running'] as const) {
-      const found = rune(status)
-      expect(found).toBeDefined()
-      expect(found!.source).toContain(`d="${status === 'asking' ? 'M12 2.5L21.5 12L12 21.5L2.5 12Z' : 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0'}"`)
-      expect(found!.source).toContain('@media (prefers-reduced-motion: reduce)')
-      expect(found!.isInteractive).toBe(true)
-    }
-    // The running card's ring: its three steps, 1/3 in it, its hand sweeping; said as the steps in this language.
-    const ring = svgs.find(one => one.alt === t('pane.steps', { done: 1, total: 3 }))
-    expect(ring).toBeDefined()
-    expect(ring!.source).toContain('>1/3</text>')
-    expect(ring!.source).toContain('class="hand"')
-    expect(ring!.source.match(/A16\.5 16\.5/g)?.length ?? 0).toBe(3)
-    // The asking card has no plan: its ring holds its rune.
-    expect(svgs.some(one => one.alt === t('status.asking.label') && one.source.includes('viewBox="0 0 44 44"'))).toBe(true)
-    // No step bar is drawn any more (T-58's).
-    expect(svgs.some(one => one.source.includes('viewBox="0 0 320 4"'))).toBe(false)
-    // The figures are the pane's Text, under the galaxy that took the honeycomb's place (T-73).
-    expect(svgs.some(one => one.source.includes('viewBox="0 0 134 72"'))).toBe(false)
-    expect(await ui.find({ type: 'Text', text: t('pane.kpiAsking') })).toBeDefined()
-    expect(svgs.some(one => one.source.includes('class="gx-svg'))).toBe(false)
+    const rowOf = async (id: number) => String((await ui.find({ key: `item:${projectKey(PROJECT)}:${id}` }))?.text)
+    const colorOf = async (text: string) => (await ui.find({ type: 'Text', text }))?.props.color
+    // Each status said in this language, in its own colour, and the one that waits on the person above the work.
+    expect(await rowOf(1)).toContain(t('work.step.asking'))
+    expect(await rowOf(2)).toContain(t('work.step.started'))
+    expect([await colorOf(t('work.step.asking')), await colorOf(t('work.step.started'))]).toEqual(['warning', 'success'])
+    expect(String((await ui.find({ key: 'ask:local_ask' }))?.text)).toContain('要不要刪掉舊的優惠券欄位？')
+    // The running one's steps, 1/3 of them done, and the step it is at: once its row is open.
+    expect(await rowOf(2)).not.toContain(t('pane.steps', { done: 1, total: 3 }))
+    await ui.press({ key: `ledger:${projectKey(PROJECT)}:2` })
+    expect(await rowOf(2)).toContain(t('pane.steps', { done: 1, total: 3 }))
+    expect(await rowOf(2)).toContain('改排序')
+    // The one that asks has no plan: no steps are made up for it.
+    await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
+    expect(await rowOf(1)).not.toContain(t('pane.steps', { done: 0, total: 0 }))
+    // Bars alone are drawn: no galaxy (T-73), and nothing that moves.
+    const svgs = (await ui.findAll({ type: 'Svg' })).map(one => String(one.props.source))
+    expect(svgs.length).toBeGreaterThan(0)
+    expect(svgs.some(source => /class="gx-svg|animation|<animate/.test(source))).toBe(false)
     await ui.unmount()
   })
 }
@@ -372,11 +408,11 @@ for (const language of ['zh-TW', 'en'] as const) {
     // No id in it (T-43).
     expect(alt).not.toContain('local_ask')
     await band.unmount()
-    // The pane lists no button per body and opens no body's card; its three figures are its own Text.
+    // The pane lists no button per body and opens no body's card; what waits on you, and the share done, are its own Text (T-179).
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never)
     expect(await ui.find({ key: `gx:${bodyKey('s', 'local_ask')}` })).toBeUndefined()
     expect(await ui.find({ key: 'gx:picks' })).toBeUndefined()
-    for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await ui.find({ key })).toBeDefined()
+    for (const key of ['kpi', 'ask:local_ask']) expect(await ui.find({ key })).toBeDefined()
     await ui.unmount()
   })
 }
@@ -397,10 +433,12 @@ test('the band plays the creature\'s evolution once, when its stage rose since i
   await clock.advance(400)
   const mount = () => $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
   const source = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.find({ type: 'Svg' }))?.props.source)
+  // The small picture has no words in it (T-179): its stage is said to those who hear it.
+  const alt = async (ui: Awaited<ReturnType<typeof mount>>) => String((await ui.find({ type: 'Svg' }))?.props.alt)
   let ui = await mount()
   const first = await source(ui)
   expect(first).toContain('class="og og-evolve"')
-  expect(first).toContain(`>${t('organism.stage.2')}</text>`)
+  expect(await alt(ui)).toContain(t('organism.stage.2'))
   // What it showed is on disk at once: a reload reads the organism and plays nothing.
   expect(JSON.parse(files.get(SEEN)!)).toEqual({ stage: 2, pulsed: NOW - 8 * day })
   await ui.unmount()
@@ -414,7 +452,7 @@ test('the band plays the creature\'s evolution once, when its stage rose since i
   ui = await mount()
   const after = await source(ui)
   expect(after).not.toContain('class="og og-evolve"')
-  expect(after).toContain(`>${t('organism.stage.2')}</text>`)
+  expect(await alt(ui)).toContain(t('organism.stage.2'))
   await ui.unmount()
 })
 
@@ -529,7 +567,8 @@ test('an empty track does not hide a transcript that says CI is still running', 
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
-  // It owns open work and waits on CI: a card in sight, not a row among the ended.
+  // It owns open work and waits on CI: in its item's row, not among the ended.
+  await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
   expect(await ui.find({ key: 'card:local_open' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '等待 CI' })).toBeDefined()
   await ui.unmount()
@@ -694,8 +733,8 @@ test('an owner working from another project is not lost; only one gone from the 
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: '負責　別的專案・已結束・其他專案' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '負責 Session 已不在清單中' })).toBeDefined()
+  const { rows } = await wholeBoard(ui)
+  expect([howMany(rows, 'T-01　負責　別的專案・已結束・其他專案'), howMany(rows, 'T-02　負責 Session 已不在清單中')]).toEqual([1, 1])
   await ui.unmount()
 })
 
@@ -1803,10 +1842,12 @@ test('in English: the board, the ledger and the pane', { options: { language: 'e
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: 'Work items done 1/3' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Waiting on CI' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Unfinished' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Not finished' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '1 of 3 done' })).toBeDefined()
+  const said = await wholeBoard(ui)
+  for (const words of ['Waiting on CI', 'Unfinished', 'Not finished']) expect(said.all).toContain(words)
+  // Only the data stays as it was written (T-179: the new words are translated too).
+  expect(said.all.replace(/商品列表頁|移除舊版優惠欄位|金流對帳|Acme 商店後台|已修好。/g, '')).not.toMatch(/[一-鿿]/)
+  await ui.press({ key: 'fold:others' })
   await ui.press({ key: 'archive:local_open' })
   expect(await ui.find({ type: 'Text', text: 'Archive it? 1 step left' })).toBeDefined()
   await ui.unmount()
@@ -2930,7 +2971,7 @@ test("the PM's agents: in the background, in a worktree unless they only read, f
   expect(text).toMatch(/負責：Agent「T-12 修正匯出欄位順序」（待驗收）/)
   expect(text).toMatch(/## Agents\n- ◆ \[待驗收\] T-12 修正匯出欄位順序（a1）・耗時 2 分 20 秒：\[done, 3fa1c2e\] 欄位依範本排序，新增 6 項測試/)
   expect(text).not.toMatch(/負責人失聯/)
-  // The pane: the agents beside the sessions, a diamond for each, the work item's agent owner and the detail file.
+  // The pane: the work item's agent owner and the detail file, and the agent without an item among the other chats.
   const ui = await $.ui.mount({
     plugin: 'project-pm',
     surface: 'desktop',
@@ -2938,13 +2979,15 @@ test("the PM's agents: in the background, in a worktree unless they only read, f
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: '其中 Agent 1' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'AGENTS' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'T-12 修正匯出欄位順序' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '待驗收' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '58k tokens　·　工具 12 次' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '負責　Agent・修正匯出欄位順序・待驗收' })).toBeDefined()
+  // The one at work without an item is counted where the other chats are folded, and listed there.
+  expect(String((await ui.find({ key: 'fold:others' }))?.text)).toContain('1 個執行中')
+  expect(await ui.find({ key: 'agent:a1' })).toBeUndefined()
+  await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
+  // An item's agent is in the item's row, opened: its owner, its state, what it used and its detail file.
+  for (const text of ['T-01　負責　Agent・修正匯出欄位順序・待驗收', '待驗收', '58k tokens　·　工具 12 次']) expect(String((await ui.find({ key: `item:${projectKey(PROJECT)}:1` }))?.text)).toContain(text)
   expect(await ui.find({ key: 'agentDetail:a1' })).toBeDefined()
+  await ui.press({ key: 'fold:others' })
+  expect(await ui.find({ key: 'row:agent:a2' })).toBeDefined()
 
   // A second notice of the same agent (it was sent a message and ran again) updates its record, not a new one.
   await $.prompt.submit({ text: notice('a1', '[done, 3fa1c2e] 補上一項測試', worktreeOf('a1')), isMeta: true } as never)
@@ -3713,8 +3756,6 @@ const QA_WORDS = {
     closed: /^已更新工作項目 T-01（status、criteria、qa）。$/,
     closedRow: /^T-01 \(id 1\) \[done\] 清單批次修改｜負責：local_open｜QA 通過（agent:q2，於 3fa1c2e）｜驗收條件：批次改價後列表即時更新$/m,
     skipped: /\[done\] 文件錯字｜負責：未指派｜QA 略過：只改文件/,
-    paneAwaiting: '1 項待 QA',
-    paneFailed: '1 項 QA 不通過',
     paneItemAwaiting: '待 QA',
     paneItemFailed: 'QA 不通過（agent q1，於 3fa1c2e）',
   },
@@ -3734,8 +3775,6 @@ const QA_WORDS = {
     closed: /^Updated work item T-01 \(status, criteria, qa\)\.$/,
     closedRow: /^T-01 \(id 1\) \[done\] Batch edit \| owner: local_open \| QA passed \(agent:q2 at 3fa1c2e\) \| criteria: 批次改價後列表即時更新$/m,
     skipped: /\[done\] Typo in docs \| owner: unassigned \| QA skipped: 只改文件/,
-    paneAwaiting: '1 awaiting QA',
-    paneFailed: '1 failed QA',
     paneItemAwaiting: 'awaiting QA',
     paneItemFailed: 'QA failed (agent q1 at 3fa1c2e)',
   },
@@ -3773,8 +3812,7 @@ async function qaGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en') {
   expect(text).toMatch(w.awaiting)
   expect(text).toMatch(w.itemAwaiting)
   let ui = await pane()
-  expect(await ui.find({ type: 'Text', text: w.paneAwaiting })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: w.paneItemAwaiting })).toBeDefined()
+  expect(howMany((await wholeBoard(ui)).rows, w.paneItemAwaiting)).toBe(1)
 
   // No verdict: it does not close, and nothing is written.
   expect(await ledger({ action: 'update', id: 1, status: 'done' })).toMatch(w.none)
@@ -3801,8 +3839,8 @@ async function qaGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en') {
   expect(text).not.toMatch(w.awaiting)
   await ui.unmount()
   ui = await pane()
-  expect(await ui.find({ type: 'Text', text: w.paneFailed })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: w.paneItemFailed })).toBeDefined()
+  const { rows } = await wholeBoard(ui)
+  expect([howMany(rows, w.paneItemFailed), howMany(rows, w.paneItemAwaiting)]).toEqual([1, 0])
   expect(await ledger({ action: 'update', id: 1, status: 'done' })).toMatch(w.refusedFail)
   // Its checker made its owner: the verdict was for another owner, so it goes, and the item does not close.
   await ledger({ action: 'update', id: 1, qa: 'pass', qa_by: 'agent:q1' })
@@ -4002,7 +4040,7 @@ const FINDING_WORDS = {
     kept: /^QA 已記錄，但結案被擋：無法將 T-06 標記為完成：驗收不通過（缺測試）。/,
     itemFailed: /- T-06 \(id 6\) \[open\] 匯出欄位｜負責：商品列表頁（[^）]+）｜QA 不通過（agent:q3，於 3fa1c2e）/,
     gone: /- \[待 QA\] T-03「舊報表」：local_gone（已不在清單中）已交付，還沒有驗收紀錄。/,
-    paneAwaiting: '3 項待 QA',
+    paneAwaiting: '待 QA',
   },
   en: {
     byOwner: /^Whoever checks an item may not be its owner \([^)]+\); nothing was changed\./,
@@ -4011,7 +4049,7 @@ const FINDING_WORDS = {
     kept: /^QA recorded, but closing was refused: Cannot mark T-06 done: it failed QA \(缺測試\)\./,
     itemFailed: /- T-06 \(id 6\) \[open\] 匯出欄位 \| owner: 商品列表頁 \([^)]+\) \| QA failed \(agent:q3 at 3fa1c2e\)/,
     gone: /- \[Awaiting QA\] T-03 "舊報表": its owner local_gone \(no longer listed\) has delivered and there is no QA record\./,
-    paneAwaiting: '3 awaiting QA',
+    paneAwaiting: 'awaiting QA',
   },
 } as const
 
@@ -4048,7 +4086,7 @@ async function qaFindings($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en')
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: w.paneAwaiting })).toBeDefined()
+  expect(howMany((await wholeBoard(ui)).rows, w.paneAwaiting)).toBe(3)
   await ui.unmount()
 
   // B: the owner checking its own work is caught whatever its case or spaces, on either side.
@@ -4188,7 +4226,7 @@ async function prunedAgentOwner($: Parameters<TestBody>[0], on: On, lang: 'zh' |
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: lang === 'zh' ? '1 項待 QA' : '1 awaiting QA' })).toBeDefined()
+  expect(howMany((await wholeBoard(ui)).rows, lang === 'zh' ? '待 QA' : 'awaiting QA')).toBe(1)
   await ui.unmount()
   // Delivered for the close as well: once it passes QA it closes, with no force needed.
   const closed = String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', id: 1, qa: 'pass', qa_by: 'agent:q1', status: 'done' } as never)) as { result?: unknown }).result)
@@ -4355,8 +4393,10 @@ async function usageLimitStop($: Parameters<TestBody>[0], on: On, lang: 'zh' | '
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
-  expect(await ui.find({ key: 'card:local_open' })).toBeDefined()
+  // Said in its item's row as it is, and once that is open, of the session itself.
   expect(await ui.find({ type: 'Text', text: words.label })).toBeDefined()
+  await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
+  expect(await ui.find({ key: 'card:local_open' })).toBeDefined()
   await ui.unmount()
 }
 
@@ -5268,8 +5308,9 @@ async function heldGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', w
   if (check === 'pane') {
     // The pane likewise: held as ended, its work item is not counted as awaiting QA.
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } } } as never)
-    expect(await ui.find({ type: 'Text', text: lang === 'zh' ? '已結束' : 'Ended' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: lang === 'zh' ? '1 項待 QA' : '1 awaiting QA' })).toBeUndefined()
+    const { all, rows } = await wholeBoard(ui)
+    expect(all).toContain(lang === 'zh' ? '已結束' : 'Ended')
+    expect([rows.length, howMany(rows, lang === 'zh' ? '待 QA' : 'awaiting QA'), all.includes(lang === 'zh' ? '等待驗收' : 'Waiting for QA')]).toEqual([1, 0, false])
     return
   }
   if (check === 'awaiting') {
@@ -6506,10 +6547,12 @@ for (const lang of ['zh-TW', 'en'] as const) {
       requestId: 'project-pm',
       props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
     } as never)
-    const parts = lang === 'zh-TW' ? ['2 項 QA 不通過', '1 項待 QA', '1 項未指派', '1 項正常'] : ['2 failed QA', '1 awaiting QA', '1 unassigned', '1 on track']
-    for (const part of parts) expect(await ui.find({ type: 'Text', text: part })).toBeDefined()
-    // The old pane counted an unassigned item with a failed verdict twice, and left the on-track ones out.
-    expect(await ui.find({ type: 'Text', text: lang === 'zh-TW' ? '　·　2 項未指派' : '　·　2 unassigned' })).toBeUndefined()
+    // Each item is there once, and its row says what the board counts it as (T-179: the counts themselves are gone).
+    const { rows } = await wholeBoard(ui)
+    const [failed, awaiting, nobody] = lang === 'zh-TW' ? ['QA 不通過', '待 QA', '尚未指派'] : ['QA failed', 'awaiting QA', 'Unassigned']
+    expect([1, 2, 3, 4, 5].map(id => howMany(rows, `T-0${id}　`))).toEqual([1, 1, 1, 1, 1])
+    const kindOf = (row: string) => (row.includes(failed!) ? 'failed' : row.includes(awaiting!) ? 'awaiting' : row.includes(nobody!) ? 'unassigned' : 'on track')
+    expect(rows.map(kindOf).sort()).toEqual(['awaiting', 'failed', 'failed', 'on track', 'unassigned'])
     await ui.unmount()
   })
 }
@@ -6565,9 +6608,11 @@ for (const lang of ['zh-TW', 'en'] as const) {
       requestId: 'project-pm',
       props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
     } as never)
-    // Folded with the ended sessions on the pane, as the board leaves it out of its figures.
-    expect(await ui.find({ key: 'card:local_ask' })).toBeUndefined()
-    expect(await ui.find({ key: 'card:local_open' })).toBeDefined()
+    // Folded with the ended sessions on the pane, as the board leaves it out of its figures; the other is what needs you.
+    expect(await ui.find({ key: 'ask:local_ask' })).toBeUndefined()
+    expect(await ui.find({ key: 'ask:local_open' })).toBeDefined()
+    await ui.press({ key: 'fold:others' })
+    expect(await ui.find({ key: 'ended:local_ask' })).toBeDefined()
     await ui.unmount()
   })
 
@@ -6593,7 +6638,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       requestId: 'project-pm',
       props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
     } as never)
-    expect(await ui.find({ key: 'card:local_ask' })).toBeDefined()
+    expect(await ui.find({ key: 'ask:local_ask' })).toBeDefined()
     await ui.unmount()
   })
 
@@ -6693,8 +6738,9 @@ test('an untitled session is named by its instruction on the pane and the board,
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 80 } },
   } as never)
-  expect(await ui.find({ type: 'Text', text: '列表頁加匯出 CSV，欄位照報表順序' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '（未命名）' })).toBeUndefined()
+  const { texts, all } = await wholeBoard(ui)
+  expect(texts).toContain('列表頁加匯出 CSV，欄位照報表順序')
+  expect(all).not.toContain('（未命名）')
   await ui.unmount()
 })
 
@@ -6745,6 +6791,7 @@ async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | '
   await $.session.start(START)
   await clock.advance(400)
   const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+  await ui.press({ key: 'tab:settings' })
   expect(await ui.find({ key: 'web:open' })).toBeDefined()
   await ui.press({ key: 'web:open' })
   const opened = ran.filter(r => r.argv[0] !== 'git' && r.argv[0] !== 'gh')
@@ -6755,8 +6802,8 @@ async function webButton($: Parameters<TestBody>[0], on: On, kind: 'running' | '
 for (const lang of ['zh-TW', 'en'] as const) {
   const words =
     lang === 'en'
-      ? { opened: 'Opened the web board in your browser.', started: 'Started the web board and opened it in your browser.', help: 'The web board needs Project PM set up first', first: 'Set up Project PM first: press Set up at the top of the pane.' }
-      : { opened: '已在瀏覽器打開網頁看板。', started: '已啟動網頁看板，並在瀏覽器打開。', help: '網頁看板要先設定 Project PM', first: '要先設定 Project PM：按面板上方的「設定」。' }
+      ? { opened: 'Opened the web board in your browser.', started: 'Started the web board and opened it in your browser.', help: 'The web board needs Project PM set up first', first: 'Set up Project PM first: press Set up on the board’s Settings page.' }
+      : { opened: '已在瀏覽器打開網頁看板。', started: '已啟動網頁看板，並在瀏覽器打開。', help: '網頁看板要先設定 Project PM', first: '要先設定 Project PM：到看板的「設定」頁按「設定」。' }
   const options = { options: { language: lang } } as const
 
   test(`T-45 (${lang}): installed and running, the button opens the board at the address server.json keeps`, options, async ($, on) => {
@@ -7472,6 +7519,8 @@ async function setupPane($: Parameters<TestBody>[0], on: On, net: 'fine' | 'offl
   await $.session.start(START)
   await clock.advance(400)
   const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+  // The setup card is on the settings page (T-179).
+  await ui.press({ key: 'tab:settings' })
   // The check runs on its own beside the board's refresh: let it finish.
   for (let i = 0; i < 20 && !(await ui.find({ key: 'setup' })); i++) await clock.advance(100)
   for (let i = 0; i < 20 && (await ui.find({ type: 'Text', text: /^(Getting|正在準備)/ })); i++) await clock.advance(100)
@@ -7946,14 +7995,15 @@ test('T-51: a project set up before shows Remove setup, and gets no program', ZH
   await $.session.start(START)
   await clock.advance(400)
   const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
-  for (let i = 0; i < 20 && !(await ui.find({ key: 'setup' })); i++) await clock.advance(100)
+  await ui.press({ key: 'tab:settings' })
+  for (let i = 0; i < 20 && !(await ui.find({ key: 'setup:remove' })); i++) await clock.advance(100)
   expect(await ui.find({ type: 'Text', text: 'Project PM 已經設定好。' })).toBeDefined()
   expect(await ui.find({ key: 'setup:remove' })).toBeDefined()
   expect(ran.some(argv => /curl/.test(argv[0] ?? ''))).toBe(false)
   await ui.unmount()
 })
 
-test('the PM session draws its creature in the band above the prompt, as wide as the column; the pane draws neither it nor the galaxy and timeline (T-88, T-92)', ZH, async ($, on) => {
+test('the PM session draws its creature in the band above the prompt, small, and large once opened; the pane draws neither it nor the galaxy and timeline (T-88, T-92)', ZH, async ($, on) => {
   const files: Files = new Map()
   const day = 86_400_000
   const item = (id: number, status: string) => ({ id, text: `項目 ${id}`, owner: null, status, note: '', createdAt: NOW - 30 * day, updatedAt: NOW - (10 - id) * day, ...(status === 'done' ? { closedAt: NOW - (10 - id) * day } : {}) })
@@ -7973,16 +8023,20 @@ test('the PM session draws its creature in the band above the prompt, as wide as
   const sky = await band.find({ type: 'Svg' })
   expect(sky).toBeDefined()
   expect(sky!.props.isInteractive).toBe(true)
-  expect(sky!.props.width).toBe(bandWidth(118))
-  // The creature with one row under it for the one open item: 項目 3, nobody's yet (T-116).
-  expect(Number(sky!.props.height)).toBe(bandHeight(1))
-  expect(String(sky!.props.source)).toContain('<g data-item="T-03"><title>T-03 項目 3：0%・未指派。')
-  expect(String(sky!.props.alt)).toContain('工作項目進度：T-03 項目 3：0%・未指派。')
-  // Two items done, one release, 30 days (X ≈ 10.1): a spore at K 0.04, a colony next.
+  // Small beside two lines of words (T-179), its one open item said to those who hear it: 項目 3, nobody's yet (T-116).
+  expect([sky!.props.width, sky!.props.height]).toEqual([104, 84])
   expect(String(sky!.props.source)).toContain('class="og"')
-  expect(String(sky!.props.source)).toContain('>K 0.04</text>')
-  expect(String(sky!.props.source)).toContain(`>→ ${t('organism.stage.1')}</text>`)
+  expect(String(sky!.props.alt)).toContain('工作項目進度：T-03 項目 3：0%・未指派。')
   expect(String(sky!.props.alt)).toContain('、1 次發布')
+  expect(await band.find({ key: 'band:growth' })).toBeUndefined()
+  // Two items done, one release, 30 days (X ≈ 10.1): a spore at K 0.04, a colony next; said in words once it is opened.
+  await band.press({ key: 'band:toggle' })
+  const large = await band.find({ type: 'Svg' })
+  expect(Number(large!.props.width)).toBeGreaterThan(300)
+  expect(String(large!.props.source)).toContain('class="og"')
+  const growth = String((await band.find({ key: 'band:growth' }))?.text)
+  for (const said of ['K 0.04', t('organism.stage.1')]) expect(growth).toContain(said)
+  expect(String((await band.find({ key: 'band:age' }))?.text)).toContain('1 次發布')
   await band.unmount()
 
   const pane = await $.ui.mount({
@@ -7998,8 +8052,8 @@ test('the PM session draws its creature in the band above the prompt, as wide as
   expect(await pane.find({ key: 'gx:legend' })).toBeUndefined()
   expect(await pane.find({ type: 'Text', text: t('galaxy.legend') })).toBeUndefined()
   expect((await pane.findAll({ type: 'Button' })).some(one => String(one.props.key ?? '').startsWith('gx:'))).toBe(false)
-  // The rest of the board stays: the share done and the three figures.
-  for (const key of ['kpi:running', 'kpi:asking', 'kpi:open']) expect(await pane.find({ key })).toBeDefined()
+  // The rest of the board stays: the share done, and the work.
+  for (const key of ['kpi', `section:${projectKey(PROJECT)}`]) expect(await pane.find({ key })).toBeDefined()
   await pane.unmount()
 })
 
@@ -8096,10 +8150,10 @@ async function leftWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', 
   const status = () => (JSON.parse(files.get(PROJECT_FILE)!).ledger as { status: string }[])[0]!.status
   const pane = async () => {
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    const { all } = await wholeBoard(ui)
     await ui.unmount()
 
-    return texts.join('\n')
+    return all
   }
   const drawn = async () => {
     const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
@@ -8193,7 +8247,8 @@ for (const lang of ['zh', 'en'] as const) {
       expect(board).not.toContain(awaiting)
       const pane = await w.pane()
       expect(pane).toContain(t('agent.state.uncommitted'))
-      expect(pane).not.toContain(waiting)
+      expect(pane).toContain(t('work.step.stopped'))
+      expect(pane).not.toContain(t('work.step.waitingQa'))
       const drawn = await w.drawn()
       expect(drawn).toContain(stopped)
       expect(drawn).not.toContain(waiting)
@@ -8360,7 +8415,7 @@ for (const lang of ['zh', 'en'] as const) {
     expect(shown).toContain(`[${t('status.done.tag')}] 商品列表頁`)
     expect(shown).toContain(background)
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    const { texts } = await wholeBoard(ui)
     await ui.unmount()
     expect(texts).toContain(background)
   })
@@ -8410,10 +8465,10 @@ async function goneWorld($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en', 
   const status = () => JSON.parse(files.get(PROJECT_FILE)!).ledger[0].status as string
   const pane = async () => {
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-    const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? ''))
+    const { all } = await wholeBoard(ui)
     await ui.unmount()
 
-    return texts.join('\n')
+    return all
   }
   const drawn = async () => {
     const band = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
@@ -9393,10 +9448,10 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       if (says) expect(lines[0]).toMatch(says)
       expect(board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01')).toBe(isAwaiting)
       const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-      const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      const { all: texts, rows } = await wholeBoard(ui)
       await ui.unmount()
       expect(texts).toContain('Acme coupon field')
-      expect(texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA')).toBe(isAwaiting)
+      expect([howMany(rows, lang === 'zh' ? '待 QA' : 'awaiting QA'), texts.includes(lang === 'zh' ? '等待驗收' : 'Waiting for QA')]).toEqual([isAwaiting ? 1 : 0, isAwaiting])
     })
   }
 }
@@ -9501,10 +9556,10 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
         await clock.advance(2_000)
         const board = await tool('board', {})
         const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-        const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+        const { rows } = await wholeBoard(ui)
         await ui.unmount()
 
-        return { said: board.split('\n').filter(line => line.startsWith(tag)), isOnBoard: board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), isInPane: texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA') }
+        return { said: board.split('\n').filter(line => line.startsWith(tag)), isOnBoard: board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), isInPane: howMany(rows, lang === 'zh' ? '待 QA' : 'awaiting QA') === 1 }
       }
       const held = await see()
       expect(held.said.length).toBe(1)
@@ -9643,13 +9698,13 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       await clock.advance(33_000)
       const board = await tool('board', {})
       const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } } } as never)
-      const texts = (await ui.findAll({ type: 'Text' })).map(one => String(one.text ?? '')).join('\n')
+      const { rows } = await wholeBoard(ui)
       await ui.unmount()
       const said = board.split('\n').filter(line => line.startsWith(tag))
       expect(said.length).toBe(1)
       expect(said[0]).toMatch(held)
       expect(said[0]).toContain(ACTOR)
-      expect([board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), texts.includes(lang === 'zh' ? '1 項待 QA' : '1 awaiting QA')]).toEqual([false, false])
+      expect([board.includes(lang === 'zh' ? '- [待 QA] T-01' : '- [Awaiting QA] T-01'), howMany(rows, lang === 'zh' ? '待 QA' : 'awaiting QA')]).toEqual([false, 0])
     })
   }
 
@@ -9970,6 +10025,7 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       await $.session.start(START)
       await clock.advance(400)
       const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
+      await ui.press({ key: 'tab:settings' })
       const settle = async () => {
         for (let i = 0; i < 30; i++) await clock.advance(100)
       }
