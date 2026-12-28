@@ -589,13 +589,56 @@ export async function readInstallLog($: EngineInterface): Promise<{ log: object 
 /** What git last said of a project's hooks folder, and when. */
 const foldersSaid = new Map<string, { folder: string | null; at: number }>()
 
+/** The null device as git writes it: `/dev/null`, or `//./NUL` on Windows. */
+const NULL_DEVICE = /^(?:\/dev\/null|\/\/\.\/nul)$/i
+
+/** `path` as one full path without `.` and `..`: from the folder `base` where it is not a full path itself. */
+function fullPath(path: string, base: string): string {
+  const whole = (/^(?:[a-z]:)?[\\/]/i.test(path) ? path : `${base}/${path}`).replace(/\\/g, '/')
+  const root = /^(?:[a-z]:\/|\/{1,2})/i.exec(whole)?.[0] ?? ''
+  const parts: string[] = []
+  for (const part of whole.slice(root.length).split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+
+  return `${root}${parts.join('/')}`
+}
+
+/**
+ * The hooks folder by git's own settings (T-167). Claude Code runs git for a mod with the repository's hooks off: it sets
+ * core.hooksPath to the null device on the command line, so that git names that as the folder, whatever a person's own
+ * git uses. What the files of git's settings say is asked instead, and where they say nothing it is the repository's own.
+ */
+async function configuredHooksFolder(git: (...args: string[]) => Promise<string | null>): Promise<string | null> {
+  const listed = await git('config', '--show-scope', '--null', '--type=path', '--get-all', 'core.hooksPath')
+  if (listed === null) return null
+  // Scope and value in turn, the one that counts last.
+  const told = listed.split('\0')
+  let path: string | null = null
+  for (let i = 0; i + 1 < told.length; i += 2) if (told[i] !== 'command') path = told[i + 1]!
+  if (path) {
+    const top = /^(?:[a-z]:)?[\\/]/i.test(path) ? '' : (await git('rev-parse', '--path-format=absolute', '--show-toplevel'))?.trim()
+
+    return top === undefined ? null : fullPath(path, top)
+  }
+  const own = (await git('rev-parse', '--path-format=absolute', '--git-common-dir'))?.trim()
+
+  return own ? `${own}/hooks` : null
+}
+
 /** The folder git takes a project's hooks from, or null where it does not say. An answer no older than `maxAge` ms is taken as it is. */
 export async function hooksFolder($: EngineInterface, projectPath: string, maxAge = 0): Promise<string | null> {
   const now = await $.clock.now()
   const said = foldersSaid.get(projectPath)
   if (said && now - said.at < maxAge) return said.folder
-  const asked = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null)
-  const folder = (asked?.exitCode === 0 && asked.stdout.trim()) || null
+  const git = async (...args: string[]) => {
+    const asked = await $.process.run(['git', ...args], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null)
+
+    return asked?.exitCode === 0 ? asked.stdout : null
+  }
+  const named = (await git('rev-parse', '--path-format=absolute', '--git-path', 'hooks'))?.trim() || null
+  const folder = named && NULL_DEVICE.test(named.replace(/\\/g, '/')) ? await configuredHooksFolder(git) : named
   foldersSaid.set(projectPath, { folder, at: now })
 
   return folder
