@@ -1911,6 +1911,13 @@ export function nameIn(entries: Done[], project: string, platform: NodeJS.Platfo
   return (folder && (platform === 'win32' ? win32 : posix).basename(folder)) || (String(project).split('\\').filter(Boolean).at(-1) ?? project)
 }
 
+/** What each of `projects` is called where they are listed: by its whole folder where another of them, or `own`, has the same name (T-152). */
+function namesIn(entries: Done[], projects: string[], own: string): string[] {
+  const names = [...projects, own].map(project => nameIn(entries, project))
+
+  return projects.map((project, i) => (names.some((name, k) => k !== i && name === names[i]) ? (folderIn(entries, project) ?? project) : names[i]!))
+}
+
 /** Each project's own record of its pre-push hook. */
 const hooksOf = (log: InstallLog): HookDone[] => hookRecords(log.entries as HookDone[], Array.isArray(log.projectHooks) ? log.projectHooks : [])
 
@@ -2093,7 +2100,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   for (const [entry, users] of staying) {
     const { file } = entry as HookDone
     const isFree = letsRemovedThrough(await lookedInto(file).catch(() => null), ie)
-    stays.push(ct(isFree ? 'uninstall.hookShared' : 'uninstall.hookSharedOlder', { file, projects: users.map(e => nameIn(log.entries, e.project!)).join(', ') }))
+    stays.push(ct(isFree ? 'uninstall.hookShared' : 'uninstall.hookSharedOlder', { file, projects: namesIn(log.entries, users.map(e => e.project!), entry.project!).join(', ') }))
   }
   const chosen = [...mine.filter(e => !staying.has(e)), ...shared]
   if (!chosen.length && !staying.size) {

@@ -207,6 +207,20 @@ for (const lang of LANGS) {
       assert.ok(said.includes(kept('Acme-News')), said.join('\n'))
     })
 
+    test('those of the same name are told apart by their folders, and the one whose setup is removed is not taken for another (T-152)', async () => {
+      mkdirSync(join(w.root, 'acme-clients'))
+      const twin = await project(join('acme-clients', 'acme-shop'))
+      for (const one of [twin, shop, blog]) await setUp(one)
+      await takeOut(blog, { yes: false })
+      const named = said.find(line => [twin, shop].every(one => line.includes(one.path)))
+      assert.ok(named, said.join('\n'))
+      await takeOut(shop, { yes: false })
+      assert.ok(said.some(line => line.includes(hook()) && line.includes(twin.path) && line.includes(blog.name) && !line.includes(blog.path)), said.join('\n'))
+      await takeOut(twin)
+      await takeOut(blog, { yes: false })
+      assert.ok(said.includes(kept(shop.name)), said.join('\n'))
+    })
+
     for (const [what, damage] of [
       ['the folder of an alias', (e: Done) => (e.kind === 'alias' ? { ...e, repo: 7 } : e)],
       ['the folder of a section', (e: Done) => (e.kind === 'text' ? { ...e, root: ['acme'] } : e)],
