@@ -213,7 +213,7 @@ async function settle($: EngineInterface, name: OptionName, asked: unknown, held
   if (held !== asked) return put($, name, besideRow(name, held))
   if (held === true) return
   const now = await shelved($, name)
-  if (isNothing(now.value) && (await rowNow($, name)) !== true) await swap($, name, now, false)
+  if (isNothing(now.value) && (await rowNow($, name).catch(() => held)) !== true) await swap($, name, now, false)
 }
 
 /** How long the reload that a changed row brings may take: it mostly comes at once. */
