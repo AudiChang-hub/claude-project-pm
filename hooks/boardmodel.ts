@@ -1,0 +1,191 @@
+// What the pane (view.tsx) and the PM's band (band.tsx) draw: read once, and worked out here for both.
+
+import { atom, read } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import { agentName, markedAgents } from './agents'
+import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
+import type { QaShown } from './qa'
+import { progressOf } from './progress'
+import type { GoneOwner, Project, Status } from './sessions'
+import { t } from './messages'
+import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
+import type { CosmosInput } from './galaxy'
+
+// The engine reads each module's state refs from its own source: these name the same values as the other modules'.
+const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
+const sessions = atom({ plugin: 'project-pm', key: 'sessions' } as const, { list: [], fetchedAt: 0, error: null } as Sessions)
+const tracks = atom({ plugin: 'project-pm', key: 'tracks' } as const, {} as Record<string, Track>)
+const lastWords = atom({ plugin: 'project-pm', key: 'lastWords' } as const, {} as Record<string, LastWord>)
+const ciChecks = atom({ plugin: 'project-pm', key: 'ciChecks' } as const, {} as Record<string, CiCheck>)
+const pushChecks = atom({ plugin: 'project-pm', key: 'pushChecks' } as const, {} as Record<string, PushCheck>)
+const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
+const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
+const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
+const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
+const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
+const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
+const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
+
+/** What the pane and the band read to draw the board and its galaxy. */
+export async function readPaneInputs($: EngineInterface) {
+  const self = await read($, me)
+  const state = await read($, sessions)
+  const words = await read($, lastWords)
+  const all = liveTracks(state.list, await read($, tracks), words)
+  const ci = await read($, ciChecks)
+  const push = await read($, pushChecks)
+  const files = await read($, projects)
+  const wrong = await read($, troubles)
+  const lost = await read($, lostChecks)
+  // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
+  const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
+  const liveFigures = await read($, liveContext)
+  const gone = await read($, goneOwners)
+  const held = await read($, heldOwners)
+  const now = await $.clock.now()
+
+  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now }
+}
+export type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
+
+/**
+ * What the pane and the band (T-88) draw from: the sessions in sight, the ledgers, the figures, the galaxy's scene and
+ * the project's history, for the view asked (`view`: one project, or all of them).
+ */
+export function paneModel(d: PaneInputs, view: Scope) {
+  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now } = d
+  // Every project's ledger: an owner may work from another project's folder.
+  const allItems = Object.values(files).flatMap(file => file.ledger)
+  const settled = (id: string) => settledAt(id, allItems)
+  // As the boards read it (boardStatusOf): its report's codes are its own project's items (T-59).
+  const statusOfOne = (one: Session) =>
+    statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
+  /** A status as the pane reads it: a usage limit with when it resets. */
+  const labelOf = (one: Session, status: Status) => statusText(status, status === 'limit' ? limitOf(one, all[one.id], words[one.id]) : null, 'label')
+  const caveatOfOne = (one: Session) => (settled(one.id) === undefined ? caveatOf(all[one.id], push[one.id]) : null)
+  const groups = groupProjects(state.list)
+  const isAll = view === 'all' || !self || self.isScratch
+  const shown: Project[] = isAll
+    ? groups
+    : [groups.find(p => p.key === self.projectKey) ?? { key: self.projectKey, name: self.projectName, path: self.projectPath, sessions: [] }]
+  const everyone = shown.flatMap(p => p.sessions)
+  const ledgers: { project: Project; item: LedgerItem }[] = shown.flatMap(project =>
+    (files[project.key]?.ledger ?? []).filter(i => i.status === 'open').map(item => ({ project, item })),
+  )
+  const byRank = (a: Session, b: Session) => STATUS[statusOfOne(a)].rank - STATUS[statusOfOne(b)].rank
+  // A session that owns open work stays in sight, whatever it is doing.
+  const isOwner = (one: Session) => ledgers.some(({ item }) => isSameId(item.owner, one.id))
+  /** The sessions in sight: the session list's and the core's, as the web board's actors are (core/src/tools.ts). */
+  const active = (list: Session[]) =>
+    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one) || backgroundOf(all[one.id], now).length > 0).sort(byRank)
+
+  // ── Header and KPIs ──
+
+  // Progress is the work the person asked for (the ledger), not the sessions' own
+  // checklists: a session ticks its list off when its turn ends, done or not.
+  const items = shown.flatMap(project => (files[project.key]?.ledger ?? []).filter(i => i.status !== 'dropped'))
+  const itemsDone = items.filter(i => i.status === 'done').length
+  // An owner is found however its id was spaced or cased (items written before ids were trimmed).
+  const agentOwner = (id: string | null) => (isAgentId(id) ? myAgents.find(a => isSameId(`agent:${a.id}`, id)) : undefined)
+  const sessionOwner = (id: string | null) => (id && !isAgentId(id) ? state.list.find(s => isSameId(s.id, id)) : undefined)
+  /**
+   * An item's QA: its verdict, or awaiting once its owner has delivered (a session ended, to release or on CI, or no
+   * longer listed; an agent done or to verify, or no longer recorded, in the PM's own project, where its agents are, unless it is held, T-122).
+   */
+  const qaOfItem = (item: LedgerItem, project: Project): QaShown | null => {
+    if (!item.owner) return qaShown(item, false)
+    if (isAgentId(item.owner)) {
+      const agent = agentOwner(item.owner)
+      const holdsAgents = !!self?.isPm && project.key === self.projectKey
+
+      return qaShown(item, agent ? hasDelivered(agent) : holdsAgents && (held[heldKey(item.owner)]?.hasDelivered ?? true))
+    }
+    // Its own record cannot be read: nothing else says it has delivered (T-126).
+    if (held[heldKey(item.owner)]) return qaShown(item, false)
+    const owner = sessionOwner(item.owner)
+
+    // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
+    if (!owner) return qaShown(item, hasGoneDelivered(goneOf(gone, item.owner)))
+
+    return qaShown(item, !heldStatusOf(owner, words[owner.id], now) && isDeliveredStatus(statusOfOne(owner)))
+  }
+  /** Who checked an item, as people read it (T-43): an agent by its task, a session by its name, else a short id. */
+  const whoIs = (id: string) => {
+    if (isAgentId(id)) {
+      const agent = agentOwner(id)
+
+      return agent ? agentName(agent) : `agent ${shortId(id)}`
+    }
+    const one = sessionOwner(id)
+
+    return one ? sessionName(one, all[one.id]) : shortId(id)
+  }
+  // Each open item under the one kind it most needs, so the counts add up (T-42): the board and the web board say the same.
+  const breakdown = openBreakdown(ledgers.map(({ item, project }) => ({ item, qa: qaOfItem(item, project) })))
+  const steps = everyone.flatMap(one => all[one.id]?.plan ?? [])
+  const stepsDone = steps.filter(s => s.status === 'completed').length
+  const isByItems = items.length > 0
+  const ratio = isByItems ? itemsDone / items.length : steps.length ? stepsDone / steps.length : 0
+  const hasRatio = isByItems || steps.length > 0
+  // The three figures, as the web board counts them too (kpiOf).
+  const kpi = kpiOf(everyone.map(statusOfOne), myAgents)
+  const runningAgents = kpi.runningAgents
+  const pmFile: ProjectFile | undefined = !isAll && self ? files[self.projectKey] : undefined
+  const role = isAll
+    ? t('pane.projects', { n: shown.length })
+    : pmFile?.pmId
+      ? pmFile.pmId === self?.id
+        ? t('pane.pmSelf')
+        : t('pane.pmOther')
+      : wrong[self.projectKey]?.blocked
+        ? t('pane.pmUnread')
+        : t('pane.pmNone')
+
+  // ── The galaxy (T-73): the PM as a black hole, its sessions, agents and open items as bodies of their own kinds ──
+  const handoffAt = getThresholds().handoff
+  /** An item's owner as people read it: a session or an agent by name (T-43). */
+  const ownerNameOf = (id: string | null) => {
+    if (!id?.trim()) return t('galaxy.ownerNone')
+    const agent = agentOwner(id)
+    const one = sessionOwner(id)
+
+    return agent ? agentName(agent) : one ? sessionName(one, all[one.id]) : t('pane.ownerGone')
+  }
+  const cosmosInput: CosmosInput = {
+    sessions: active(everyone).map(one => {
+      const track = all[one.id]
+      const left = openSteps(track)
+      const current = left.find(s => s.status === 'in_progress') ?? left[0]
+
+      return {
+        ref: one.id,
+        name: sessionName(one, track),
+        status: statusOfOne(one),
+        isHandoff: needsHandoff(contextOf(track, liveFigures[one.id]), track, handoffAt, hasWorkLeft(one.id, track, allItems)),
+        background: backgroundOf(track, now).length,
+        said: caveatOfOne(one) ?? cardSummary(track, words[one.id]),
+        next: track?.report?.next || current?.content || '',
+        time: ago(one.lastActivityAt, now),
+        codes: ledgers.filter(({ item }) => isSameId(item.owner, one.id)).map(({ item }) => itemCode(item.id)),
+      }
+    }),
+    agents: shownAgents(myAgents, now, false).map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    items: ledgers.map(({ project, item }) => {
+      const qa = qaOfItem(item, project)
+      const one = sessionOwner(item.owner)
+      // An owner no longer listed: at the step it stopped at (T-114).
+      const lost = one ? undefined : goneOf(gone, item.owner)
+      const session = one ? { ...one, ...all[one.id], status: statusOfOne(one), words: ciWords(all[one.id], words[one.id]) } : lost && goneFacts(lost)
+      const progress = progressOf(item, { qa, agent: agentOwner(item.owner), session, ci: one ? ci[one.id] : lost?.ci }) ?? undefined
+
+      return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note, progress }
+    }),
+    done: itemsDone,
+    ratio: hasRatio ? ratio : null,
+  }
+
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput }
+}

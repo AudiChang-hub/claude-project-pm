@@ -65,7 +65,8 @@ import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { changePower, dropHoldWhenOff, givePassBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, setPowerSaving } from './meter'
-import { renderBand, renderPane } from './view'
+import { renderBand } from './band'
+import { renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)

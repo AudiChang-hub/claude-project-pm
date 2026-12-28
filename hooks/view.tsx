@@ -1,61 +1,39 @@
-// The PM pane and the "no PM yet" band. Status reads by a colored mark and a
-// short label; numbers are tabular; actions stay out of sight until hovered.
+// The PM pane. Status reads by a colored mark and a short label; numbers are tabular; actions stay out of sight until
+// hovered.
 
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Meter, NewVersion, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track, UpdateSteps } from '../types'
-import { agentName, agentStateText, markedAgents } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
-import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
+import type { AgentRecord, AgentState, AutoUpdate, LedgerItem, Meter, NewVersion, Notice, Scope, Session, Track, UpdateSteps } from '../types'
+import { agentName, agentStateText } from './agents'
+import { AGENT_STATUS, STATUS, agentTime, ago, backgroundText, cardSummary, clip, goneOf, goneStatusText, isGoneOpen, itemCode, openSteps, projectKey, sessionName, shownAgents } from './sessions'
+import { qaText } from './qa'
 import type { OpenKind, QaShown } from './qa'
-import { progressOf } from './progress'
-import type { GoneOwner, Project, Status } from './sessions'
-import { archive, claimOffered, dataDir, dismissBand, getMine, hideBand, readJson, refresh, startPmSession } from './actions'
+import type { Project, Status } from './sessions'
+import { archive, claimOffered, getMine, refresh } from './actions'
 import { t } from './messages'
 import { blockedText, damagedText } from './projectfile'
 import { lostCheckText } from './pushhook'
 import { openWebBoard } from './webboard'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
-import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
-import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
-import { isAllPutBack } from './coreversion'
+import { NO_SETUP } from './setup'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, changePower, letOnePass } from './meter'
 import { HOLD_BELOW, isBatteryLow } from './power'
-import { clockTime, conditionOf, meterNow } from './condition'
-import type { BodyCell, Condition } from './condition'
+import { clockTime, meterNow } from './condition'
 import { isMoving, markSvg, runeSvg, sweepSvg } from './scifi'
-import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
-import type { CosmosInput } from './galaxy'
-import { bandWidth } from './sky'
-import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
-import type { Growth, OrganismLeaf, Seen } from './organism'
+import { paneModel, readPaneInputs } from './boardmodel'
+import { newVersionCard, setupCard } from './setupcard'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
-const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
-const sessions = atom({ plugin: 'project-pm', key: 'sessions' } as const, { list: [], fetchedAt: 0, error: null } as Sessions)
-const tracks = atom({ plugin: 'project-pm', key: 'tracks' } as const, {} as Record<string, Track>)
-const lastWords = atom({ plugin: 'project-pm', key: 'lastWords' } as const, {} as Record<string, LastWord>)
-const ciChecks = atom({ plugin: 'project-pm', key: 'ciChecks' } as const, {} as Record<string, CiCheck>)
-const pushChecks = atom({ plugin: 'project-pm', key: 'pushChecks' } as const, {} as Record<string, PushCheck>)
-const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
-const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
-const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
 const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
-const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const isEndedShown = atom({ plugin: 'project-pm', key: 'isEndedShown' } as const, false)
 const detailShown = atom({ plugin: 'project-pm', key: 'detailShown' } as const, null as { id: string; text: string } | null)
-const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
-const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
 const webOpening = atom({ plugin: 'project-pm', key: 'webOpening' } as const, false)
 const webHelp = atom({ plugin: 'project-pm', key: 'webHelp' } as const, false)
-const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
-const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 const autoUpdate = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
 const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
@@ -91,159 +69,6 @@ const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: '
 
 /** An open item's kind by its theme color (T-42): the QA colors, unassigned amber, on track dimmed (none). */
 const OPEN_COLOR: Record<OpenKind, string | undefined> = { qaFailed: 'error', qaAwaiting: 'warning', unassigned: 'warning', normal: undefined }
-
-// ── The creature in the band (T-92, hooks/organism.ts) ──
-
-/** What the band last showed of each project (its file under organisms/), as read or written this run. */
-const seenNow = new Map<string, Seen>()
-/** The evolution moment and the pulse being played, per project, and since when. */
-const playing = new Map<string, { evolve?: { from: number; at: number }; pulse?: { codes: string[]; at: number } }>()
-/** The band's picture as drawn last: drawn again only when what it shows changes. */
-let bandDrawn: { mark: string; leaf: OrganismLeaf } | null = null
-
-/**
- * What the band plays now for project `key`: the evolution moment once when its stage rose, a finished item's pulse once
- * when one closed since. What the band showed is kept on disk, so a reload plays neither again.
- */
-async function onceOf($: EngineInterface, key: string, growth: Growth, now: number, done: { code: string; at: number }[]) {
-  const file = `${await dataDir($)}/organisms/${keyFile(key)}.json`
-  const seen = seenNow.has(key) ? seenNow.get(key)! : seenOf(await readJson($, file))
-  const step = evolutionAfter(seen, growth.stage, growth.lastDone?.at ?? 0)
-  if (!seen || step.seen.stage !== seen.stage || step.seen.pulsed !== seen.pulsed) {
-    seenNow.set(key, step.seen)
-    await $.fs.write(file, JSON.stringify(step.seen)).catch(() => undefined)
-  }
-  const play = playing.get(key) ?? {}
-  if (step.evolve) play.evolve = { from: step.evolve.from, at: now }
-  if (step.pulse) play.pulse = { codes: done.filter(d => d.at > (seen?.pulsed ?? Infinity)).map(d => d.code).slice(-3), at: now }
-  playing.set(key, play)
-  const evolve = play.evolve && now - play.evolve.at < EVOLVE_S * 1000 ? play.evolve : undefined
-  const pulse = play.pulse && now - play.pulse.at < PULSE_S * 1000 ? play.pulse : undefined
-
-  return { evolve, pulse }
-}
-
-// ── The band ──
-
-/**
- * The PM's band (T-88, T-92): its project as a creature above the prompt, as wide as the conversation, live; the person
- * collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read; one that
- * draws none has its body in words alone (bodyWords, T-160), and nothing where nothing of it can be read.
- */
-async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
-  const els = $.ui.resolve(e)
-  // The terminal's table may name an Svg it does not draw.
-  const Svg = e.surface !== 'terminal' && 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
-  const noted = await read($, meter)
-  if (!Svg) {
-    const condition = conditionOf(noted, await $.clock.now())
-
-    return condition ? bodyWords($, e, condition) : pass()
-  }
-  const inputs = await readPaneInputs($)
-  if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
-  const { cosmosInput } = paneModel(inputs, 'project')
-  const key = inputs.self.projectKey
-  const file = inputs.files[key]
-  if (!file) return pass()
-  const now = inputs.now
-  const growth = growthOf(file.ledger, file.releases, inputs.myAgents.map(a => a.id), file.agentMarks ?? [], now)
-  const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
-  const { evolve, pulse } = await onceOf($, key, growth, now, done)
-  const width = bandWidth(e.props.bodyColumns)
-  const condition = conditionOf(noted, now)
-  const draw = (age: (at: number) => number) =>
-    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, width, {
-      evolve: evolve && { from: evolve.from, age: age(evolve.at) },
-      pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
-      condition,
-    }).leaf
-  // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
-  const plain = draw(() => 0)
-  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.source}`
-  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
-  const leaf = bandDrawn.leaf
-  const { Box } = els
-
-  return (
-    <Box key="pm:sky" flexDirection="row" justifyContent="center">
-      <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
-    </Box>
-  )
-}
-
-/** Each figure's theme color while all is well; one that is low, or hot, is amber. */
-const BODY_COLOR: Record<BodyCell['key'], string> = { energy: 'success', food: 'suggestion', heat: 'success' }
-
-/** The creature's body where no picture is drawn (the terminal): its figures in words, one after another, and why it sleeps. */
-function bodyWords($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, { cells, sleep }: Condition) {
-  const { Box, Text } = $.ui.resolve(e)
-
-  return (
-    <Box key="pm:body" flexDirection="column">
-      {cells.length > 0 && (
-        <Box key="body:cells" flexDirection="row" flexWrap="wrap" columnGap="md">
-          {cells.map(one => (
-            <Text key={`body:${one.key}`} wrap="wrap">
-              {`${one.name} `}
-              <Text color={one.isLow ? 'warning' : BODY_COLOR[one.key]} weight="semibold">
-                {one.value}
-              </Text>
-              <Text dimColor>{` ${one.details[0]}`}</Text>
-            </Text>
-          ))}
-        </Box>
-      )}
-      {sleep && (
-        <Text key="body:sleep" color="warning" wrap="wrap">
-          {`zzZ ${sleep.text}`}
-        </Text>
-      )}
-    </Box>
-  )
-}
-
-export async function renderBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
-  const self = await read($, me)
-  // A project that cannot be read (T-113): said, to the PM too, never drawn as one without a PM or without work.
-  const blocked = self && !self.isScratch ? (await read($, troubles))[self.projectKey]?.blocked : null
-  if (self && blocked) {
-    if (e.props.hasSurvey || (await read($, isBandHidden))) return pass()
-    const { Box, Text, Button } = $.ui.resolve(e)
-
-    return (
-      <Box flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center">
-        <Text size="footnote" wrap="wrap">
-          <Text color="error" weight="semibold">
-            {t('band.title')}
-          </Text>
-          <Text>{`　${blockedText(self.projectName, blocked)}`}</Text>
-        </Text>
-        <Button key="pm:hide" plain dimColor label={t('band.hide')} onPress={() => hideBand($)} />
-      </Box>
-    )
-  }
-  if (!e.props.hasSurvey && self?.isPm && !self.isScratch) return renderSkyBand($, e, pass)
-  if (e.props.hasSurvey || !self || self.isPm || self.isScratch || !self.id || (await read($, isBandHidden))) return pass()
-  const project = (await read($, projects))[self.projectKey]
-  if (!project || project.pmId || project.isDismissed) return pass()
-  const { Box, Text, Button } = $.ui.resolve(e)
-  const isStarting = (await read($, busy)) === 'start-pm'
-
-  return (
-    <Box flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center">
-      <Text size="footnote">
-        <Text color="claude" weight="semibold">
-          {t('band.title')}
-        </Text>
-        <Text dimColor>{t('band.noPm', { project: self.projectName })}</Text>
-      </Text>
-      <Button key="pm:start" variant="primary" label={isStarting ? t('band.starting') : t('band.start')} onPress={() => (isStarting ? undefined : startPmSession($))} />
-      <Button key="pm:here" variant="secondary" label={t('band.claim')} onPress={() => claimOffered($)} />
-      <Button key="pm:no" plain dimColor label={t('band.skip')} onPress={() => dismissBand($)} />
-    </Box>
-  )
-}
 
 // ── The pane ──
 
@@ -293,171 +118,9 @@ async function pressPower($: EngineInterface, isOn: boolean) {
   await update($, notice, () => ({ tone: text === t(isOn ? 'power.turnedOn' : 'power.turnedOff') ? ('good' as const) : ('bad' as const), text }))
 }
 
-/** What the pane and the band read to draw the board and its galaxy. */
-async function readPaneInputs($: EngineInterface) {
-  const self = await read($, me)
-  const state = await read($, sessions)
-  const words = await read($, lastWords)
-  const all = liveTracks(state.list, await read($, tracks), words)
-  const ci = await read($, ciChecks)
-  const push = await read($, pushChecks)
-  const files = await read($, projects)
-  const wrong = await read($, troubles)
-  const lost = await read($, lostChecks)
-  // As the PM marked them (agent_done, T-74): a mark made through the core shows before the next check takes it in.
-  const myAgents = self?.isPm ? markedAgents(await read($, agents), files[self.projectKey]?.agentMarks) : []
-  const liveFigures = await read($, liveContext)
-  const gone = await read($, goneOwners)
-  const held = await read($, heldOwners)
-  const now = await $.clock.now()
-
-  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now }
-}
-type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
-
-/**
- * What the pane and the band (T-88) draw from: the sessions in sight, the ledgers, the figures, the galaxy's scene and
- * the project's history, for the view asked (`view`: one project, or all of them).
- */
-function paneModel(d: PaneInputs, view: Scope) {
-  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now } = d
-  // Every project's ledger: an owner may work from another project's folder.
-  const allItems = Object.values(files).flatMap(file => file.ledger)
-  const settled = (id: string) => settledAt(id, allItems)
-  // As the boards read it (boardStatusOf): its report's codes are its own project's items (T-59).
-  const statusOfOne = (one: Session) =>
-    statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
-  /** A status as the pane reads it: a usage limit with when it resets. */
-  const labelOf = (one: Session, status: Status) => statusText(status, status === 'limit' ? limitOf(one, all[one.id], words[one.id]) : null, 'label')
-  const caveatOfOne = (one: Session) => (settled(one.id) === undefined ? caveatOf(all[one.id], push[one.id]) : null)
-  const groups = groupProjects(state.list)
-  const isAll = view === 'all' || !self || self.isScratch
-  const shown: Project[] = isAll
-    ? groups
-    : [groups.find(p => p.key === self.projectKey) ?? { key: self.projectKey, name: self.projectName, path: self.projectPath, sessions: [] }]
-  const everyone = shown.flatMap(p => p.sessions)
-  const ledgers: { project: Project; item: LedgerItem }[] = shown.flatMap(project =>
-    (files[project.key]?.ledger ?? []).filter(i => i.status === 'open').map(item => ({ project, item })),
-  )
-  const byRank = (a: Session, b: Session) => STATUS[statusOfOne(a)].rank - STATUS[statusOfOne(b)].rank
-  // A session that owns open work stays in sight, whatever it is doing.
-  const isOwner = (one: Session) => ledgers.some(({ item }) => isSameId(item.owner, one.id))
-  /** The sessions in sight: the session list's and the core's, as the web board's actors are (core/src/tools.ts). */
-  const active = (list: Session[]) =>
-    list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one) || backgroundOf(all[one.id], now).length > 0).sort(byRank)
-
-  // ── Header and KPIs ──
-
-  // Progress is the work the person asked for (the ledger), not the sessions' own
-  // checklists: a session ticks its list off when its turn ends, done or not.
-  const items = shown.flatMap(project => (files[project.key]?.ledger ?? []).filter(i => i.status !== 'dropped'))
-  const itemsDone = items.filter(i => i.status === 'done').length
-  // An owner is found however its id was spaced or cased (items written before ids were trimmed).
-  const agentOwner = (id: string | null) => (isAgentId(id) ? myAgents.find(a => isSameId(`agent:${a.id}`, id)) : undefined)
-  const sessionOwner = (id: string | null) => (id && !isAgentId(id) ? state.list.find(s => isSameId(s.id, id)) : undefined)
-  /**
-   * An item's QA: its verdict, or awaiting once its owner has delivered (a session ended, to release or on CI, or no
-   * longer listed; an agent done or to verify, or no longer recorded, in the PM's own project, where its agents are, unless it is held, T-122).
-   */
-  const qaOfItem = (item: LedgerItem, project: Project): QaShown | null => {
-    if (!item.owner) return qaShown(item, false)
-    if (isAgentId(item.owner)) {
-      const agent = agentOwner(item.owner)
-      const holdsAgents = !!self?.isPm && project.key === self.projectKey
-
-      return qaShown(item, agent ? hasDelivered(agent) : holdsAgents && (held[heldKey(item.owner)]?.hasDelivered ?? true))
-    }
-    // Its own record cannot be read: nothing else says it has delivered (T-126).
-    if (held[heldKey(item.owner)]) return qaShown(item, false)
-    const owner = sessionOwner(item.owner)
-
-    // Not while its status is only held for its transcript to be read again (T-100): nothing says it has delivered.
-    if (!owner) return qaShown(item, hasGoneDelivered(goneOf(gone, item.owner)))
-
-    return qaShown(item, !heldStatusOf(owner, words[owner.id], now) && isDeliveredStatus(statusOfOne(owner)))
-  }
-  /** Who checked an item, as people read it (T-43): an agent by its task, a session by its name, else a short id. */
-  const whoIs = (id: string) => {
-    if (isAgentId(id)) {
-      const agent = agentOwner(id)
-
-      return agent ? agentName(agent) : `agent ${shortId(id)}`
-    }
-    const one = sessionOwner(id)
-
-    return one ? sessionName(one, all[one.id]) : shortId(id)
-  }
-  // Each open item under the one kind it most needs, so the counts add up (T-42): the board and the web board say the same.
-  const breakdown = openBreakdown(ledgers.map(({ item, project }) => ({ item, qa: qaOfItem(item, project) })))
-  const steps = everyone.flatMap(one => all[one.id]?.plan ?? [])
-  const stepsDone = steps.filter(s => s.status === 'completed').length
-  const isByItems = items.length > 0
-  const ratio = isByItems ? itemsDone / items.length : steps.length ? stepsDone / steps.length : 0
-  const hasRatio = isByItems || steps.length > 0
-  // The three figures, as the web board counts them too (kpiOf).
-  const kpi = kpiOf(everyone.map(statusOfOne), myAgents)
-  const runningAgents = kpi.runningAgents
-  const pmFile: ProjectFile | undefined = !isAll && self ? files[self.projectKey] : undefined
-  const role = isAll
-    ? t('pane.projects', { n: shown.length })
-    : pmFile?.pmId
-      ? pmFile.pmId === self?.id
-        ? t('pane.pmSelf')
-        : t('pane.pmOther')
-      : wrong[self.projectKey]?.blocked
-        ? t('pane.pmUnread')
-        : t('pane.pmNone')
-
-
-  // ── The galaxy (T-73): the PM as a black hole, its sessions, agents and open items as bodies of their own kinds ──
-  const handoffAt = getThresholds().handoff
-  /** An item's owner as people read it: a session or an agent by name (T-43). */
-  const ownerNameOf = (id: string | null) => {
-    if (!id?.trim()) return t('galaxy.ownerNone')
-    const agent = agentOwner(id)
-    const one = sessionOwner(id)
-
-    return agent ? agentName(agent) : one ? sessionName(one, all[one.id]) : t('pane.ownerGone')
-  }
-  const cosmosInput: CosmosInput = {
-    sessions: active(everyone).map(one => {
-      const track = all[one.id]
-      const left = openSteps(track)
-      const current = left.find(s => s.status === 'in_progress') ?? left[0]
-
-      return {
-        ref: one.id,
-        name: sessionName(one, track),
-        status: statusOfOne(one),
-        isHandoff: needsHandoff(contextOf(track, liveFigures[one.id]), track, handoffAt, hasWorkLeft(one.id, track, allItems)),
-        background: backgroundOf(track, now).length,
-        said: caveatOfOne(one) ?? cardSummary(track, words[one.id]),
-        next: track?.report?.next || current?.content || '',
-        time: ago(one.lastActivityAt, now),
-        codes: ledgers.filter(({ item }) => isSameId(item.owner, one.id)).map(({ item }) => itemCode(item.id)),
-      }
-    }),
-    agents: shownAgents(myAgents, now, false).map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
-    items: ledgers.map(({ project, item }) => {
-      const qa = qaOfItem(item, project)
-      const one = sessionOwner(item.owner)
-      // An owner no longer listed: at the step it stopped at (T-114).
-      const lost = one ? undefined : goneOf(gone, item.owner)
-      const session = one ? { ...one, ...all[one.id], status: statusOfOne(one), words: ciWords(all[one.id], words[one.id]) } : lost && goneFacts(lost)
-      const progress = progressOf(item, { qa, agent: agentOwner(item.owner), session, ci: one ? ci[one.id] : lost?.ci }) ?? undefined
-
-      return { uid: `${project.key}:${item.id}`, code: itemCode(item.id), title: item.text, kind: openKindOf(item, qa), owner: item.owner, ownerName: ownerNameOf(item.owner), said: qa ? qaText(item, qa, false, whoIs) : item.note, progress }
-    }),
-    done: itemsDone,
-    ratio: hasRatio ? ratio : null,
-  }
-
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput }
-}
-
 export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', RenderSurface>) {
   const els = $.ui.resolve(e)
-  const { Box, Text, Button, Link } = els
+  const { Box, Text, Button } = els
   const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
   const inputs = await readPaneInputs($)
   const { self, state, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
@@ -933,279 +596,6 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     )
   }
 
-  // ── One-click setup (T-51) ──
-  /** A size in MB, as the card says it: about 100 when the release does not say. */
-  const megabytes = (bytes: number | null) => (bytes ? Math.max(1, Math.round(bytes / (1024 * 1024))) : 100)
-
-  /** One of init's changes, with what it says of it below (T-150): only the text it adds to a file (`+ …`) is left out. */
-  const changeText = (change: string) => {
-    const [first, ...below] = change.split('\n')
-
-    return [first, ...below.flatMap(line => (/^ {4}(?!\+ )\S/.test(line) ? [line.trim()] : []))].join('\n')
-  }
-
-  /**
-   * The card that sets this project up: one sentence, init's own list of changes, and 設定; a plain message and 再試一次
-   * when it stopped; 移除設定 once it is set up (asked once more before anything is undone).
-   */
-  const setupCard = () => {
-    if (!self || self.isScratch || isAll || setupNow.project !== self.projectKey) return null
-    const path = self.projectPath
-    const key = self.projectKey
-    const phase: Setup['phase'] = setupNow.phase
-    const isAskingRemove = asking === 'setup:remove'
-    if (phase === 'unknown' || (setupNow.isHidden && (phase === 'ready' || phase === 'fetching' || phase === 'removed'))) return null
-    // 移除設定, asked once more before anything is undone.
-    const removeControls = () =>
-      phase === 'removing' ? (
-        <Text size="caption" dimColor>
-          {t('setup.removing')}
-        </Text>
-      ) : isAskingRemove ? (
-        <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-          <Button
-            key="setup:remove-yes"
-            variant="secondary"
-            label={t('setup.removeYes')}
-            onPress={async () => {
-              await update($, confirm, () => null)
-              await removeSetup($, path, key)
-            }}
-          />
-          <Button key="setup:remove-no" plain label={t('setup.removeNo')} onPress={() => update($, confirm, () => null)} />
-        </Box>
-      ) : (
-        <Button key="setup:remove" plain dimColor label={t('setup.remove')} onPress={() => update($, confirm, () => 'setup:remove')} />
-      )
-    // Automatic updates (T-125): turning them on is asked once more, with what it does; off again takes one press.
-    const isAuto = isAutoUpdateOn()
-    const isAskingAuto = asking === 'setup:auto'
-    const turnAuto = async (value: boolean) => {
-      const failure = await saveAutoUpdate($, value)
-      if (failure !== null) await update($, notice, () => ({ tone: 'bad' as const, text: t('auto.notSaved', { reason: failure }) }))
-      await update($, confirm, () => null)
-    }
-    const autoControls = () =>
-      isAskingAuto ? (
-        <Box key="setup-auto-ask" flexDirection="column" rowGap="xs">
-          <Text size="caption" wrap="wrap">
-            {t('auto.ask')}
-          </Text>
-          <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-            <Button key="setup:auto-yes" variant="secondary" label={t('auto.yes')} onPress={() => turnAuto(true)} />
-            <Button key="setup:auto-no" plain label={t('setup.removeNo')} onPress={() => update($, confirm, () => null)} />
-          </Box>
-        </Box>
-      ) : (
-        <Button key="setup:auto" plain dimColor label={t(isAuto ? 'auto.off' : 'auto.on')} onPress={() => (isAuto ? turnAuto(false) : update($, confirm, () => 'setup:auto'))} />
-      )
-    if (phase === 'set' || phase === 'removing') {
-      return (
-        <Box key="setup" flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center" marginTop="sm">
-          <Text size="caption" dimColor wrap="wrap">
-            {isAskingRemove ? t('setup.removeAsk') : isAuto && setupNow.version ? t('auto.set', { version: setupNow.version }) : t('setup.set')}
-          </Text>
-          {!isAskingAuto && removeControls()}
-          {phase === 'set' && !isAskingRemove && autoControls()}
-        </Box>
-      )
-    }
-    const isFailed = phase === 'failed'
-    const canRetry = isFailed && setupNow.error !== 'platform'
-    // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
-    const upgrade = setupNow.upgrade
-    // What a press of 更新 found the person has to agree to first (T-137): the card is about that alone until it is answered.
-    // Before a first setup, what of the person's own it writes over (T-141), above the rest of its list.
-    const asks = phase === 'ready' ? setupNow.asks : undefined
-    // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
-    // Where a press did not work, what it said stays, and this is below it.
-    const own = isAuto && autoNow?.project === key && (isFailed || (upgrade && autoNow.to === upgrade.to)) ? autoNow : null
-    const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
-    const hasNews = isFailed && !!own && !isApplying && (own.state === 'ask' || own.state === 'failed' || own.state === 'applying')
-    // Where something of the person's is kept, as the card said it before (T-137), but for what it says as a failure now:
-    // written once (T-144), so where the automatic update's words are drawn, among those.
-    const said = saidIn(setupNow.notes).filter(line => !isFailed || !setupNow.failed.includes(line))
-    const before = said.length > 1 ? said : []
-    const isBesideOwn = !!own && !asks && (isFailed || phase === 'ready')
-    const autoLines = (): { text: string; isBad?: boolean }[] => {
-      if (!isAuto || asks || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
-      if (!own) return [{ text: t('auto.soon') }]
-      const more = (before.length ? notesOf(own.lines.filter(line => !isFailed || !setupNow.failed.includes(line)), before) : own.lines).map(text => ({ text }))
-      if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }, ...more]
-      if (own.state === 'waiting') return [{ text: t('auto.waiting') }, ...more]
-      if (isApplying) return [{ text: t('setup.upgrading') }, ...more]
-      if (own.state === 'ask') return [{ text: t('auto.askFirst'), isBad: true }, ...more]
-      // It ran, and the project is older all the same (autoupdate.ts isStillOlder).
-      if (own.state === 'failed' && own.error === null) return [{ text: t('auto.stillOlder', { from: own.from, version: own.to }), isBad: true }, ...more, { text: t('auto.stopped') }]
-      const why = own.state === 'applying' ? t('auto.noAnswer') : own.error === 'init' ? null : t(`setup.error.${own.error ?? 'download'}`)
-      const next = own.tries >= MAX_TRIES ? t('auto.stopped') : t('auto.again', { hours: Math.max(1, Math.ceil((own.nextAt - now) / 3_600_000)) })
-
-      return [{ text: t('auto.failed', { version: own.to }), isBad: true }, ...(why ? [{ text: why }] : []), ...more, { text: next }]
-    }
-    const autoTexts = () =>
-      autoLines().map((line, i) => (
-        <Text key={`setup-auto:${i}`} size="caption" color={line.isBad ? 'error' : undefined} wrap="wrap">
-          {line.text}
-        </Text>
-      ))
-    /** What a press here agrees to: what this card, as it is drawn now, asks about (T-137). */
-    const listed = asks ?? (own?.state === 'ask' ? own.lines : [])
-    const notes = isBesideOwn ? setupNow.notes.slice(0, setupNow.notes.length - saidIn(setupNow.notes).length) : setupNow.notes
-    const readyText = () => {
-      if (phase === 'removed') return t('setup.again')
-      if (!upgrade) return t(asks ? 'setup.introAsk' : 'setup.intro')
-      if (asks) return t('setup.upgradeAsk', upgrade)
-      if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
-
-      return t('setup.upgradeIntro', upgrade)
-    }
-
-    return (
-      <Box key="setup" flexDirection="column" rowGap="xs" borderStyle="round" borderColor={isFailed ? 'error' : phase === 'done' ? 'success' : undefined} borderDimColor={!isFailed && phase !== 'done'} paddingX="sm" paddingY="xs" marginTop="sm">
-        <Text size="footnote" bold>
-          {t('setup.title')}
-        </Text>
-        {phase === 'done' ? (
-          <Text size="footnote" wrap="wrap">
-            {isAskingRemove ? t('setup.removeAsk') : upgrade ? t(setupNow.isAuto ? 'auto.upgraded' : 'setup.upgraded', { version: upgrade.to }) : t('setup.done')}
-          </Text>
-        ) : isFailed ? (
-          <Text size="footnote" color="error" wrap="wrap">
-            {upgrade && setupNow.error === 'init' ? t(isAllPutBack(setupNow.failed) ? 'setup.error.upgradeInit' : 'setup.error.upgradeLeft') : t(`setup.error.${setupNow.error ?? 'download'}`)}
-          </Text>
-        ) : phase === 'fetching' ? (
-          <Text size="footnote" dimColor wrap="wrap">
-            {setupNow.download ? t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) }) : t('setup.fetching')}
-          </Text>
-        ) : (
-          <Text size="footnote" wrap="wrap">
-            {readyText()}
-          </Text>
-        )}
-        {asks?.map((line, i) => (
-          <Text key={`setup-ask:${i}`} size="caption" wrap="wrap">
-            {line}
-          </Text>
-        ))}
-        {!isFailed && autoTexts()}
-        {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
-          <Text key="setup-checked" size="caption" dimColor wrap="wrap">
-            {t('setup.checked', { version: setupNow.checked.version, mb: megabytes(setupNow.checked.bytes) })}
-          </Text>
-        )}
-        {(phase === 'ready' || phase === 'applying') &&
-          setupNow.changes.map((line, i) => (
-            <Text key={`setup-change:${i}`} size="caption" wrap="wrap">
-              {changeText(line)}
-            </Text>
-          ))}
-        {(phase === 'ready' || phase === 'applying' || phase === 'done' || phase === 'removed') && notes.length > 0 && (
-          <Text key="setup-notes" size="caption" dimColor wrap="wrap">
-            {[t('setup.notes'), ...notes].join('\n')}
-          </Text>
-        )}
-        {isFailed && (setupNow.error === 'offline' || setupNow.error === 'blocked') && (
-          <Text key="setup-manual" size="caption" dimColor wrap="wrap">
-            {t('setup.manual', { url: `https://github.com/${REPO}/releases` })}
-          </Text>
-        )}
-        {isFailed &&
-          (setupNow.failed.length || !upgrade || setupNow.error !== 'init' ? setupNow.failed : [t('auto.noAnswer')]).map((line, i) => (
-            <Text key={`setup-failed:${i}`} size="caption" wrap="wrap">
-              {line}
-            </Text>
-          ))}
-        {isFailed && !isBesideOwn && before.length > 0 && (
-          <Text key="setup-before" size="caption" wrap="wrap">
-            {before.join('\n')}
-          </Text>
-        )}
-        {isFailed && autoTexts()}
-        {(phase === 'ready' || phase === 'applying' || phase === 'removed' || canRetry || hasNews) && (
-          <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-            {(phase === 'ready' || hasNews) && !isApplying && (
-              <Button key="setup:apply" variant="primary" label={asks ? t(upgrade ? 'setup.upgradeAnyway' : 'setup.anyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined, listed)} />
-            )}
-            {phase === 'applying' && (
-              <Text size="footnote" dimColor>
-                {upgrade ? t('setup.upgrading') : t('setup.applying')}
-              </Text>
-            )}
-            {phase === 'removed' && <Button key="setup:apply" variant="primary" label={t('setup.button')} onPress={() => checkSetup($, path, key, true)} />}
-            {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
-            {(phase === 'ready' || phase === 'removed' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
-          </Box>
-        )}
-        {phase === 'done' && !isAskingAuto && removeControls()}
-        {(phase === 'done' || (phase === 'ready' && upgrade) || hasNews) && !isAskingRemove && autoControls()}
-      </Box>
-    )
-  }
-
-  // ── A newer version of the plugin itself (T-169, newversion.ts) ──
-
-  const newVersionCard = () => {
-    if (!news) return null
-    const copyRow = (what: 'ask' | 'commands') => (
-      <Box key={`version:row-${what}`} flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center">
-        <Button key={`version:copy-${what}`} variant={what === 'ask' ? 'primary' : 'secondary'} label={t(what === 'ask' ? 'version.askCopy' : 'version.commandsCopy')} onPress={press => copySteps($, what, press.surface)} />
-        {stepsNow?.copied === what && (
-          <Text size="caption" color={stepsNow.isCopied ? 'success' : 'warning'} wrap="wrap">
-            {t(stepsNow.isCopied ? 'version.copied' : 'version.copyFailed')}
-          </Text>
-        )}
-      </Box>
-    )
-    /** One of the steps: what it is, how, and the text to take along, which stays there to be selected. */
-    const step = (key: string, title: string, how: string, what?: 'ask' | 'commands') => (
-      <Box key={key} flexDirection="column" rowGap="xs">
-        <Text size="footnote" weight="semibold" wrap="wrap">
-          {title}
-        </Text>
-        <Text size="footnote" wrap="wrap">
-          {how}
-        </Text>
-        {what && (
-          <Box key={`version:text-${what}`} flexDirection="column" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
-            <Text size="caption" mono={what === 'commands'} wrap="wrap">
-              {what === 'ask' ? updateAsk() : UPDATE_COMMANDS}
-            </Text>
-          </Box>
-        )}
-        {what && copyRow(what)}
-      </Box>
-    )
-
-    return (
-      <Box key="new-version" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" paddingX="md" paddingY="sm" marginBottom="sm">
-        <Box flexDirection="column">
-          <Text weight="semibold" color="suggestion" wrap="wrap">
-            {t(stepsNow ? 'version.stepsTitle' : 'version.title', { latest: news.latest })}
-          </Text>
-          {!stepsNow && (
-            <Text size="footnote" wrap="wrap">
-              {t('version.text', { current: news.current })}
-            </Text>
-          )}
-        </Box>
-        {stepsNow && step('version:ask', t('version.askTitle'), t('version.askHow'), 'ask')}
-        {stepsNow && step('version:commands', t('version.commandsTitle'), t('version.commandsHow'), 'commands')}
-        {stepsNow && step('version:after', t('version.afterTitle'), t('version.after'))}
-        <Box flexDirection="row" flexWrap="wrap" columnGap="md" rowGap="xs" alignItems="center">
-          {!stepsNow && <Button key="version:how" variant="primary" label={t('version.how')} onPress={() => toggleUpdateSteps($, true)} />}
-          <Text size="footnote">
-            <Link href={releasePage(news.latest)}>{t('version.changes')}</Link>
-          </Text>
-          {stepsNow ? (
-            <Button key="version:close" plain dimColor label={t('version.close')} onPress={() => toggleUpdateSteps($, false)} />
-          ) : (
-            <Button key="version:hide" plain dimColor label={t('version.hide')} onPress={() => hideNewVersion($, news.latest)} />
-          )}
-        </Box>
-      </Box>
-    )
-  }
-
   // ── Usage and power (T-159), on the PM's own board ──
 
   /** The pane's width in CSS px, at the fewest a cell takes (sky.ts), less a card's borders and padding. */
@@ -1391,7 +781,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
 
   return (
     <Box flexDirection="column" rowGap="xs">
-      {newVersionCard()}
+      {newVersionCard($, e, news, stepsNow)}
       {header}
       {note && (
         <Box key="notice" borderStyle="round" borderColor={note.tone === 'bad' ? 'error' : 'success'} paddingX="sm" paddingY="xs" marginTop="sm">
@@ -1407,7 +797,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           </Text>
         </Box>
       ))}
-      {setupCard()}
+      {setupCard($, e, { self, isAll, setupNow, asking, autoNow, now })}
       {self?.isPm && compactButton(getMine() ?? (self.id ? all[self.id] : undefined))}
       {canClaim && (
         <Box key="claim" flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center" marginTop="sm">
