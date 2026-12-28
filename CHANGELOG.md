@@ -7,6 +7,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-28
+
 ### Added
 - The board says when a newer version of Project PM itself is out: a card at its very top, with how to update, a link to what changed, and **Don't show this version again**. Until now it noticed only an older core, never an older plugin. How to update starts with a text to paste into any Claude session, for people who have only the desktop app; the two commands for a terminal come after it. It only informs: nothing is downloaded or run. To know, it asks GitHub's public API for the latest version number while a board is open, at most once a day for the whole computer, and sends no project content, account or token. Without an answer it shows nothing. It is on by default; `/pm new-version off` turns it off, and then nothing is asked (T-169).
 
