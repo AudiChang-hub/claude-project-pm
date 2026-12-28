@@ -78,8 +78,8 @@ function pretend(c: Case) {
   put('me', { id: 'local_pm', title: 'PM', projectKey: project, projectName: 'Acme Shop', projectPath: path, isScratch: false, isPm: true })
   put('sessions', { list: [], fetchedAt: 1, error: null })
   put('setup', cards[c.card])
-  /** `updates` are the core's own starts by the automatic update; `done` how many of them worked, and `toasts` what was said, since the project was last set up. */
-  const w = { project, path, files, store, answer: c.answer as Case['answer'], fetched: 0, curls: 0, updates: 0, done: 0, toasts: [] as string[], isPressing: false, doesPressFail: false, logs: [] as string[] }
+  /** `runs` are all the core's starts; `updates` its own by the automatic update; `done` how many of them worked, and `toasts` what was said, since the project was last set up. */
+  const w = { project, path, files, store, answer: c.answer as Case['answer'], fetched: 0, curls: 0, runs: 0, updates: 0, done: 0, toasts: [] as string[], isPressing: false, doesPressFail: false, logs: [] as string[] }
   const say = (value: object, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' })
   const version = () => installedCoreVersion(JSON.parse(files.get(LOG)!), project)
   const core = ([verb, ...rest]: string[]) => {
@@ -169,6 +169,7 @@ function pretend(c: Case) {
           return { exitCode: 0, stdout: '200 ', stderr: '' }
         }
         expect(textOf(argv[0]!)).toBe(PROGRAM)
+        w.runs++
 
         return core(argv.slice(1))
       },
@@ -185,19 +186,25 @@ function pretend(c: Case) {
   return { $, w, version, logOf, NONE, setup: () => (state.get('setup')!.value ?? NO_SETUP) as Setup }
 }
 
-type Drawn = { type?: string; props?: { key?: string; label?: string }; children?: unknown }
-/** All that the setup card says, its buttons too; empty where there is none. */
-async function wordsOf($: EngineInterface): Promise<string> {
+type Drawn = { type?: string; props?: { key?: string; label?: string }; children?: unknown; onPress?: () => unknown }
+/** What is drawn under `key` in the pane, or null. */
+async function drawnOf($: EngineInterface, key: string): Promise<Drawn | null> {
   const pane = await renderPane($, { surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } } } as never)
-  const cardIn = (one: unknown): Drawn | null => {
-    if (Array.isArray(one)) return one.reduce<Drawn | null>((found, each) => found ?? cardIn(each), null)
+  const drawnIn = (one: unknown): Drawn | null => {
+    if (Array.isArray(one)) return one.reduce<Drawn | null>((found, each) => found ?? drawnIn(each), null)
     if (!one || typeof one !== 'object') return null
 
-    return (one as Drawn).props?.key === 'setup' ? (one as Drawn) : cardIn((one as Drawn).children)
+    return (one as Drawn).props?.key === key ? (one as Drawn) : drawnIn((one as Drawn).children)
   }
+
+  return drawnIn(pane)
+}
+
+/** All that the setup card says, its buttons too; empty where there is none. */
+async function wordsOf($: EngineInterface): Promise<string> {
   const said = (one: unknown): string[] => (typeof one === 'string' ? [one] : Array.isArray(one) ? one.flatMap(said) : one && typeof one === 'object' ? [...((one as Drawn).props?.label ? [`[${(one as Drawn).props!.label}]`] : []), ...said((one as Drawn).children)] : [])
 
-  return said(cardIn(pane)).join('\n')
+  return said(await drawnOf($, 'setup')).join('\n')
 }
 
 /** One case from its beginning to a week on; what does not hold is thrown, with the case. */
@@ -210,7 +217,12 @@ async function live(c: Case) {
   let isKept = c.card === 'pressFailed' && c.stands !== 'none'
   /** An automatic update brought the project here, or one that was cut off may have. */
   let mayBeAuto = false
-  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), autoDone: t('auto.upgraded', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
+  /** Its setup was removed, and nobody pressed since (T-167): what was got or run by then, which stays all there is. */
+  let removedWith: number[] | null = null
+  /** A person's press of a first Set up did not work: the card says that. */
+  let isFirstFailed = false
+  const gotSoFar = () => [w.fetched, w.curls, w.runs]
+  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), again: t('setup.again'), notMade: t('setup.error.init'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), autoDone: t('auto.upgraded', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
   /** A person acts, or the project is set up anew: what was said or done before is another matter. */
   const anew = (isUpdated: boolean) => {
     Object.assign(w, { updates: 0, done: 0, toasts: [] })
@@ -241,15 +253,18 @@ async function live(c: Case) {
       const none = (...lines: string[]) => hold(!has(...lines).length, `says "${has(...lines).join('" and "')}" while ${stands}`)
       if (stands === 'none') {
         none(say.up, say.set, say.autoSet, say.autoDone, say.done, say.soon, say.ask, say.failed, say.still, say.upFailed)
-        hold(has(say.notUp, t('setup.error.init')).length === 1, 'does not say that it is not set up')
+        // One of them, and the right one: a setup that was removed is not said to be a first one (T-167).
+        const right = removedWith ? say.again : isFirstFailed ? say.notMade : say.notUp
+        hold(JSON.stringify(has(say.notUp, say.notMade, say.again)) === JSON.stringify([right]), `does not say "${right}", and that alone, of a project that is not set up`)
+        if (removedWith) hold(JSON.stringify(gotSoFar()) === JSON.stringify(removedWith), `got or ran something by itself after its setup was removed: ${removedWith} -> ${gotSoFar()}`)
         hold(!record, 'a record is left of a project that is not set up')
       } else if (stands === 'current') {
-        none(say.up, say.notUp, say.soon, say.ask, say.failed, say.still, say.upFailed)
+        none(say.up, say.notUp, say.again, say.soon, say.ask, say.failed, say.still, say.upFailed)
         hold(has(say.set, say.autoSet, say.autoDone, say.done, t('setup.done')).length === 1, 'does not say that it is set up')
         hold(!has(say.autoDone).length || mayBeAuto, 'calls a person\'s own update automatic')
         hold(!record, 'a record is left of what is done')
       } else {
-        none(say.notUp, say.set, say.autoSet, say.autoDone, say.done)
+        none(say.notUp, say.again, say.set, say.autoSet, say.autoDone, say.done)
         hold(isHidden || has(say.up, say.upFailed).length === 1, 'does not offer the update')
         if (!isHidden && !isWaiting && record?.to === NEW) {
           if (record.state === 'ask') hold(has(say.ask, ASKED).length === 2, 'does not ask')
@@ -305,10 +320,24 @@ async function live(c: Case) {
   }
   if (isDone && c.event !== 'nothing' && !c.event.startsWith('off')) anew(c.event !== 'terminal' || was !== NEW)
   if (isDone && c.event === 'pressFails' && setup().phase === 'failed') isKept = true
+  isFirstFailed = isDone && c.event === 'pressFails' && c.stands === 'none'
+  // One that was never set up has no setup to remove in a terminal.
+  if (c.event === 'removedHere' || (c.event === 'removed' && c.stands !== 'none')) removedWith = gotSoFar()
   if (c.event === 'setUpAnew') {
     // Removed and set up again by the person here: the card says so already.
     await press(() => removeSetup($, w.path, w.project))
+    removedWith = gotSoFar()
+    await check('removed, to be set up again')
+    // The card's own button: the first press gets the program and lists the changes, and changes nothing (T-167).
+    const log = w.files.get(LOG)
+    const button = await drawnOf($, 'setup:apply')
+    await press(async () => void (await button!.onPress!()))
+    removedWith = null
+    const listed = (await wordsOf($)).split('\n')
+    expect([listed.filter(line => line.includes('Acme change')).length, listed.includes(say.notUp), w.files.get(LOG) === log]).toEqual([1, true, true])
+    // The second one sets it up.
     await press(() => applySetup($, w.path, w.project))
+    expect(isProjectSetUp(JSON.parse(w.files.get(LOG)!), w.project)).toBe(true)
     anew(true)
   }
   if (c.event.startsWith('off')) {
