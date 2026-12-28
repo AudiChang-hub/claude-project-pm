@@ -207,6 +207,30 @@ for (const lang of LANGS) {
       assert.ok(said.includes(kept('Acme-News')), said.join('\n'))
     })
 
+    for (const [what, damage] of [
+      ['the folder of an alias', (e: Done) => (e.kind === 'alias' ? { ...e, repo: 7 } : e)],
+      ['the folder of a section', (e: Done) => (e.kind === 'text' ? { ...e, root: ['acme'] } : e)],
+      ['both', (e: Done) => (e.kind === 'alias' ? { ...e, repo: { acme: 1 } } : e.kind === 'text' ? { ...e, root: 7 } : e)],
+      ['the project', (e: Done) => (e.kind === 'text' || e.kind === 'alias' ? { ...e, project: 7 } : e)],
+      ['the project, everywhere, and its folder', (e: Done) => ({ ...e, ...(e.kind === 'alias' ? { repo: 7 } : e.kind === 'text' ? { root: 7 } : {}), project: 7 })],
+    ] as const) {
+      test(`${what} of another project is no text in the record: that is not gone by, and this project's setup is removed (T-152)`, async () => {
+        await setUp(shop)
+        await setUp(blog)
+        const log = await readLog(w.env)
+        const damaged = <T extends Done>(e: T) => (e.project === shop.key ? (damage(e) as unknown as T) : e)
+        await writeLog(w.env, { ...log, entries: log.entries.map(damaged), projectHooks: log.projectHooks!.map(damaged) })
+        const others = (await readLog(w.env)).entries.filter(e => e.project !== blog.key && e.project)
+        assert.ok(await takeOut(blog) > 0)
+        const { entries } = await readLog(w.env)
+        assert.ok(!entries.some(e => e.project === blog.key))
+        // What is recorded of the other one stays as it is, and it keeps the hook.
+        for (const one of others) assert.ok(entries.some(e => e.kind === one.kind && JSON.stringify(e.project) === JSON.stringify(one.project)), one.kind)
+        const name = what === 'the project, everywhere, and its folder' ? '7' : 'acme-shop'
+        assert.ok(isChecking() && said.includes(`! ${kept(name)}`), said.join('\n'))
+      })
+    }
+
     test('uninstall --hooks keeps the shared hook too, and one that left it that way does not keep it for good', async () => {
       await setUp(shop)
       await setUp(blog)

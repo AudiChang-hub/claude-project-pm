@@ -1893,9 +1893,12 @@ async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog):
   return command ? { kind: 'prepush', file, command, at: ie.now, existed: await isMovedAside(file), project: ref.key } : null
 }
 
-/** The folder of a project, as init recorded it with the project's alias or its section; undefined where neither is. */
-const folderIn = (entries: Done[], project: string): string | undefined =>
-  entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)?.repo ?? entries.find(e => e.kind === 'text' && e.project === project)?.root
+/** The folder of a project, as init recorded it with the project's alias or its section; undefined where neither is, as text (T-152). */
+function folderIn(entries: Done[], project: string): string | undefined {
+  const said: unknown[] = [entries.find((e): e is Done & { kind: 'alias' } => e.kind === 'alias' && e.project === project)?.repo, entries.find(e => e.kind === 'text' && e.project === project)?.root]
+
+  return said.find((folder): folder is string => typeof folder === 'string')
+}
 
 /**
  * What a project is called: its folder's name as recorded, else the last part of its key. The key itself is no path: it
@@ -1904,7 +1907,8 @@ const folderIn = (entries: Done[], project: string): string | undefined =>
 export function nameIn(entries: Done[], project: string, platform: NodeJS.Platform = process.platform): string {
   const folder = folderIn(entries, project)
 
-  return (folder && (platform === 'win32' ? win32 : posix).basename(folder)) || (project.split('\\').filter(Boolean).at(-1) ?? project)
+  // A key that is no text, in a damaged record, still stands for a project (T-152).
+  return (folder && (platform === 'win32' ? win32 : posix).basename(folder)) || (String(project).split('\\').filter(Boolean).at(-1) ?? project)
 }
 
 /** Each project's own record of its pre-push hook. */
