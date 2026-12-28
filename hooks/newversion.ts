@@ -7,19 +7,17 @@ import type { EngineInterface, RenderSurface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { NewVersion, UpdateSteps } from '../types'
-import { PANE, reason } from './actions'
+import { PANE } from './actions'
 import { t } from './messages'
+import { keptOption, rowNow, saveOption } from './options'
 import { REPO, isOlderVersion, modVersion } from './setup'
 
 const newVersion = atom({ plugin: 'project-pm', key: 'newVersion' } as const, null as NewVersion | null)
 const updateSteps = atom({ plugin: 'project-pm', key: 'updateSteps' } as const, null as UpdateSteps | null)
 
-/** The `/config` row of the `newVersionNotice` option (plugin.json `userConfig`): on unless the person turned it off. */
-export const NOTICE_ROW = 'project-pm.newVersionNotice'
-/** The mod's store, one for every project and window of the computer: the last question (Asked), the version that is not to be told of again, and that it is off (changeNewVersionNotice). */
+/** The mod's store, one for every project and window of the computer: the last question (Asked), and the version that is not to be told of again. */
 const ASKED_KEY = 'newVersionAsked'
 const HIDDEN_KEY = 'newVersionHidden'
-const OFF_KEY = 'newVersionOff'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 const DAY_MS = 24 * 60 * 60_000
 /** How long a window waits before it asks: of several that began at the same moment, the one that wrote last alone goes on. */
@@ -37,59 +35,28 @@ export function setNewVersionNotice(value: unknown) {
   isOn = value === true
 }
 
-/** The person turned it off where the `/config` row could not be saved (changeNewVersionNotice); a store that cannot be read rejects. */
-async function isOffInStore($: EngineInterface): Promise<boolean> {
-  return (await $.store.get(OFF_KEY)) === true
-}
-
 /**
- * Whether it is on now: another window may have turned it off since this copy was loaded. An engine that does not list the
- * `/config` row leaves it at what this copy was loaded with, as with automatic updates.
+ * Whether it is on now, by what is saved: another window may have changed it since this copy was loaded. The store's word
+ * goes first (options.ts); without one, an engine that does not list the `/config` row leaves it at what this copy was
+ * loaded with. Rejects where the store cannot be read: then nothing is asked.
  */
 async function isOnNow($: EngineInterface): Promise<boolean> {
-  if (!isOn || (await isOffInStore($))) return false
-  const row = (await $.config.list().catch(() => [])).find(one => one.key === NOTICE_ROW)
+  const kept = await keptOption($, 'newVersionNotice')
+  if (kept !== undefined) return kept === true
 
-  return row ? row.value === true : true
+  return isOn && (await rowNow($, 'newVersionNotice')) !== false
 }
 
-/** Saves the `/config` row: null, or why it was not. */
-async function saveRow($: EngineInterface, value: boolean): Promise<string | null> {
-  try {
-    const result = await $.config.set({ key: NOTICE_ROW, value })
-
-    return 'deny' in result && result.deny ? result.deny : null
-  } catch (err) {
-    return reason(err)
-  }
-}
-
-/**
- * `/pm new-version on|off`; alone, it says how it stands. A session started as the desktop app starts one may have no
- * `/config` row to save to (seen under Claude Code 2.1.358: `$.config.set` knows no plugin's row there). Turning it off
- * has to work all the same, so the mod's own store then keeps it off, for every project and window.
- */
+/** `/pm new-version on|off`; alone, it says how it stands. */
 export async function changeNewVersionNotice($: EngineInterface, wanted: string): Promise<string> {
   const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
   if (value === null) return t('version.usage', { now: t((await isOnNow($).catch(() => false)) ? 'auto.nowOn' : 'auto.nowOff') })
-  const failure = await saveRow($, value)
-  try {
-    if (value) await $.store.delete(OFF_KEY)
-    else if (failure !== null) await $.store.set(OFF_KEY, true)
-  } catch (err) {
-    return t('version.notSaved', { reason: failure ?? reason(err) })
-  }
-  // On: as it was loaded will do; off as it was loaded, only the row turns it on.
-  if (value && failure !== null && !isOn) return t('version.notSaved', { reason: failure })
-  setNewVersionNotice(value || (failure !== null && isOn))
+  const failure = await saveOption($, 'newVersionNotice', value)
+  if (failure !== null) return t('version.notSaved', { reason: failure })
+  setNewVersionNotice(value)
   if (!value) await show($, null)
 
   return t(value ? 'version.turnedOn' : 'version.turnedOff')
-}
-
-/** Turned on in the `/config` menu itself: what the store kept off is on again too. */
-export async function newVersionRowChanged($: EngineInterface, value: unknown) {
-  if (value === true) await $.store.delete(OFF_KEY)
 }
 
 /** The page of a release: made from its number here, never taken from the answer. */

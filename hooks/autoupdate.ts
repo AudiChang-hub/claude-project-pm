@@ -29,13 +29,12 @@ import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
 import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
+import { isSavedOn, keptOption, rowNow, saveOption } from './options'
+import type { OptionValue } from './options'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 const auto = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
-
-/** The `/config` row of the `autoUpdate` option (plugin.json `userConfig`): off unless the person turned it on. */
-const AUTO_ROW = 'project-pm.autoUpdate'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -54,6 +53,9 @@ const LEASE_MS = 15 * MINUTE
 let isOn = false
 /** Turned off since this copy was loaded, in another window (isStillOn). */
 let isOffElsewhere = false
+/** The mod's store had the last word (options.ts), or could not be read: then nothing is downloaded. */
+let isByStore = false
+let isStoreUnread = false
 /** Off, and no download left (autoUpdateRound). */
 let isCleared = false
 
@@ -61,39 +63,49 @@ let isCleared = false
 export function setAutoUpdate(value: unknown) {
   isOn = value === true
   isOffElsewhere = false
+  isByStore = false
   isCleared = false
 }
 
-export const isAutoUpdateOn = () => isOn && !isOffElsewhere
+export const isAutoUpdateOn = () => isOn && !isOffElsewhere && !isStoreUnread
 
 /**
- * Whether it is on now, by the `/config` row itself: another window may have turned it off since this copy was loaded.
- * Asked before each download and right before an update is applied. An engine that does not list the row leaves it at
- * what this copy was loaded with. An update the core is at already is not stopped.
+ * Whether it is on now, by what is saved: another window may have changed it since this copy was loaded. Asked before
+ * each download and right before an update is applied. The store's word goes before the `/config` row's (options.ts);
+ * one that cannot be read counts as off until it can. Without either it stays at what this copy was loaded with. An
+ * update the core is at already is not stopped.
  */
-async function isStillOn($: EngineInterface): Promise<boolean> {
-  const row = await rowNow($)
+export async function isStillOn($: EngineInterface): Promise<boolean> {
+  let kept: OptionValue | undefined
+  try {
+    kept = await keptOption($, 'autoUpdate')
+    isStoreUnread = false
+  } catch {
+    isStoreUnread = true
+
+    return false
+  }
+  if (kept !== undefined) {
+    if (kept === true && !isAutoUpdateOn()) setAutoUpdate(true)
+    isOffElsewhere = kept !== true
+    isByStore = true
+
+    return isAutoUpdateOn()
+  }
+  const row = await rowNow($, 'autoUpdate')
   if (row !== null) isOffElsewhere = !row
+  // The store's word was taken back by a change in a `/config` this window does not see: which way is not known here.
+  else if (isByStore) isOffElsewhere = true
 
   return isAutoUpdateOn()
 }
 
-/** What the `/config` row says now; null where that cannot be told. */
-async function rowNow($: EngineInterface): Promise<boolean | null> {
-  const row = (await $.config.list().catch(() => [])).find(one => one.key === AUTO_ROW)
-
-  return row ? row.value === true : null
-}
-
-/** Turns it on or off for this computer, as the `/config` row does: null, or why it was not saved. */
+/** Turns it on or off for this computer: null, or why it was not saved. */
 export async function saveAutoUpdate($: EngineInterface, value: boolean): Promise<string | null> {
-  try {
-    const result = await $.config.set({ key: AUTO_ROW, value })
-    if ('deny' in result && result.deny) return result.deny
-  } catch (err) {
-    return reason(err)
-  }
+  const failure = await saveOption($, 'autoUpdate', value)
+  if (failure !== null) return failure
   setAutoUpdate(value)
+  isStoreUnread = false
   nextLook = 0
   if (!value) {
     await putAway($, null, true)
@@ -106,7 +118,7 @@ export async function saveAutoUpdate($: EngineInterface, value: boolean): Promis
 /** `/pm auto-update on|off`; alone, it says how it stands. */
 export async function changeAutoUpdate($: EngineInterface, wanted: string): Promise<string> {
   const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
-  if (value === null) return t('auto.usage', { now: t(isAutoUpdateOn() ? 'auto.nowOn' : 'auto.nowOff') })
+  if (value === null) return t('auto.usage', { now: t((await isStillOn($)) ? 'auto.nowOn' : 'auto.nowOff') })
   const failure = await saveAutoUpdate($, value)
   if (failure !== null) return t('auto.notSaved', { reason: failure })
 
@@ -149,7 +161,7 @@ async function putAway($: EngineInterface, last: AutoUpdate | null = null, isJus
   const held = await read($, auto)
   for (const one of [held, last]) if (one) await keepOnCard($, one.project, leftOf(one))
   // A window loaded while they were off may come here after they are on again: what is asked by then is new.
-  if (isJustOff || isOn || !(await rowNow($))) await dropQuestions($, [held, last].flatMap(one => (one ? [one.project] : [])))
+  if (isJustOff || isOn || !(await isSavedOn($, 'autoUpdate'))) await dropQuestions($, [held, last].flatMap(one => (one ? [one.project] : [])))
   if (held) await update($, auto, () => null)
 }
 
@@ -643,6 +655,8 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
     nextLook = now + LOOK_MS
     // Turned off in another window: this one's card says so too.
     if (!(await isStillOn($))) {
+      // Not known, for now: nothing is begun, and nothing put away.
+      if (isStoreUnread) return
       await show($, null)
       await clearAll($)
 

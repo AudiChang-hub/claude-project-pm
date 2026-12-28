@@ -56,13 +56,15 @@ import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
-import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
-import { NOTICE_ROW, changeNewVersionNotice, newVersionRound, newVersionRowChanged, setNewVersionNotice } from './newversion'
+import { autoUpdateRound, changeAutoUpdate, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
+import { changeNewVersionNotice, newVersionRound, setNewVersionNotice } from './newversion'
+import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption } from './options'
+import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { POWER_ROW, changePower, dropHoldWhenOff, givePassBack, heldDispatch, meterAfterTurn, meterRound, powerRowChanged, setPowerSaving } from './meter'
+import { changePower, dropHoldWhenOff, givePassBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, setPowerSaving } from './meter'
 import { renderBand, renderPane } from './view'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -70,15 +72,6 @@ const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
 
 /** Whether this copy of the module has done its start-up: a reload starts a fresh copy. */
 let isStarted = false
-
-/** The `/config` row of the `language` option (plugin.json `userConfig`): auto, en or zh-TW. */
-const LANGUAGE_ROW = 'project-pm.language'
-
-/** The `/config` row of the `guidelines` option: the path of the development guidelines, empty for none. */
-const GUIDELINES_ROW = 'project-pm.guidelines'
-
-/** The `/config` row of the `context` option: the hand-over and compaction thresholds ("200k 300k"), empty for the defaults. */
-const CONTEXT_ROW = 'project-pm.context'
 
 /**
  * `/pm context <handoff> <compact>` sets the thresholds (saved as the `context` option), `/pm context default` puts the
@@ -89,13 +82,7 @@ async function changeContext($: EngineInterface, args: string): Promise<string> 
   if ('show' in parsed || 'error' in parsed) return t('context.usage', { now: thresholdsWords(getThresholds()) })
   const value = 'set' in parsed ? thresholdsWords(parsed.set) : ''
   setThresholds(value)
-  let failure: string | null = null
-  try {
-    const result = await $.config.set({ key: CONTEXT_ROW, value })
-    if ('deny' in result && result.deny) failure = result.deny
-  } catch (err) {
-    failure = reason(err)
-  }
+  const failure = await saveOption($, 'context', value)
   if (failure !== null) return t('context.notSaved', { reason: failure })
   const now = getThresholds()
   const words = { handoff: thresholdsWords(now).split(' ')[0]!, compact: thresholdsWords(now).split(' ')[1]! }
@@ -169,13 +156,7 @@ async function changeGuidelines($: EngineInterface, wanted: string): Promise<str
     return t('guidelines.usage', { now })
   }
   guidelinesOption = value
-  let failure: string | null = null
-  try {
-    const result = await $.config.set({ key: GUIDELINES_ROW, value })
-    if ('deny' in result && result.deny) failure = result.deny
-  } catch (err) {
-    failure = reason(err)
-  }
+  const failure = await saveOption($, 'guidelines', value)
   if (failure !== null) return t('guidelines.notSaved', { reason: failure })
   if (!value) return t('guidelines.off')
   const found = await readGuidelines($, value, projectPath)
@@ -190,27 +171,64 @@ async function registerCommands($: EngineInterface) {
 }
 
 /**
- * `/pm lang <en|zh-TW|auto>`: speaks it from now on, and saves it as the `language` option, the same
- * `/config` row and settings.json `pluginConfigs` entry a person sets by hand (the engine then reloads
- * the module with it). Words the engine already holds, the commands' and the tools' descriptions, are
- * given again in the new language.
+ * Speaks `value` (the `language` option) from now on. Words the engine already holds, the commands' and the tools'
+ * descriptions, are given again in the new language.
  */
-async function changeLanguage($: EngineInterface, wanted: string): Promise<string> {
-  const value = /^(en|english|英)/i.test(wanted) ? 'en' : /^(zh|中|繁|tw)/i.test(wanted) ? 'zh-TW' : /^(auto|system|系統|自動)/i.test(wanted) ? 'auto' : null
-  if (!value) return t('lang.usage', { lang: getLang() })
+async function speak($: EngineInterface, value: string) {
   setLang(resolveLang(value, systemLocale()))
   await registerCommands($)
   if (await usesCore($)) {
     // The core's tools: the core speaks its own language setting.
   } else if ((await read($, me))?.isPm) await registerTools($)
   else if (await isReporter($)) await registerReportTool($)
-  let failure: string | null = null
-  try {
-    const result = await $.config.set({ key: LANGUAGE_ROW, value })
-    if ('deny' in result && result.deny) failure = result.deny
-  } catch (err) {
-    failure = reason(err)
+}
+
+/** This copy goes by `value` from now on. Power-saving mode's change ends a hold too: powerRowChanged. */
+async function goBy($: EngineInterface, name: OptionName, value: unknown) {
+  if (name === 'guidelines') guidelinesOption = typeof value === 'string' ? value : ''
+  else if (name === 'context') setThresholds(value)
+  else if (name === 'autoUpdate') setAutoUpdate(value)
+  else if (name === 'newVersionNotice') setNewVersionNotice(value)
+  else if (name === 'language') {
+    const isOther = resolveLang(value, systemLocale()) !== getLang()
+    if (isOther && isStarted) await speak($, String(value))
+    else if (isOther) setLang(resolveLang(value, systemLocale()))
   }
+}
+
+/**
+ * Goes by what the mod's store keeps of the options (options.ts): all of it at the start, before anything is decided by
+ * them; then, at each poll, what another window saved, which no reload brings here. The three switches are asked again
+ * at each use besides.
+ */
+async function followOptions($: EngineInterface) {
+  if (isStarted && !(await keepsOptions($))) return
+  const before = getLang()
+  for (const [name, value] of await newlyKept($, ['language', 'guidelines', 'context'])) await goBy($, name, value)
+  const [wasAuto, wasSaving] = [isAutoUpdateOn(), isPowerSavingOn()]
+  await isStillOn($)
+  await modeNow($)
+  // The board's words and buttons go by them, and nothing else may have changed.
+  if (isStarted && (getLang() !== before || isAutoUpdateOn() !== wasAuto || isPowerSavingOn() !== wasSaving)) $.ui.invalidate('ui.render')
+}
+
+/** The first of it, awaited by every hook that goes by an option, however many come at once. */
+let firstRead: Promise<void> | null = null
+function readOptions($: EngineInterface): Promise<void> {
+  firstRead ??= followOptions($).catch(err => $.ui.log(`project-pm: options: ${reason(err)}`))
+
+  return firstRead
+}
+
+/**
+ * `/pm lang <en|zh-TW|auto>`: speaks it from now on, and saves it as the `language` option (options.ts); where that is
+ * the `/config` row, the engine then reloads the module with it.
+ */
+async function changeLanguage($: EngineInterface, wanted: string): Promise<string> {
+  const value = /^(en|english|英)/i.test(wanted) ? 'en' : /^(zh|中|繁|tw)/i.test(wanted) ? 'zh-TW' : /^(auto|system|系統|自動)/i.test(wanted) ? 'auto' : null
+  if (!value) return t('lang.usage', { lang: getLang() })
+  await speak($, value)
+  const failure = await saveOption($, 'language', value)
   if (failure !== null) return t('lang.notSaved', { lang: getLang(), reason: failure })
 
   return value === 'auto' ? t('lang.setAuto', { lang: getLang() }) : t('lang.set', { lang: getLang() })
@@ -232,6 +250,7 @@ async function keepBoard($: EngineInterface, why: 'start' | 'prompt' | 'poll') {
  * (a change to the mod's folder reloads it before a command of it runs) come back by ensureTools.
  */
 async function start($: EngineInterface) {
+  await readOptions($)
   if (isStarted) return
   isStarted = true
   await registerCommands($)
@@ -249,6 +268,7 @@ async function start($: EngineInterface) {
   await keepBoard($, 'start')
   // A round still running when its copy of the module goes (a reload) has nowhere left to report.
   $.clock.every(POLL_MS, () => void keepBoard($, 'poll')
+    .then(() => followOptions($))
     .then(() => noticeProject($, true))
     .then(() => refresh($))
     .then(() => quotaRound($))
@@ -474,6 +494,8 @@ export const register: Register = (on, options) => {
           // The title is a nicety.
         }
       }
+      // Before the thresholds are gone by (T-170).
+      await readOptions($)
       // The context this turn left: the card's figure, the hand-over's and the PM's own compaction's (quota.ts).
       await afterTurn($, e.usage).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
       // The computer and the quota, for the PM's band (meter.ts): not waited for, a look takes a moment.
@@ -530,20 +552,22 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // Power-saving mode turned on or off in /config, in any window: what was held before is over (meter.ts).
-  on('config.set', { key: POWER_ROW }, async ($, e, next) => {
+  on('config.set', { key: rowOf('powerSaving') }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.value !== e.previous) await powerRowChanged($, result.value).catch(err => $.ui.log(`project-pm: power: ${reason(err)}`))
 
     return result
   }).catch(($, e, next) => next(e))
 
-  // The notice of new versions turned on in /config, after /pm new-version off kept it off in the store (newversion.ts).
-  on('config.set', { key: NOTICE_ROW }, async ($, e, next) => {
-    const result = await next(e)
-    if (result.deny === undefined) await newVersionRowChanged($, result.value).catch(() => undefined)
+  // An option changed in the /config menu: the last change counts, over what the mod's store kept of it (options.ts),
+  // here at once and not only in the copy the engine loads next.
+  for (const name of OPTIONS)
+    on('config.set', { key: rowOf(name) }, async ($, e, next) => {
+      const result = await menuSaves($, name, () => next(e))
+      if ('value' in result && result.deny === undefined) await goBy($, name, result.value).catch(err => $.ui.log(`project-pm: option ${name}: ${reason(err)}`))
 
-    return result
-  }).catch(($, e, next) => next(e))
+      return result
+    }).catch(($, e, next) => next(e))
 
   // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts). In
   // power-saving mode a new session waits while the battery is low (meter.ts); a hand-over among them is kept too.
@@ -639,6 +663,7 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const field = WRITING_TOOLS[e.tool]
     const target = field ? (e as unknown as Record<string, unknown>)[field] : undefined
+    if (field) await readOptions($)
     if (typeof target !== 'string' || !guidelinesOption.trim() || asksForGuidelines(lastOwnPrompt)) return next(e)
     const self = await read($, me)
     const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? null

@@ -8,6 +8,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
 import { PANE, dataDir, readJson, reason, sameJson } from './actions'
+import { isSavedOn, keptOption, rowNow, saveOption } from './options'
 import { handoverFromOf, isHandoverBrief } from './context'
 import { limitsStill, meterNow } from './condition'
 import { t } from './messages'
@@ -56,8 +57,6 @@ async function note($: EngineInterface, change: Partial<Meter>) {
 
 // ── Power-saving mode: the option ──
 
-/** The `/config` row of the `powerSaving` option (plugin.json `userConfig`): off unless the person turned it on. */
-export const POWER_ROW = 'project-pm.powerSaving'
 /** The mod's store: new dispatches are held (Hold), for every window and the next process. */
 const HOLD_KEY = 'powerHold'
 
@@ -80,25 +79,24 @@ export function setPowerSaving(value: unknown) {
 
 export const isPowerSavingOn = () => isOn && !isOffElsewhere
 
-/** What the `/config` row says now; null where that cannot be told. */
-async function rowNow($: EngineInterface): Promise<boolean | null> {
-  const row = (await $.config.list().catch(() => [])).find(one => one.key === POWER_ROW)
-
-  return row ? row.value === true : null
-}
-
 /**
- * Whether the mode is on now, by the row itself: another window may have turned it off since this copy was loaded.
- * Off here, the row is not asked. An engine that does not list it leaves it at what this copy was loaded with.
+ * Whether the mode is on now, by what is saved: another window may have changed it since this copy was loaded. The store's
+ * word goes first (options.ts). Without one, and off here, the `/config` row is not asked; an engine that does not list it,
+ * or a store that cannot be read, leaves it at what it was.
  */
-async function modeNow($: EngineInterface): Promise<boolean> {
-  if (!isOn) return false
-  const row = await rowNow($)
-  const wasOff = isOffElsewhere
-  if (row !== null) isOffElsewhere = !row
-  if (isOffElsewhere && !wasOff) await modeChanged($)
+export async function modeNow($: EngineInterface): Promise<boolean> {
+  const wasOn = isPowerSavingOn()
+  const kept = await keptOption($, 'powerSaving').catch(() => undefined)
+  if (kept !== undefined) setPowerSaving(kept)
+  else if (isOn) {
+    const row = await rowNow($, 'powerSaving')
+    if (row !== null) isOffElsewhere = !row
+  }
+  if (wasOn && !isPowerSavingOn()) await modeChanged($)
+  // On since, in another window: a hold it began already stands.
+  else if (!wasOn && isPowerSavingOn()) await note($, { isSaving: true })
 
-  return !isOffElsewhere
+  return isPowerSavingOn()
 }
 
 /** The mode was turned on or off: what was held before, and a pass for it, is over. */
@@ -116,18 +114,14 @@ export async function powerRowChanged($: EngineInterface, value: unknown) {
 
 /** A copy loaded with the mode off leaves no hold behind for when it is turned on again, however it was turned off. */
 export async function dropHoldWhenOff($: EngineInterface) {
-  if (!isOn && !(await rowNow($))) await keepHold($, null)
+  if (!isOn && !(await isSavedOn($, 'powerSaving'))) await keepHold($, null)
 }
 
 /** Turns it on or off from the board or `/pm power`: null, or why it was not saved (it is then left as it was). */
 export async function savePowerSaving($: EngineInterface, value: boolean): Promise<string | null> {
   const was = await modeNow($)
-  try {
-    const result = await $.config.set({ key: POWER_ROW, value })
-    if ('deny' in result && result.deny) return result.deny
-  } catch (err) {
-    return reason(err)
-  }
+  const failure = await saveOption($, 'powerSaving', value)
+  if (failure !== null) return failure
   setPowerSaving(value)
   if (value !== was) await modeChanged($)
   // On, the board says at once whether anything is held.

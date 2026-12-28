@@ -167,7 +167,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 - Claude Code 桌面版（Mod，已在 2.1.328 測試；v1.2 的一鍵設定需要 2.1.328 以上），或 Claude Code 的 CLI（核心，已在 2.1.326 測試）。
 - 一鍵設定用系統內建的 `curl` 下載（Windows 10 和 11、macOS、大部分的 Linux 都有）。
 - 用系統的 `curl` 是因為 Mod 的 API 不能寫二進位檔。它會先透過 Claude Code 向 GitHub 取 `SHA256SUMS`，所以公司的網路規定一樣有效；SHA256 核對相符後才會執行程式。
-- 看板開著時，Project PM 會向 GitHub 的公開 API（`api.github.com`）問最新一版的版本號，整台電腦一天最多一次。比你用的新，看板最上面才會出現提醒和更新的做法；它不會下載任何東西。這個請求不含專案內容、帳號或 token；和任何連線一樣，GitHub 會看到你的網路位址。要關閉：輸入 `/pm new-version off`，或改 `/config` 的 `project-pm.newVersionNotice`；關閉後完全不問。
+- 看板開著時，Project PM 會向 GitHub 的公開 API（`api.github.com`）問最新一版的版本號，整台電腦一天最多一次。比你用的新，看板最上面才會出現提醒和更新的做法；它不會下載任何東西。這個請求不含專案內容、帳號或 token；和任何連線一樣，GitHub 會看到你的網路位址。要關閉：輸入 `/pm new-version off`；關閉後完全不問。
 - 選用：已登入的 [GitHub CLI](https://cli.github.com/)，讓 PM 能查 CI。
 - 會改檔案的 Agent 需要 git repo。在桌面版，Agent 跑在 PM 的程序裡，重開 Claude Code 會中斷它們，看板會標成「已中斷」。
 
