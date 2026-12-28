@@ -36,7 +36,7 @@ const setUpLog = (file = OWN_HOOK.replace(/\//g, '\\')) =>
 const NOTHING_SET_UP = JSON.stringify({ version: '1.2.0', entries: [] })
 // On Linux a Windows path is not absolute, so the host puts the working folder before it: the drive starts the path.
 // A path on a network drive may come back there with one slash.
-const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.+\/(?=[a-z]:\/)/i, '').replace(/^\/+(?=nas\/)/, '//')
+const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.+\/(?=[a-z]:(?:\/|$))/i, '').replace(/^\/+(?=nas\/)/, '//')
 const asBytes = (text: string) => new Uint8Array([...text].map(c => c.charCodeAt(0)))
 
 type World = {
@@ -112,7 +112,7 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return text
   }
-  const isOff = (path: string) => !!w.offline && norm(path).toLowerCase().startsWith(w.offline.toLowerCase())
+  const isOff = (path: string) => !!w.offline && `${norm(path)}/`.toLowerCase().startsWith(w.offline.toLowerCase())
   on('fs.exists', ($, e) => ({ value: !isOff(e.path) && (files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path).replace(/\/+$/, '')}/`))) }))
   on('fs.read', ($, e) => {
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
