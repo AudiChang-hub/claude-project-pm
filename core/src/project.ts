@@ -18,11 +18,24 @@ export type ProjectRef = {
 }
 
 /**
+ * The full path of a folder of git's own (`which`, as rev-parse takes it); null where git does not say. Git before 2.31
+ * does not know --path-format: it prints that word back, as every one it does not know, above a path as seen from `cwd` (T-168).
+ */
+export async function gitFolder(run: Run, which: string[], cwd: string, timeoutMs?: number): Promise<string | null> {
+  const option = '--path-format=absolute'
+  const said = await run(['git', 'rev-parse', option, ...which], cwd, timeoutMs)
+  if (!said?.startsWith(option)) return said
+  const path = said.slice(option.length).trim()
+
+  return path ? resolve(cwd, path) : null
+}
+
+/**
  * The project `cwd` is in, or null outside a git repository (a folder without git has no ledger). Any worktree maps
  * to the repository's main folder through the common git directory.
  */
 export async function resolveProject(cwd: string, run: Run = hostRun): Promise<ProjectRef | null> {
-  const common = await run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd)
+  const common = await gitFolder(run, ['--git-common-dir'], cwd)
   if (!common) return null
   let path: string
   if (basename(common) === '.git') path = dirname(common)

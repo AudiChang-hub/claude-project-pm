@@ -24,6 +24,7 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
+import { gitFolder } from './project'
 import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, withLock, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
@@ -745,7 +746,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
 }
 
 /** The folder git takes the hooks of the repository at `cwd` from now; null where it does not say. */
-const gitHooksDir = (ie: InstallEnv, cwd: string) => ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], cwd)
+const gitHooksDir = (ie: InstallEnv, cwd: string) => gitFolder(ie.run, ['--git-path', 'hooks'], cwd)
 
 /** The core's version the project's settings start now (installedCoreVersion), by the hooks folder git uses and the settings folder Claude Code does (T-143). The desktop mod asks the same (hooks/setup.ts coreVersionNow). */
 export async function installedVersion(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<string | null> {
@@ -756,7 +757,7 @@ export async function installedVersion(ref: ProjectRef, ie: InstallEnv, log: Ins
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
 async function hooksWhere(hooksDir: string, ref: ProjectRef, ie: InstallEnv): Promise<{ where?: 'tree' | 'outside' }> {
-  const common = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], ref.path)
+  const common = await gitFolder(ie.run, ['--git-common-dir'], ref.path)
   const isIn = (folder: string) => {
     const rel = relative(resolve(folder), resolve(hooksDir))
 
@@ -1876,7 +1877,7 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
  * (commandOfOwn). Nor one in a folder outside the project, which others may use too.
  */
 async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<Done | null> {
-  const hooksDir = await ie.run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path)
+  const hooksDir = await gitHooksDir(ie, ref.path)
   if (!hooksDir || (await hooksWhere(hooksDir, ref, ie)).where === 'outside') return null
   const file = join(hooksDir, 'pre-push')
   const isRecorded = (await inPlaceOf(file, hooksOf(log))).length > 0

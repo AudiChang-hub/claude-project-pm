@@ -18,6 +18,7 @@ import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
+import { gitFolder } from './project'
 import { changeProject, listIn, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
 import type { NoteUnread } from './store'
 import type { CoreItem, CoreProject } from './types'
@@ -255,7 +256,7 @@ async function hookText(file: string): Promise<string | null> {
  * wrote the hook.
  */
 export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<LostCheck | null> {
-  const said = await run(['git', 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], ref.path, GIT_TIMEOUT_MS)
+  const said = await gitFolder(run, ['--git-path', 'hooks'], ref.path, GIT_TIMEOUT_MS)
   if (!said) return null
   const folder = resolve(said)
   const above = basename(folder) === '_' ? join(dirname(folder), 'pre-push') : null
