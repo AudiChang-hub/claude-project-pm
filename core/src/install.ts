@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, statfs, symlink, unlink, utimes } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -1984,6 +1984,9 @@ async function inPlaceOf(file: string, hooks: HookDone[]): Promise<HookDone[]> {
  */
 const MOUNTS = ['/Volumes', '/media', '/mnt', '/run/media']
 
+/** What Linux calls a folder of its automounter's, as a kind of disk (AUTOFS_SUPER_MAGIC). */
+const AUTOFS = 0x0187
+
 /**
  * Whether a project's folder is certainly gone (deleted, moved, renamed): nothing is there, while what it was on is, and
  * answers. Not certain, so false: a drive that is not there now, a path off this machine's disks, any other error.
@@ -1995,9 +1998,10 @@ async function isGone(folder: string): Promise<boolean> {
   const start = real === null && !isWindows ? plainLocalPath(folder, folder) : real
   if (!start) return false
 
-  // A link that could not be followed says nothing of where it leads.
+  // A link that could not be followed says nothing of where it leads. Nor does a folder of Linux' automounter (autofs) of
+  // what is missing in it: of a network drive it could not connect it says what is said of nothing (ENOENT, T-152).
   return isGoneFrom(start, path => lstat(path).then(
-    found => (found.isSymbolicLink() ? 'unsure' as const : found),
+    async found => (found.isSymbolicLink() || (await statfs(path).then(({ type }) => type === AUTOFS, () => true)) ? 'unsure' as const : found),
     (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? null : 'unsure' as const),
   ))
 }

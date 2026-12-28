@@ -20,7 +20,7 @@ import { boardTool, ledgerTool } from '../src/tools'
 import { update } from '../src/update'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, fakeClaude, git, hostWith, serverCommand, world } from './helpers'
+import { LANGS, fakeClaude, git, hostWith, patchFs, serverCommand, world } from './helpers'
 
 const THEIRS = '#!/bin/sh\nacme-lint\n'
 
@@ -283,6 +283,22 @@ for (const lang of LANGS) {
         assert.ok(said.includes(kept(shop.name)), said.join('\n'))
       }
     })
+
+    // What the automount daemon says of a server that does not answer is what it says of a folder that is not there.
+    for (const [what, statfs, isCounted] of [
+      ['on a network drive that autofs could not connect', async () => ({ type: 0x0187 }), true],
+      ['where the kind of disk cannot be asked', async () => Promise.reject(Object.assign(new Error('EIO: acme'), { code: 'EIO' })), true],
+      ['on a disk of another kind', async () => ({ type: 0xef53 }), false],
+    ] as const) {
+      test(`a project whose folder is not there, ${what}, ${isCounted ? 'still counts by its record' : 'does not keep the hook'} (T-152)`, async () => {
+        await setUp(shop)
+        await setUp(blog)
+        renameSync(shop.path, join(w.root, 'acme-away'))
+        const restore = patchFs(fsp => Object.assign(fsp, { statfs }))
+        await takeOut(blog, { yes: false }).finally(restore)
+        assert.equal(said.includes(kept(shop.name)), isCounted, said.join('\n'))
+      })
+    }
 
     for (const [what, leave] of [
       ['deleted', (folder: string) => rmSync(folder, { recursive: true, force: true })],
