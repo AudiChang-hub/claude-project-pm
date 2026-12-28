@@ -243,6 +243,16 @@ for (const one of cases) {
     expect(await pm($, one.ask)).toMatch(one.on)
   })
 
+  test('saved in /config while the store can be neither read nor written: a switch says that it was not, the others are saved as ever', async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const w = world(on, { rows: new Map([[row, one.other]]), isStoreShut: { read: true, write: true } })
+    await $.session.start(START)
+    const isSwitch = typeof one.value === 'boolean'
+    if (isSwitch) expect(await pm($, one.type)).toMatch(REFUSAL)
+    else expect(await pm($, one.type)).toMatch(one.done)
+    expect(w.rows!.get(row)).toBe(isSwitch ? one.other : one.value)
+  })
+
   test('changed in the /config menu, the last change counts: the store’s value is gone; refused there, it stays', async ($, on) => {
     mock.clock(on, { now: NOW })
     const w = world(on, { rows: new Map([[row, one.value]]), store: new Map([[key, one.value]]), deny: 'Acme rules keep this setting' })

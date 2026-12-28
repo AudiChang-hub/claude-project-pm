@@ -58,15 +58,15 @@ function logWhy($: EngineInterface, name: OptionName, err: unknown) {
  */
 async function insteadOfKept<T>($: EngineInterface, name: OptionName, save: () => Promise<T>, isSaved: (result: T) => boolean): Promise<T> {
   let kept: unknown
-  // Not read, there may be one.
-  let mayBeKept = true
+  let isUnread = false
   try {
     kept = await $.store.get(keyOf(name))
-    mayBeKept = !isNothing(kept)
   } catch {
-    kept = undefined
+    isUnread = true
   }
-  if (mayBeKept) await $.store.delete(keyOf(name))
+  if (!isNothing(kept)) await $.store.delete(keyOf(name))
+  // Not read, there may be one. A switch said to be off could then come on again by it; the others are saved as ever.
+  else if (isUnread) await $.store.delete(keyOf(name)).catch(err => (SWITCHES.has(name) ? Promise.reject(err) : logWhy($, name, err)))
   const putBack = async () => {
     if (!isNothing(kept)) await $.store.set(keyOf(name), kept).catch(err => logWhy($, name, err))
   }
