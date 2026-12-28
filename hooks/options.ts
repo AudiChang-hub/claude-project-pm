@@ -17,10 +17,13 @@ const SWITCHES: ReadonlySet<OptionName> = new Set(['autoUpdate', 'powerSaving', 
 export const rowOf = (name: OptionName) => `project-pm.${name}`
 const keyOf = (name: OptionName) => `option.${name}`
 
+/** The store's answer for a key it does not hold. */
+const isNothing = (kept: unknown): kept is null | undefined => kept === undefined || kept === null
+
 /** What the store keeps for it: undefined for nothing. A switch is on only by `true`. Rejects where the store cannot be read. */
 export async function keptOption($: EngineInterface, name: OptionName): Promise<OptionValue | undefined> {
   const kept = await $.store.get(keyOf(name))
-  if (kept === undefined || kept === null) return undefined
+  if (isNothing(kept)) return undefined
   if (SWITCHES.has(name)) return kept === true
 
   return typeof kept === 'string' ? kept : undefined
@@ -54,11 +57,18 @@ function logWhy($: EngineInterface, name: OptionName, err: unknown) {
  * would come after that may never run. Rejects, with nothing written, where the value cannot be taken away.
  */
 async function insteadOfKept<T>($: EngineInterface, name: OptionName, save: () => Promise<T>, isSaved: (result: T) => boolean): Promise<T> {
+  let kept: unknown
   // Not read, there may be one.
-  const kept = await $.store.get(keyOf(name)).catch(() => null)
-  if (kept !== undefined) await $.store.delete(keyOf(name))
+  let mayBeKept = true
+  try {
+    kept = await $.store.get(keyOf(name))
+    mayBeKept = !isNothing(kept)
+  } catch {
+    kept = undefined
+  }
+  if (mayBeKept) await $.store.delete(keyOf(name))
   const putBack = async () => {
-    if (kept !== undefined && kept !== null) await $.store.set(keyOf(name), kept).catch(err => logWhy($, name, err))
+    if (!isNothing(kept)) await $.store.set(keyOf(name), kept).catch(err => logWhy($, name, err))
   }
   let result: T
   try {
@@ -102,7 +112,7 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
   }
   if (result.deny) return result.deny
   // Saved though it was not listed: an older value of the store's would still go before it.
-  if (!isListed && (await $.store.get(keyOf(name)).catch(() => undefined)) !== undefined) {
+  if (!isListed && !isNothing(await $.store.get(keyOf(name)).catch(() => undefined))) {
     try {
       await $.store.delete(keyOf(name))
     } catch (err) {

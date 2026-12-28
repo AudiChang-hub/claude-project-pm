@@ -29,6 +29,8 @@ type World = {
   deny: string | null
   /** The battery is read as Linux gives it; a download is made for Windows. */
   platform: 'windows' | 'linux'
+  /** What the store answers for a key it does not hold: undefined, or null. */
+  nothing?: null
   isStoreShut: { read?: boolean; write?: boolean }
   /** Holds the store's answers back until it resolves. */
   until?: Promise<void>
@@ -98,7 +100,7 @@ function world(on: On, given: Partial<World> = {}): World {
     await w.until
     if (w.isStoreShut.read) throw new Error('EBUSY')
 
-    return { value: w.store.get(e.key) }
+    return { value: w.store.has(e.key) ? w.store.get(e.key) : w.nothing }
   })
   on('store.set', ($, e) => {
     if (w.isStoreShut.write) throw new Error('EBUSY')
@@ -231,6 +233,15 @@ for (const one of cases) {
       expect([w.rows?.get(row) ?? one.other, w.store.get(key)]).toEqual([one.other, one.other])
     })
   }
+
+  test('saved in /config with nothing in the store, the store is not written to: that it cannot be is no failure', async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const w = world(on, { rows: new Map([[row, one.other]]), isStoreShut: { write: true }, nothing: null })
+    await $.session.start(START)
+    expect(await pm($, one.type)).toMatch(one.done)
+    expect(w.rows!.get(row)).toBe(one.value)
+    expect(await pm($, one.ask)).toMatch(one.on)
+  })
 
   test('changed in the /config menu, the last change counts: the store’s value is gone; refused there, it stays', async ($, on) => {
     mock.clock(on, { now: NOW })
