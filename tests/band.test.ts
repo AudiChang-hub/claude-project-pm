@@ -2,7 +2,7 @@
 // organism.ts's own, still grown from the project's key and what is going on. Made-up Acme data only.
 import { expect, test } from 'claude-code/testing'
 
-import { bandLines, bodyRows } from '../hooks/bandwords'
+import { bandLines, bodyRows, clipCells } from '../hooks/bandwords'
 import { conditionOf } from '../hooks/condition'
 import type { CosmosInput, CosmosItem, CosmosSession } from '../hooks/galaxy'
 import { setLang, t } from '../hooks/messages'
@@ -169,4 +169,22 @@ test('the band and the board count the same things as waiting for the person (T-
   const p = pretend({ ...acmeState(), newVersion: { latest: '1.12.0', current: '1.11.0' }, paneTab: 'usage' })
   expect((await p.pane()).words('tab:work')).toContain('2')
   expect((await p.band()).words('band:head')).toContain(t('band.waiting', { n: 2 }))
+})
+
+for (const lang of LANGS)
+  test(`in a narrow band the second line wraps: a long title is cut, what of it is said whole (T-179, ${lang})`, async () => {
+    setLang(lang)
+    const state = acmeState()
+    const { ledger } = (state.projects as Record<string, { ledger: { id: number; text: string }[] }>)[KEY]!
+    ledger.find(one => one.id === 7)!.text = '會用很長很長的名稱來描述的一件工作 with a name that goes on and on and on'
+    const band = await pretend(state).band({ bodyColumns: 42 })
+    const said = band.words('band:what')
+    expect(said).toMatch(/^會用很長很長.*…/)
+    expect(said.endsWith(t('band.of', { what: t('work.step.asking') }))).toBe(true)
+    // Nothing of it is on one line that may run out of the card.
+    expect(JSON.stringify(band.find('band:lines'))).not.toContain('truncate')
+  })
+
+test('a title is cut by the room its characters take, a wide one being two cells (T-179)', () => {
+  expect([clipCells('Acme', 4), clipCells('Acme shop', 6), clipCells('結帳稅額', 8), clipCells('結帳稅額', 7), clipCells('', 5)]).toEqual(['Acme', 'Acme…', '結帳稅額', '結帳稅…', ''])
 })

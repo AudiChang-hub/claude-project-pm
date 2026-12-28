@@ -243,6 +243,8 @@ test('a project whose work cannot be read is not said to have none (T-113, T-179
   const words = pane.words()
   for (const none of ['work.empty', 'work.none', 'pane.noItems'] as const) expect(words).not.toContain(t(none))
   expect(words).toContain(t('work.unread'))
+  // Nor is it counted as 0.
+  expect(pane.words(`h:doing:${KEY}`)).toBe(t('work.doing'))
   // Nor how much of it is done: no percent, though the chats' own steps would give one.
   const header = pane.words('header')
   expect(header).toContain('—')

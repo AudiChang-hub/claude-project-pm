@@ -17,6 +17,22 @@ export type Said = { text: string; color?: string }
 /** `lead` is the first line, in pieces; `title` and `what` the second: what it is about, cut where there is no room, and what of it, never cut. */
 export type BandLines = { lead: Said[]; title: string; what: Said }
 
+/** `text` in at most `max` cells, a wide character being two; what is cut ends in "…". */
+export function clipCells(text: string, max: number): string {
+  const cellsOf = (one: string) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\ud800-\udbff]/.test(one) ? 2 : 1)
+  const all = [...text]
+  if (all.reduce((sum, one) => sum + cellsOf(one), 0) <= max) return text
+  let kept = ''
+  let left = max - 1
+  for (const one of all) {
+    left -= cellsOf(one)
+    if (left < 0) break
+    kept += one
+  }
+
+  return `${kept.trimEnd()}…`
+}
+
 /** The two lines. `asks` is what the board's 要你處理 holds, by its rows' keys and titles. */
 export function bandLines(items: CosmosInput['items'], asks: readonly { key: string; title: string }[], condition: Condition | null, usage: Meter, now: number): BandLines {
   const waits = asks.filter(one => one.key !== 'power:held')

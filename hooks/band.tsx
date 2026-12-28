@@ -15,7 +15,7 @@ import { bandWidth } from './sky'
 import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
-import { bandLines, bodyRows } from './bandwords'
+import { bandLines, bodyRows, clipCells } from './bandwords'
 import { FILL, barSvg, partsOf } from './paneparts'
 import { readWorkFacts, workPage } from './workpage'
 
@@ -72,6 +72,8 @@ const BESIDE_AT = 580
 const BIG_W = 330
 /** From this many cells the percent stands at the right of the two lines; narrower, under them. */
 const RIGHT_AT = 56
+/** The title's most in a narrow band, in cells: with what of it, two lines or so. */
+const TITLE_CELLS = 34
 
 /**
  * The PM's band (T-88, T-92, T-179): its project as a small creature beside two lines of words, with how much of the
@@ -135,22 +137,31 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
           </Text>
         ))}
       </Text>
-      <Box key="band:what" flexDirection="row">
-        {title && (
-          <Box flexShrink={1}>
-            <Text size="footnote" wrap="truncate-end">
-              {title}
-            </Text>
-          </Box>
-        )}
-        {what.text && (
-          <Box flexShrink={title ? 0 : 1}>
-            <Text size="footnote" color={what.color} wrap={title ? 'truncate-end' : 'wrap'}>
-              {what.text}
-            </Text>
-          </Box>
-        )}
-      </Box>
+      {isRight ? (
+        <Box key="band:what" flexDirection="row">
+          {title && (
+            <Box flexShrink={1}>
+              <Text size="footnote" wrap="truncate-end">
+                {title}
+              </Text>
+            </Box>
+          )}
+          {what.text && (
+            <Box flexShrink={title ? 0 : 1}>
+              <Text size="footnote" color={what.color} wrap={title ? 'truncate-end' : 'wrap'}>
+                {what.text}
+              </Text>
+            </Box>
+          )}
+        </Box>
+      ) : (
+        <Box key="band:what">
+          <Text size="footnote" wrap="wrap">
+            {clipCells(title, TITLE_CELLS)}
+            {what.text && <Text color={what.color}>{what.text}</Text>}
+          </Text>
+        </Box>
+      )}
     </Box>
   )
   const progress = (
@@ -164,7 +175,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
     </Box>
   )
   const head = (
-    <Box key="band:head" flexDirection={isRight ? 'row' : 'column'} alignItems={isRight ? 'center' : 'flex-start'} columnGap="md" rowGap="xs" flexGrow={1} flexShrink={1}>
+    <Box key="band:head" flexDirection={isRight ? 'row' : 'column'} alignItems={isRight ? 'center' : 'stretch'} columnGap="md" rowGap="xs" flexGrow={1} flexShrink={1}>
       {lines}
       {progress}
     </Box>

@@ -405,7 +405,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
             )}
           </Box>
         )}
-        {heading(`h:doing:${project.key}`, t('work.doing'), String(doing.length))}
+        {heading(`h:doing:${project.key}`, t('work.doing'), wrong[project.key]?.blocked ? '' : String(doing.length))}
         {doing.length === 0 && (
           <Text key={`none:${project.key}`} size="footnote" dimColor wrap="wrap">
             {t(wrong[project.key]?.blocked ? 'work.unread' : !isAll && items.length === 0 ? 'work.empty' : 'work.none')}
