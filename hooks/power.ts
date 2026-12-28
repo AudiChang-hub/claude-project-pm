@@ -204,9 +204,17 @@ const MINUTE = 60_000
 /** A fall or a rise is this much, over this long at least; as measured, 9% in 32 minutes, it is known after some 11. */
 const MOVE = 3
 const MOVE_MS = 10 * MINUTE
-/** A charge that keeps within this much for this long is steady; no more than this is looked back on, where there are enough readings. */
+/** A charge that keeps within this much for this long is steady; a move is looked for no further back than this first, where there are enough readings. */
 const STEADY = 2
 const BACK_MS = 30 * MINUTE
+/** Then, for one too slow to show in that, as far back as readings are kept. */
+const KEEP_MS = 3 * 60 * MINUTE
+/** How far back a charge that is steady lately must not have drifted. */
+const DRIFT_MS = 90 * MINUTE
+/** A slow move takes so many readings: it is told by the mean of each third of them. */
+const ENOUGH_SLOW = 6
+/** From here on a computer that is plugged in is full: it loses a little until it is charged again, by design, which is no fall. */
+const FULL = 95
 /** Two readings further apart say nothing of what went on between them: the computer slept, or nobody looked. */
 const GAP_MS = 60 * MINUTE
 /** Fewer readings make no trend: one of them may be wrong. */
@@ -226,8 +234,8 @@ function withoutJumps(list: readonly Charge[]): Charge[] {
   return kept
 }
 
-/** The readings that speak of now, up to the last: with the plug as it is, and no long gap. One wrong word on the plug is passed over. */
-function runOf(list: readonly Charge[]): Charge[] {
+/** The readings that speak of now, up to the last and `back` at most, if they are enough: with the plug as it is, and no long gap. One wrong word on the plug is passed over. */
+function runOf(list: readonly Charge[], back: number): Charge[] {
   const last = list.at(-1)!
   const run = [last]
   for (let i = list.length - 2; i >= 0; i--) {
@@ -236,28 +244,76 @@ function runOf(list: readonly Charge[]): Charge[] {
       one = list[--i]!
       if (!one || one.isPluggedIn !== last.isPluggedIn) break
     }
-    if (run[0]!.at - one.at > GAP_MS || (last.at - run[0]!.at >= BACK_MS && run.length > ENOUGH)) break
+    if (run[0]!.at - one.at > GAP_MS || (last.at - run[0]!.at >= back && run.length > ENOUGH)) break
     run.unshift(one)
   }
 
   return run
 }
 
-/** Which way a run goes; null where that cannot be told. A move is one without its first reading too, and without its last, and has not turned round. */
+const rangeOf = (run: readonly Charge[]) => Math.max(...run.map(one => one.percent)) - Math.min(...run.map(one => one.percent))
+const meanOf = (run: readonly Charge[]) => run.reduce((n, one) => n + one.percent, 0) / run.length
+
+/** Which way a run goes; null where that cannot be told. A move is nearly as much without its first reading, and without its last, and has not turned round. */
 function kindOf(run: readonly Charge[]): Trend['kind'] | null {
   const elapsed = run.at(-1)!.at - run[0]!.at
   const all = run.map(one => one.percent)
   if (run.length < ENOUGH) return null
-  if (elapsed >= BACK_MS && Math.max(...all) - Math.min(...all) <= STEADY) return 'steady'
+  if (elapsed >= BACK_MS && rangeOf(run) <= STEADY) return 'steady'
   /** `sign` 1 for a rise, -1 for a fall. */
   const isMove = (sign: 1 | -1) => {
     const up = all.map(percent => percent * sign)
     const last = up.at(-1)!
 
-    return elapsed >= MOVE_MS && last - up[0]! >= MOVE && last - up[1]! >= 1 && up.at(-2)! - up[0]! >= 1 && last >= Math.max(...up) - 1
+    return elapsed >= MOVE_MS && last - up[0]! >= MOVE && last - up[1]! >= MOVE - 1 && up.at(-2)! - up[0]! >= MOVE - 1 && last >= Math.max(...up) - 1
   }
 
   return isMove(-1) ? 'falling' : isMove(1) ? 'rising' : null
+}
+
+/** Each reading as the middle one of it and its two neighbours: one bad reading among them is gone. The first and the last stay as they are. */
+const smoothed = (run: readonly Charge[]): Charge[] =>
+  run.map((one, i) => (run[i - 1] && run[i + 1] ? { ...one, percent: [run[i - 1]!.percent, one.percent, run[i + 1]!.percent].sort((a, b) => a - b)[1]! } : one))
+
+/**
+ * A slow move that goes on, such as 3% an hour, over the shortest time that shows it; null for none. As much as any
+ * other, neither its first reading nor its last makes it alone; and it goes on through each third of that time, by the
+ * mean of the readings there: so neither one bad reading makes it, nor one that goes up and down by 1%, nor a move that
+ * is over or has turned round.
+ */
+function slowMove(run: readonly Charge[]): Trend | null {
+  const now = run.at(-1)!
+  for (let i = run.length - ENOUGH_SLOW; i >= 0; i--) {
+    const some = run.slice(i)
+    const [first, second] = some as [Charge, Charge]
+    const elapsed = now.at - first.at
+    const change = now.percent - first.percent
+    const sign = Math.sign(change)
+    if (elapsed < BACK_MS || Math.abs(change) < MOVE) continue
+    if (some.some(one => (now.percent - one.percent) * sign < -1)) continue
+    if ((now.percent - second.percent) * sign < MOVE - 1 || (some.at(-2)!.percent - first.percent) * sign < MOVE - 1) continue
+    const thirds = [0, 1, 2].map(k => some.filter(one => Math.min(2, Math.floor((3 * (one.at - first.at)) / elapsed)) === k))
+    if (thirds.some(third => third.length < 2)) continue
+    const [a, b, c] = thirds.map(meanOf) as [number, number, number]
+    const [early, late] = [(b - a) * sign, (c - b) * sign]
+    if (early < 0.5 || late < 0.5 || early + late < 2 || late < early / 3) continue
+
+    return { kind: sign < 0 ? 'falling' : 'rising', change, minutes: Math.round(elapsed / MINUTE) }
+  }
+
+  return null
+}
+
+/** Whether a charge that is steady lately drifts one way all the same: as long as it kept within that much, its second half is off its first. Then it is not known to be steady. */
+function isDrifting(run: readonly Charge[]): boolean {
+  let from = run.length - 1
+  while (from > 0 && run.at(-1)!.at - run[from - 1]!.at <= DRIFT_MS && rangeOf(run.slice(from - 1)) <= STEADY) from--
+  const flat = run.slice(from)
+  const half = Math.floor(flat.length / 2)
+  if (!half) return false
+  const off = Math.abs(meanOf(flat.slice(-half)) - meanOf(flat.slice(0, half)))
+
+  return off > 1 || (off >= 0.75 && Math.abs(flat.at(-1)!.percent - flat[0]!.percent) >= STEADY)
 }
 
 /**
@@ -268,22 +324,29 @@ function kindOf(run: readonly Charge[]): Trend['kind'] | null {
 export function trendOf(kept: readonly Charge[], now: Charge): Trend | null {
   const list = withoutJumps([...kept.filter(one => one.at < now.at).sort((a, b) => a.at - b.at), now])
   if (list.at(-1) !== now) return null
-  const run = runOf(list)
+  const run = runOf(list, BACK_MS)
   const told = (some: readonly Charge[]): Trend | null => {
     const kind = kindOf(some)
 
     return kind && { kind, change: now.percent - some[0]!.percent, minutes: Math.round((now.at - some[0]!.at) / MINUTE) }
   }
-  const whole = told(run)
-  if (whole || run.length <= ENOUGH) return whole
-  const found = run.slice(0, -1).flatMap((_, i) => told(run.filter((_one, j) => j !== i)) ?? [])
+  const lately = () => {
+    const whole = told(run)
+    if (whole || run.length <= ENOUGH) return whole
+    const found = run.slice(0, -1).flatMap((_, i) => told(run.filter((_one, j) => j !== i)) ?? [])
 
-  return found.every(one => one.kind === found[0]!.kind) ? (found[0] ?? null) : null
+    return found.every(one => one.kind === found[0]!.kind) ? (found[0] ?? null) : null
+  }
+  const long = smoothed(runOf(list, KEEP_MS))
+  const found = lately()
+  const move = found?.kind === 'steady' ? slowMove(long) : (found ?? slowMove(long))
+  if (move) return move.kind === 'falling' && now.percent >= FULL && now.isPluggedIn !== false ? null : move
+
+  return found && isDrifting(long) ? null : found
 }
 
 /** A kept reading at least this much after the last: a row of them is enough to tell the trend, and few are kept. */
 const KEEP_APART_MS = 4 * MINUTE
-const KEEP_MS = 3 * 60 * MINUTE
 
 /** What to keep once `now` was read; null where it stays as it is. Readings of a time still to come (the clock was set back) go. */
 export function keptWith(kept: readonly Charge[], now: Charge): Charge[] | null {

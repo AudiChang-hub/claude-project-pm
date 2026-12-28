@@ -383,6 +383,23 @@ test('held, and then steady at 48% on mains: the board says that 75% may not com
   for (const tab of ['usage', 'work'] as const) for (const surface of ['desktop', 'terminal'] as const) expect((await pageOf($, tab, surface)).text).toContain(words)
 })
 
+test('plugged in and losing 3% an hour, from 48%: new work is held within some hour, and the board says that it falls, not that it hardly changed', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { percent: 48 })
+  await $.session.start(START)
+  await live($, clock, w, [48, 48, 47, 47, 46, 46, 45, 45])
+  expect(await isHeld($)).toBe(true)
+  for (const tab of ['usage', 'work'] as const) {
+    const { text } = await pageOf($, tab)
+    expect(text).toMatch(/Plugged in, but down 3% in [567]0 minutes/)
+    expect(text).not.toMatch(/hardly changed|may not reach/)
+  }
+  // Six hours on, it still does.
+  await live($, clock, w, Array.from({ length: 28 }, (_, i) => 44 - Math.floor(i / 2)))
+  expect(await isHeld($)).toBe(true)
+  expect((await pageOf($, 'usage')).text).toMatch(/Plugged in, but down [34]% in \d+ minutes/)
+})
+
 test('the board says where the charge goes, and nothing where that is not known', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on, { percent: 77 })

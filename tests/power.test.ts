@@ -4,8 +4,8 @@ import { expect, test } from 'claude-code/testing'
 import { conditionOf, trendWords } from '../hooks/condition'
 import { setLang } from '../hooks/messages'
 import { NO_METER } from '../hooks/meter'
-import { holdAfter, isBatteryLow, readingOf, trendOf } from '../hooks/power'
-import type { Charge } from '../hooks/power'
+import { holdAfter, isBatteryLow, keptWith, readingOf, trendOf } from '../hooks/power'
+import type { Charge, Trend } from '../hooks/power'
 import type { Meter } from '../types'
 
 const NOW = Date.UTC(2026, 11, 1, 12)
@@ -70,6 +70,93 @@ test('what was lost on the battery alone says nothing of now that it is plugged 
   const list = at(line(77, -9 / 32, 32))
   expect(kind(list.map((one, i) => (i === 4 ? { ...one, isPluggedIn: false } : one)))).toBe('falling')
   expect(kind(list.map((one, i) => (i === 4 || i === 5 ? { ...one, isPluggedIn: false } : one)))).toBe(null)
+})
+
+/** Hours as they go by: a look every `every` minutes at the charge that `charge` gives for that minute, each kept as meter.ts keeps it, and what was said at each. */
+function hours(charge: (minute: number) => number, minutes: number, every: number, isPluggedIn: boolean | null = true) {
+  let kept: Charge[] = []
+  const said: { minute: number; trend: Trend | null }[] = []
+  for (let minute = 0; minute <= minutes; minute += every) {
+    const now = { at: NOW + minute * MINUTE, percent: Math.round(charge(minute)), isPluggedIn }
+    said.push({ minute, trend: trendOf(kept, now) })
+    kept = keptWith(kept, now) ?? kept
+  }
+  const kinds = (from = 0, to = minutes) => [...new Set(said.filter(one => one.minute >= from && one.minute <= to).map(one => one.trend?.kind ?? null))]
+
+  return { said, kinds }
+}
+
+for (const every of [2, 5, 10])
+  test(`a slow fall that goes on is a fall too: 3% an hour from 48% to 30%, read every ${every} minutes (T-181)`, () => {
+    const { said, kinds } = hours(minute => 48 - minute / 20, 6 * 60, every)
+    // Known once it has lost 3%, and said at every look from then on, with what went by.
+    expect(kinds(70)).toEqual(['falling'])
+    for (const { trend } of said.filter(one => one.minute >= 70)) expect([trend!.change <= -3, trend!.minutes >= 40, trend!.minutes <= 80]).toEqual([true, true, true])
+    // Before, nothing false: it did change.
+    expect(kinds(40, 70)).not.toContain('steady')
+    expect(kinds()).not.toContain('rising')
+    // Off mains, or where the system says nothing of the plug, it is the same.
+    for (const plug of [false, null]) expect(hours(minute => 48 - minute / 20, 6 * 60, every, plug).kinds(70)).toEqual(['falling'])
+  })
+
+test('slower still, 2% an hour: known within two hours, and never called steady once 2% are gone (T-181)', () => {
+  const { kinds } = hours(minute => 48 - minute / 30, 6 * 60, 4)
+  expect(kinds(110)).toEqual(['falling'])
+  expect(kinds(60)).not.toContain('steady')
+})
+
+test('one bad reading in hours of a slow fall does not take it away for long, nor make it steady (T-181)', () => {
+  for (const bad of [0, 30, 38, 52, 60])
+    for (const spoilt of [80, 120, 160]) {
+      const { said, kinds } = hours(minute => (minute === spoilt ? bad : 48 - minute / 20), 4 * 60, 4)
+      expect(kinds(70)).not.toContain('steady')
+      expect(said.filter(one => one.minute >= 70 && one.trend?.kind !== 'falling').length).toBeLessThan(4)
+    }
+})
+
+test('a slow rise is a rise, not a charge that stays where it is (T-181)', () => {
+  const { kinds } = hours(minute => 40 + minute / 20, 6 * 60, 2)
+  expect(kinds(70)).toEqual(['rising'])
+  expect(kinds(40)).not.toContain('steady')
+})
+
+test('up and down by 1% for hours is no trend, whatever the order (T-181)', () => {
+  const orders: ((i: number) => number)[] = [i => i % 2, i => (i % 3) - 1, i => (Math.floor(i / 5) % 2 ? 1 : -1), i => (i % 7 === 0 ? -1 : 0), i => (Math.floor(i / 15) % 2), i => [0, 1, 0, -1][Math.floor(i / 4) % 4]!]
+  for (const order of orders)
+    for (const every of [2, 5, 10]) {
+      const { kinds } = hours(minute => 48 + order(minute / every), 6 * 60, every)
+      expect(kinds()).not.toContain('falling')
+      expect(kinds()).not.toContain('rising')
+      expect(kinds(60)).toContain('steady')
+    }
+})
+
+test('one bad reading in hours of a steady charge makes no slow fall, wherever it is (T-181)', () => {
+  for (const flip of [0, 1])
+    for (const bad of [0, 38, 42, 44, 45, 52, 55, 60])
+      for (let i = 0; i < 40; i++) expect([null, 'steady']).toContain(kind(at(Array.from({ length: 40 }, (_, j) => [j * 4, i === j ? bad : 48 + ((j + flip) % 2)] as const))))
+})
+
+test('a slow fall that has stopped is one no more, and one before a sleep says nothing (T-181)', () => {
+  const stopped = hours(minute => Math.max(48, 52 - minute / 15), 5 * 60, 4)
+  expect(stopped.kinds(110)).not.toContain('falling')
+  expect(stopped.kinds(130)).toEqual(['steady'])
+  const turned = hours(minute => (minute < 120 ? 50 - minute / 20 : 44 + (minute - 120) / 20), 4 * 60, 4)
+  expect(turned.kinds(160)).not.toContain('falling')
+  const before = line(50, -1 / 20, 120)
+  expect(kind(at(before))).toBe('falling')
+  expect([600, 604, 608, 612, 616, 620].map((minute, i, all) => kind(at([...before, ...all.slice(0, i + 1).map(one => [one, 40] as const)])))).toEqual([null, null, null, null, null, null])
+})
+
+test('full and plugged in, what it loses until it is charged again is no fall (T-181)', () => {
+  // From 100% down to 95% in two hours or in five, then up again.
+  for (const down of [120, 300])
+    for (const every of [2, 10, 20]) {
+      const charge = (minute: number) => (minute % (down + 20) < down ? 100 - ((minute % (down + 20)) * 5) / down : 95 + ((minute % (down + 20)) - down) / 4)
+      expect(hours(charge, 12 * 60, every).kinds()).not.toContain('falling')
+    }
+  // Below that it is one.
+  expect(hours(minute => 97 - minute / 20, 4 * 60, 4).kinds(200)).toEqual(['falling'])
 })
 
 test('the clock set back: readings of a time still to come are left out (T-181)', () => {
