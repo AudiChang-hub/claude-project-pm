@@ -66,6 +66,44 @@ async function put($: EngineInterface, name: OptionName, value: unknown) {
   await (isNothing(value) ? $.store.delete(keyOf(name)) : $.store.set(keyOf(name), value))
 }
 
+/** What the store holds under an option's key, and the version it stands at; null for an engine that gives none. */
+type Shelved = { value: unknown; version: number | null }
+
+async function shelved($: EngineInterface, name: OptionName): Promise<Shelved> {
+  try {
+    const got = (await $.store.get(keyOf(name), { isVersioned: true })) as Partial<Shelved> | null | undefined
+    if (typeof got?.version === 'number') return { value: got.value, version: got.version }
+  } catch {
+    // It may write to give the key its version, and that fail where a plain read does not.
+  }
+
+  return { value: await $.store.get(keyOf(name)), version: null }
+}
+
+/**
+ * Puts `value` there only while the key still stands as `from` says: how it stands then, or null where another window
+ * has saved meanwhile. Without versions, one that saved the very same cannot be told apart.
+ */
+async function swap($: EngineInterface, name: OptionName, from: Shelved, value: unknown): Promise<Shelved | null> {
+  const isRemoval = isNothing(value)
+  if (from.version === null) {
+    if (!isSame(await $.store.get(keyOf(name)), from.value)) return null
+    await put($, name, value)
+
+    return { value, version: null }
+  }
+  if (isRemoval && isNothing(from.value)) return from
+  const on = { ifVersion: from.version }
+  if (isRemoval) {
+    const { isDeleted, version } = await $.store.delete(keyOf(name), on)
+
+    return isDeleted ? { value: undefined, version } : null
+  }
+  const { isSet, version } = await $.store.set(keyOf(name), value, on)
+
+  return isSet ? { value, version } : null
+}
+
 /**
  * What the store keeps of an option once `/config` holds `value` for it. A switch turned off leaves its `false` there too:
  * a window of the desktop app that is open sees no row, and would go on. All else is taken away, so that the row counts.
@@ -75,32 +113,35 @@ const besideRow = (name: OptionName, value: unknown) => (SWITCHES.has(name) && v
 /**
  * Has `/config` written to by `save`, and the store brought in line with it, so that the last change counts. The store
  * goes first: the engine loads the mod anew once a row has changed, and what would come after that may never run. Not
- * saved, what the store kept is put back. Rejects, with nothing written, where an older value would go on counting.
+ * saved, what the store kept is put back, unless another window has saved since: its word is the later one. Rejects,
+ * with nothing written, where an older value would go on counting.
  */
 async function withRow<T extends Answer>($: EngineInterface, name: OptionName, value: unknown, save: () => Promise<T>): Promise<T> {
   const left = besideRow(name, value)
-  let kept: unknown
-  let isUnread = false
+  let kept: Shelved | null = null
+  /** How the store stands by this change; null where it was left as it was. */
+  let ours: Shelved | null = null
   try {
-    kept = await $.store.get(keyOf(name))
+    kept = await shelved($, name)
   } catch (err) {
     // There may be one. A switch said to be off could come on again by it; the others are saved as ever.
     if (SWITCHES.has(name)) throw err
-    isUnread = true
+    await put($, name, left).catch(shut => logWhy($, name, shut))
   }
-  let isChanged = false
-  if (isUnread || !isSame(kept, left)) {
-    try {
-      await put($, name, left)
-      isChanged = !isUnread
-    } catch (err) {
-      if (!isNothing(kept)) throw err
-      // Nothing older is known there: the row is what this window and the next ones go by.
-      logWhy($, name, err)
+  try {
+    // Another window that saves at this very moment came first: its value is the older one then.
+    for (let tries = 0; kept && !ours && !isSame(kept.value, left); tries++) {
+      if (tries === 5) throw new Error('other windows keep changing it')
+      ours = await swap($, name, kept, left)
+      if (!ours) kept = await shelved($, name)
     }
+  } catch (err) {
+    if (!isNothing(kept?.value)) throw err
+    // Nothing older is known there: the row is what this window and the next ones go by.
+    logWhy($, name, err)
   }
   const putBack = async () => {
-    if (isChanged) await put($, name, kept).catch(err => logWhy($, name, err))
+    if (ours && kept) await swap($, name, ours, kept.value).catch(err => logWhy($, name, err))
   }
   let result: T
   try {

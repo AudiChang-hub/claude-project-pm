@@ -574,6 +574,30 @@ for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.valu
     })
 
     for (const isOld of [false, true]) {
+      two(`refused in the terminal ${by} while the desktop app saves: the desktop app's word stays${isOld ? ' (an engine without versions)' : ''}`, true, async ($, on_) => {
+        mock.clock(on_, { now: NOW })
+        const w = world(on_)
+        await $.session.start(START)
+        const desk = windowOf(w)
+        const rows = new Map<string, unknown>([[row, true]])
+        const terminal = windowOf(w, { rows, deny: 'Acme rules keep this setting', isOld })
+        // Turning it on takes the older "on" away meanwhile.
+        w.store.set(key, true)
+        terminal.own.whileAsked = () => desk.says(name, false)
+        await terminal[how](name, true)
+        expect(w.store.get(key)).toBe(false)
+        w.store.set(key, false)
+        terminal.own.whileAsked = () => desk.says(name, true)
+        await terminal[how](name, false)
+        expect(w.store.get(key)).toBe(true)
+        if (isOld) return
+        // Both turn it off: what the desktop app wrote looks the same, and is its own all the same.
+        w.store.set(key, true)
+        terminal.own.whileAsked = () => desk.says(name, false)
+        await terminal[how](name, false)
+        expect(w.store.get(key)).toBe(false)
+      })
+
       two(`refused in the terminal ${by}, nothing is left of it${isOld ? ' (an engine without versions)' : ''}`, true, async ($, on_) => {
         mock.clock(on_, { now: NOW })
         const w = world(on_)
