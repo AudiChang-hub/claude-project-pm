@@ -5,6 +5,7 @@ import { expect, test } from 'claude-code/testing'
 import type { AutoUpdate, Meter, NewVersion, Notice, Setup } from '../types'
 import { setAutoUpdate } from '../hooks/autoupdate'
 import { MESSAGES, setLang, t } from '../hooks/messages'
+import { openChat } from '../hooks/actions'
 import { closeNotice, say, unsay } from '../hooks/notice'
 import { needRank } from '../hooks/progress'
 import { NO_SETUP } from '../hooks/setup'
@@ -341,11 +342,44 @@ for (const one of SWITCHES)
     const saved = await p.pane()
     expect(await label()).toContain(t('settings.on'))
     expect(saved.find('notice')?.props?.borderColor).toBe('success')
-    // The same failure, then saved by the command instead: nothing of it is left.
-    await say(p.$, one.topic, 'bad', 'Acme: not saved')
-    await (await p.pane()).press(one.key)
-    expect((p.get('notice') as Notice | null)?.text ?? '').not.toContain('Acme')
+    // Saved by the command instead: options.test.ts, where the engine runs it.
   })
+
+test('what is not resolved stays red whatever else works; one box, the latest first, the others counted (T-178)', async () => {
+  setLang('zh-TW')
+  const p = pretend()
+  const box = async () => (await p.pane()).find('notice')?.props?.borderColor
+  const words = async () => (await p.pane()).words('notice')
+  await say(p.$, 'option:autoUpdate', 'bad', 'Acme A')
+  await say(p.$, 'option:powerSaving', 'good', 'Acme B')
+  expect(await box()).toBe('error')
+  expect(await words()).toContain('Acme A')
+  expect(await words()).toContain('Acme B')
+  await say(p.$, 'web', 'bad', 'Acme C')
+  expect(await words()).toContain('Acme C')
+  expect(await words()).toContain(t('notice.others', { n: 1 }))
+  for (const gone of ['Acme A', 'Acme B']) expect(await words()).not.toContain(gone)
+  // The same thing failing again is there once.
+  await say(p.$, 'web', 'bad', 'Acme D')
+  expect(await words()).not.toContain('Acme C')
+  expect((p.get('notice') as Notice).others?.length).toBe(1)
+  // Closed, the one it only counted is shown; that one resolved, nothing is left.
+  await (await p.pane()).press('notice:close')
+  expect(await words()).toContain('Acme A')
+  await unsay(p.$, 'option:autoUpdate')
+  expect((await p.pane()).has('notice')).toBe(false)
+})
+
+test('one chat that opens leaves that another did not (T-178)', async () => {
+  const p = pretend()
+  p.w.isAppWilling = false
+  await openChat(p.$, 's_ask', 'Acme one')
+  p.w.isAppWilling = true
+  await openChat(p.$, 's_other', 'Acme two')
+  expect((await p.pane()).words('notice')).toContain('Acme one')
+  await openChat(p.$, 's_ask', 'Acme one')
+  expect((await p.pane()).has('notice')).toBe(false)
+})
 
 test('a success of one thing leaves what another failed at; a notice can be closed on every page (T-178)', async () => {
   const p = pretend()

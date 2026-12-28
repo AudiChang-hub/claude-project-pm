@@ -8,7 +8,7 @@ import type { Notice, Scope } from '../types'
 import { ago } from './sessions'
 import { refresh } from './actions'
 import { t } from './messages'
-import { closeNotice } from './notice'
+import { closeNotice, shownNotice } from './notice'
 import { blockedText } from './projectfile'
 import { paneModel, readPaneInputs } from './boardmodel'
 import { FILL, partsOf } from './paneparts'
@@ -37,7 +37,7 @@ export async function renderPane($: EngineInterface, e: PaneInput) {
   const inputs = await readPaneInputs($)
   const { self, state, wrong, now } = inputs
   const view = await read($, scope)
-  const note = await read($, notice)
+  const note = shownNotice(await read($, notice))
   const tab = tabOf(await read($, paneTab))
   const model = paneModel(inputs, view)
   const { isAll, shown, items, itemsDone, steps, stepsDone, isByItems, ratio, hasRatio, role } = model
@@ -140,10 +140,20 @@ export async function renderPane($: EngineInterface, e: PaneInput) {
       </Box>
       {note && (
         <Box key="notice" flexDirection="row" justifyContent="space-between" alignItems="flex-start" columnGap="sm" borderStyle="round" borderColor={note.tone === 'bad' ? 'error' : 'success'} paddingX="sm" paddingY="xs">
-          <Box flexShrink={1}>
+          <Box flexDirection="column" flexShrink={1}>
             <Text size="footnote" wrap="wrap">
               {note.text}
             </Text>
+            {note.others && (
+              <Text size="footnote" dimColor wrap="wrap">
+                {t('notice.others', { n: note.others.length })}
+              </Text>
+            )}
+            {note.done && (
+              <Text size="footnote" color="success" wrap="wrap">
+                {note.done.text}
+              </Text>
+            )}
           </Box>
           <Box flexShrink={0}>
             <Button key="notice:close" plain dimColor label={t('notice.close')} onPress={() => closeNotice($)} />

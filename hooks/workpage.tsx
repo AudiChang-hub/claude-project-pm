@@ -14,7 +14,7 @@ import type { Project } from './sessions'
 import { archive, claimOffered, getMine, openChat } from './actions'
 import { t } from './messages'
 import type { MessageKey } from './messages'
-import { say } from './notice'
+import { say, unsay } from './notice'
 import { needRank } from './progress'
 import { damagedText } from './projectfile'
 import { lostCheckText } from './pushhook'
@@ -72,9 +72,10 @@ async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
 }
 
 /** 去回覆 for an agent: it is the PM that answers it, so the message box gets the first words of what to tell the PM. */
-async function draftReply($: EngineInterface, name: string) {
+async function draftReply($: EngineInterface, id: string, name: string) {
   const isFilled = await $.prompt.fill({ text: t('ask.draft', { name }), mode: 'insert' }).then(out => out.isFilled, () => false)
-  if (!isFilled) await say($, 'reply', 'bad', t('ask.notDrafted', { name }))
+  if (isFilled) await unsay($, `reply:${id}`)
+  else await say($, `reply:${id}`, 'bad', t('ask.notDrafted', { name }))
 }
 
 /** A work item's QA by its theme color: passed green, failed red, awaiting amber; skipped dimmed (none). */
@@ -473,7 +474,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
         key: `ask:agent:${one.id}`,
         title: one.result ? clip(one.result, QUESTION_SHOWN) : t('ask.noQuestion', { name: agentName(one) }),
         sub: aboutOf(`agent:${one.id}`, agentName(one)),
-        actions: [<Button key={`reply:agent:${one.id}`} variant="primary" label={t('ask.reply')} onPress={() => draftReply($, agentName(one))} />],
+        actions: [<Button key={`reply:agent:${one.id}`} variant="primary" label={t('ask.reply')} onPress={() => draftReply($, one.id, agentName(one))} />],
       }),
     )
 

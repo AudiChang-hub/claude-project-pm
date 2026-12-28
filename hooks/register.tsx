@@ -58,7 +58,7 @@ import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
-import { unsay } from './notice'
+import { takeOverNotice, unsay } from './notice'
 import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
 import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
@@ -264,6 +264,8 @@ async function start($: EngineInterface) {
   await readOptions($)
   if (isStarted) return
   isStarted = true
+  // What the copy before this one said had failed is not said again after an update or a reload (T-178).
+  await takeOverNotice($).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
   await registerCommands($)
   try {
     const self = await identify($)

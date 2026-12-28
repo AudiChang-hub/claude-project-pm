@@ -846,3 +846,112 @@ for (const one of SWITCHES)
     expect((await terminal.reads(one.name))?.isOn).toBe(true)
     await ui.unmount()
   })
+
+// ── What the board says of a press that failed (T-178): until the same thing has worked, or the mod is loaded anew ──
+
+type Said = { tone: string; text: string; topic?: string; others?: { text: string }[]; isKept?: boolean } | null
+/** The board's box as the engine holds it; `held` is what the copy of the mod before this one left there. */
+const boxOf = (on: On, held?: Said) => {
+  const box: { now: Said } = { now: held ?? null }
+  let isWritten = held === undefined
+  on('state.get', { plugin: 'project-pm', key: 'notice' }, async ($, e, next) => {
+    const got = (await next(e)) as { value: object }
+
+    return (isWritten ? got : { ...got, value: { ...got.value, value: held } }) as never
+  })
+  on('state.set', { plugin: 'project-pm', key: 'notice' }, ($, e, next) => {
+    isWritten = true
+    box.now = (e as unknown as { value: Said }).value
+
+    return next(e)
+  })
+
+  return box
+}
+const fromBefore = (name: string, held: Said, body: (at: { $: Engine; box: { now: Said }; seen: () => Promise<string | undefined> }) => Promise<void>) =>
+  kitTest(`T-178: ${name}`, { timeoutMs: 60_000, options: { language: 'en' } }, async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const box = boxOf(on, held)
+    world(on)
+    const seen = async () => {
+      const ui = await paneOf($)
+      const isShown = !!(await ui.find({ key: 'notice' }))
+      const drawn = JSON.stringify(await ui.drawn())
+      await ui.unmount()
+
+      return isShown ? drawn : undefined
+    }
+    await body({ $, box, seen })
+  })
+
+for (const [what, held] of [
+  ['by an older version, with no topic', { tone: 'bad', text: 'Acme: not saved' }],
+  ['by this one', { tone: 'bad', text: 'Acme: not saved', topic: 'option:autoUpdate', others: [{ text: 'Acme: not opened' }] }],
+] as const)
+  fromBefore(`a failure said before an update or a reload ${what} is not shown after it, before the first prompt nor after the start`, held as unknown as Said, async ({ $, box, seen }) => {
+    // Drawn before any hook of this copy has run: the board is what the person looks at first.
+    expect(await seen()).toBeUndefined()
+    await $.session.start(START)
+    expect(await seen()).toBeUndefined()
+    expect(box.now).toBe(null)
+  })
+
+fromBefore('a success said right before a reload, as by a switch saved in /config, is still shown after it', { tone: 'good', text: 'Acme: saved', topic: 'option:autoUpdate' }, async ({ $, seen }) => {
+  await $.session.start(START)
+  expect(await seen()).toContain('Acme: saved')
+})
+
+fromBefore('what is unresolved stays through the reload that the mod’s own saving brings, and goes at the next one', { tone: 'bad', text: 'Acme: not opened', topic: 'web', isKept: true }, async ({ $, box, seen }) => {
+  expect(await seen()).toContain('Acme: not opened')
+  await $.session.start(START)
+  expect(await seen()).toContain('Acme: not opened')
+  expect(box.now?.isKept).toBe(undefined)
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  const rowsOf = () => (surface === 'desktop' ? null : new Map<string, unknown>(SWITCHES.map(one => [`project-pm.${one.name}`, false])))
+  const off = { language: 'en', autoUpdate: false, powerSaving: false, newVersionNotice: false }
+  const shut = (w: World, isShut: boolean) => Object.assign(w, { isStoreShut: isShut ? { write: true } : {}, isSetBroken: isShut })
+
+  for (const one of SWITCHES)
+    kitTest(`T-178 (${one.name}, ${surface}): not saved by its switch, then saved by the command itself: the failure goes`, { timeoutMs: 60_000, options: off }, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { rows: rowsOf() })
+      await $.session.start({ ...START, surface })
+      await clock.advance(2_000)
+      const ui = await settingsOf($, surface)
+      shut(w, true)
+      for (const key of one.on) await ui.press({ key })
+      expect((await ui.find({ key: 'notice' }))?.props.borderColor).toBe('error')
+      // Not saved by the command either: still there.
+      expect(await pm($, `${one.ask} on`)).toMatch(REFUSAL)
+      expect((await ui.find({ key: 'notice' }))?.props.borderColor).toBe('error')
+      shut(w, false)
+      expect(await pm($, `${one.ask} on`)).not.toMatch(REFUSAL)
+      expect(await ui.find({ key: 'notice' })).toBeUndefined()
+      await ui.unmount()
+    })
+
+  kitTest(`T-178 (${surface}): automatic updates not saved, then power saving turned on: the failure stays, until automatic updates are saved`, { timeoutMs: 60_000, options: off }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const box = boxOf(on)
+    const w = world(on, { rows: rowsOf() })
+    await $.session.start({ ...START, surface })
+    await clock.advance(2_000)
+    const ui = await settingsOf($, surface)
+    const color = async () => (await ui.find({ key: 'notice' }))?.props.borderColor
+    shut(w, true)
+    for (const key of SWITCHES[0].on) await ui.press({ key })
+    const { text } = box.now!
+    shut(w, false)
+    await ui.press({ key: 'power:switch' })
+    expect(await color()).toBe('error')
+    expect(box.now).toMatchObject({ tone: 'bad', text, topic: 'option:autoUpdate' })
+    // Saved as a /config row, the engine loads the mod anew: it is to stay through that.
+    expect(!!box.now!.isKept).toBe(surface === 'terminal')
+    for (const key of SWITCHES[0].on) await ui.press({ key })
+    expect(await color()).toBe('success')
+    expect(JSON.stringify(box.now)).not.toContain(text)
+    await ui.unmount()
+  })
+}

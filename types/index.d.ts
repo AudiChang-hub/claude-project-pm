@@ -336,7 +336,12 @@ export type Me = {
 }
 
 /** What a press on the board came to. `topic`: what it is about, so that it goes once that stands otherwise (hooks/notice.ts); absent in one an older mod left. */
-export type Notice = { tone: 'good' | 'bad'; text: string; topic?: string }
+export type Outcome = { text: string; topic?: string }
+/**
+ * The board's one box for them. A failure stays until it is resolved: `others` are the earlier ones still open, `done` what
+ * worked since. `isKept`: the mod's own saving is about to load it anew, and what is open stays through that.
+ */
+export type Notice = Outcome & { tone: 'good' | 'bad'; others?: Outcome[]; done?: Outcome; isKept?: boolean }
 
 export type Scope = 'project' | 'all'
 

@@ -8,7 +8,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { t } from './messages'
-import { unsay } from './notice'
+import { keepNotice, unsay } from './notice'
 
 export type OptionName = 'language' | 'guidelines' | 'context' | 'autoUpdate' | 'powerSaving' | 'newVersionNotice'
 export type OptionValue = string | boolean
@@ -171,6 +171,22 @@ async function settle($: EngineInterface, name: OptionName, asked: unknown, held
   if (isNothing(now.value)) await swap($, name, now, false)
 }
 
+/** Saves a `/config` row, `was` before it: a changed one has the engine load the mod anew, and what the board says is still open stays through that (T-178). */
+async function throughReload<T extends Answer>($: EngineInterface, name: OptionName, save: () => Promise<T>, was: unknown): Promise<T> {
+  const keep = (isKept: boolean) => keepNotice($, isKept).catch(err => logWhy($, name, err))
+  await keep(true)
+  let result: T
+  try {
+    result = await save()
+  } catch (err) {
+    await keep(false)
+    throw err
+  }
+  if (result.deny !== undefined || result.value === was) await keep(false)
+
+  return result
+}
+
 /** What `saveOption` is having written right now: where the mod's own `config.set` hook hears of it, it is the same change. */
 const saving = new Map<OptionName, unknown>()
 
@@ -196,7 +212,7 @@ async function writeOption($: EngineInterface, name: OptionName, value: OptionVa
   const save = async () => {
     saving.set(name, value)
     try {
-      return await $.config.set({ key: rowOf(name), value })
+      return await throughReload($, name, () => $.config.set({ key: rowOf(name), value }) as Promise<Answer>, row?.value)
     } finally {
       saving.delete(name)
     }
@@ -254,7 +270,7 @@ export async function menuSaves<T extends Answer>($: EngineInterface, name: Opti
   if (row?.isLocked) return save()
   let hasBegun = false
   try {
-    return await withRow($, name, value, () => ((hasBegun = true), save()))
+    return await withRow($, name, value, () => ((hasBegun = true), throughReload($, name, save, row?.value)))
   } catch (err) {
     if (hasBegun) throw err
     logWhy($, name, err)

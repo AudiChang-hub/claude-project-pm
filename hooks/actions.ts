@@ -2250,8 +2250,8 @@ export async function startPmSession($: EngineInterface) {
 /** 去回覆: the chat that waits for the person opens beside this one; where the app cannot, it is said where to find it. */
 export async function openChat($: EngineInterface, id: string, name: string) {
   const isOpen = await $.mcp.call(WINDOWS, 'open_session_in', { session_id: id, target: 'split' }).then(result => !result.isError, () => false)
-  if (isOpen) await unsay($, 'reply')
-  else await say($, 'reply', 'bad', t('ask.notOpened', { name }))
+  if (isOpen) await unsay($, `reply:${id}`)
+  else await say($, `reply:${id}`, 'bad', t('ask.notOpened', { name }))
 }
 
 export async function dismissBand($: EngineInterface) {
@@ -2279,13 +2279,13 @@ export async function archive($: EngineInterface, one: Session) {
     const result = await $.mcp.call(MGMT, 'archive_session', { session_id: one.id, reason: t('archive.reason', { title }) })
     const text = textOf(result)
     if (result.isError || /not archived|refus|declin|denied|still working|cancel/i.test(text)) {
-      await say($, 'archive', 'bad', t('notice.notArchived', { title, why: text || t('archive.refused') }))
+      await say($, `archive:${one.id}`, 'bad', t('notice.notArchived', { title, why: text || t('archive.refused') }))
     } else {
       await update($, sessions, s => ({ ...s, list: s.list.filter(e => e.id !== one.id) }))
-      await say($, 'archive', 'good', t('notice.archived', { title }))
+      await say($, `archive:${one.id}`, 'good', t('notice.archived', { title }))
     }
   } catch (err) {
-    await say($, 'archive', 'bad', t('notice.notArchived', { title: sessionName(one, undefined), why: reason(err) }))
+    await say($, `archive:${one.id}`, 'bad', t('notice.notArchived', { title: sessionName(one, undefined), why: reason(err) }))
   } finally {
     await update($, busy, () => null)
   }
