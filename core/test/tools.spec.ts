@@ -444,9 +444,11 @@ for (const lang of LANGS) {
       git(w.repo, 'config', '--local', 'alias.pm', alias.value)
       await writeLog(w.env, { version: '1.0.0', entries: [hook, alias] })
       assert.ok((await status()).includes(ct('pm.noBoardUrl')))
-      // Changed by the person since.
+      // Changed by the person since; and the shared hook's entry is another project's.
       git(w.repo, 'config', '--local', 'alias.pm', '!acme-pm')
       assert.ok(!(await status()).includes('git pm open'))
+      await writeLog(w.env, { version: '1.0.0', entries: [{ ...hook, project: 'acme-blog' }, { kind: 'hooks', file: join(w.home, 'settings.json'), command, at: 1, existed: false }] })
+      assert.ok((await status()).includes(ct('pm.noBoardUrlOwn', { command: `${command} open` })))
     })
 
     test('pm claim hands over the instructions; release and status follow', async () => {

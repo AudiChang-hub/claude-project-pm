@@ -629,7 +629,8 @@ async function howToOpen(ctx: Ctx, ref: ProjectRef): Promise<string> {
   const alias = await ctx.run(['git', 'config', '--get', 'alias.pm'], ref.path)
   const entries = await listIn<{ kind?: unknown; project?: unknown; value?: unknown; command?: unknown }>(paths(ctx.env).installLog, 'entries')
   const own = entries.filter(e => e.project === ref.key)
-  const command = own.find(e => e.kind === 'prepush')?.command
+  // In a hooks folder several projects share, the hook's entry may be another's: Claude Code's hooks start the same program.
+  const command = (own.find(e => e.kind === 'prepush') ?? entries.find(e => e.kind === 'hooks'))?.command
   if (alias === null || typeof command !== 'string' || own.some(e => e.kind === 'alias' && e.value === alias)) return ct('pm.noBoardUrl')
 
   return ct('pm.noBoardUrlOwn', { command: `${command} open` })
