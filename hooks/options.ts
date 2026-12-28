@@ -8,6 +8,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { t } from './messages'
+import { unsay } from './notice'
 
 export type OptionName = 'language' | 'guidelines' | 'context' | 'autoUpdate' | 'powerSaving' | 'newVersionNotice'
 export type OptionValue = string | boolean
@@ -179,6 +180,16 @@ const saving = new Map<OptionName, unknown>()
  * and lists no such row is the store used: the desktop app, which does not say whether an organization holds the option.
  */
 export async function saveOption($: EngineInterface, name: OptionName, value: OptionValue): Promise<string | null> {
+  const failure = await writeOption($, name, value)
+  if (failure === null) await unsay($, topicOf(name))
+
+  return failure
+}
+
+/** What the board says of an option (notice.ts): gone once it is saved, wherever that was (T-178). */
+export const topicOf = (name: OptionName) => `option:${name}`
+
+async function writeOption($: EngineInterface, name: OptionName, value: OptionValue): Promise<string | null> {
   const rows = await $.config.list().catch(() => null)
   const row = rows?.find(one => one.key === rowOf(name))
   const isListed = !!row

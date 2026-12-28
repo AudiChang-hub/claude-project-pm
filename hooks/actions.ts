@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
 
-import type { AgentRecord, CiCheck, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, Me, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import type { AgentRecord, CiCheck, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import {
   AGENTS_KEPT,
   READ_ONLY_TYPES,
@@ -94,6 +94,7 @@ import { checkSetup } from './setup'
 import type { CoreActor } from './core'
 import type { CiRun, GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
+import { say, unsay } from './notice'
 import { getThresholds } from './context'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -108,7 +109,6 @@ const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as 
 const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
-const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as Notice | null)
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
@@ -2174,6 +2174,8 @@ export async function claim($: EngineInterface, handoverFrom?: string): Promise<
   await openBoard($, { ...self, isPm: true })
   refreshSoon($)
   const isTakeover = before && !isSelf(before, self)
+  // A PM that could not be started before is no longer missing (T-178).
+  await unsay($, 'pm')
 
   return { text: isTakeover ? t('claim.tookOver', { project: self.projectName, before }) : t('claim.done', { project: self.projectName }), isDone: true }
 }
@@ -2234,10 +2236,10 @@ export async function startPmSession($: EngineInterface) {
     const result = await $.mcp.call(STARTER, 'start_session', args)
     const text = textOf(result)
     if (result.isError) throw new Error(text || t('error.cannotStart'))
-    await update($, notice, () => ({ tone: 'good', text: t('notice.pmCreated', { project: self.projectName }) }))
+    await say($, 'pm', 'good', t('notice.pmCreated', { project: self.projectName }))
     await update($, isBandHidden, () => true)
   } catch (err) {
-    await update($, notice, () => ({ tone: 'bad', text: t('notice.pmFailed', { reason: reason(err) }) }))
+    await say($, 'pm', 'bad', t('notice.pmFailed', { reason: reason(err) }))
   } finally {
     await update($, busy, () => null)
   }
@@ -2268,13 +2270,13 @@ export async function archive($: EngineInterface, one: Session) {
     const result = await $.mcp.call(MGMT, 'archive_session', { session_id: one.id, reason: t('archive.reason', { title }) })
     const text = textOf(result)
     if (result.isError || /not archived|refus|declin|denied|still working|cancel/i.test(text)) {
-      await update($, notice, () => ({ tone: 'bad', text: t('notice.notArchived', { title, why: text || t('archive.refused') }) }))
+      await say($, 'archive', 'bad', t('notice.notArchived', { title, why: text || t('archive.refused') }))
     } else {
       await update($, sessions, s => ({ ...s, list: s.list.filter(e => e.id !== one.id) }))
-      await update($, notice, () => ({ tone: 'good', text: t('notice.archived', { title }) }))
+      await say($, 'archive', 'good', t('notice.archived', { title }))
     }
   } catch (err) {
-    await update($, notice, () => ({ tone: 'bad', text: t('notice.notArchived', { title: sessionName(one, undefined), why: reason(err) }) }))
+    await say($, 'archive', 'bad', t('notice.notArchived', { title: sessionName(one, undefined), why: reason(err) }))
   } finally {
     await update($, busy, () => null)
   }
