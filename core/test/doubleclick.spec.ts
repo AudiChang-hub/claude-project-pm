@@ -150,6 +150,29 @@ for (const lang of LANGS) {
       assert.deepEqual((await readLog(w.env)).entries, [])
     })
 
+    test('git is not on the computer: says that and where to get it, not to run git init (T-168)', async () => {
+      const folder = join(w.root, 'Downloads')
+      mkdirSync(folder)
+      const c = consoleWith(true)
+      assert.equal(await doubleClick(folder, { ...ie, run: async () => null }, c, opened().open), 1)
+      assert.deepEqual(c.said, [ct('error.noGit'), ct('click.close')])
+      assert.doesNotMatch(ct('error.noGit'), /git init/)
+    })
+
+    test('init and skip without git say the same; init --json answers as before (T-168)', () => {
+      const run = (...words: string[]) => {
+        const { command, args } = serverCommand(...words)
+        const env = Object.fromEntries(Object.entries(w.env).filter(([key]) => !/^path$/i.test(key)))
+
+        return spawnSync(command, args, { cwd: w.repo, encoding: 'utf8', windowsHide: true, env: { ...env, PATH: w.home, PROJECT_PM_LANG: lang }, input: '', timeout: 60_000 })
+      }
+      for (const words of [['init'], ['skip', 'docs only']]) {
+        const ran = run(...words)
+        assert.deepEqual([ran.status, ran.stderr.trim()], [1, ct('error.noGit')], words[0])
+      }
+      assert.deepEqual(JSON.parse(run('init', '--json').stdout.trim()), { error: 'notGit' })
+    })
+
     test('outside a git project, with a project set up: opens the board', async () => {
       assert.equal(await doubleClick(w.repo, ie, consoleWith(true, true), opened().open), 0)
       const folder = join(w.root, 'Downloads')

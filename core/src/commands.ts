@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { COMMANDS, DOUBLE_CLICK } from './cli'
+import type { Run } from './host'
 import { run, systemProgram } from './host'
 import { boardAddress, runningServer, serve } from './http'
 import { isSessionShell } from './identity'
@@ -122,12 +123,15 @@ async function initAlone(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean
 /** One JSON line, for a program that runs init or uninstall for the person (the desktop mod's one-click setup, T-51). */
 const sayJson = (value: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(value)}\n`)
 
+/** Why there is no project at `path`, in words: this computer has no git that works (T-168), or the folder is in no repository. */
+const whyNoProject = async (ask: Run, path: string) => ((await ask(['git', '--version'], path)) === null ? ct('error.noGit') : ct('error.notGit', { path }))
+
 COMMANDS.init = async args => {
   const isJson = args.includes('--json')
   const ref = await resolveProject(process.cwd())
   if (!ref) {
     if (isJson) sayJson({ error: 'notGit' })
-    else process.stderr.write(`${ct('error.notGit', { path: process.cwd() })}\n`)
+    else process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
 
     return 1
   }
@@ -200,8 +204,9 @@ async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open
     return await open()
   }
   if (!ref) {
-    console.write(ct('error.notGit', { path: cwd }))
-    console.write(ct('click.notGit'))
+    const why = await whyNoProject(ie.run, cwd)
+    console.write(why)
+    if (why !== ct('error.noGit')) console.write(ct('click.notGit'))
 
     return 1
   }
@@ -323,7 +328,7 @@ COMMANDS.skip = async args => {
   }
   const ref = await resolveProject(process.cwd())
   if (!ref) {
-    process.stderr.write(`${ct('error.notGit', { path: process.cwd() })}\n`)
+    process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
 
     return 1
   }
