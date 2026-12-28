@@ -217,7 +217,9 @@ async function followOptions($: EngineInterface) {
   await modeNow($)
   await isNoticeNowOn($).catch(() => undefined)
   const now = switchesNow()
-  const changed = (['autoUpdate', 'powerSaving', 'newVersionNotice'] as const).filter(name => now[name] !== was[name])
+  // Power saving is off while its setting cannot be read, which nobody chose (meter.ts).
+  const isUnread = why === 'unread' || powerWhy() === 'unread'
+  const changed = (['autoUpdate', 'powerSaving', 'newVersionNotice'] as const).filter(name => now[name] !== was[name] && !(name === 'powerSaving' && isUnread))
   // Changed in another window: what this board said of it is no longer so (T-178).
   for (const name of changed) await unsay($, topicOf(name))
   // The board's words and buttons go by them, and nothing else may have changed.

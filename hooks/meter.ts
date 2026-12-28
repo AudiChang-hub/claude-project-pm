@@ -78,6 +78,10 @@ let isLocked = false
 let rowOnSeen: unknown = undefined
 /** Whether this computer has a battery that can be read; null: not known yet. */
 let hasBattery: boolean | null = null
+/** `chosen` is what a look at what is saved found, or the person said here; not only what this copy was loaded with. */
+let isChoiceRead = false
+/** The store cannot be read now, and nothing found before says what the person chose: they may have turned it off, so nothing is held until it can be. */
+let isUnread = false
 /** Looks in a row that were answered without a battery, where there was one. */
 let misses = 0
 /** So many of them, and there is none any more: one alone may be a bad reading. */
@@ -91,6 +95,8 @@ let wasRefused = false
 function choose(value: boolean) {
   chosen = value
   byRow = value
+  isChoiceRead = true
+  isUnread = false
 }
 
 /**
@@ -103,20 +109,33 @@ export function setPowerSaving(value: unknown) {
   rowOnSeen = undefined
   hasBattery = null
   misses = 0
+  isChoiceRead = isUnread = false
 }
 
-export const isPowerSavingOn = () => chosen ?? hasBattery === true
+/** Whether it is on by what was last known, though that cannot be read now. */
+const wasLastOn = () => chosen ?? hasBattery === true
+export const isPowerSavingOn = () => !isUnread && wasLastOn()
 
-/** Why it is on or off: the person's choice, the organization's, or by itself (`auto`: there is a battery; `none`: there is none, or it cannot be read). */
-export const powerWhy = (): 'on' | 'off' | 'lock' | 'auto' | 'none' => (chosen === null ? (hasBattery ? 'auto' : 'none') : isLocked ? 'lock' : chosen ? 'on' : 'off')
+/**
+ * Why it is on or off: the person's choice, the organization's, or by itself (`auto`: there is a battery; `none`: a look
+ * found none). `unknown`: no look has said yet whether there is one; `unread`: what is saved cannot be read now.
+ */
+export function powerWhy(): 'on' | 'off' | 'lock' | 'auto' | 'none' | 'unknown' | 'unread' {
+  if (isUnread) return 'unread'
+  if (chosen === null) return hasBattery === null ? 'unknown' : hasBattery ? 'auto' : 'none'
+
+  return isLocked ? 'lock' : chosen ? 'on' : 'off'
+}
 
 /**
  * Whether the mode is on now, by what is saved: another window may have changed it since this copy was loaded. The store's
  * word goes first (options.ts), then the `/config` row; a window that lists no rows goes by the word a terminal left as it
- * turned the row on. Where nothing says anything, or the store cannot be read, it is left at what it was.
+ * turned the row on. Where nothing says anything it is left at what it was; so it is where the store cannot be read and
+ * a choice was found before. Without one it is not known then, and off for as long; a hold there is stays as it is kept.
  */
 export async function modeNow($: EngineInterface): Promise<boolean> {
-  const wasOn = isPowerSavingOn()
+  const wasOn = wasLastOn()
+  const wasUnread = isUnread
   if (hasBattery === null && (await chargesKept($)).length) hasBattery = true
   const saved = await savedSwitch($, 'powerSaving').catch(() => undefined)
   const rowOn = await rowTurnedOn($).catch(() => rowOnSeen)
@@ -127,9 +146,16 @@ export async function modeNow($: EngineInterface): Promise<boolean> {
     isLocked = saved.by === 'lock'
   } else if (saved === null && rowOnSeen !== undefined && rowOn !== null && rowOn !== rowOnSeen) choose(true)
   rowOnSeen = rowOn
+  if (saved !== undefined) isChoiceRead = chosen !== null
+  isUnread = saved === undefined && !isChoiceRead
+  if (isUnread) {
+    await note($, { isSaving: false, isHeld: false })
+
+    return false
+  }
   if (wasOn && !isPowerSavingOn()) await modeChanged($)
-  // On since, in another window: a hold it began already stands.
-  else if (!wasOn && isPowerSavingOn()) await note($, { isSaving: true })
+  // On since, in another window, or known again: a hold it began already stands.
+  else if ((!wasOn || wasUnread) && isPowerSavingOn()) await note($, { isSaving: true })
 
   return isPowerSavingOn()
 }
@@ -144,19 +170,19 @@ async function modeChanged($: EngineInterface) {
 /** The `/config` row was set in the menu, `was` before it: this copy goes by it until the engine loads the next one. "Off" where it showed off already is a choice too, if it was nobody's. */
 export async function powerRowChanged($: EngineInterface, value: unknown, was: unknown) {
   if (value === was && chosen !== null) return
-  const wasOn = isPowerSavingOn()
+  const wasOn = wasLastOn()
   choose(value === true)
   if (isPowerSavingOn() !== wasOn) await modeChanged($)
 }
 
 /** A copy loaded with the mode off leaves no hold behind for when it is turned on again, however it was turned off. */
 export async function dropHoldWhenOff($: EngineInterface) {
-  if (!(await modeNow($))) await keepHold($, null)
+  if (!(await modeNow($)) && !isUnread) await keepHold($, null)
 }
 
 /** Turns it on or off from the board or `/pm power`: null, or why it was not saved (it is then left as it was). */
 export async function savePowerSaving($: EngineInterface, value: boolean): Promise<string | null> {
-  const was = await modeNow($)
+  const was = (await modeNow($)) || (isUnread && wasLastOn())
   const failure = await saveOption($, 'powerSaving', value)
   if (failure !== null) return failure
   choose(value)
@@ -173,7 +199,7 @@ export async function savePowerSaving($: EngineInterface, value: boolean): Promi
  */
 async function isAtWork($: EngineInterface): Promise<boolean> {
   if (await modeNow($)) return true
-  if (chosen !== null || hasBattery !== null || (last && isWithin(last.at, await $.clock.now(), SILENT_MS))) return false
+  if (isUnread || chosen !== null || hasBattery !== null || (last && isWithin(last.at, await $.clock.now(), SILENT_MS))) return false
   await look($)
 
   return isPowerSavingOn()
@@ -208,7 +234,7 @@ export async function changePower($: EngineInterface, wanted: string): Promise<s
   }
   const value = /^(on|開|開啟)$/i.test(wanted) ? true : /^(off|關|關閉)$/i.test(wanted) ? false : null
   if (value === null) {
-    const now = t((await isAtWork($)) ? 'auto.nowOn' : 'auto.nowOff')
+    const now = t((await isAtWork($)) ? 'auto.nowOn' : isUnread ? 'power.nowUnread' : 'auto.nowOff')
 
     return t('power.usage', { now: powerWhy() === 'auto' ? t('power.nowAuto', { now }) : now })
   }

@@ -33,6 +33,8 @@ type World = {
   isPluggedIn: boolean
   /** The computer does not answer at all. */
   isSilent: boolean
+  /** The mod's store cannot be read. */
+  isStoreShut: boolean
   looks: number
   isOpen: boolean
   /** The mod's store, one for every window of the computer. */
@@ -50,7 +52,7 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { system: 'windows', percent: 90, isPluggedIn: true, isSilent: false, looks: 0, isOpen: false, store: new Map(), rows: null, started: [], toasts: [], told: [], isDropped: false, id: 'local_pm', ...given }
+  const w: World = { system: 'windows', percent: 90, isPluggedIn: true, isSilent: false, isStoreShut: false, looks: 0, isOpen: false, store: new Map(), rows: null, started: [], toasts: [], told: [], isDropped: false, id: 'local_pm', ...given }
   const files = new Map([[PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 })]])
   const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*?(?=\/(?:home\/dev|work)\/)/, '')
   mock.env(on, { HOME: '/home/dev' })
@@ -70,7 +72,11 @@ function world(on: On, given: Partial<World> = {}): World {
   })
   on('ui.open', () => ({ value: { isPlaced: w.isOpen } }) as never)
   on('ui.panes', () => ({ value: w.isOpen ? [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }] : [] }))
-  on('store.get', ($, e) => ({ value: w.store.get(e.key) }) as never)
+  on('store.get', ($, e) => {
+    if (w.isStoreShut) throw new Error('EBUSY')
+
+    return { value: w.store.get(e.key) } as never
+  })
   on('store.set', ($, e) => {
     w.store.set(e.key, JSON.parse(JSON.stringify(e.value)))
 
@@ -264,6 +270,76 @@ test('a computer that does not answer: as ever, and it is not asked at each disp
   }
   expect(w.looks).toBe(1)
   expect((await pageOf($, 'settings')).label).toBe('Power saving: Off')
+})
+
+for (const [lang, unknown, none] of [
+  ['en', 'Not known yet: it has not been read whether this computer has a battery.', 'no battery could be read'],
+  ['zh-TW', '還不知道：還沒讀到這台電腦有沒有電池。', '讀不到電池'],
+] as const)
+  for (const isSilent of [false, true])
+    test(`${lang}: ${isSilent ? 'the computer does not answer' : 'nobody has looked yet'}: the page says that it is not known, not that there is no battery`, async ($, on) => {
+      mock.clock(on, { now: NOW })
+      const w = world(on, { isSilent, store: new Map([['option.language', lang]]) })
+      await $.session.start(START)
+      if (isSilent) expect(await isHeld($)).toBe(false)
+      expect(w.looks).toBe(isSilent ? 1 : 0)
+      const { text } = await pageOf($, 'settings')
+      expect(text).toContain(unknown)
+      expect(text).not.toContain(none)
+    })
+
+test('turned off by the person, and the store cannot be read as a session starts: nothing is held meanwhile, and off it is again', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { percent: 40, isPluggedIn: false, store: new Map<string, unknown>([[KEY, false]]), isStoreShut: true })
+  await $.session.start(START)
+  for (let i = 0; i < 3; i++) {
+    await endTurn($, clock)
+    expect(await isHeld($)).toBe(false)
+    await clock.advance(11 * MINUTE)
+  }
+  const page = await pageOf($, 'settings')
+  expect(page.label).toBe('Power saving: Off')
+  expect(page.text).toContain('Not known right now: your saved setting cannot be read.')
+  expect(await pm($, 'power')).toMatch(/mode: not known right now/)
+  w.isStoreShut = false
+  expect(await isHeld($)).toBe(false)
+  expect((await pageOf($, 'settings')).text).toContain('Off, because you turned it off.')
+})
+
+test('on by itself, and the store cannot be read for a while: nothing is held then, and the hold goes on after it', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { percent: 45, isPluggedIn: false })
+  await $.session.start(START)
+  expect(await isHeld($)).toBe(true)
+  const hold = w.store.get('powerHold')
+  expect(hold).toBeDefined()
+  w.isStoreShut = true
+  await clock.advance(MINUTE)
+  expect(await isHeld($)).toBe(false)
+  expect(w.store.get('powerHold')).toEqual(hold)
+  for (const tab of ['work', 'usage'] as const) expect((await pageOf($, tab)).text).not.toContain(t('power.heldText'))
+  w.isStoreShut = false
+  // Plugged in at 60% it would not begin anew: it is the same one that goes on.
+  Object.assign(w, { percent: 60, isPluggedIn: true })
+  await clock.advance(MINUTE)
+  expect(await isHeld($)).toBe(true)
+})
+
+test('what this copy has read once it goes by while the store cannot be read: on stays on, off stays off', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on, { percent: 45, isPluggedIn: false, store: new Map<string, unknown>([[KEY, true]]) })
+  await $.session.start(START)
+  expect(await isHeld($)).toBe(true)
+  w.isStoreShut = true
+  await clock.advance(MINUTE)
+  expect(await isHeld($)).toBe(true)
+  w.isStoreShut = false
+  w.store.set(KEY, false)
+  expect(await isHeld($)).toBe(false)
+  w.isStoreShut = true
+  await clock.advance(MINUTE)
+  expect(await isHeld($)).toBe(false)
+  expect((await pageOf($, 'settings')).text).toContain('Off, because you turned it off.')
 })
 
 test('switched off by the person, it stays off, on the battery and falling too; the page says who did it', async ($, on) => {

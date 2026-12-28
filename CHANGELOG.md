@@ -8,7 +8,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [Unreleased]
 
 ### Changed
-- **Power saving is on by itself on a laptop.** On a computer whose battery can be read, the PM starts no new work below 50% until the battery is back at 75%, without being asked to; work already running finishes, and **Start this one anyway** lets one through. If you ever turned it off, it stays off. A computer without a battery, or one whose battery cannot be read, works as before. The board's *Settings* page says whether it is on, and why. (T-181)
+- **Power saving is on by itself on a laptop.** On a computer whose battery can be read, the PM starts no new work below 50% until the battery is back at 75%, without being asked to; work already running finishes, and **Start this one anyway** lets one through. If you ever turned it off, it stays off. A computer without a battery, or one whose battery cannot be read, works as before. The board's *Settings* page says whether it is on, and why, or that this is not known yet. While your saved choice cannot be read, nothing is held (T-181)
 - **The charge decides, not the plug.** With a supply too weak for the work, a computer can say that it charges while its charge falls. That now counts as running low, a slow fall such as 3% an hour too: below 50% new work waits. Plugged in with the charge rising or steady, nothing is held. One wrong reading, or a computer that slept, does not mislead it (T-181)
 - The two lines beside the creature say *2 being worked on*, not *2 in progress*: the board's *In progress* counts more, also what waits on you, on QA or on CI. In Traditional Chinese the two were apart already (T-183)
 
