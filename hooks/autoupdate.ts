@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -423,6 +423,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
     return LOOK_MS
   }
+  // The setup card may never look while the project is set up, as where it was set up in a terminal: seen here, a removal
+  // later is known for one, and gets nothing ready by itself (T-167).
+  await markWasSetUp($, project)
   const from = await coreVersionNow($, kept.log, self.projectPath, project)
   if (!from) return LOOK_MS
   const record = await recordOf($, project)

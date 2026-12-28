@@ -61,7 +61,7 @@ async function wasSetUp($: EngineInterface, project: string): Promise<boolean> {
   return (await $.store.get(wasSetUpKey(project)).catch(() => null)) === true
 }
 
-async function markWasSetUp($: EngineInterface, project: string) {
+export async function markWasSetUp($: EngineInterface, project: string) {
   if (!(await wasSetUp($, project))) await $.store.set(wasSetUpKey(project), true).catch(() => undefined)
 }
 
