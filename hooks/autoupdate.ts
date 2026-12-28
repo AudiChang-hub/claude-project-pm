@@ -533,6 +533,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const program = await programOf($, places, async bytes => {
     hasBegun = true
     await show($, { ...base, bytes })
+
+    // Turned off in the first seconds: no further address is gone on to. The one curl is at by now ends by itself.
+    return isStillOn($)
   })
   if (!isHere) await $.store.delete('autoUpdateLease').catch(() => undefined)
   if (!isHere && !(await isStillOn($))) return turnedOff()

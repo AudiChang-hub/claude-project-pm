@@ -75,6 +75,8 @@ type World = {
   links: string[]
   /** Off Windows: whether a file may be executed, as the shell says it (T-150). */
   isExecutable?: boolean
+  /** Where GitHub sends the one that asks for SHA256SUMS: as the engine does, that is followed unless it was asked not to (T-174). */
+  sumsAt?: string
 }
 
 function world(on: On, given: Partial<World> = {}): World {
@@ -161,7 +163,8 @@ function world(on: On, given: Partial<World> = {}): World {
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
     if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
-    const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
+    if (w.sumsAt && e.url === SUMS_URL && (e.init as { redirect?: string } | undefined)?.redirect === 'manual') return { value: { status: 302, ok: false, headers: { location: w.sumsAt } as Record<string, string>, text: '' } }
+    const text = [SUMS_URL, w.sumsAt].includes(e.url) && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
@@ -648,6 +651,41 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  test('T-174: turned off in another window as the download begins: it is not gone on with', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w: World = world(on, {
+      option: true,
+      curl: async url => {
+        if (url.includes('githubusercontent')) return '200 '
+        if (w.curls.length === 1) w.option = false
+
+        return '302 https://release-assets.githubusercontent.com/acme?sig=demo'
+      },
+    })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls.length, w.runs, w.toasts]).toEqual([1, [], []])
+    expect(await ui.find({ key: 'setup-auto:0' })).toBeUndefined()
+    // On again there: it gets it after all.
+    w.option = true
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls.length, updates(w)]).toEqual([3, 1])
+    await ui.unmount()
+  })
+
+  for (const [where, sumsAt, isTaken] of [['GitHub’s own file host', 'https://release-assets.githubusercontent.com/acme-sums?sig=demo', true], ['anywhere else', 'https://downloads.acme.example/SHA256SUMS', false], ['GitHub without https', 'http://github.com/acme/SHA256SUMS', false]] as const)
+    test(`T-174: the list of checksums redirected to ${where} is ${isTaken ? 'taken' : 'not asked for there, and nothing is downloaded'}`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { sumsAt })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      await pass(clock, 6 * MINUTE)
+      expect(w.fetched.filter(url => url === SUMS_URL || url === sumsAt)).toEqual(isTaken ? [SUMS_URL, sumsAt] : [SUMS_URL])
+      expect([w.curls.length, updates(w)]).toEqual(isTaken ? [1, 1] : [0, 0])
+      await ui.unmount()
+    })
 
   test('turned off here, the download goes, but not while the core is at an update that may be running it', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })

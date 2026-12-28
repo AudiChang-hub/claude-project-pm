@@ -328,7 +328,8 @@ export async function sumsByHost($: EngineInterface, url: string): Promise<strin
     if (!isGithubUrl(at)) return 'download'
     let got: Awaited<ReturnType<EngineInterface['http']['fetch']>>
     try {
-      got = await $.http.fetch(at)
+      // `manual`: the engine itself would follow it anywhere. A Claude Code before that option does (2.1.328).
+      got = await $.http.fetch(at, { redirect: 'manual' })
     } catch (error) {
       return fetchFailure(error)
     }
@@ -607,9 +608,10 @@ const foldersSaid = new Map<string, { folder: string | null; at: number }>()
 /** The null device as git writes it: `/dev/null`, or `//./NUL` on Windows. */
 const NULL_DEVICE = /^(?:\/dev\/null|\/\/\.\/nul)$/i
 
-/** `path` as one full path without `.` and `..`: from the folder `base` where it is not a full path itself. */
+/** `path` as one full path without `.` and `..`: from the folder `base` where it is not a full path itself, and on its drive where it names none, as git for Windows takes `/hooks`. */
 function fullPath(path: string, base: string): string {
-  const whole = (/^(?:[a-z]:)?[\\/]/i.test(path) ? path : `${base}/${path}`).replace(/\\/g, '/')
+  const drive = /^[\\/](?![\\/])/.test(path) ? (/^[a-z]:/i.exec(base)?.[0] ?? '') : ''
+  const whole = (/^(?:[a-z]:)?[\\/]/i.test(path) ? `${drive}${path}` : `${base}/${path}`).replace(/\\/g, '/')
   const root = /^(?:[a-z]:\/|\/{1,2})/i.exec(whole)?.[0] ?? ''
   const parts: string[] = []
   for (const part of whole.slice(root.length).split('/')) {
@@ -620,24 +622,42 @@ function fullPath(path: string, base: string): string {
   return `${root}${parts.join('/')}`
 }
 
+type Git = (...args: string[]) => Promise<string | null>
+
+/**
+ * A folder of the project as `git rev-parse` names it, as a full path; the null device as it is. A git before 2.31 does not know
+ * `--path-format`: it prints that back, and a path from the project's folder after it (as core/src/project.ts gitFolder).
+ */
+async function gitFolder(git: Git, projectPath: string, ...which: string[]): Promise<string | null> {
+  const option = '--path-format=absolute'
+  const said = (await git('rev-parse', option, ...which))?.trim()
+  if (!said?.startsWith(option)) return said || null
+  const path = said.slice(option.length).trim()
+  if (!path) return null
+
+  return /^(?:[a-z]:)?[\\/]/i.test(path) ? path : fullPath(path, projectPath)
+}
+
 /**
  * The hooks folder by git's own settings (T-167). Claude Code runs git for a mod with the repository's hooks off: it sets
  * core.hooksPath to the null device on the command line, so that git names that as the folder, whatever a person's own
  * git uses. What the files of git's settings say is asked instead, and where they say nothing it is the repository's own.
  */
-async function configuredHooksFolder(git: (...args: string[]) => Promise<string | null>): Promise<string | null> {
-  const listed = await git('config', '--show-scope', '--null', '--type=path', '--get-all', 'core.hooksPath')
+async function configuredHooksFolder(git: Git, projectPath: string): Promise<string | null> {
+  // A git before 2.26 has no scopes: the file each value is from says as much.
+  const listed = (await git('config', '--show-scope', '--null', '--type=path', '--get-all', 'core.hooksPath')) ?? (await git('config', '--show-origin', '--null', '--path', '--get-all', 'core.hooksPath'))
   if (listed === null) return null
-  // Scope and value in turn, the one that counts last.
+  // Scope (or origin) and value in turn, the one that counts last.
   const told = listed.split('\0')
   let path: string | null = null
-  for (let i = 0; i + 1 < told.length; i += 2) if (told[i] !== 'command') path = told[i + 1]!
+  for (let i = 0; i + 1 < told.length; i += 2) if (told[i] !== 'command' && told[i] !== 'command line:') path = told[i + 1]!
   if (path) {
-    const top = /^(?:[a-z]:)?[\\/]/i.test(path) ? '' : (await git('rev-parse', '--path-format=absolute', '--show-toplevel'))?.trim()
+    if (NULL_DEVICE.test(path.replace(/\\/g, '/'))) return path
+    const top = /^(?:[a-z]:)?[\\/]/i.test(path) ? projectPath : await gitFolder(git, projectPath, '--show-toplevel')
 
-    return top === undefined ? null : fullPath(path, top)
+    return top === null ? null : fullPath(path, top)
   }
-  const own = (await git('rev-parse', '--path-format=absolute', '--git-common-dir'))?.trim()
+  const own = await gitFolder(git, projectPath, '--git-common-dir')
 
   return own ? `${own}/hooks` : null
 }
@@ -652,8 +672,8 @@ export async function hooksFolder($: EngineInterface, projectPath: string, maxAg
 
     return asked?.exitCode === 0 ? asked.stdout : null
   }
-  const named = (await git('rev-parse', '--path-format=absolute', '--git-path', 'hooks'))?.trim() || null
-  const folder = named && NULL_DEVICE.test(named.replace(/\\/g, '/')) ? await configuredHooksFolder(git) : named
+  const named = await gitFolder(git, projectPath, '--git-path', 'hooks')
+  const folder = named && NULL_DEVICE.test(named.replace(/\\/g, '/')) ? await configuredHooksFolder(git, projectPath) : named
   foldersSaid.set(projectPath, { folder, at: now })
 
   return folder
@@ -937,7 +957,8 @@ async function leftPrograms($: EngineInterface): Promise<{ folder: string; names
 /**
  * Deletes what Windows would not as setup was removed, a program still in use then (T-167): at the start of a session,
  * for the one that used it has mostly ended by then. What is still in use stays for the next time. By cmd.exe's own `del`,
- * run in that folder: not every Claude Code the mod runs in lets it delete a file.
+ * run in that folder: not every Claude Code the mod runs in lets it delete a file. cmd.exe cannot be in a folder on the
+ * network, and would take a bare name from Windows' own: there it is given the full path, unless it would read more in it.
  */
 export async function clearLeftPrograms($: EngineInterface): Promise<void> {
   if ((await $.store.get(PROGRAM_LEFT_KEY).catch(() => null)) !== true) return
@@ -945,10 +966,14 @@ export async function clearLeftPrograms($: EngineInterface): Promise<void> {
   if (!root || !isPlainProgram(root)) return
   const cmd = `${root.replace(/[\\/]+$/, '')}\\System32\\cmd.exe`
   const { folder, names } = await leftPrograms($)
-  if (names.length) await $.process.run([cmd, '/d', '/c', 'del', '/f', '/q', ...names], { cwd: folder, timeoutMs: 10_000 }).catch(() => null)
+  const isRemote = /^[\\/]{2}/.test(folder)
+  if (isRemote && /[&|<>^%!"*?,;=]/.test(folder)) return
+  const full = (name: string) => `${folder}/${name}`.replace(/\//g, '\\')
+  const run = (args: string[], cwd: string) => $.process.run([cmd, '/d', '/c', ...args], { cwd: isRemote ? root : cwd, timeoutMs: 10_000 }).catch(() => null)
+  if (names.length) await run(['del', '/f', '/q', ...(isRemote ? names.map(full) : names)], folder)
   const now = await leftPrograms($)
   if (now.names.length) return
   // An empty folder only: rmdir takes no other.
-  if (names.length && !now.others) await $.process.run([cmd, '/d', '/c', 'rmdir', 'bin'], { cwd: folder.slice(0, folder.lastIndexOf('/')), timeoutMs: 10_000 }).catch(() => null)
+  if (names.length && !now.others) await run(['rmdir', isRemote ? folder.replace(/\//g, '\\') : 'bin'], folder.slice(0, folder.lastIndexOf('/')))
   await $.store.delete(PROGRAM_LEFT_KEY).catch(() => undefined)
 }

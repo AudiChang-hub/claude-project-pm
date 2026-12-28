@@ -21,6 +21,10 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - A switch changed in two terminals at nearly the same time stays as the last of them left it. An older "off" could come back when one of the changes was refused, or right after the other had turned it on (T-174)
 - Where a switch changed in a terminal cannot be passed on to windows of the desktop app that are open already, one sentence says so (T-174)
 - A message that something could not be saved stays while another setting is saved in a terminal, whatever else is closed or fails in between; and an old one no longer shows once more after the next update (T-183)
+- Automatic updates turned off in another window in the first seconds of a download: the download of the program is not begun any more. One that is well under way still runs to its end, and is not used (T-174)
+- The list of checksums a download is checked against is taken only from GitHub's own hosts, also where it is redirected, as was so for the program itself. This needs a Claude Code that lets a mod follow redirects by itself; an older one still follows them (T-174)
+- With a git older than 2.31, the desktop board's own warning about the push check is right too; and on Windows with a hooks folder written without its drive, such as `/hooks` (T-174)
+- On Windows with the core's folder on a network path, the program left by **Remove setup** is deleted at a later start there too (T-174)
 
 ## [1.12.0] - 2026-12-28
 

@@ -35,7 +35,8 @@ const setUpLog = (file = OWN_HOOK.replace(/\//g, '\\')) =>
   })
 const NOTHING_SET_UP = JSON.stringify({ version: '1.2.0', entries: [] })
 // On Linux a Windows path is not absolute, so the host puts the working folder before it: the drive starts the path.
-const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.+\/(?=[a-z]:\/)/i, '')
+// A path on a network drive may come back there with one slash.
+const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.+\/(?=[a-z]:\/)/i, '').replace(/^\/+(?=nas\/)/, '//')
 const asBytes = (text: string) => new Uint8Array([...text].map(c => c.charCodeAt(0)))
 
 type World = {
@@ -49,6 +50,10 @@ type World = {
   hooksPath: [string, string][]
   /** What Claude Code gives git as the hooks folder: the null device, as git writes it on each system. */
   nullDevice: string
+  /** A git from before 2.26: it knows neither `--path-format` (2.31), which rev-parse then prints as it is, nor `--show-scope` (T-174). */
+  isOldGit: boolean
+  /** The core's folder, where it is not in the person's own. */
+  home?: string
   /** Notes of `uninstall --json`. */
   notes: string[]
   /** What uninstall leaves in the core's folder. */
@@ -58,11 +63,11 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), ran: [], fetched: [], hooksPath: [], nullDevice: '//./NUL', notes: [], left: [], isInUse: true, ...given }
+  const w: World = { files: new Map(), store: new Map(), ran: [], fetched: [], hooksPath: [], nullDevice: '//./NUL', isOldGit: false, notes: [], left: [], isInUse: true, ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
-  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows' })
+  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows', ...(w.home ? { PROJECT_PM_HOME: w.home } : {}) })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: PROJECT }))
   on('session.id', () => ({ value: 'transcript-local_pm' }))
@@ -127,7 +132,20 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
   })
+  const oldGit = (args: readonly string[]): [number, string] => {
+    if (args[0] === 'config') {
+      if (args.includes('--show-scope')) return [129, '']
+      const from = { local: 'file:.git/config', global: 'file:C:/Users/dev/.gitconfig', command: 'command line:' } as Record<string, string>
+
+      return args.includes('--show-origin') && args.at(-1) === 'core.hooksPath' ? [0, [...w.hooksPath, ['command', w.nullDevice]].map(([scope, value]) => `${from[scope!]}\0${value}\0`).join('')] : [1, '']
+    }
+    const said = args.includes('--git-path') ? w.nullDevice : args.includes('--git-common-dir') || args.includes('--git-dir') ? '.git' : args.includes('--show-toplevel') ? 'C:/Users/dev/Projects/Acme Shop' : null
+    if (said === null) return [1, '']
+
+    return [0, [...args.filter(one => one.startsWith('--path-format')), said, ''].join('\n')]
+  }
   const git = (args: readonly string[]): [number, string] => {
+    if (w.isOldGit) return oldGit(args)
     if (args.includes('--git-path')) return [0, `${w.nullDevice}\n`]
     if (args[0] === 'config' && args.at(-1) === 'core.hooksPath') return [0, [...w.hooksPath, ['command', w.nullDevice]].flat().map(one => `${one}\0`).join('')]
     if (args.includes('--git-common-dir')) return [0, 'C:/Users/dev/Projects/Acme Shop/.git\n']
@@ -150,7 +168,7 @@ function world(on: On, given: Partial<World> = {}): World {
       return answer(0, '200 ')
     }
     if (argv[0] === CMD) {
-      if (argv[3] === 'del' && !w.isInUse) for (const name of argv.slice(6)) files.delete(`${cwd}/${name}`)
+      if (argv[3] === 'del' && !w.isInUse) for (const name of argv.slice(6)) files.delete(name.startsWith('\\\\') ? norm(name) : `${cwd}/${name}`)
 
       return answer(0)
     }
@@ -218,10 +236,12 @@ for (const lang of ['zh-TW', 'en'] as const) {
     ['a folder of the project', [['local', '.husky']], 'C:/Users/dev/Projects/Acme Shop/.husky/pre-push'],
     ['a folder beside the project, over the one for every project', [['global', 'C:/Users/dev/hooks'], ['local', '../acme-hooks']], 'C:/Users/dev/Projects/acme-hooks/pre-push'],
     ['a folder for every project', [['global', 'C:\\Users\\dev\\hooks']], 'C:/Users/dev/hooks/pre-push'],
-  ] as [string, [string, string][], string][]) {
-    test(`set up, with the hook where git takes it from, ${what}: no warning, though Claude Code runs git with its hooks off; without the hook there is one, which names that folder`, async ($, on) => {
+    // As git for Windows takes it: from the top of the drive the project is on (T-174).
+    ['a folder without its drive', [['global', '/c/hooks']], 'C:/c/hooks/pre-push'],
+  ] as [string, [string, string][], string][]) for (const isOldGit of [false, true]) {
+    test(`${isOldGit ? 'with a git before 2.26, ' : ''}set up, with the hook where git takes it from, ${what}: no warning, though Claude Code runs git with its hooks off; without the hook there is one, which names that folder`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      const w = world(on, { files: new Map([[LOG, setUpLog(hook.replace(/\//g, '\\'))], [hook, OURS]]), hooksPath })
+      const w = world(on, { files: new Map([[LOG, setUpLog(hook.replace(/\//g, '\\'))], [hook, OURS]]), hooksPath, isOldGit })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, 3)
@@ -357,6 +377,27 @@ for (const lang of ['zh-TW', 'en'] as const) {
       expect([w.files.has(`${BIN}/${LEFT}`), w.store.get('programLeft')]).toEqual(isInUse ? [true, true] : [false, undefined])
     })
   }
+
+  for (const isInUse of [true, false])
+    test(`T-174: on a network path, where cmd.exe cannot be started in a folder, the program that was left is deleted by its full path${isInUse ? ', and stays for a later session while it is in use' : ', and its empty folder too'}`, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const home = '//nas/acme share/.project-pm'
+      const w = world(on, { home: home.replace(/\//g, '\\'), files: new Map([[`${home}/install-log.json`, NOTHING_SET_UP], [`${home}/bin/${LEFT}`, PROGRAM]]), store: new Map<string, unknown>([[`wasSetUp:${KEY}`, true], ['programLeft', true]]), isInUse })
+      await $.session.start(START)
+      await pass(clock, 3)
+      const del = { argv: [CMD, '/d', '/c', 'del', '/f', '/q', `\\\\nas\\acme share\\.project-pm\\bin\\${LEFT}`], cwd: 'C:/Windows' }
+      expect(w.ran).toEqual(isInUse ? [del] : [del, { argv: [CMD, '/d', '/c', 'rmdir', '\\\\nas\\acme share\\.project-pm\\bin'], cwd: 'C:/Windows' }])
+      expect([w.files.has(`${home}/bin/${LEFT}`), w.store.get('programLeft')]).toEqual(isInUse ? [true, true] : [false, undefined])
+    })
+
+  test('T-174: on a network path with a character that cmd.exe reads as its own, nothing is run', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const home = '//nas/acme&co/.project-pm'
+    const w = world(on, { home, files: new Map([[`${home}/install-log.json`, NOTHING_SET_UP], [`${home}/bin/${LEFT}`, PROGRAM]]), store: new Map<string, unknown>([[`wasSetUp:${KEY}`, true], ['programLeft', true]]), isInUse: false })
+    await $.session.start(START)
+    await pass(clock, 3)
+    expect([w.ran, w.store.get('programLeft')]).toEqual([[], true])
+  })
 
   test('only a program moved aside is ever deleted, and nothing without a removal that left one', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
