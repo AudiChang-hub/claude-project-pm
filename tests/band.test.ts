@@ -128,6 +128,12 @@ test('only what someone is at work on counts as in progress (T-179)', () => {
     expect(`${step}: ${lead(step)}`).toBe(`${step}: 現在沒有工作在做`)
 })
 
+test('in English the creature does not say "in progress", which the board counts otherwise (T-183)', () => {
+  setLang('en')
+  const lead = (items: ReturnType<typeof work>[]) => bandLines(items, [], null, meterAt({}), NOW).lead.map(one => one.text).join('')
+  expect([lead([work(1, 'started'), work(2, 'asking')]), lead([work(1, 'started'), work(2, 'started'), work(3, 'waitingQa')]), lead([])]).toEqual(['1 being worked on', '2 being worked on', 'Nothing being worked on'])
+})
+
 for (const lang of LANGS)
   test(`a low battery is the second line when nothing waits, with power saving off too (T-179, ${lang})`, () => {
     setLang(lang)

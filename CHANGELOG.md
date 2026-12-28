@@ -10,11 +10,13 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ### Changed
 - **Power saving is on by itself on a laptop.** On a computer whose battery can be read, the PM starts no new work below 50% until the battery is back at 75%, without being asked to; work already running finishes, and **Start this one anyway** lets one through. If you ever turned it off, it stays off. A computer without a battery, or one whose battery cannot be read, works as before. The board's *Settings* page says whether it is on, and why. (T-181)
 - **The charge decides, not the plug.** With a supply too weak for the work, a computer can say that it charges while its charge falls. That now counts as running low: below 50% new work waits. Plugged in with the charge rising or steady, nothing is held. One wrong reading, or a computer that slept, does not mislead it (T-181)
+- The two lines beside the creature say *2 being worked on*, not *2 in progress*: the board's *In progress* counts more, also what waits on you, on QA or on CI. In Traditional Chinese the two were apart already (T-183)
 
 ### Added
 - The board's *Usage* page says which way the charge goes, such as *Plugged in, but down 9% in 30 minutes*, once that is known (T-181)
 - While the charge falls between 75% and 50%, the PM is told once to start one piece of work at a time, to leave heavy checks to GitHub or queue them, and not to run several test suites at once (T-181)
 - When new work is held and the charge stays where it is though the computer is plugged in, the board says that it may not reach 75%, and what you can do (T-181)
+- While Project PM gets its program in the background for the first time, the board's *Work* page says so, with its size and that there is nothing for you to do. Until now it only said that there was no work yet (T-183)
 
 ### Fixed
 - Power saving turned on in a terminal reaches the windows that are open already, the desktop app's too. Until now they kept what they had until they were restarted (T-181)
@@ -26,6 +28,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - With a git older than 2.31, the desktop board's own warning about the push check is right too; and on Windows with a hooks folder written without its drive, such as `/hooks` (T-174)
 - On Windows with the core's folder on a network path, the program left by **Remove setup** is deleted at a later start there too (T-174)
 - Where the git alias `pm` is your own and the web board cannot be opened, the board says to ask the PM, not to run `git pm open`, which there runs yours (T-174)
+- A work item's title that the desktop app cuts because its letters are wide, such as one in capitals, is there in full once you open the item (T-183)
+- For screen readers, the arrow of each work item says which item's details it shows or hides (T-183)
 
 ## [1.12.0] - 2026-12-28
 

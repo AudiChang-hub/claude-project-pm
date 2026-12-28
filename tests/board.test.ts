@@ -2,9 +2,11 @@
 // otherwise (T-178). Drawn from its own code over a pretended engine (acme.ts). Made-up Acme data only.
 import { expect, test } from 'claude-code/testing'
 
+import { setSwitches } from '../docs/demo/acme'
 import type { AutoUpdate, Meter, NewVersion, Notice, Setup } from '../types'
 import { setAutoUpdate } from '../hooks/autoupdate'
 import { MESSAGES, setLang, t } from '../hooks/messages'
+import { setPowerSaving } from '../hooks/meter'
 import { openChat } from '../hooks/actions'
 import { closeNotice, say, unsay } from '../hooks/notice'
 import { needRank } from '../hooks/progress'
@@ -88,6 +90,35 @@ test('a row opens to its owner, step, QA, usage and files, and closes the one be
   expect((await p.pane()).has(`open:${KEY}:11`)).toBe(false)
 })
 
+for (const [what, text, isSaid] of [
+  ['wide capitals', 'WWW MIGRATE THE CHECKOUT TO NEW API', true],
+  ['wide small letters', 'mmmmmmmmmm wwwwwwwwww mmmmmmmmmm', true],
+  ['ordinary words of the same length', 'migrate the checkout to its new api', false],
+] as const)
+  test(`a title that may be cut on the desktop for its ${what} is ${isSaid ? 'there in full' : 'not said twice'} once opened (T-183)`, async () => {
+    setLang('en')
+    const state = acmeState()
+    projectOf(state).ledger.find(one => one.id === 10)!.text = text
+    state.openRow = `${KEY}:10`
+    // It is no wider than the row by its characters, so the row's own words are whole: only the app may cut them, by their pixels.
+    const pane = await pretend(state).pane()
+    expect(pane.words(`ledger:${KEY}:10`)).toBe(text)
+    expect(pane.words(`open:${KEY}:10`).includes(text)).toBe(isSaid)
+    // In a terminal each character takes its cells, no more.
+    expect((await pretend(state).pane({ surface: 'terminal' })).words(`open:${KEY}:10`)).not.toContain(text)
+  })
+
+for (const lang of LANGS)
+  test(`the arrow of each row says which work it opens or closes (T-183, ${lang})`, async () => {
+    setLang(lang)
+    const pane = await pretend({ ...acmeState(), openRow: `${KEY}:10`, openFolds: [`waiting:${KEY}`] }).pane()
+    const labels = pane.keys('mark:').map(key => String(pane.find(key)!.props!.label))
+    expect(labels.length).toBeGreaterThan(4)
+    expect(new Set(labels).size).toBe(labels.length)
+    expect(pane.find(`mark:${KEY}:10`)!.props!.label).toBe(lang === 'en' ? 'Hide details of 修正結帳稅額四捨五入' : '收起「修正結帳稅額四捨五入」的詳細')
+    expect(pane.find(`mark:${KEY}:11`)!.props!.label).toBe(lang === 'en' ? 'Details of 為商品圖片補上替代文字' : '看「為商品圖片補上替代文字」的詳細')
+  })
+
 test('the others that run, wait, failed or have something left are said beside their count (T-179)', async () => {
   setLang('zh-TW')
   const state = acmeState()
@@ -117,6 +148,14 @@ test('all projects: one part for each, set out alike, and no part of setup (T-17
 
 // ── Buttons, as the oldest Claude Code the README names draws them ──
 
+/** The board in a chat of a project that has no PM (T-183). */
+const NO_PM = (): State => {
+  const state = acmeState()
+  projectOf(state).pmId = null
+
+  return { ...state, me: { ...(state.me as object), id: 's_letter', isPm: false } }
+}
+
 /** What a Button holds that Claude Code 2.1.328 refuses, with the whole page: anything but words and Text, at any depth. */
 const strays = (all: Drawn[]) =>
   all.filter(one => one.type === 'Button').flatMap(button => every(button.children).filter(one => one.type !== 'Text').map(one => `${button.props?.key} holds <${one.type}>`))
@@ -138,12 +177,16 @@ for (const surface of ['desktop', 'terminal'] as const)
       ['failed setup', { paneTab: 'settings', ...set({ phase: 'failed', error: 'offline' }) }],
       ['not a PM', { me: { ...(acmeState().me as object), id: 's_letter', isPm: false } }],
       ['band open', { isBandOpen: true }],
+      ['no PM at all', NO_PM()],
     ]
     for (const [name, more] of cases) {
       const p = pretend({ ...acmeState(), ...more })
       const all = [...(await p.pane({ surface })).all, ...(await p.band({ surface })).all]
       expect(all.filter(one => one.type === 'Button').length).toBeGreaterThan(3)
       expect([name, ...strays(all)]).toEqual([name])
+      // What is offered only where there is no PM: on the board, and in the band.
+      const offers = all.filter(one => one.type === 'Button').map(one => one.props?.key).filter(key => key === 'claim' || key === 'pm:start')
+      expect([name, ...offers]).toEqual(name === 'no PM at all' ? [name, 'claim', 'pm:start'] : [name])
     }
   })
 
@@ -244,6 +287,26 @@ test('held power, a lost push check, a damaged file and a newer version each hav
   expect(usage.words('tab:work')).toContain('5')
   expect(usage.words('usage:held')).toContain(t('power.heldTitle'))
 })
+
+for (const lang of LANGS)
+  for (const surface of SURFACES)
+    test(`while the program is got for the first time, the Work page says so, and that there is nothing to do; it is none of what needs the person (T-183, ${lang}, ${surface})`, async () => {
+      setLang(lang)
+      const empty = acmeState()
+      projectOf(empty).ledger = []
+      ;(empty.sessions as { list: { id: string }[] }).list = (empty.sessions as { list: { id: string }[] }).list.filter(one => one.id === 'local_pm')
+      const at = async (setup: Partial<Setup>, more: object = {}) => pretend({ ...empty, setup: setupAt(setup), ...more }).pane({ surface })
+      const pane = await at({ phase: 'fetching' })
+      expect(t('work.preparing')).toMatch(lang === 'en' ? /100 MB.*nothing for you to do/ : /100 MB.*你不用做什麼/)
+      expect(pane.words()).toContain(t('work.preparing'))
+      expect([pane.has('asks'), pane.words('tab:work')]).toEqual([false, (await at({ phase: 'set' })).words('tab:work')])
+      expect(pane.words()).toContain(t('work.empty'))
+      const shown = async (setup: Partial<Setup>, more?: object) => (await at(setup, more)).words().includes(t('work.preparing'))
+      expect(await shown({ phase: 'fetching', download: { version: '1.11.0', bytes: null } })).toBe(true)
+      for (const phase of ['unknown', 'ready', 'applying', 'done', 'set', 'failed', 'removed'] as const) expect([phase, await shown({ phase })]).toEqual([phase, false])
+      // An update, another project's, a card the person hid, and the other pages.
+      expect([await shown({ phase: 'fetching', upgrade: { from: '1.10.0', to: '1.11.0' } }), await shown({ phase: 'fetching', project: 'acme-other' }), await shown({ phase: 'fetching', isHidden: true }), await shown({ phase: 'fetching' }, { scope: 'all' }), await shown({ phase: 'fetching' }, { paneTab: 'usage' })]).toEqual([false, false, false, false, false])
+    })
 
 test('with no PM, being it is offered at the very top (T-179)', async () => {
   const state = acmeState()
@@ -492,3 +555,13 @@ for (const lang of LANGS)
     for (const key of ['setup.done', 'setup.upgraded', 'auto.upgraded', 'auto.toastDone', 'auto.toastDoneNotes', 'version.after', 'setup.first', 'pane.webHelp', 'auto.toastFailed', 'auto.toastAsk'] as const)
       expect(words[key]).not.toMatch(/reload-plugins|重新開啟才會|新的 Session|new session|reopen them|面板上方|top of (the|this) pane/i)
   })
+
+test('the README’s made-up Settings page has power saving on by itself, as its battery is there (T-181)', async () => {
+  await setSwitches()
+  for (const lang of LANGS) {
+    setLang(lang)
+    const words = (await pretend({ ...acmeState(), paneTab: 'settings' }).pane()).words()
+    expect([words.includes(t('power.why.auto')), words.includes(t('power.why.none'))]).toEqual([true, false])
+  }
+  setPowerSaving(undefined)
+})

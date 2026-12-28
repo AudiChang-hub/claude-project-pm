@@ -27,7 +27,7 @@ import { HOLD_BELOW } from './power'
 import { isAutoUpdateOn } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import type { PaneInputs, PaneModel } from './boardmodel'
-import { clipCells } from './bandwords'
+import { cellsOf, clipCells } from './bandwords'
 import { STEP_LOOK } from './paneparts'
 import type { Parts } from './paneparts'
 
@@ -81,6 +81,9 @@ async function draftReply($: EngineInterface, id: string, name: string) {
 
 /** A work item's QA by its theme color: passed green, failed red, awaiting amber; skipped dimmed (none). */
 const QA_COLOR: Record<QaShown, string | undefined> = { pass: 'success', fail: 'error', awaiting: 'warning', skipped: undefined }
+
+/** Whether the app may cut `text` in the room of `cells`, as its letters are not all of one width: capitals and the like take more than a cell. Rather once too often. */
+const mayBeCut = (text: string, cells: number) => cellsOf(text) + (text.match(/[A-Z]/g)?.length ?? 0) * 0.35 + (text.match(/[MWmw@%&—…]/g)?.length ?? 0) * 0.4 > cells
 
 /** What the pages are drawn from beside the model: the person's own state of the board. */
 export type WorkFacts = {
@@ -274,6 +277,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const mark = isOpen ? '▾' : '▸'
     // Cut here, for how a button cuts its words is the surface's own; the row's details have all of it.
     const title = clipCells(item.text, columns - 6)
+    const isCut = title !== item.text || (!isTerminal && mayBeCut(item.text, columns - 6))
     // A limit says when it resets, as its session's status does.
     const word = step === 'limit' && owner ? labelOf(owner, 'limit') : t(`work.step.${step}` as MessageKey)
 
@@ -306,7 +310,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
           {isTerminal ? (
             <Text dimColor>{mark}</Text>
           ) : (
-            <Button key={`mark:${key}`} plain label={isOpen ? t('pane.detailHide') : t('pane.detailShow')} onPress={() => toggleRow(key)}>
+            <Button key={`mark:${key}`} plain label={t(isOpen ? 'work.detailHide' : 'work.detailShow', { title: item.text })} onPress={() => toggleRow(key)}>
               <Text size="caption" dimColor>
                 {mark}
               </Text>
@@ -315,7 +319,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
         </Box>
         {isOpen &&
           opened(`open:${key}`, [
-            title !== item.text && said(`title:${key}`, item.text),
+            isCut && said(`title:${key}`, item.text),
             <Text key={`owner:${key}`} size="footnote" color={isKnown || !item.owner ? undefined : 'warning'} wrap="wrap">
               {`${itemCode(item.id)}　${text}`}
             </Text>,
@@ -651,5 +655,15 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       </Box>
     )
 
-  return { asks, draw: (hasWork: boolean) => [claimRow(), askBox(), ...(hasWork ? shown.map(section) : [])] }
+  /** Got ready in the background for the first time, half a minute or more: said, for the page is empty until then, and none of what needs the person. */
+  const { phase, project, upgrade, isHidden } = facts.setup
+  const isPreparing = phase === 'fetching' && !upgrade && !isHidden && !!self && !self.isScratch && !isAll && project === self.projectKey
+  const preparing = () =>
+    isPreparing && (
+      <Text key="setup:preparing" size="footnote" dimColor wrap="wrap">
+        {t('work.preparing')}
+      </Text>
+    )
+
+  return { asks, draw: (hasWork: boolean) => [claimRow(), askBox(), preparing(), ...(hasWork ? shown.map(section) : [])] }
 }
