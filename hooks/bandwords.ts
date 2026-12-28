@@ -10,6 +10,7 @@ import { t } from './messages'
 import type { MessageKey } from './messages'
 import { fmtK, genomeOf, moodOf, mutationOf, needOf, nextOf, stageName, traitsOf, vitalsOf } from './organism'
 import type { Growth } from './organism'
+import { isBatteryLow } from './power'
 import { isHeldBack, isUnderWay, needRank } from './progress'
 
 /** Words with the theme color they are in; none for the plain one. */
@@ -48,6 +49,7 @@ export function bandLines(items: CosmosInput['items'], asks: readonly { key: str
   const reply = waits.find(one => one.key.startsWith('ask:') && one.key !== 'ask:setup')
   if (reply) return { lead, title: reply.title, what: { text: '' } }
 
+  if (battery && isBatteryLow(battery)) return { lead, title: '', what: { text: t('band.batteryLow', { percent: battery.percent }), color: 'warning' } }
   const quota = limitsStill(usage, now).find(one => one.kind === 'five_hour')
   const left = quota ? Math.max(0, Math.min(100, 100 - quota.percent)) : 100
   if (left <= FOOD_LOW) return { lead, title: '', what: { text: left ? t('band.foodLow', { percent: left }) : t('band.foodOut'), color: 'warning' } }

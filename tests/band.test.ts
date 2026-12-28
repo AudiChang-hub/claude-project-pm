@@ -129,6 +129,27 @@ test('only what someone is at work on counts as in progress (T-179)', () => {
 })
 
 for (const lang of LANGS)
+  test(`a low battery is the second line when nothing waits, with power saving off too (T-179, ${lang})`, () => {
+    setLang(lang)
+    const second = (battery: Meter['battery'], more: Partial<Meter> = {}, asks: { key: string; title: string }[] = []) => {
+      const meter = meterAt({ battery, isSaving: false, isHeld: false, ...more })
+      const said = bandLines([work(1, 'started')], asks, conditionOf(meter, NOW), meter, NOW)
+
+      return said.title + said.what.text
+    }
+    const low = t('band.batteryLow', { percent: 42 })
+    expect(low).toContain('42%')
+    expect(second({ percent: 42, isPluggedIn: false })).toBe(low)
+    expect(second({ percent: 42, isPluggedIn: false }, { isSaving: true })).toBe(low)
+    // As the opened band has it: not on its way up, and not from the threshold on.
+    expect(second({ percent: 42, isPluggedIn: true })).toBe(t('band.nothing'))
+    expect(second({ percent: 50, isPluggedIn: false })).toBe(t('band.nothing'))
+    // One that asks comes first; a look that is too old says nothing of now.
+    expect(second({ percent: 42, isPluggedIn: false }, {}, [{ key: 'ask:s3', title: 'Acme?' }])).toBe('Acme?')
+    expect(second({ percent: 42, isPluggedIn: false }, { lookedAt: NOW - DAY })).toBe(t('band.nothing'))
+  })
+
+for (const lang of LANGS)
   test(`opened, it says how it has grown and how it is, in words (T-179, ${lang})`, () => {
     setLang(lang)
     const meter = meterAt({ limits: [{ kind: 'five_hour', percent: 90, resetsAt: NOW + HOUR }] })
