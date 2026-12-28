@@ -32,6 +32,8 @@ type World = {
   until?: Promise<void>
   fetched: { url: string; init: unknown }[]
   ran: string[]
+  /** Every program started, the reading of the battery too. */
+  started: string[]
   said: string[]
   copied: { text: string; surface: unknown }[]
   canCopy: boolean
@@ -42,7 +44,7 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), version: '1.2.0', answer: { status: 200, text: release('1.3.0') }, fetched: [], ran: [], said: [], copied: [], canCopy: true, saved: [], isConfigShut: false, ...given }
+  const w: World = { files: new Map(), store: new Map(), version: '1.2.0', answer: { status: 200, text: release('1.3.0') }, fetched: [], ran: [], started: [], said: [], copied: [], canCopy: true, saved: [], isConfigShut: false, ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '9.9.9', entries: [{ kind: 'text', project: KEY, at: NOW }] }))
@@ -121,6 +123,7 @@ function world(on: On, given: Partial<World> = {}): World {
     return { value: { status: w.answer.status, ok: w.answer.status === 200, headers: {}, text: w.answer.text } }
   })
   on('process.run', ($, e) => {
+    w.started.push(e.argv.join(' '))
     // The reading of the battery (T-159) is none of this.
     if (!/powershell\.exe$/i.test(e.argv[0]!)) w.ran.push(e.argv.join(' '))
 
@@ -373,6 +376,45 @@ for (const lang of ['zh-TW', 'en'] as const) {
     }
   })
 }
+
+// ── The whole mod, over a day of an open board ──
+
+/** What a day without the notice started and said: the measure for the day with it, which runs right after. */
+let without: Pick<World, 'started' | 'said'> | null = null
+for (const isDefault of [false, true]) {
+  const name = isDefault
+    ? 'with the options as they come, a day of an open board where nothing is to be done makes one connection, the question for the latest release; nothing is downloaded, and no program runs that would not without it'
+    : 'without the notice, the same day makes no connection at all'
+  kitTest(`T-169: ${name}`, { timeoutMs: 240_000, ...(isDefault ? {} : { options: { newVersionNotice: false } }) }, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    // Set up by the mod's own version, and the system's curl is there to be used.
+    const w = world(on, { files: new Map([['C:/Windows/System32/curl.exe', 'MZ']]) })
+    w.files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.2.0', entries: [{ kind: 'text', project: KEY, at: NOW }] }))
+    await $.session.start(START)
+    const ui = await paneOf($)
+    for (let hour = 0; hour < 24; hour++) await clock.advance(HOUR)
+    expect(w.fetched.map(one => one.url)).toEqual(isDefault ? [LATEST] : [])
+    expect(w.started.filter(line => /curl/i.test(line))).toEqual([])
+    expect(!!(await ui.find({ key: 'new-version' }))).toBe(isDefault)
+    // The board was at work all day: its rounds looked at the computer.
+    expect(w.started.length).toBeGreaterThan(10)
+    if (isDefault) expect({ started: w.started, said: w.said }).toEqual(without!)
+    else without = { started: w.started, said: w.said }
+    await ui.unmount()
+  })
+}
+
+kitTest('T-169: beside the card of an older core both are shown, the plugin’s own at the very top', { timeoutMs: 30_000 }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const w = world(on)
+  w.files.set('C:/home/.project-pm/install-log.json', JSON.stringify({ version: '1.1.0', entries: [{ kind: 'text', project: KEY, at: NOW }] }))
+  await $.session.start(START)
+  const ui = await paneOf($)
+  await pass(clock, 3)
+  expect((await partsOf(ui)).filter(key => ['new-version', 'header', 'setup'].includes(key))).toEqual(['new-version', 'header', 'setup'])
+  expect(await ui.find({ key: 'setup:apply' })).toBeDefined()
+  await ui.unmount()
+})
 
 // ── The round alone: projects, windows and days ──
 

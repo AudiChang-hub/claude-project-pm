@@ -229,7 +229,8 @@ const updates = (w: World) => w.runs.filter(argv => argv[1] === 'update').length
 
 for (const lang of ['zh-TW', 'en'] as const) {
   const isEn = lang === 'en'
-  const test = (name: string, isOn: boolean | undefined, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
+  // These count the automatic update's own connections: the notice of new versions (T-169), one more a day, is off.
+  const test = (name: string, isOn: boolean | undefined, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
   const words = isEn
     ? {
         upgraded: 'Updated by itself: this is v1.2.0 now. Sessions already open (this one too) use it once you reopen them, which /reload-plugins does not do; sessions you start from now on have it.',
@@ -1033,7 +1034,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   // ── What the second acceptance found (T-125) ──
 
   const isEn = lang === 'en'
-  const again = (name: string, autoUpdate: boolean, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, autoUpdate } }, body)
+  // The automatic update's own connections alone, as above: without the notice of new versions (T-169).
+  const again = (name: string, autoUpdate: boolean, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, autoUpdate } }, body)
   const texts = isEn
     ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated by itself: this is v1\.2\.0 now/, notes: 'Good to know:' }
     : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已自動更新，現在是 v1\.2\.0/, notes: '要注意：' }
