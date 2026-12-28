@@ -8,7 +8,7 @@ import { setLang } from '../../hooks/messages'
 import type { Lang } from '../../hooks/messages'
 import { setNewVersionNotice } from '../../hooks/newversion'
 import { ciWords } from '../../hooks/sessions'
-import { NO_METER } from '../../hooks/meter'
+import { NO_METER, modeNow, setPowerSaving } from '../../hooks/meter'
 import { NO_SETUP } from '../../hooks/setup'
 import type { AgentRecord, LedgerItem, Meter, Session, Setup, Track } from '../../types'
 import { toHtml } from './html'
@@ -147,12 +147,21 @@ function engineOf(state: State, version: string) {
   return engine
 }
 
+/** The switches of the pictures: the notice of new versions on; power saving on by itself, as on any computer whose battery was read (T-181), for the pictures show its charge. */
+export async function setSwitches() {
+  setNewVersionNotice(true)
+  setPowerSaving(undefined)
+  const computer = pretend({})
+  computer.w.store.set('powerTrack', [{ at: NOW, percent: 86, isPluggedIn: true }])
+  await modeNow(computer.$)
+}
+
 /** Every piece the pages show, in both languages: the three pages of the board, the band small and large, the rows of every state, and the band's alt text. */
 export async function drawAll(version: string) {
   const all: Record<string, Record<string, string>> = {}
   for (const lang of ['en', 'zh-TW'] as const) {
     setLang(lang)
-    setNewVersionNotice(true)
+    await setSwitches()
     const pane = async (more: object) => toHtml((await engineOf({ ...ordinary(lang), ...more }, version).pane({ bodyColumns: PANE_COLUMNS })).tree)
     const small = await engineOf(ordinary(lang), version).band({ bodyColumns: BAND_COLUMNS })
     const big = await engineOf({ ...ordinary(lang), isBandOpen: true }, version).band({ bodyColumns: BAND_COLUMNS })
