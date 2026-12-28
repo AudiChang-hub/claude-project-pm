@@ -138,6 +138,7 @@ Every status, how delivery is judged, development guidelines and what the mod ke
 | `/pm lang en` · `zh-TW` · `auto` | Board and PM language; `auto` follows your system. |
 | `/pm auto-update on` · `off` | Automatic updates of the core, for every project set up on this computer. |
 | `/pm power on` · `off` · `once` | Power-saving mode: on battery power below 50%, the PM starts no new work until 75%. `once` lets one through. |
+| `/pm new-version on` · `off` | The board's notice of a newer Project PM (see [Requirements](#requirements)). On by default. |
 | `/pm guidelines <file>` · `off` | Gives the PM and its sessions your development rules. |
 
 **Two boards.** Claude Code desktop: the board is the pane on the right (the image at the top). The web board shows the same work in your browser, for the CLI or a second screen:
@@ -166,6 +167,7 @@ In a terminal, the PM reads the board and tells you what needs you:
 - The Claude Code desktop app (mod, tested with 2.1.328; v1.2's one-click setup needs 2.1.328 or later), or Claude Code's CLI (core, tested with 2.1.326).
 - One-click setup downloads with your system's own `curl` (in Windows 10 and 11, macOS and most Linux).
 - It uses the OS `curl` because a mod's API can't write binary files. It asks GitHub for `SHA256SUMS` through Claude Code first, so your organization's network rules still apply, and it runs the program only after its SHA256 matches.
+- While a board is open, Project PM asks GitHub's public API (`api.github.com`) for the number of its latest release, at most once a day for the whole computer. When it is newer than yours, a card at the top of the board says so and shows how to update; it downloads nothing. The request holds no project content, account or token; like any request, it shows GitHub your internet address. To turn it off: `/pm new-version off`, or `project-pm.newVersionNotice` in `/config`. It is then never asked.
 - Optional: the [GitHub CLI](https://cli.github.com/), signed in, so the PM can check CI.
 - Agents that change files need a git repository. In the desktop app they run inside the PM's process, so restarting Claude Code interrupts them; the board marks them *interrupted*.
 

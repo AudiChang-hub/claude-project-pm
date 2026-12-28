@@ -433,6 +433,12 @@ export type Meter = {
   isReading: boolean
 }
 
+/** A newer version of this plugin is out (T-169, hooks/newversion.ts): `latest`, and `current`, the one in use. */
+export type NewVersion = { latest: string; current: string }
+
+/** Its update steps are open on the card: which of the two texts was copied last (null: neither yet), and whether that worked. */
+export type UpdateSteps = { copied: 'ask' | 'commands' | null; isCopied: boolean }
+
 /** Git no longer runs the push check init put in (T-107): no hook where it takes them from, or another program's, of which that cannot be told. */
 export type LostCheck = { state: 'missing'; folder: string } | { state: 'unsure'; file: string }
 
@@ -478,6 +484,10 @@ declare module 'claude-code' {
       autoUpdate: AutoUpdate | null
       /** The board's usage and power (T-159). */
       meter: Meter
+      /** A newer version of this plugin, to be told of at the top of the board (T-169); null for none. */
+      newVersion: NewVersion | null
+      /** How to update to it, open on that card; null while closed. */
+      updateSteps: UpdateSteps | null
     }
   }
 }

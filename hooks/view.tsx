@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Meter, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track } from '../types'
+import type { AgentRecord, AgentState, AutoUpdate, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, Meter, NewVersion, Notice, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Setup, Track, UpdateSteps } from '../types'
 import { agentName, agentStateText, markedAgents } from './agents'
 import { AGENT_STATUS, STATUS, agentTime, ago, backgroundOf, backgroundText, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, goneStatusText, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isGoneOpen, isHandedOff, itemCode, keyFile, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
@@ -18,6 +18,7 @@ import { lostCheckText } from './pushhook'
 import { openWebBoard } from './webboard'
 import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn, saveAutoUpdate } from './autoupdate'
+import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import { isAllPutBack } from './coreversion'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
@@ -58,6 +59,8 @@ const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {}
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 const autoUpdate = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
 const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
+const newVersion = atom({ plugin: 'project-pm', key: 'newVersion' } as const, null as NewVersion | null)
+const updateSteps = atom({ plugin: 'project-pm', key: 'updateSteps' } as const, null as UpdateSteps | null)
 
 /** An agent state's look, in the hues of the session statuses that mean the same (hooks/sessions.ts AGENT_STATUS). */
 const AGENT_LOOK = Object.fromEntries(
@@ -454,7 +457,7 @@ function paneModel(d: PaneInputs, view: Scope) {
 
 export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', RenderSurface>) {
   const els = $.ui.resolve(e)
-  const { Box, Text, Button } = els
+  const { Box, Text, Button, Link } = els
   const Svg = 'Svg' in els ? (els as unknown as { Svg: ElementConstructor<SvgProps> }).Svg : null
   const inputs = await readPaneInputs($)
   const { self, state, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
@@ -469,6 +472,8 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
   const setupNow = await read($, setup)
   const autoNow = await read($, autoUpdate)
   const noted = await read($, meter)
+  const news = await read($, newVersion)
+  const stepsNow = await read($, updateSteps)
   const usage = meterNow(noted, now)
 
   if (state.fetchedAt === 0 && !state.error) {
@@ -1137,6 +1142,70 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     )
   }
 
+  // ── A newer version of the plugin itself (T-169, newversion.ts) ──
+
+  const newVersionCard = () => {
+    if (!news) return null
+    const copyRow = (what: 'ask' | 'commands') => (
+      <Box key={`version:row-${what}`} flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center">
+        <Button key={`version:copy-${what}`} variant={what === 'ask' ? 'primary' : 'secondary'} label={t(what === 'ask' ? 'version.askCopy' : 'version.commandsCopy')} onPress={press => copySteps($, what, press.surface)} />
+        {stepsNow?.copied === what && (
+          <Text size="caption" color={stepsNow.isCopied ? 'success' : 'warning'} wrap="wrap">
+            {t(stepsNow.isCopied ? 'version.copied' : 'version.copyFailed')}
+          </Text>
+        )}
+      </Box>
+    )
+    /** One of the steps: what it is, how, and the text to take along, which stays there to be selected. */
+    const step = (key: string, title: string, how: string, what?: 'ask' | 'commands') => (
+      <Box key={key} flexDirection="column" rowGap="xs">
+        <Text size="footnote" weight="semibold" wrap="wrap">
+          {title}
+        </Text>
+        <Text size="footnote" wrap="wrap">
+          {how}
+        </Text>
+        {what && (
+          <Box key={`version:text-${what}`} flexDirection="column" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
+            <Text size="caption" mono={what === 'commands'} wrap="wrap">
+              {what === 'ask' ? updateAsk() : UPDATE_COMMANDS}
+            </Text>
+          </Box>
+        )}
+        {what && copyRow(what)}
+      </Box>
+    )
+
+    return (
+      <Box key="new-version" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="suggestion" paddingX="md" paddingY="sm" marginBottom="sm">
+        <Box flexDirection="column">
+          <Text weight="semibold" color="suggestion" wrap="wrap">
+            {t(stepsNow ? 'version.stepsTitle' : 'version.title', { latest: news.latest })}
+          </Text>
+          {!stepsNow && (
+            <Text size="footnote" wrap="wrap">
+              {t('version.text', { current: news.current })}
+            </Text>
+          )}
+        </Box>
+        {stepsNow && step('version:ask', t('version.askTitle'), t('version.askHow'), 'ask')}
+        {stepsNow && step('version:commands', t('version.commandsTitle'), t('version.commandsHow'), 'commands')}
+        {stepsNow && step('version:after', t('version.afterTitle'), t('version.after'))}
+        <Box flexDirection="row" flexWrap="wrap" columnGap="md" rowGap="xs" alignItems="center">
+          {!stepsNow && <Button key="version:how" variant="primary" label={t('version.how')} onPress={() => toggleUpdateSteps($, true)} />}
+          <Text size="footnote">
+            <Link href={releasePage(news.latest)}>{t('version.changes')}</Link>
+          </Text>
+          {stepsNow ? (
+            <Button key="version:close" plain dimColor label={t('version.close')} onPress={() => toggleUpdateSteps($, false)} />
+          ) : (
+            <Button key="version:hide" plain dimColor label={t('version.hide')} onPress={() => hideNewVersion($, news.latest)} />
+          )}
+        </Box>
+      </Box>
+    )
+  }
+
   // ── Usage and power (T-159), on the PM's own board ──
 
   /** The pane's width in CSS px, at the fewest a cell takes (sky.ts), less a card's borders and padding. */
@@ -1322,6 +1391,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
 
   return (
     <Box flexDirection="column" rowGap="xs">
+      {newVersionCard()}
       {header}
       {note && (
         <Box key="notice" borderStyle="round" borderColor={note.tone === 'bad' ? 'error' : 'success'} paddingX="sm" paddingY="xs" marginTop="sm">

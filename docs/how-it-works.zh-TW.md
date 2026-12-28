@@ -170,6 +170,7 @@ PM 自己呼叫 Agent 時，mod 會：
 | `/pm lang en`・`/pm lang zh-TW`・`/pm lang auto` | 立即切換看板、PM 與工具的語言，並存成 `language` 選項；`auto` 跟隨系統 |
 | `/pm auto-update on`・`/pm auto-update off` | 開啟或關閉這台電腦的核心自動更新（`autoUpdate` 選項）；不加參數會說明目前的狀態 |
 | `/pm power on`・`/pm power off`・`/pm power once` | 開啟或關閉這台電腦的省電模式（`powerSaving` 選項），或在暫停派工時放行一件新工作；不加參數會說明目前的狀態 |
+| `/pm new-version on`・`/pm new-version off` | 開啟或關閉這台電腦的 Project PM 新版提醒（`newVersionNotice` 選項，預設開啟；見下方〈Mod 自己會連到哪裡〉）；不加參數會說明目前的狀態 |
 | `/pm guidelines <檔案>`・`/pm guidelines off` | 設定或取消開發準則（見下方）；只打 `/pm guidelines` 會顯示目前用的檔案和讀不讀得到 |
 
 PM 有兩個專屬工具（不需要你自己呼叫）：
@@ -227,7 +228,10 @@ PM 有兩個專屬工具（不需要你自己呼叫）：
 - PM 輸入框上方那一列，把每個專案的生命體最後顯示到哪裡（階段，以及最後一件完成工作的能量何時流回）存在 `~/.claude/project-pm/organisms/<專案>-<hash>.json`，讓進化的那一刻只播一次。
 - 看板會把上一輪的結果（列出的 Session、它們的最後訊息、git 與 GitHub 的回答）存在 `~/.claude/project-pm/rounds/<session id>.json`，並用 `~/.claude/project-pm/transcripts.json` 記錄每份對話紀錄屬於哪個 Session，讓恢復的 Session 能立刻畫出看板。
 - 為了〈用量與耗能〉，PM 的看板開著時，它的 Session 會讀這個專案的對話紀錄（Claude Code 自己存在 `~/.claude/projects/` 的檔案）：每五分鐘一次，只讀上次之後新增的部分。統計存在 `~/.claude/project-pm/usage/<專案>-<hash>.json`：最近 7 天每小時的數字、訊息 id、Session 和 Agent 的 id、紀錄檔的檔名和工作項目編號，不含任何對話內容。
-- Mod 本身不會把資料傳到任何地方。Session 清單、紀錄讀取與封存，都是透過桌面版內建的工具完成。查 CI 與交付狀態時，會在該 Session 的資料夾以唯讀方式執行 `git` 與 `gh`（`git status` 不更新索引、`branch -r --contains`、`rev-parse`，不會 fetch），`gh` 會用你自己的登入向 GitHub 查詢，和你手動執行一樣。
+- **Mod 自己會連到哪裡**：只有 GitHub，而且不會送出你的資料：沒有專案內容、帳號或 token。和任何連線一樣，GitHub 會看到你的網路位址。
+  - *有沒有新版的 Project PM*：看板開著時，向 `https://api.github.com/repos/AudiChang-hub/claude-project-pm/releases/latest` 問最新的版本號。不管有幾個專案、幾個 Session，整台電腦一天最多一次，沒問到也算一次。比你用的外掛新時，看板最上面會出現卡片，告訴你怎麼更新。它只提醒，不會下載或執行任何東西。沒有新版、離線、被公司的網路規定擋下，或 GitHub 的次數用完時，什麼都不顯示。按「這版不再提醒」，這台電腦就不再提醒那一版。輸入 `/pm new-version off`，或改 `/config` 的 `project-pm.newVersionNotice`，就會關閉，之後完全不問。上次問的時間和答案、你不要再提醒的版本，以及你有沒有關閉它，都只存在這台電腦上。
+  - *核心的程式*：用來設定專案（在從沒設定過的 git 專案打開看板，就會開始下載）或更新專案，見下文和[需求](../README.zh-TW.md#需求)。
+- Session 清單、紀錄讀取與封存，都是透過桌面版內建的工具完成。查 CI 與交付狀態時，會在該 Session 的資料夾以唯讀方式執行 `git` 與 `gh`（`git status` 不更新索引、`branch -r --contains`、`rev-parse`，不會 fetch），`gh` 會用你自己的登入向 GitHub 查詢，和你手動執行一樣。
 - 有 PM 的專案，其他 Session 每一輪會收到一段簡短指示和 `report` 工具：回報工作狀態，或在收尾加一行交付宣告（見〈交付怎麼判斷〉）。它們回報或結束一輪時，會傳一行只寫自己 id 的更新給 PM。其他專案的 Session 不會收到任何指示。
 - Mod 安裝前就開著的 Session 沒有追蹤紀錄，看板只會顯示它們最後一則訊息。
 - PM 的 `board`／`ledger` 工具被引擎移除時（執行 `/reload-plugins` 後，或 Mod 資料夾有變動、執行 `/board` 這類指令時被重新載入），會在 PM 的下一輪（下一則訊息或通知叫醒）重新註冊，PM 閒置時也會在 30 秒內補回，不必重開 Session。

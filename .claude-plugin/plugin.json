@@ -32,6 +32,12 @@
       "description": "On: a project already set up by an older core gets this mod's version by itself. It is downloaded from GitHub in the background, checked by SHA256 and applied while the project is idle; anything you have not agreed to before is asked first. Off (the default): nothing is downloaded or applied until you press Update. /pm auto-update on|off sets it too.",
       "default": false
     },
+    "newVersionNotice": {
+      "type": "boolean",
+      "title": "Notice of new versions",
+      "description": "On (the default): while a board is open, Project PM asks GitHub's public API at most once a day on this computer for the number of its latest release, and the board says when it is newer than yours. Nothing of yours is sent, and nothing is downloaded. Off: it never asks. /pm new-version on|off sets it too.",
+      "default": true
+    },
     "powerSaving": {
       "type": "boolean",
       "title": "Power-saving mode",

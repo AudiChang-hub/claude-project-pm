@@ -57,6 +57,7 @@ import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
+import { NOTICE_ROW, changeNewVersionNotice, newVersionRound, newVersionRowChanged, setNewVersionNotice } from './newversion'
 import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
@@ -258,6 +259,9 @@ async function start($: EngineInterface) {
   $.clock.every(POLL_MS, () => void pushCheckRound($).catch(err => $.ui.log(`project-pm: push check: ${reason(err)}`)))
   // Usage and power, on its own clock too: the first reading of the records takes a while (meter.ts).
   $.clock.every(POLL_MS, () => void meterRound($).catch(() => undefined))
+  // A newer version of the plugin itself (newversion.ts): said quietly, or not at all. What is known already comes first.
+  $.clock.every(POLL_MS, () => void newVersionRound($, true).catch(() => undefined))
+  $.clock.after(1_000, () => void newVersionRound($, false).catch(() => undefined))
   void dropHoldWhenOff($).catch(() => undefined)
   void clearLeftPrograms($).catch(() => undefined)
   $.clock.after(800, () => void meterRound($).catch(() => undefined))
@@ -277,6 +281,7 @@ export const register: Register = (on, options) => {
   setThresholds(options.context)
   setAutoUpdate(options.autoUpdate)
   setPowerSaving(options.powerSaving)
+  setNewVersionNotice(options.newVersionNotice)
 
   on('session.start', async ($, e, next) => {
     await start($)
@@ -532,6 +537,14 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
+  // The notice of new versions turned on in /config, after /pm new-version off kept it off in the store (newversion.ts).
+  on('config.set', { key: NOTICE_ROW }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined) await newVersionRowChanged($, result.value).catch(() => undefined)
+
+    return result
+  }).catch(($, e, next) => next(e))
+
   // The PM's start_session: a hand-over the app would not start is kept for the person's next message (quota.ts). In
   // power-saving mode a new session waits while the battery is low (meter.ts); a hand-over among them is kept too.
   on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
@@ -684,6 +697,8 @@ export const register: Register = (on, options) => {
     if (auto) return { text: await changeAutoUpdate($, auto[1] ?? '') }
     const power = /^\s*(?:power|省電)(?:\s+(\S+))?\s*$/i.exec(e.args)
     if (power) return { text: await changePower($, power[1] ?? '') }
+    const version = /^\s*(?:new-?version|新版提醒)(?:\s+(\S+))?\s*$/i.exec(e.args)
+    if (version) return { text: await changeNewVersionNotice($, version[1] ?? '') }
     const { text, isDone } = await claim($)
     const self = await read($, me)
     if (!isDone || !self?.isPm) return { text }
@@ -711,6 +726,7 @@ export const register: Register = (on, options) => {
     await openBoard($, self)
     // As the poll's round: nowhere to report once this copy of the module is gone.
     void refresh($, true).catch(() => undefined)
+    void newVersionRound($, false).catch(() => undefined)
 
     return { text: t('command.boardOpened') }
   })

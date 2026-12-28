@@ -138,6 +138,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 | `/pm lang en`・`zh-TW`・`auto` | 看板和 PM 的語言；`auto` 跟隨系統 |
 | `/pm auto-update on`・`off` | 核心的自動更新，這台電腦上已設定的專案都適用 |
 | `/pm power on`・`off`・`once` | 省電模式：沒接電源而且電量低於 50% 時，PM 先不派新工作，充到 75% 恢復；`once` 放行一件 |
+| `/pm new-version on`・`off` | 看板上的 Project PM 新版提醒（見[需求](#需求)），預設開啟 |
 | `/pm guidelines <檔案>`・`off` | 讓 PM 和各 Session 遵守你的開發準則 |
 
 **兩種看板。** Claude Code 桌面版：看板在右側面板（最上面那張）。網頁看板在瀏覽器裡顯示同一份工作，給 CLI 或第二個螢幕用：
@@ -166,6 +167,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 - Claude Code 桌面版（Mod，已在 2.1.328 測試；v1.2 的一鍵設定需要 2.1.328 以上），或 Claude Code 的 CLI（核心，已在 2.1.326 測試）。
 - 一鍵設定用系統內建的 `curl` 下載（Windows 10 和 11、macOS、大部分的 Linux 都有）。
 - 用系統的 `curl` 是因為 Mod 的 API 不能寫二進位檔。它會先透過 Claude Code 向 GitHub 取 `SHA256SUMS`，所以公司的網路規定一樣有效；SHA256 核對相符後才會執行程式。
+- 看板開著時，Project PM 會向 GitHub 的公開 API（`api.github.com`）問最新一版的版本號，整台電腦一天最多一次。比你用的新，看板最上面才會出現提醒和更新的做法；它不會下載任何東西。這個請求不含專案內容、帳號或 token；和任何連線一樣，GitHub 會看到你的網路位址。要關閉：輸入 `/pm new-version off`，或改 `/config` 的 `project-pm.newVersionNotice`；關閉後完全不問。
 - 選用：已登入的 [GitHub CLI](https://cli.github.com/)，讓 PM 能查 CI。
 - 會改檔案的 Agent 需要 git repo。在桌面版，Agent 跑在 PM 的程序裡，重開 Claude Code 會中斷它們，看板會標成「已中斷」。
 
