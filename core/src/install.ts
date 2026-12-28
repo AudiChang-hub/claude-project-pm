@@ -1393,7 +1393,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         // the old one. Where a session runs it too, it stays as above, which is no reason to open a note.
         const scheduled = isSelf ? deleteAfterExit(aside, ie.env, { show: false }) : null
         if (!scheduled) return ct(isSelf ? 'uninstall.deleteByHand' : 'uninstall.programInUse', said)
-        rmSync(scheduled.note, { force: true })
+        discard(scheduled.note)
 
         return ct('uninstall.deleteLater', said)
       }
@@ -2203,6 +2203,15 @@ function isInside(file: string, folder: string): boolean {
   return !!rel && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+/** Deletes a file of ours in the temp folder; one another program holds (an antivirus, say) is left there, which is no reason to fail (T-168). */
+function discard(file: string) {
+  try {
+    rmSync(file, { force: true })
+  } catch {
+    // Left in the temp folder.
+  }
+}
+
 /**
  * Windows: deletes `file` (and its folder, when empty) once this program ends, from a hidden cmd that outlives it: it
  * tries once a second, `tries` times, and if the file is still there then, opens a note that says so. Only ever a file
@@ -2232,8 +2241,8 @@ export function deleteAfterExit(file: string, env: NodeJS.ProcessEnv, { tries = 
 
     return { script, note }
   } catch {
-    rmSync(script, { force: true })
-    rmSync(note, { force: true })
+    discard(script)
+    discard(note)
 
     return null
   }

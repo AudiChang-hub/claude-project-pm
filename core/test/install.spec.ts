@@ -3046,6 +3046,26 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
       assert.deepEqual((await readLog(w.env)).entries, [])
     })
 
+    test('the note no one is to open is held by another program: that is no failure of the removal (T-168)', { timeout: 120_000 }, async () => {
+      // Stands in for an antivirus that looks into the new file: the program is told that it cannot delete it.
+      const { ran, out, scripts } = uninstallItself(changed(`const fs = require('node:fs')
+const { rmSync } = fs
+fs.rmSync = (file, ...more) => {
+  if (/project-pm-delete-.*\\.txt$/.test(String(file))) throw Object.assign(new Error('EBUSY: acme'), { code: 'EBUSY' })
+  return rmSync(file, ...more)
+}
+require('node:module').syncBuiltinESMExports()
+`))
+      try {
+        assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+        assert.deepEqual(out, { undone: 1, notes: [ct('uninstall.deleteLater', { file: basename(file), folder: bin })], failed: [] })
+        assert.deepEqual((await readLog(w.env)).entries, [])
+      } finally {
+        assert.ok(await until(() => !scripts().length, 20_000), 'it is still trying, or the note was left behind')
+      }
+      assert.ok(!existsSync(bin))
+    })
+
     test('it cannot be renamed either: a failure that stays recorded, nothing deletes it later, and the next try takes it away', { timeout: 120_000 }, async () => {
       // Another program has it open, and lets nobody rename or delete it meanwhile.
       const holder = await start(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', "$held = [IO.File]::Open($env:ACME_FILE, 'Open', 'Read', 'Read'); 'held'; Start-Sleep 100"], { ...w.env, ACME_FILE: file })
