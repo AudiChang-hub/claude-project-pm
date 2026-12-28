@@ -118,6 +118,8 @@ const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {}
 
 export const MGMT = 'ccd_session_mgmt'
 export const STARTER = 'ccd_session'
+/** The desktop app's server that shows a chat beside this one. */
+const WINDOWS = 'ccd_window'
 export const PANE = 'project-pm'
 export const POLL_MS = 30_000
 export const STUCK_MS = 20_000
@@ -2243,6 +2245,13 @@ export async function startPmSession($: EngineInterface) {
   } finally {
     await update($, busy, () => null)
   }
+}
+
+/** 去回覆: the chat that waits for the person opens beside this one; where the app cannot, it is said where to find it. */
+export async function openChat($: EngineInterface, id: string, name: string) {
+  const isOpen = await $.mcp.call(WINDOWS, 'open_session_in', { session_id: id, target: 'split' }).then(result => !result.isError, () => false)
+  if (isOpen) await unsay($, 'reply')
+  else await say($, 'reply', 'bad', t('ask.notOpened', { name }))
 }
 
 export async function dismissBand($: EngineInterface) {

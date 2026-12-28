@@ -9,6 +9,7 @@ import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, c
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
 import { progressOf } from './progress'
+import type { Progress } from './progress'
 import type { GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
@@ -187,5 +188,10 @@ export function paneModel(d: PaneInputs, view: Scope) {
     ratio: hasRatio ? ratio : null,
   }
 
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput }
+  /** How far along an open item is, and its step (progress.ts): the same as the creature's organs say. */
+  const progressOfItem = (item: LedgerItem, project: Project): Progress =>
+    cosmosInput.items.find(one => one.uid === `${project.key}:${item.id}`)?.progress ?? { percent: 0, step: 'unassigned' }
+
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem }
 }
+export type PaneModel = ReturnType<typeof paneModel>

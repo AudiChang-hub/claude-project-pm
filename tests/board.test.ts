@@ -1,0 +1,399 @@
+// The board in three pages (T-179): work, usage, settings; and what a press came to, said once and gone once it stands
+// otherwise (T-178). Drawn from its own code over a pretended engine (acme.ts). Made-up Acme data only.
+import { expect, test } from 'claude-code/testing'
+
+import type { AutoUpdate, Meter, NewVersion, Notice, Setup } from '../types'
+import { setAutoUpdate } from '../hooks/autoupdate'
+import { MESSAGES, setLang, t } from '../hooks/messages'
+import { closeNotice, say, unsay } from '../hooks/notice'
+import { needRank } from '../hooks/progress'
+import { NO_SETUP } from '../hooks/setup'
+import { KEY, MINUTE, NOW, PATH, acmeState, agent, every, item, pretend, report, textOf, track } from './acme'
+
+const LANGS = ['zh-TW', 'en'] as const
+const SURFACES = ['desktop', 'terminal'] as const
+const setupAt = (more: Partial<Setup>): Setup => ({ ...NO_SETUP, project: KEY, ...more })
+type State = ReturnType<typeof acmeState>
+const projectOf = (state: State) => (state.projects as Record<string, { ledger: ReturnType<typeof item>[]; pmId: string | null }>)[KEY]!
+
+// ── The three pages ──
+
+for (const surface of SURFACES)
+  test(`each page has its own, and every page the project, its progress and the way to the others (T-179, ${surface})`, async () => {
+    setLang('zh-TW')
+    const p = pretend()
+    const parts = { work: ['asks', `item:${KEY}:10`, 'fold:waiting', 'fold:others'], usage: ['usage', 'usage:five_hour', 'usage:battery', 'shares'], settings: ['settings', 'setup:auto', 'power:switch', 'version:switch', 'web:open', 'setup:remove'] }
+    for (const tab of ['work', 'usage', 'settings'] as const) {
+      await (await p.pane({ surface })).press(`tab:${tab}`)
+      const pane = await p.pane({ surface })
+      for (const [page, keys] of Object.entries(parts)) for (const key of keys) expect(`${tab} ${key} ${pane.has(key)}`).toBe(`${tab} ${key} ${page === tab}`)
+      expect(pane.words()).toContain('Acme Storefront')
+      expect(pane.words('kpi')).toBe('46%完成 6 / 13 項')
+      for (const key of ['scope:all', 'tab:work', 'tab:usage', 'tab:settings', 'refresh']) expect(pane.has(key)).toBe(true)
+      expect(pane.words('footer')).toContain('剛剛')
+    }
+  })
+
+test('a page that is not known, and folds that are not a list, are read as at first (T-179)', async () => {
+  for (const [paneTab, openFolds] of [[undefined, undefined], ['agents', null], [3, 'waiting'], [null, { waiting: true }]]) {
+    const p = pretend({ ...acmeState(), paneTab, openFolds, openRow: 7, isBandOpen: 'yes' })
+    const pane = await p.pane()
+    expect([pane.has('asks'), pane.has('fold:waiting'), pane.has(`item:${KEY}:12`)]).toEqual([true, true, false])
+    await pane.press('fold:waiting')
+    expect((await p.pane()).has(`item:${KEY}:12`)).toBe(true)
+    expect((await p.band()).words('band:toggle') + String((await p.band()).find('band:toggle')?.props?.label)).toContain(t('band.open'))
+  }
+})
+
+test('each open item is one row; those not started, and the other chats, stay folded with their count (T-179)', async () => {
+  setLang('zh-TW')
+  const p = pretend()
+  const pane = await p.pane()
+  expect(pane.keys('item:')).toEqual([7, 10, 9, 8, 11].map(id => `item:${KEY}:${id}`))
+  expect(pane.words(`item:${KEY}:10`)).toBe('修正結帳稅額四捨五入50%驗收沒過・6 分鐘前▸')
+  expect(pane.words('fold:waiting')).toContain('還沒開始')
+  expect(pane.words('fold:waiting')).toContain('2')
+  expect(pane.words('fold:others')).toContain('3 個已結束')
+  // What it owes to its row alone is not on the page while the row is closed.
+  for (const words of ['補上兩件商品的測試', '4.1', '兩件商品時少一元', 'archive']) expect(pane.words()).not.toContain(words)
+  await pane.press('fold:waiting')
+  const open = await p.pane()
+  expect(open.keys('item:').slice(5)).toEqual([12, 13].map(id => `item:${KEY}:${id}`))
+  // One not started has no percent and no bar.
+  expect(open.words(`item:${KEY}:12`)).toBe('商品頁的尺寸表還沒開始▸')
+  await open.press('fold:others')
+  const all = await p.pane()
+  for (const id of ['s_old', 's_older']) expect([all.has(`ended:${id}`), all.has(`archive:${id}`)]).toEqual([true, true])
+  // No item and no chat is on the page twice.
+  const keys = [...all.keys('item:'), ...all.keys('ended:'), ...all.keys('other:')]
+  expect(new Set(keys).size).toBe(keys.length)
+  expect(all.keys('ended:').some(key => ['s_ask', 's_tax'].some(id => key.endsWith(id)))).toBe(false)
+})
+
+test('a row opens to its owner, step, QA, usage and files, and closes the one before it (T-179)', async () => {
+  setLang('zh-TW')
+  const p = pretend()
+  await (await p.pane()).press(`ledger:${KEY}:10`)
+  const first = await p.pane()
+  const opened = first.words(`open:${KEY}:10`)
+  for (const words of ['T-10', '結帳稅額', '▸ 補上兩件商品的測試', '步驟', '兩件商品時少一元']) expect(opened).toContain(words)
+  expect(first.has('archive:s_tax')).toBe(true)
+  await first.press(`ledger:${KEY}:11`)
+  const second = await p.pane()
+  expect([second.has(`open:${KEY}:10`), second.has(`open:${KEY}:11`)]).toEqual([false, true])
+  expect(second.words(`open:${KEY}:11`)).toContain('41k')
+  await second.press(`ledger:${KEY}:11`)
+  expect((await p.pane()).has(`open:${KEY}:11`)).toBe(false)
+})
+
+test('the others that run, wait, failed or have something left are said beside their count (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  state.agents = [agent('x1', '看退貨規則', null), agent('x2', '問運費', null, { state: 'decide', result: '運費要含稅嗎？' }), agent('x3', '找舊圖', null, { state: 'failed' })]
+  const words = (await pretend(state).pane()).words('fold:others')
+  for (const said of [t('work.running', { n: 1 }), t('work.asking', { n: 1 }), t('work.failed', { n: 1 })]) expect(words).toContain(said)
+})
+
+test('all projects: one part for each, set out alike, and no part of setup (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  const other = '/work/Acme Warehouse'
+  const sessions = state.sessions as { list: object[] }
+  sessions.list.push({ id: 's_wh', title: '盤點', cwd: other, isRunning: false, lastActivityAt: new Date(NOW - 9 * MINUTE).toISOString(), isPinned: false, hasOpenPr: false })
+  const p = pretend(state)
+  await (await p.pane()).press('scope:all')
+  const pane = await p.pane()
+  expect(pane.keys('project:').length).toBe(2)
+  expect(pane.keys('section:').length).toBe(2)
+  expect(pane.has('scope:project')).toBe(true)
+  await pane.press('tab:settings')
+  const settings = await p.pane()
+  expect([settings.has('setup:remove'), settings.has('setup:auto'), settings.words().includes(t('settings.onlyProject'))]).toEqual([false, true, true])
+  await settings.press('tab:usage')
+  expect((await p.pane()).words()).toContain(t('usage.onlyProject'))
+})
+
+// ── What needs the person ──
+
+test('with nothing that needs the person there is no box for it (T-179)', async () => {
+  const state = acmeState()
+  projectOf(state).ledger = [item(1, '訂單匯出', 'agent:a11')]
+  ;(state.sessions as { list: { id: string }[] }).list = (state.sessions as { list: { id: string }[] }).list.filter(one => one.id !== 's_ask')
+  const pane = await pretend(state).pane()
+  expect(pane.has('asks')).toBe(false)
+  expect(pane.words()).not.toContain(t('ask.title'))
+})
+
+test('a waiting chat is there with its question, its work and the way to answer (T-179)', async () => {
+  setLang('zh-TW')
+  const p = pretend()
+  const pane = await p.pane()
+  expect(pane.words('ask:s_ask')).toBe('舊的優惠券欄位，這次就刪掉，還是先保留？T-07 停用 v1 優惠券欄位')
+  await pane.press('reply:s_ask')
+  expect(p.w.calls).toEqual([{ server: 'ccd_window', tool: 'open_session_in', args: { session_id: 's_ask', target: 'split' } }])
+  expect(p.get('notice') ?? null).toBe(null)
+  // Where the app does not open it, where to find it is said; and once it does, that goes.
+  p.w.isAppWilling = false
+  await (await p.pane()).press('reply:s_ask')
+  expect((await p.pane()).words('notice')).toContain('優惠券欄位')
+  p.w.isAppWilling = true
+  await (await p.pane()).press('reply:s_ask')
+  expect((await p.pane()).has('notice')).toBe(false)
+})
+
+test('an agent that waits is answered through the PM: its first words are put in the message box (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  state.agents = [agent('a11', 'T-11 補上圖片替代文字', 11, { state: 'decide', result: '裝飾用的圖片也要寫嗎？' })]
+  const p = pretend(state)
+  const pane = await p.pane()
+  expect(pane.words('ask:agent:a11')).toContain('裝飾用的圖片也要寫嗎？')
+  await pane.press('reply:agent:a11')
+  expect(p.w.fills.length).toBe(1)
+  expect(p.w.fills[0]).toContain('補上圖片替代文字')
+})
+
+const SETUPS: [string, Partial<Setup>, string][] = [
+  ['not set up', { phase: 'ready', changes: ['Acme change'] }, 'ask.setup'],
+  ['setup failed', { phase: 'failed', error: 'offline' }, 'ask.setupFailed'],
+  ['an update to agree to', { phase: 'ready', upgrade: { from: '1.10.0', to: '1.11.0' }, asks: ['Acme: a file of yours'] }, 'ask.updateAsk'],
+  ['an update failed', { phase: 'failed', error: 'init', upgrade: { from: '1.10.0', to: '1.11.0' } }, 'ask.updateFailed'],
+]
+for (const [name, setup, title] of SETUPS)
+  test(`setup, ${name}: one row that leads to the settings page and changes nothing by itself (T-179)`, async () => {
+    setLang('zh-TW')
+    const p = pretend({ ...acmeState(), setup: setupAt(setup) })
+    const pane = await p.pane()
+    expect(pane.words('ask:setup')).toContain(t(title as 'ask.setup', { to: '1.11.0' }))
+    expect(pane.has('setup:apply')).toBe(false)
+    await pane.press('ask:setup-open')
+    expect(p.get('setup')).toEqual(setupAt(setup))
+    expect((await p.pane()).has('setup')).toBe(true)
+  })
+
+test('no 設定 without the list of what would be changed above it, on any page (T-179)', async () => {
+  setLang('zh-TW')
+  const changes = ['Acme change 1', 'Acme change 2']
+  const p = pretend({ ...acmeState(), setup: setupAt({ phase: 'ready', changes }) })
+  for (const tab of ['work', 'usage', 'settings']) {
+    p.put('paneTab', tab)
+    const pane = await p.pane()
+    const at = pane.all.findIndex(one => one.props?.key === 'setup:apply')
+    expect(`${tab} ${at >= 0}`).toBe(`${tab} ${tab === 'settings'}`)
+    if (at >= 0) for (const change of changes) expect(pane.all.slice(0, at).some(one => textOf(one.children).includes(change))).toBe(true)
+  }
+  // Put off, it can be looked at again from the same page, list and all.
+  p.put('setup', setupAt({ phase: 'ready', changes, isHidden: true }))
+  const hidden = await p.pane()
+  expect([hidden.has('setup:apply'), hidden.has('setup:show')]).toEqual([false, true])
+  await hidden.press('setup:show')
+  expect((await p.pane()).words('setup')).toContain('Acme change 2')
+})
+
+test('held power, a lost push check, a damaged file and a newer version each have their row (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  const held: Meter = { ...(state.meter as Meter), battery: { percent: 42, isPluggedIn: false }, isSaving: true, isHeld: true }
+  Object.assign(state, { meter: held, lostChecks: { [KEY]: { state: 'missing', folder: '.husky' } }, troubles: { [KEY]: { blocked: null, damaged: [{ file: 'acme.json', used: 'acme.json.bak', kept: 'acme.json.damaged', isMods: true }] } }, newVersion: { latest: '1.12.0', current: '1.11.0' } satisfies NewVersion })
+  const p = pretend(state)
+  const pane = await p.pane()
+  for (const key of ['ask:s_ask', 'power:held', 'power:pass', `trouble:${KEY}:push-check`, 'trouble:acme.json.damaged', 'new-version', 'version:hide']) expect(`${key} ${pane.has(key)}`).toBe(`${key} true`)
+  expect(pane.words('h:asks')).toContain('5')
+  // The steps are read only once asked for.
+  expect(pane.has('version:copy-ask')).toBe(false)
+  await pane.press('version:how')
+  const steps = await p.pane()
+  expect([steps.has('version:copy-ask'), steps.has('version:copy-commands')]).toEqual([true, true])
+  // The other pages say how many there are, and the usage page why work is held.
+  await steps.press('tab:usage')
+  const usage = await p.pane()
+  expect(usage.words('tab:work')).toContain('5')
+  expect(usage.words('usage:held')).toContain(t('power.heldTitle'))
+})
+
+test('with no PM, being it is offered at the very top (T-179)', async () => {
+  const state = acmeState()
+  projectOf(state).pmId = null
+  state.me = { ...(state.me as object), id: 's_letter', isPm: false }
+  const pane = await pretend(state).pane()
+  const at = (key: string) => pane.all.findIndex(one => one.props?.key === key)
+  expect(at('claim')).toBeGreaterThan(at('tab:settings'))
+  expect(at('claim')).toBeLessThan(at('asks'))
+  expect((await pretend().pane()).has('claim')).toBe(false)
+})
+
+// ── What cannot be read, and what is not there yet ──
+
+for (const surface of SURFACES)
+  test(`data that cannot be read is said in red above the pages, on each of them (T-179, ${surface})`, async () => {
+    for (const tab of ['work', 'usage', 'settings', 'unknown']) {
+      const p = pretend({ ...acmeState(), paneTab: tab, troubles: { [KEY]: { blocked: { why: 'closed', file: 'acme.json', reason: 'EBUSY' }, damaged: [] } } })
+      const pane = await p.pane({ surface })
+      const box = pane.find(`trouble:${KEY}:blocked`)
+      expect(box?.props?.borderColor).toBe('error')
+      expect(textOf(box)).toContain('acme.json')
+      expect(pane.all.indexOf(box!)).toBeLessThan(pane.all.indexOf(pane.find('tabs')!))
+    }
+  })
+
+test('a project whose work cannot be read is not said to have none (T-113, T-179)', async () => {
+  setLang('zh-TW')
+  const p = pretend({ ...acmeState(), projects: {}, troubles: { [KEY]: { blocked: { why: 'damaged', files: ['acme.json'] }, damaged: [] } } })
+  const words = (await p.pane()).words()
+  for (const none of ['work.empty', 'work.none', 'pane.noItems'] as const) expect(words).not.toContain(t(none))
+  expect(words).toContain(t('work.unread'))
+})
+
+test('before the chats are read, and where they cannot be, no item is drawn, and the other pages still work (T-179)', async () => {
+  setLang('zh-TW')
+  for (const sessions of [{ list: [], fetchedAt: 0, error: null }, { list: [], fetchedAt: 0, error: 'the app did not answer' }]) {
+    const p = pretend({ ...acmeState(), sessions })
+    const pane = await p.pane()
+    expect(pane.keys('item:')).toEqual([])
+    expect(pane.words()).toContain(sessions.error ?? t('pane.syncing'))
+    await pane.press('tab:settings')
+    const settings = await p.pane()
+    expect(settings.has('power:switch')).toBe(true)
+    if (sessions.error) expect(settings.words('unread')).toContain(sessions.error)
+  }
+})
+
+test('an empty project says so in words (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  projectOf(state).ledger = []
+  Object.assign(state, { agents: [], sessions: { list: [], fetchedAt: NOW, error: null }, tracks: {} })
+  const pane = await pretend(state).pane()
+  expect(pane.words()).toContain(t('work.empty'))
+  expect(pane.words('kpi')).toBe(`—${t('pane.noItems')}`)
+  expect([pane.has('asks'), pane.has('fold:waiting')]).toEqual([false, false])
+})
+
+// ── Confirming ──
+
+test('automatic updates are turned on only after what they do was read, and off with one press (T-179)', async () => {
+  setLang('zh-TW')
+  setAutoUpdate(false)
+  const p = pretend({ ...acmeState(), paneTab: 'settings' })
+  await (await p.pane()).press('setup:auto')
+  const asked = await p.pane()
+  expect(asked.words('setup-auto-ask')).toContain(t('auto.ask'))
+  expect(p.w.store.size).toBe(0)
+  await asked.press('setup:auto-no')
+  expect((await p.pane()).has('setup-auto-ask')).toBe(false)
+  await (await p.pane()).press('setup:auto')
+  await (await p.pane()).press('setup:auto-yes')
+  const on = await p.pane()
+  expect(on.words('notice')).toContain(t('auto.turnedOn'))
+  expect(String(on.find('setup:auto')?.props?.label)).toContain(t('settings.on'))
+  await on.press('setup:auto')
+  const off = await p.pane()
+  expect(String(off.find('setup:auto')?.props?.label)).toContain(t('settings.off'))
+  expect(off.words('notice')).toContain(t('auto.turnedOff'))
+})
+
+test('taking it out of the project is asked once more, at the bottom of the page (T-179)', async () => {
+  setLang('zh-TW')
+  const p = pretend({ ...acmeState(), paneTab: 'settings' })
+  const pane = await p.pane()
+  const at = (key: string) => pane.all.findIndex(one => one.props?.key === key)
+  for (const key of ['setup:auto', 'power:switch', 'version:switch', 'web:open']) expect(at('setup:remove')).toBeGreaterThan(at(key))
+  expect(pane.words()).toContain('v1.11.0')
+  await pane.press('setup:remove')
+  const asked = await p.pane()
+  expect(asked.words()).toContain(t('setup.removeAsk'))
+  expect(asked.has('setup:remove-yes')).toBe(true)
+  expect((p.get('setup') as Setup).phase).toBe('set')
+  await asked.press('setup:remove-no')
+  expect((await p.pane()).has('setup:remove-yes')).toBe(false)
+})
+
+// ── What a press came to (T-178) ──
+
+const SWITCHES = [
+  { key: 'setup:auto', on: ['setup:auto', 'setup:auto-yes'], topic: 'option:autoUpdate' },
+  { key: 'power:switch', on: ['power:switch'], topic: 'option:powerSaving' },
+  { key: 'version:switch', on: ['version:switch'], topic: 'option:newVersionNotice' },
+]
+for (const one of SWITCHES)
+  test(`${one.key}: that it was not saved goes once it is, whichever way it was saved (T-178)`, async () => {
+    setLang('zh-TW')
+    const p = pretend({ ...acmeState(), paneTab: 'settings' })
+    const label = async () => String((await p.pane()).find(one.key)?.props?.label)
+    // Off first, from wherever the test before left it.
+    if ((await label()).includes(t('settings.on'))) await (await p.pane()).press(one.key)
+    await closeNotice(p.$)
+    p.w.isStoreOpen = false
+    for (const key of one.on) await (await p.pane()).press(key)
+    const failed = await p.pane()
+    expect(failed.find('notice')?.props?.borderColor).toBe('error')
+    expect((p.get('notice') as Notice).topic).toBe(one.topic)
+    expect(await label()).toContain(t('settings.off'))
+    p.w.isStoreOpen = true
+    for (const key of one.on) await (await p.pane()).press(key)
+    const saved = await p.pane()
+    expect(await label()).toContain(t('settings.on'))
+    expect(saved.find('notice')?.props?.borderColor).toBe('success')
+    // The same failure, then saved by the command instead: nothing of it is left.
+    await say(p.$, one.topic, 'bad', 'Acme: not saved')
+    await (await p.pane()).press(one.key)
+    expect((p.get('notice') as Notice | null)?.text ?? '').not.toContain('Acme')
+  })
+
+test('a success of one thing leaves what another failed at; a notice can be closed on every page (T-178)', async () => {
+  const p = pretend()
+  await say(p.$, 'web', 'bad', 'Acme: the browser did not open')
+  await unsay(p.$, 'option:powerSaving')
+  for (const tab of ['work', 'usage', 'settings']) {
+    p.put('paneTab', tab)
+    const pane = await p.pane()
+    expect(pane.words('notice')).toContain('did not open')
+    expect(pane.all.indexOf(pane.find('notice')!)).toBeGreaterThan(pane.all.indexOf(pane.find('tabs')!))
+    expect(pane.has('notice:close')).toBe(true)
+  }
+  await (await p.pane()).press('notice:close')
+  expect((await p.pane()).has('notice')).toBe(false)
+  // One an older mod left has no topic: closed like any other.
+  p.put('notice', { tone: 'bad', text: 'old' })
+  await (await p.pane()).press('notice:close')
+  expect(p.get('notice')).toBe(null)
+})
+
+// ── Words ──
+
+for (const lang of LANGS)
+  test(`what needs the person comes first, in words, on both surfaces; every step has its word (T-179, ${lang})`, async () => {
+    setLang(lang)
+    const steps = Object.keys(MESSAGES['zh-TW']).filter(key => key.startsWith('work.step.')).map(key => key.slice('work.step.'.length))
+    for (const step of steps) expect([typeof t(`work.step.${step}` as 'work.step.asking'), typeof needRank(step as 'asking')]).toEqual(['string', 'number'])
+    expect(steps.length).toBe(15)
+    for (const surface of SURFACES) {
+      const pane = await pretend().pane({ surface })
+      expect(pane.all.indexOf(pane.find('asks')!)).toBeLessThan(pane.all.indexOf(pane.find(`item:${KEY}:7`)!))
+      expect(every(pane.tree).some(one => one.type === 'Svg')).toBe(surface === 'desktop')
+      // A picture's words are said beside it: nothing is in a picture alone.
+      for (const one of pane.all.filter(each => each.type === 'Button')) expect(`${one.props?.key} ${!!(one.props?.label || textOf(one.children))}`).toBe(`${one.props?.key} true`)
+    }
+  })
+
+test('a chat of its own, asking, has no button to open itself (T-179)', async () => {
+  setLang('zh-TW')
+  const state = acmeState()
+  ;(state.tracks as Record<string, unknown>).local_pm = track('local_pm', 'PM', 1, { ...report('waiting_user', '要發布嗎', 1), ask: '要發布 1.2.0 嗎？' })
+  const pane = await pretend(state).pane()
+  expect(pane.words('ask:local_pm')).toContain('要發布 1.2.0 嗎？')
+  expect(pane.has('reply:local_pm')).toBe(false)
+  expect(PATH).toContain('Acme')
+})
+
+test('an automatic update at work needs no one; stopped, it does (T-179)', async () => {
+  setLang('zh-TW')
+  setAutoUpdate(true)
+  const base: AutoUpdate = { project: KEY, from: '1.10.0', to: '1.11.0', state: 'waiting', at: NOW, error: null, lines: [], tries: 0, nextAt: 0, bytes: null }
+  const upgrade = { from: '1.10.0', to: '1.11.0' }
+  for (const [state, doesAsk] of [['waiting', false], ['ask', true], ['failed', true]] as const) {
+    const pane = await pretend({ ...acmeState(), setup: setupAt({ phase: 'ready', upgrade }), autoUpdate: { ...base, state } }).pane()
+    expect(`${state} ${pane.has('ask:setup')}`).toBe(`${state} ${doesAsk}`)
+  }
+  setAutoUpdate(false)
+})
