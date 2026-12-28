@@ -1392,7 +1392,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
         // This very one ends in a moment, and is deleted then by its new name alone: a program that is set up meanwhile has
         // the old one. Where a session runs it too, it stays as above, which is no reason to open a note.
         const scheduled = isSelf ? deleteAfterExit(aside, ie.env, { show: false }) : null
-        if (!scheduled) return ct('uninstall.programInUse', said)
+        if (!scheduled) return ct(isSelf ? 'uninstall.deleteByHand' : 'uninstall.programInUse', said)
         rmSync(scheduled.note, { force: true })
 
         return ct('uninstall.deleteLater', said)
@@ -2224,6 +2224,10 @@ export function deleteAfterExit(file: string, env: NodeJS.ProcessEnv, { tries = 
     // as the script's, nor a ".", relative or empty entry on PATH (T-39 QA8, QA9).
     noProgramsFromCurrentFolder()
     const child = spawn(systemCmd(), ['/d', '/s', '/c', line], { cwd: tmpdir(), env: { ...childEnv(), ...named }, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
+    // Why it could not be started comes as an event, later, and one nobody listens for ends this program (T-168): that it
+    // was not is known now, by its having no number.
+    child.on('error', () => {})
+    if (child.pid === undefined) throw new Error('cmd.exe did not start')
     child.unref()
 
     return { script, note }

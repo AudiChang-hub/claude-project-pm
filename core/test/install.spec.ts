@@ -2804,6 +2804,24 @@ describe('deleting the running program once it ends (T-37 QA2 2)', () => {
     }
   })
 
+  test('Windows\' own cmd.exe is not to be found: nothing is scheduled or left behind, and nothing is thrown, later either (T-168)', onWindows, async () => {
+    const bin = paths(w.env).bin
+    mkdirSync(bin, { recursive: true })
+    const file = join(bin, 'project-pm-1.0.0.exe')
+    writeFileSync(file, 'Acme')
+    const root = process.env.SystemRoot
+    process.env.SystemRoot = w.root
+    try {
+      assert.equal(deleteAfterExit(file, w.env, { show: false }), null)
+      // That a program could not be started is said in an event, after the call.
+      await new Promise(done => setTimeout(done, 100))
+    } finally {
+      process.env.SystemRoot = root
+    }
+    assert.ok(existsSync(file))
+    assert.deepEqual(readdirSync(tmpdir()).filter(name => name.startsWith(`project-pm-delete-${process.pid}-`)), [])
+  })
+
   test('when it never can, it stops trying and says so', onWindows, async () => {
     const { file } = runFromBin(60)
     const scheduled = deleteAfterExit(file, w.env, { tries: 2, show: false })
@@ -2944,13 +2962,20 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
     }
     const stop = () => Promise.all(running.splice(0).map(child => new Promise<void>(done => (child.exitCode === null ? child.once('exit', () => done()) && child.kill() : done()))))
     /** Runs uninstall by the program in the bin folder; `scripts` is what the run has left in the temp folder to delete a file with. */
-    const uninstallItself = () => {
-      const ran = spawnSync(file, serverCommand('uninstall', '--yes', '--json').args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en' }, encoding: 'utf8', windowsHide: true, timeout: 120_000 })
+    const uninstallItself = (extra: NodeJS.ProcessEnv = {}) => {
+      const ran = spawnSync(file, serverCommand('uninstall', '--yes', '--json').args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en', ...extra }, encoding: 'utf8', windowsHide: true, timeout: 120_000 })
       const scripts = () => readdirSync(tmpdir()).filter(name => name.startsWith(`project-pm-delete-${ran.pid}-`))
 
       return { ran, out: JSON.parse(ran.stdout.trim() || '{}') as { undone: number; notes: string[]; failed: string[] }, scripts }
     }
     const ASIDE = /^project-pm-\d+\.\d+\.\d+\.exe\.old-[0-9a-f]{8}$/
+    /** The environment in which the program runs `code` as it starts: Windows' own state there is made up by it. */
+    const changed = (code: string): NodeJS.ProcessEnv => {
+      const script = join(w.root, 'acme-changed.cjs')
+      writeFileSync(script, code)
+
+      return { NODE_OPTIONS: `--require "${script.replace(/\\/g, '/')}"` }
+    }
 
     beforeEach(async () => {
       file = binPath(w.env)
@@ -3008,6 +3033,17 @@ describe('init and uninstall --json, for the desktop mod\'s one-click setup (T-5
         assert.ok(await until(() => !scripts().length, 20_000), 'it is still trying')
       }
       assert.ok(!existsSync(bin))
+    })
+
+    test('what deletes it later cannot be started: setup is removed all the same, and the note says so and what to do, not that a session uses it (T-168)', { timeout: 120_000 }, async () => {
+      const { ran, out, scripts } = uninstallItself(changed('process.env.SystemRoot = process.env.windir = __dirname\n'))
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+      const left = inBin()
+      assert.equal(left.length, 1, left.join())
+      assert.match(left[0]!, ASIDE)
+      assert.deepEqual(out, { undone: 1, notes: [ct('uninstall.deleteByHand', { file: basename(file), folder: bin })], failed: [] })
+      assert.deepEqual(scripts(), [])
+      assert.deepEqual((await readLog(w.env)).entries, [])
     })
 
     test('it cannot be renamed either: a failure that stays recorded, nothing deletes it later, and the next try takes it away', { timeout: 120_000 }, async () => {
