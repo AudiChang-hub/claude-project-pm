@@ -106,7 +106,7 @@ Step by step, and what to do when Windows or macOS warns you (those steps are no
 ⁶ On the board's **Usage** page, in the PM's chat; the web board does not have it. A figure your computer or account does not give is left out. Power-saving mode needs a battery and is off until you turn it on, on the **Settings** page.
 ⁷ Of the plugin itself, under *Needs you* on the board's **Work** page. On by default, with a switch on **Settings**: it asks GitHub for the latest version number at most once a day, and downloads nothing.
 
-As of v1.11.0. Updated with every release.
+As of v1.12.0. Updated with every release.
 
 ## What the PM guards
 
