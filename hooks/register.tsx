@@ -81,9 +81,9 @@ async function changeContext($: EngineInterface, args: string): Promise<string> 
   const parsed = parseThresholds(args)
   if ('show' in parsed || 'error' in parsed) return t('context.usage', { now: thresholdsWords(getThresholds()) })
   const value = 'set' in parsed ? thresholdsWords(parsed.set) : ''
-  setThresholds(value)
   const failure = await saveOption($, 'context', value)
   if (failure !== null) return t('context.notSaved', { reason: failure })
+  setThresholds(value)
   const now = getThresholds()
   const words = { handoff: thresholdsWords(now).split(' ')[0]!, compact: thresholdsWords(now).split(' ')[1]! }
 
@@ -155,9 +155,9 @@ async function changeGuidelines($: EngineInterface, wanted: string): Promise<str
 
     return t('guidelines.usage', { now })
   }
-  guidelinesOption = value
   const failure = await saveOption($, 'guidelines', value)
   if (failure !== null) return t('guidelines.notSaved', { reason: failure })
+  guidelinesOption = value
   if (!value) return t('guidelines.off')
   const found = await readGuidelines($, value, projectPath)
   const text = t('guidelines.set', { file: found?.file ?? value })

@@ -121,8 +121,8 @@ function world(on: On, given: Partial<World> = {}): World {
   })
   on('config.set', ($, e) => {
     if (w.deny) return { deny: w.deny }
-    if (w.locked?.has(e.key)) return { deny: 'set by your organization' }
     if (w.isSetBroken) throw new Error('EIO')
+    if (w.locked?.has(e.key)) return { deny: 'set by your organization' }
     if (!w.rows?.has(e.key)) throw new Error(`project-pm: $.config.set: no /config row with key ${e.key} ($.config.list names them)`)
     w.rows.set(e.key, e.value)
 
@@ -641,7 +641,43 @@ for (const { name, ask, type, on: off, off: on } of cases.filter(one => one.valu
     await terminal.menu(name, true)
     expect(atChange).toBe(false)
   })
+
+  for (const held of [true, false]) {
+    test(`${name}: a row an organization holds ${held ? 'on' : 'off'} counts, whatever the store keeps, and a change is said not to be saved`, { [name]: held }, async ($, on_) => {
+      const clock = mock.clock(on_, { now: NOW })
+      const w = world(on_, { rows: new Map([[row, held]]), locked: new Set([row]), store: new Map([[key, !held]]), platform: name === 'powerSaving' ? 'linux' : 'windows' })
+      await $.session.start(START)
+      expect(await pm($, ask)).toMatch(held ? on : off)
+      expect(await isAtWork($, w, clock)).toBe(held)
+      const said = await pm($, held ? type : type.replace('off', 'on'))
+      expect(said).toMatch(REFUSAL)
+      expect(said).toContain('set by your organization')
+      // The store is as it was: it says what the desktop app goes by.
+      expect([w.rows!.get(row), w.store.get(key)]).toEqual([held, !held])
+      expect(await pm($, ask)).toMatch(held ? on : off)
+    })
+  }
 }
+
+test('a text an organization holds counts over the store’s', { context: '150k 250k' }, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  world(on, { rows: new Map([['project-pm.context', '150k 250k']]), locked: new Set(['project-pm.context']), store: new Map([['option.context', '400k 500k']]) })
+  await $.session.start(START)
+  expect(await pm($, 'context')).toMatch(/150k 250k/)
+  expect(await pm($, 'context 300k 400k')).toMatch(REFUSAL)
+  expect(await pm($, 'context')).toMatch(/150k 250k/)
+})
+
+test('a row an organization holds and that cannot be set at all is said to be held, not to be tried again', { guidelines: RULES }, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const w = world(on, { rows: new Map([['project-pm.guidelines', RULES]]), locked: new Set(['project-pm.guidelines']), isSetBroken: true })
+  await $.session.start(START)
+  const said = await pm($, 'guidelines off')
+  expect(said).toMatch(REFUSAL)
+  expect(said).toMatch(/organization holds this setting/)
+  expect(await pm($, 'guidelines')).toContain(RULES)
+  expect(w.store.has('option.guidelines')).toBe(false)
+})
 
 kitTest('T-170: with the options as they come, nothing is kept in the store for them, and the board downloads nothing', { timeoutMs: 60_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })

@@ -1,8 +1,9 @@
 // The options of plugin.json (`userConfig`): where a change of one is saved, and what the person last said (T-170).
 // `/config` holds them where it lists them. The desktop app lists no plugin's option there, and `$.config.set` refuses
 // each ("no /config row with key …"), so the mod's own store then keeps the value: one for every project and window of
-// this computer. What the store holds goes before what the mod was loaded with. The person's settings.json is never
-// written to.
+// this computer. What the store holds goes before what the mod was loaded with. A row an organization holds (`isLocked`)
+// goes before both. That is known only where the row is listed: the desktop app shows no lock, and a value it keeps in
+// the store counts there even against the organization's. The person's settings.json is never written to.
 
 import type { EngineInterface } from 'claude-code'
 
@@ -34,14 +35,15 @@ export async function keepsOptions($: EngineInterface): Promise<boolean> {
   return (await $.store.keys().catch(() => [keyOf('language')])).some(key => key.startsWith('option.'))
 }
 
-/** What is saved of a switch, and where: the store's word goes before the `/config` row's. */
-export type SavedSwitch = { by: 'store' | 'row'; isOn: boolean }
+/** What is saved of a switch, and where: a row an organization holds, else the store's word, else the `/config` row's. */
+export type SavedSwitch = { by: 'lock' | 'store' | 'row'; isOn: boolean }
 
-/** Null where neither says anything: a row that is not listed, or cannot be told. Rejects where the store cannot be read. */
+/** Null where nothing says anything: a row that is not listed, or cannot be told. Rejects where the store cannot be read and would count. */
 export async function savedSwitch($: EngineInterface, name: OptionName): Promise<SavedSwitch | null> {
+  const row = (await $.config.list().catch(() => [])).find(one => one.key === rowOf(name))
+  if (row?.isLocked) return { by: 'lock', isOn: row.value === true }
   const kept = await keptOption($, name)
   if (kept !== undefined) return { by: 'store', isOn: kept === true }
-  const row = (await $.config.list().catch(() => [])).find(one => one.key === rowOf(name))
 
   return row ? { by: 'row', isOn: row.value === true } : null
 }
@@ -159,14 +161,25 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
 
 /**
  * Saves an option: null, or why it was not, in words for the person. `/config` is asked first, always: another plugin's
- * refusal, or an organization's, comes from there and is never got round. Only where it fails and lists no such row is
- * the store used.
+ * refusal comes from there and is never got round, nor an organization's where the row is listed. Only where it fails
+ * and lists no such row is the store used: the desktop app, which does not say whether an organization holds the option.
  */
 export async function saveOption($: EngineInterface, name: OptionName, value: OptionValue): Promise<string | null> {
   const rows = await $.config.list().catch(() => null)
-  const isListed = !!rows?.some(one => one.key === rowOf(name))
+  const row = rows?.find(one => one.key === rowOf(name))
+  const isListed = !!row
   const save = () => $.config.set({ key: rowOf(name), value })
   let result: Answer
+  if (row?.isLocked) {
+    // The engine's to refuse, in its own words. The store is left alone: it does not count here.
+    try {
+      return (await save()).deny || null
+    } catch (err) {
+      logWhy($, name, err)
+
+      return t('option.locked')
+    }
+  }
   try {
     result = isListed ? await withRow($, name, value, save) : await save()
   } catch (err) {
@@ -203,6 +216,8 @@ export async function saveOption($: EngineInterface, name: OptionName, value: Op
 
 /** A change made in the `/config` menu, on its way to `value` (the `config.set` hook): the store goes along with it, unless it is refused. */
 export async function menuSaves<T extends Answer>($: EngineInterface, name: OptionName, save: () => Promise<T>, value: unknown): Promise<T | { deny: string; value?: undefined }> {
+  const row = (await $.config.list().catch(() => [])).find(one => one.key === rowOf(name))
+  if (row?.isLocked) return save()
   let hasBegun = false
   try {
     return await withRow($, name, value, () => ((hasBegun = true), save()))
@@ -218,11 +233,16 @@ export async function menuSaves<T extends Answer>($: EngineInterface, name: Opti
 /** What this copy of the module last saw in the store. */
 const seen = new Map<OptionName, OptionValue>()
 
-/** What the store keeps of `names` and this copy has not seen yet: at the start, all of it; then what another window saved. */
+/**
+ * What the store keeps of `names` and this copy has not seen yet: at the start, all of it; then what another window
+ * saved. One an organization holds is as its row says.
+ */
 export async function newlyKept($: EngineInterface, names: readonly OptionName[]): Promise<[OptionName, OptionValue][]> {
   const found: [OptionName, OptionValue][] = []
+  const rows = await $.config.list().catch(() => [])
   for (const name of names) {
-    const kept = await keptOption($, name).catch(() => undefined)
+    const lock = rows.find(one => one.key === rowOf(name) && one.isLocked)
+    const kept = lock ? (typeof lock.value === 'string' ? lock.value : undefined) : await keptOption($, name).catch(() => undefined)
     if (kept === undefined || seen.get(name) === kept) continue
     seen.set(name, kept)
     found.push([name, kept])

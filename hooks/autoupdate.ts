@@ -71,8 +71,8 @@ export const isAutoUpdateOn = () => isOn && !isOffElsewhere && !isStoreUnread
 
 /**
  * Whether it is on now, by what is saved: another window may have changed it since this copy was loaded. Asked before
- * each download and right before an update is applied. The store's word goes before the `/config` row's (options.ts);
- * one that cannot be read counts as off until it can. Without either it stays at what this copy was loaded with. An
+ * each download and right before an update is applied. The store's word goes before the `/config` row's, unless an
+ * organization holds the row (options.ts); a store that cannot be read counts as off until it can. Without either it stays at what this copy was loaded with. An
  * update the core is at already is not stopped.
  */
 export async function isStillOn($: EngineInterface): Promise<boolean> {
@@ -92,7 +92,7 @@ export async function isStillOn($: EngineInterface): Promise<boolean> {
     return isAutoUpdateOn()
   }
   // A row alone turns nothing on that was off as this copy was loaded; what the store said is taken back by it both ways.
-  if (saved.isOn && !isAutoUpdateOn() && (saved.by === 'store' || isByStore)) setAutoUpdate(true)
+  if (saved.isOn && !isAutoUpdateOn() && (saved.by !== 'row' || isByStore)) setAutoUpdate(true)
   isOffElsewhere = !saved.isOn
   isByStore = saved.by === 'store'
 

@@ -91,7 +91,7 @@ export async function modeNow($: EngineInterface): Promise<boolean> {
   const wasOn = isPowerSavingOn()
   const saved = await savedSwitch($, 'powerSaving').catch(() => null)
   // What the store said is taken back by the row both ways; else a row alone turns nothing on.
-  if (saved && (saved.by === 'store' || isByStore)) setPowerSaving(saved.isOn)
+  if (saved && (saved.by !== 'row' || isByStore)) setPowerSaving(saved.isOn)
   else if (saved) isOffElsewhere = !saved.isOn
   if (saved) isByStore = saved.by === 'store'
   if (wasOn && !isPowerSavingOn()) await modeChanged($)
