@@ -10,7 +10,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [1.12.0] - 2026-12-28
 
 ### Added
-- A switch for the notice of new versions on the board's *Settings* page. Until now only `/pm new-version` turned it off or on (T-179)
+- A switch for the notice of new versions on the board's *Settings* page. Until now the board had no switch for it, only `/pm new-version` and the plugin's own options (T-179)
 - Two lines of words beside the creature say how much is in progress, how much waits on you, and the one thing that matters most now; with nothing waiting on you, also that the computer's battery or your 5-hour quota is low (T-179)
 - Each message on the board about something you pressed has a **Close** button (T-178)
 
