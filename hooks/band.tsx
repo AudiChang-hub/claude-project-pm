@@ -1,6 +1,6 @@
 // The band above the prompt: the project's creature on the PM's own session, and "no PM yet" on another one.
 
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
 import type { Me, ProjectFile, ProjectTrouble } from '../types'
@@ -15,12 +15,16 @@ import { bandWidth } from './sky'
 import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
+import { bandLines, bodyRows } from './bandwords'
+import { FILL, barSvg, partsOf } from './paneparts'
+import { readWorkFacts, workPage } from './workpage'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
 const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
+const isBandOpen = atom({ plugin: 'project-pm', key: 'isBandOpen' } as const, false)
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
 
@@ -57,10 +61,23 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
 
 // ── The band ──
 
+/** The percent's bar, drawn at its own size. */
+const BAR_CELLS = 10
+const BAR_W = 86
+/** The names of the opened creature's rows, in cells: the longest is 'Stamina'. */
+const ROW_NAME = 7
+/** From this wide (px) the opened creature has its words beside it; narrower, below it. */
+const BESIDE_AT = 580
+/** The opened creature's own width. */
+const BIG_W = 330
+/** From this many cells the percent stands at the right of the two lines; narrower, under them. */
+const RIGHT_AT = 56
+
 /**
- * The PM's band (T-88, T-92): its project as a creature above the prompt, as wide as the conversation, live; the person
- * collapses it with the band's own [-]. Only where the surface draws an Svg, and once the sessions were read; one that
- * draws none has its body in words alone (bodyWords, T-160), and nothing where nothing of it can be read.
+ * The PM's band (T-88, T-92, T-179): its project as a small creature beside two lines of words, with how much of the
+ * work is done; 展開 shows it large, with how it has grown and how it is. The person collapses it all with the band's own
+ * [-]. Only where the surface draws an Svg, and once the sessions were read; one that draws none has its body in words
+ * alone (bodyWords, T-160), and nothing where nothing of it can be read.
  */
 async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
   const els = $.ui.resolve(e)
@@ -74,7 +91,8 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   }
   const inputs = await readPaneInputs($)
   if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
-  const { cosmosInput } = paneModel(inputs, 'project')
+  const model = paneModel(inputs, 'project')
+  const { cosmosInput } = model
   const key = inputs.self.projectKey
   const file = inputs.files[key]
   if (!file) return pass()
@@ -82,10 +100,14 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const growth = growthOf(file.ledger, file.releases, inputs.myAgents.map(a => a.id), file.agentMarks ?? [], now)
   const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
   const { evolve, pulse } = await onceOf($, key, growth, now, done)
-  const width = bandWidth(e.props.bodyColumns)
+  const isBig = (await read($, isBandOpen)) === true
+  // Between the card's borders and its own room; the narrowest band is narrower than a picture of all in one was.
+  const width = Math.min(bandWidth(e.props.bodyColumns), Math.floor(e.props.bodyColumns * 7.2)) - 24
+  const isBeside = width >= BESIDE_AT
   const condition = conditionOf(noted, now)
   const draw = (age: (at: number) => number) =>
-    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, width, {
+    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, isBeside ? BIG_W : width, {
+      view: isBig ? 'big' : 'small',
       evolve: evolve && { from: evolve.from, age: age(evolve.at) },
       pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
       condition,
@@ -95,13 +117,97 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.source}`
   if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
   const leaf = bandDrawn.leaf
-  const { Box } = els
+  const { Box, Text, Button } = els
+  const facts = await readWorkFacts($, now)
+  // What the board's 要你處理 holds, so that both say the same.
+  const { asks } = workPage($, partsOf($, e), inputs, model, facts)
+  const { lead, title, what } = bandLines(cosmosInput.items, asks, condition, noted, now)
+  const percent = model.hasRatio ? Math.round(model.ratio * 100) : null
+  const isRight = e.props.bodyColumns >= RIGHT_AT
 
-  return (
-    <Box key="pm:sky" flexDirection="row" justifyContent="center">
-      <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+  const picture = <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+  const lines = (
+    <Box key="band:lines" flexDirection="column" flexGrow={1} flexShrink={1}>
+      <Text key="band:lead" weight="semibold" wrap="wrap">
+        {lead.map((one, i) => (
+          <Text key={`band:lead:${i}`} color={one.color}>
+            {one.text}
+          </Text>
+        ))}
+      </Text>
+      <Box key="band:what" flexDirection="row">
+        {title && (
+          <Box flexShrink={1}>
+            <Text size="footnote" wrap="truncate-end">
+              {title}
+            </Text>
+          </Box>
+        )}
+        {what.text && (
+          <Box flexShrink={title ? 0 : 1}>
+            <Text size="footnote" color={what.color} wrap={title ? 'truncate-end' : 'wrap'}>
+              {what.text}
+            </Text>
+          </Box>
+        )}
+      </Box>
     </Box>
   )
+  const progress = (
+    <Box key="band:done" flexDirection={isRight ? 'column' : 'row'} flexShrink={0} alignItems={isRight ? 'flex-end' : 'center'} columnGap="sm" rowGap="xs">
+      <Text tabular>
+        <Text weight="semibold">{percent === null ? '—' : `${percent}%`}</Text>
+        <Text size="footnote" dimColor>{` ${t('band.done')}`}</Text>
+      </Text>
+      {isRight && <Svg key="band:bar" source={barSvg(percent ?? 0, FILL.quota.hex, BAR_CELLS)} alt="" width={BAR_W} height={6} />}
+      <Button key="band:toggle" plain dimColor label={`${t(isBig ? 'band.close' : 'band.open')} ${isBig ? '▴' : '▾'}`} onPress={() => update($, isBandOpen, () => !isBig)} />
+    </Box>
+  )
+  const head = (
+    <Box key="band:head" flexDirection={isRight ? 'row' : 'column'} alignItems={isRight ? 'center' : 'flex-start'} columnGap="md" rowGap="xs" flexGrow={1} flexShrink={1}>
+      {lines}
+      {progress}
+    </Box>
+  )
+  const card = (children: unknown) => (
+    <Box key="pm:sky" flexDirection="row" alignItems="center" columnGap="md" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
+      {children as never}
+    </Box>
+  )
+  if (!isBig) return card([picture, head])
+
+  const about = (
+    <Box key="band:about" flexDirection="column">
+      {bodyRows(cosmosInput, growth, key, condition).map(one => (
+        <Box key={`band:${one.key}`} flexDirection="row" columnGap="sm">
+          <Box width={ROW_NAME} flexShrink={0}>
+            <Text size="footnote" dimColor>
+              {one.name}
+            </Text>
+          </Box>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text size="footnote" color={one.color} wrap="wrap">
+              {one.text}
+            </Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  )
+  const words = (
+    <Box key="band:words" flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1}>
+      {head}
+      {about}
+    </Box>
+  )
+
+  return card(isBeside ? [picture, words] : [
+    <Box key="band:stack" flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1}>
+      {head}
+      {picture}
+      {about}
+    </Box>,
+  ])
 }
 
 /** Each figure's theme color while all is well; one that is low, or hot, is amber. */
