@@ -820,7 +820,8 @@ for (const one of SWITCHES)
         expect(await windowOf(w, w.rows ? { rows: w.rows } : {}).says(one.name, wanted)).toBe(null)
         await pass(clock, MINUTE)
         // A row turned on elsewhere holds once the engine loads the mod anew with it, as it does: until then nothing here is turned on.
-        const isNow = surface === 'terminal' && wanted ? 'off' : how
+        // Power saving holds at once in every open window (T-181).
+        const isNow = surface === 'terminal' && wanted && one.name !== 'powerSaving' ? 'off' : how
         expect(await label(ui)).toBe(isNow)
         if (isNow === how) expect(await ui.find({ key: 'notice' })).toBeUndefined()
         await ui.unmount()

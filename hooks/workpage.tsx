@@ -21,7 +21,7 @@ import { lostCheckText } from './pushhook'
 import { compactedLine, contextLine } from './context'
 import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, letOnePass } from './meter'
-import { meterNow } from './condition'
+import { heldWords, meterNow } from './condition'
 import { NO_SETUP } from './setup'
 import { HOLD_BELOW } from './power'
 import { isAutoUpdateOn } from './autoupdate'
@@ -499,7 +499,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       {
         key: 'power:held',
         title: t(usage.battery && usage.battery.percent >= HOLD_BELOW ? 'power.heldStill' : 'power.heldTitle'),
-        sub: t(usage.passedAt !== null ? 'power.passing' : 'power.heldText'),
+        sub: heldWords(usage),
         actions: usage.passedAt === null ? [<Button key="power:pass" variant="secondary" label={t('power.pass')} onPress={() => letOnePass($)} />] : [],
       },
     ]

@@ -2,7 +2,7 @@
 // system's own tools say it, and the power-saving mode's rule. Pure: meter.ts runs the commands. What cannot be read is
 // null, never 0; and no system says how many watts a program draws, so nothing here claims it.
 
-/** Power-saving mode holds new dispatches below this charge (percent) while the computer is not plugged in … */
+/** Power-saving mode holds new dispatches below this charge (percent) while the computer is not plugged in, or loses charge though it is (T-181) … */
 export const HOLD_BELOW = 50
 /** … and lets them go again from this charge on. */
 export const RESUME_AT = 75
@@ -174,18 +174,121 @@ export const isRecent = (at: number | null, now: number): boolean => at !== null
 
 /**
  * Whether a charge is one to warn of, on the board and in the band alike: below HOLD_BELOW, unless the computer is
- * plugged in, for then it is on its way up.
+ * plugged in and does not lose charge all the same.
  */
-export const isBatteryLow = (battery: Battery): boolean => battery.percent < HOLD_BELOW && battery.isPluggedIn !== true
+export const isBatteryLow = (battery: Battery, trend: Trend | null = null): boolean => battery.percent < HOLD_BELOW && (battery.isPluggedIn !== true || trend?.kind === 'falling')
 
 /**
  * Whether new dispatches are held after a look at the battery, `wasHeld` before it (a hold still counting: isRecent).
- * The hold begins below HOLD_BELOW and only while the computer is known not to be plugged in; it ends at RESUME_AT:
- * plugging in does not end it by itself, for a computer at work may take more than its charger gives. Plugged in and
- * never held, any charge will do.
+ * The hold begins below HOLD_BELOW, while the computer is known not to be plugged in or its charge falls whatever the
+ * plug says (T-181); it ends at RESUME_AT: plugging in does not end it by itself, for a computer at work may take more
+ * than its charger gives. Plugged in, never held and not known to fall, any charge will do: the supply keeps up.
  */
-export function holdAfter(wasHeld: boolean, battery: Battery): boolean {
+export function holdAfter(wasHeld: boolean, battery: Battery, isFalling = false): boolean {
   if (battery.percent >= RESUME_AT) return false
 
-  return wasHeld || (battery.percent < HOLD_BELOW && battery.isPluggedIn === false)
+  return wasHeld || (battery.percent < HOLD_BELOW && (battery.isPluggedIn === false || isFalling))
+}
+
+// ── Which way the charge goes (T-181) ──
+//
+// A supply too weak for the work lets the charge fall while the system says that it charges. So the charge itself is
+// followed: a few readings are kept (meter.ts), and what they say is told here.
+
+/** One reading that is kept. */
+export type Charge = Battery & { at: number }
+/** Which way the charge went over the last `minutes`, and by how many percent of a full battery (`change`, below 0: down). */
+export type Trend = { kind: 'falling' | 'rising' | 'steady'; change: number; minutes: number }
+
+const MINUTE = 60_000
+/** A fall or a rise is this much, over this long at least; as measured, 9% in 32 minutes, it is known after some 11. */
+const MOVE = 3
+const MOVE_MS = 10 * MINUTE
+/** A charge that keeps within this much for this long is steady; no more than this is looked back on, where there are enough readings. */
+const STEADY = 2
+const BACK_MS = 30 * MINUTE
+/** Two readings further apart say nothing of what went on between them: the computer slept, or nobody looked. */
+const GAP_MS = 60 * MINUTE
+/** Fewer readings make no trend: one of them may be wrong. */
+const ENOUGH = 3
+/** More than this between two readings is no battery's doing, but a wrong one: so many percent, and so many more a minute. */
+const isJump = (a: Charge, b: Charge) => Math.abs(a.percent - b.percent) > 5 + (1.5 * Math.abs(b.at - a.at)) / MINUTE
+
+/** The readings without those that jump away from the ones before and after. Two that agree on the new charge are believed. */
+function withoutJumps(list: readonly Charge[]): Charge[] {
+  let kept: Charge[] = []
+  list.forEach((one, i) => {
+    const before = kept.at(-1)
+    if (!before || !isJump(before, one)) kept.push(one)
+    else if (list[i + 1] && !isJump(one, list[i + 1]!)) kept = [one]
+  })
+
+  return kept
+}
+
+/** The readings that speak of now, up to the last: with the plug as it is, and no long gap. One wrong word on the plug is passed over. */
+function runOf(list: readonly Charge[]): Charge[] {
+  const last = list.at(-1)!
+  const run = [last]
+  for (let i = list.length - 2; i >= 0; i--) {
+    let one = list[i]!
+    if (one.isPluggedIn !== last.isPluggedIn) {
+      one = list[--i]!
+      if (!one || one.isPluggedIn !== last.isPluggedIn) break
+    }
+    if (run[0]!.at - one.at > GAP_MS || (last.at - run[0]!.at >= BACK_MS && run.length > ENOUGH)) break
+    run.unshift(one)
+  }
+
+  return run
+}
+
+/** Which way a run goes; null where that cannot be told. A move is one without its first reading too, and without its last, and has not turned round. */
+function kindOf(run: readonly Charge[]): Trend['kind'] | null {
+  const elapsed = run.at(-1)!.at - run[0]!.at
+  const all = run.map(one => one.percent)
+  if (run.length < ENOUGH) return null
+  if (elapsed >= BACK_MS && Math.max(...all) - Math.min(...all) <= STEADY) return 'steady'
+  /** `sign` 1 for a rise, -1 for a fall. */
+  const isMove = (sign: 1 | -1) => {
+    const up = all.map(percent => percent * sign)
+    const last = up.at(-1)!
+
+    return elapsed >= MOVE_MS && last - up[0]! >= MOVE && last - up[1]! >= 1 && up.at(-2)! - up[0]! >= 1 && last >= Math.max(...up) - 1
+  }
+
+  return isMove(-1) ? 'falling' : isMove(1) ? 'rising' : null
+}
+
+/**
+ * Which way the charge goes `now`, by it and the readings kept before; null where that is not known. One bad reading
+ * neither makes a trend nor takes it away: where all of them say nothing, all but one may. The reading of now is never
+ * the one left out, and one that jumps says nothing until the next.
+ */
+export function trendOf(kept: readonly Charge[], now: Charge): Trend | null {
+  const list = withoutJumps([...kept.filter(one => one.at < now.at).sort((a, b) => a.at - b.at), now])
+  if (list.at(-1) !== now) return null
+  const run = runOf(list)
+  const told = (some: readonly Charge[]): Trend | null => {
+    const kind = kindOf(some)
+
+    return kind && { kind, change: now.percent - some[0]!.percent, minutes: Math.round((now.at - some[0]!.at) / MINUTE) }
+  }
+  const whole = told(run)
+  if (whole || run.length <= ENOUGH) return whole
+  const found = run.slice(0, -1).flatMap((_, i) => told(run.filter((_one, j) => j !== i)) ?? [])
+
+  return found.every(one => one.kind === found[0]!.kind) ? (found[0] ?? null) : null
+}
+
+/** A kept reading at least this much after the last: a row of them is enough to tell the trend, and few are kept. */
+const KEEP_APART_MS = 4 * MINUTE
+const KEEP_MS = 3 * 60 * MINUTE
+
+/** What to keep once `now` was read; null where it stays as it is. Readings of a time still to come (the clock was set back) go. */
+export function keptWith(kept: readonly Charge[], now: Charge): Charge[] | null {
+  const last = kept.at(-1)
+  if (last && last.at <= now.at && now.at - last.at < KEEP_APART_MS && last.isPluggedIn === now.isPluggedIn) return null
+
+  return [...kept.filter(one => one.at < now.at && now.at - one.at <= KEEP_MS), now]
 }

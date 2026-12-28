@@ -54,6 +54,27 @@ export async function isSavedOn($: EngineInterface, name: OptionName): Promise<b
   return (await savedSwitch($, name).catch(() => null))?.isOn === true
 }
 
+/**
+ * Power saving turned on in a `/config` row: a window that lists no rows (the desktop app) cannot see that, nor tell it
+ * from a switch nobody ever touched. So each time leaves a word of its own here, which only such a window goes by
+ * (meter.ts modeNow). Off needs none: its `false` stays in the store.
+ */
+const ROW_ON_KEY = 'option.powerSaving.row'
+export async function rowTurnedOn($: EngineInterface): Promise<unknown> {
+  return (await $.store.get(ROW_ON_KEY)) ?? null
+}
+
+/** Leaves that word; answers what takes it back, for a change that was refused. One that cannot be written is no failure: the row is saved all the same. */
+async function sayRowOn($: EngineInterface, name: OptionName, value: unknown): Promise<() => Promise<void>> {
+  if (name !== 'powerSaving' || value !== true) return async () => undefined
+  const before = await rowTurnedOn($).catch(() => null)
+  await $.store.set(ROW_ON_KEY, Math.random().toString(16).slice(2)).catch(() => undefined)
+
+  return async () => {
+    await (before === null ? $.store.delete(ROW_ON_KEY) : $.store.set(ROW_ON_KEY, before as string)).catch(() => undefined)
+  }
+}
+
 /** What went wrong, for the log; the person is told in plain words what to do. */
 function logWhy($: EngineInterface, name: OptionName, err: unknown) {
   $.ui.log(`project-pm: option ${name}: ${err instanceof Error ? err.message : String(err)}`)
@@ -144,7 +165,9 @@ async function withRow<T extends Answer>($: EngineInterface, name: OptionName, v
     // Nothing older is known there that says otherwise: the row is what this window and the next ones go by.
     logWhy($, name, err)
   }
+  const unsayRowOn = await sayRowOn($, name, value)
   const putBack = async () => {
+    await unsayRowOn()
     if (ours && kept) await swap($, name, ours, kept.value).catch(err => logWhy($, name, err))
   }
   let result: T
@@ -251,6 +274,7 @@ async function writeOption($: EngineInterface, name: OptionName, value: OptionVa
     // Saved though it was not listed: the store is brought in line only now, as it was not known before.
     const kept = await $.store.get(keyOf(name)).catch(() => undefined)
     const left = besideRow(name, value)
+    await sayRowOn($, name, value)
     try {
       if (!isSame(kept, left)) await put($, name, left)
     } catch (err) {

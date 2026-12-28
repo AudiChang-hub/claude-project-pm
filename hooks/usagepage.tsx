@@ -5,7 +5,7 @@ import type { Meter } from '../types'
 import { itemCode } from './sessions'
 import { t } from './messages'
 import { HOLD_BELOW, isBatteryLow } from './power'
-import { clockTime } from './condition'
+import { clockTime, heldWords, trendWords } from './condition'
 import type { PaneModel } from './boardmodel'
 import { FILL } from './paneparts'
 import type { Look, Parts } from './paneparts'
@@ -53,15 +53,18 @@ export function usagePage(parts: Parts, model: PaneModel, isPm: boolean, usage: 
     </Box>
   )
 
-  const { limits, battery, cpu } = usage
-  const isLow = !!battery && isBatteryLow(battery)
+  const { limits, battery, trend, cpu } = usage
+  const isLow = !!battery && isBatteryLow(battery, trend)
+  /** Which way the charge goes says how the computer is powered as well. */
+  const going = battery ? trendWords(battery, trend) : ''
   /** The account's quota and this computer: only the figures there are. */
   const levels = () => (
     <Box key="usage" flexDirection="column" rowGap="xs">
       {heading('h:usage', t('usage.now'))}
       {limits.length === 0 && !battery && cpu === null && note('usage:none', t('usage.none'))}
       {limits.map(one => level(`usage:${one.kind}`, t(`usage.${one.kind}`), one.percent, FILL.quota, one.resetsAt === null ? '' : resetWords(one.resetsAt, now)))}
-      {battery && level('usage:battery', t('usage.battery'), battery.percent, isLow ? FILL.low : FILL.good, battery.isPluggedIn === null ? '' : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery'))}
+      {battery && level('usage:battery', t('usage.battery'), battery.percent, isLow ? FILL.low : FILL.good, going || battery.isPluggedIn === null ? '' : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery'))}
+      {going && note('usage:trend', going)}
       {cpu !== null && level('usage:cpu', t('usage.cpu'), cpu, FILL.good, t('usage.byClaude'), true)}
       {usage.isHeld && (
         <Box key="usage:held" flexDirection="column" rowGap="xs" borderStyle="round" borderColor="warning" paddingX="sm" paddingY="xs" marginTop="sm">
@@ -69,7 +72,7 @@ export function usagePage(parts: Parts, model: PaneModel, isPm: boolean, usage: 
             {t(battery && battery.percent >= HOLD_BELOW ? 'power.heldStill' : 'power.heldTitle')}
           </Text>
           <Text size="footnote" wrap="wrap">
-            {t(usage.passedAt !== null ? 'power.passing' : 'power.heldText')}
+            {heldWords(usage, true)}
           </Text>
         </Box>
       )}

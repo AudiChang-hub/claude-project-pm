@@ -24,6 +24,8 @@ const ROW = 'project-pm.powerSaving'
 const test = (name: string, options: TestOptions, body: TestBody) => kitTest(name, { timeoutMs: 15_000, ...options }, body)
 const ZH = { options: { language: 'zh-TW' } } as const
 const SAVING = { options: { language: 'zh-TW', powerSaving: true } } as const
+/** Turned off by the person: with a battery the mode is on by itself where nobody chose (T-181). */
+const OFF_CHOSEN = { options: { language: 'zh-TW', powerSaving: false } } as const
 
 type World = {
   files: Map<string, string>
@@ -222,7 +224,7 @@ function records(files: Map<string, string>) {
 }
 
 for (const language of ['zh-TW', 'en'] as const) {
-  test(`the PM's board shows the quota, this computer and where the last 7 days went (T-159, ${language})`, { options: { language } }, async ($, on) => {
+  test(`the PM's board shows the quota, this computer and where the last 7 days went (T-159, ${language})`, { options: { language, powerSaving: false } }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const five = NOW + 2.5 * HOUR
     const seven = NOW + 50 * HOUR
@@ -352,7 +354,7 @@ test('a long record is read from where the last 7 days begin, a piece at a time 
   expect(Math.max(...pieces.map(one => one.length))).toBe(4 * 1024 * 1024)
 })
 
-test('with the board closed nothing is looked at or read (T-159)', ZH, async ($, on) => {
+test('with the board closed nothing is looked at or read (T-159)', OFF_CHOSEN, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on, { isOpen: false, power: computer(10, 'Discharging') })
   records(w.files)
@@ -439,7 +441,7 @@ test('the person lets one dispatch through, and one alone; a dispatch that did n
   await ui.unmount()
 })
 
-test('/pm power turns the mode on and off, lets one through, and says how it stands (T-159)', ZH, async ($, on) => {
+test('/pm power turns the mode on and off, lets one through, and says how it stands (T-159)', OFF_CHOSEN, async ($, on) => {
   mock.clock(on, { now: NOW })
   const w = world(on, { isOpen: false, power: computer(20, 'Discharging') })
   await $.session.start(START)

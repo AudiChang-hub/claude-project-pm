@@ -423,11 +423,13 @@ export type Meter = {
   limitsAt: number | null
   /** The battery's charge, and whether the computer is plugged in (null: it does not say). */
   battery: { percent: number; isPluggedIn: boolean | null } | null
+  /** Which way the charge went over the last `minutes`, by how many percent (power.ts trendOf); null, or missing: not known. */
+  trend?: { kind: 'falling' | 'rising' | 'steady'; change: number; minutes: number } | null
   /** When the computer was last looked at, ms: what is said of it holds for a while alone (power.ts isRecent). */
   lookedAt: number | null
   /** How much of the whole processor Claude's processes used between the last two looks, 0 to 100. */
   cpu: number | null
-  /** Power-saving mode (off unless the person turned it on), whether it holds new dispatches now, and when the person let the next one through (null: not). */
+  /** Power-saving mode (the person's choice, else on where there is a battery), whether it holds new dispatches now, and when the person let the next one through (null: not). */
   isSaving: boolean
   isHeld: boolean
   passedAt: number | null

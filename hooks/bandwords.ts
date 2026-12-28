@@ -42,7 +42,7 @@ export function bandLines(items: CosmosInput['items'], asks: readonly { key: str
   const waits = asks.filter(one => one.key !== 'power:held')
   const doing = items.filter(one => one.progress && isUnderWay(one.progress.step)).length
   const waiting: Said[] = waits.length ? [{ text: t('band.joiner') }, { text: t('band.waiting', { n: waits.length }), color: 'warning' }] : []
-  const { battery } = meterNow(usage, now)
+  const { battery, trend } = meterNow(usage, now)
   if (condition?.sleep) return { lead: [{ text: t('band.asleep'), color: 'warning' }, ...waiting], title: '', what: { text: battery ? t('band.asleepUntil', { percent: battery.percent }) : condition.sleep.short } }
 
   const lead: Said[] = [{ text: doing ? t('band.doing', { n: doing }) : t('band.idle') }, ...waiting]
@@ -52,7 +52,7 @@ export function bandLines(items: CosmosInput['items'], asks: readonly { key: str
   const reply = waits.find(one => one.key.startsWith('ask:') && one.key !== 'ask:setup')
   if (reply) return { lead, title: reply.title, what: { text: '' } }
 
-  if (battery && isBatteryLow(battery)) return { lead, title: '', what: { text: t('band.batteryLow', { percent: battery.percent }), color: 'warning' } }
+  if (battery && isBatteryLow(battery, trend)) return { lead, title: '', what: { text: t('band.batteryLow', { percent: battery.percent }), color: 'warning' } }
   const quota = limitsStill(usage, now).find(one => one.kind === 'five_hour')
   const left = quota ? Math.max(0, Math.min(100, 100 - quota.percent)) : 100
   if (left <= FOOD_LOW) return { lead, title: '', what: { text: left ? t('band.foodLow', { percent: left }) : t('band.foodOut'), color: 'warning' } }

@@ -5,7 +5,9 @@
 
 import type { Meter } from '../types'
 import { t } from './messages'
-import { HOLD_BELOW, isBatteryLow, isRecent } from './power'
+import type { MessageKey } from './messages'
+import { HOLD_BELOW, RESUME_AT, isBatteryLow, isRecent } from './power'
+import type { Battery, Trend } from './power'
 
 /** Food is short from this much of the 5-hour quota left on (percent). */
 export const FOOD_LOW = 20
@@ -21,7 +23,7 @@ export type Condition = { cells: BodyCell[]; sleep: { text: string; short: strin
  * The figures that still say something of now, for the board and the band alike: what the last look at the computer said
  * a while ago (a board opened again) does not, and holds nothing.
  */
-export const meterNow = (noted: Meter, now: number): Meter => (isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, cpu: null, isHeld: false })
+export const meterNow = (noted: Meter, now: number): Meter => (isRecent(noted.lookedAt, now) ? noted : { ...noted, battery: null, trend: null, cpu: null, isHeld: false })
 
 /** The quota windows the band may still speak of: read a while ago, or started over since, one says nothing of now. */
 export const limitsStill = (noted: Meter, now: number): Meter['limits'] =>
@@ -34,15 +36,36 @@ export function clockTime(at: number): string {
   return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
 }
 
+/** Which way the charge goes, in words with how the computer is powered (T-181); '' where it is not known, or steady with no need to rise. */
+export function trendWords({ percent, isPluggedIn }: Battery, trend: Trend | null | undefined): string {
+  if (!trend || (trend.kind === 'steady' && (!isPluggedIn || percent >= RESUME_AT))) return ''
+  const way = trend.kind === 'falling' ? 'Down' : trend.kind === 'rising' ? 'Up' : 'Steady'
+  const plug = way === 'Steady' || isPluggedIn ? 'plugged' : isPluggedIn === null ? 'any' : 'off'
+
+  return t(`trend.${plug}${way}` as MessageKey, { n: Math.abs(trend.change), minutes: trend.minutes })
+}
+
+/**
+ * What the board says of a hold under its heading: until when, and what the person can do. A charge that does not rise
+ * though plugged in may never end it: that is said too. `isTrendSaid`: which way the charge goes is written beside it.
+ */
+export function heldWords({ battery, trend, passedAt }: Meter, isTrendSaid = false): string {
+  if (passedAt !== null) return t('power.passing')
+  if (!battery?.isPluggedIn || !trend) return t('power.heldText')
+  if (trend.kind === 'steady') return `${t('power.heldText')} ${t('power.stuck', { percent: battery.percent })}`
+
+  return trend.kind === 'falling' && !isTrendSaid ? t('power.heldFalling', { trend: trendWords(battery, trend) }) : t('power.heldText')
+}
+
 const both = (a: string, b: string) => t('body.and', { a, b })
 const pick = (list: (string | false)[]): string[] => list.filter(one => one !== false)
 
 /** What the band says of its body now; null where nothing can be read, and the band is as it always was. */
 export function conditionOf(noted: Meter, now: number): Condition | null {
-  const { battery, cpu, isHeld, passedAt } = meterNow(noted, now)
+  const { battery, trend, cpu, isHeld, passedAt } = meterNow(noted, now)
   const cells: BodyCell[] = []
   if (battery) {
-    const isLow = isBatteryLow(battery)
+    const isLow = isBatteryLow(battery, trend)
     const what = t(isLow ? 'body.batteryLow' : 'body.battery')
     const plug = battery.isPluggedIn === null ? null : t(battery.isPluggedIn ? 'usage.pluggedIn' : 'usage.onBattery')
     cells.push({

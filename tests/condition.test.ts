@@ -27,6 +27,8 @@ const LANGS = ['zh-TW', 'en'] as const
 const test = (name: string, options: TestOptions, body: TestBody) => kitTest(name, { timeoutMs: 15_000, ...options }, body)
 const ZH = { options: { language: 'zh-TW' } } as const
 const SAVING = { options: { language: 'zh-TW', powerSaving: true } } as const
+/** Turned off by the person: with a battery the mode is on by itself where nobody chose (T-181). */
+const OFF_CHOSEN = { options: { language: 'zh-TW', powerSaving: false } } as const
 
 const meter = (o: Partial<Meter> = {}): Meter => ({
   limits: [{ kind: 'five_hour', percent: 62, resetsAt: FIVE }, { kind: 'seven_day', percent: 38, resetsAt: NOW + 50 * HOUR }],
@@ -468,7 +470,7 @@ test('it falls asleep as new work is held, wakes for a pass, sleeps again once t
   await ui.unmount()
 })
 
-test('with the mode off a low battery never puts it to sleep (T-160)', ZH, async ($, on) => {
+test('with the mode off a low battery never puts it to sleep (T-160)', OFF_CHOSEN, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   world(on, { power: computer(10, 'Discharging') })
   await $.session.start(START)

@@ -11,7 +11,7 @@ import type { AutoUpdate, Setup } from '../types'
 import { isAutoUpdateOn, isStillOn, saveAutoUpdate } from './autoupdate'
 import type { PaneInputs, PaneModel } from './boardmodel'
 import { t } from './messages'
-import { changePower, isPowerSavingOn, modeNow } from './meter'
+import { changePower, isPowerSavingOn, modeNow, powerWhy } from './meter'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn } from './newversion'
 import { say } from './notice'
 import { topicOf } from './options'
@@ -131,6 +131,7 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
     asking === 'setup:auto' && !isAuto ? autoAsk() : null,
     line('settings:line:1'),
     setting('settings:power', t('settings.power'), switchButton('power:switch', t('settings.power'), isSaving, () => pressPower($, !isSaving))),
+    small('settings:power-why', t(`power.why.${powerWhy()}`)),
     line('settings:line:2'),
     setting('settings:new-version', t('settings.newVersion'), switchButton('version:switch', t('settings.newVersion'), isNotice, () => pressNewVersion($, !isNotice))),
     line('settings:line:3'),

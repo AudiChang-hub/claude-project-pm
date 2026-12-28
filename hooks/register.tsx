@@ -65,7 +65,7 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { changePower, dropHoldWhenOff, givePassBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, setPowerSaving } from './meter'
+import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { renderBand } from './band'
 import { renderPane } from './view'
 
@@ -212,6 +212,7 @@ async function followOptions($: EngineInterface) {
   const before = getLang()
   for (const [name, value] of await newlyKept($, ['language', 'guidelines', 'context'])) await goBy($, name, value)
   const was = switchesNow()
+  const why = powerWhy()
   await isStillOn($)
   await modeNow($)
   await isNoticeNowOn($).catch(() => undefined)
@@ -220,7 +221,7 @@ async function followOptions($: EngineInterface) {
   // Changed in another window: what this board said of it is no longer so (T-178).
   for (const name of changed) await unsay($, topicOf(name))
   // The board's words and buttons go by them, and nothing else may have changed.
-  if (isStarted && (getLang() !== before || changed.length)) $.ui.invalidate('ui.render')
+  if (isStarted && (getLang() !== before || changed.length || powerWhy() !== why)) $.ui.invalidate('ui.render')
 }
 
 /** The first of it, awaited by every hook that goes by an option, however many come at once. */
@@ -352,12 +353,15 @@ export const register: Register = (on, options) => {
     if (finished.length) await changeMine($, t => ({ ...t, background: (t.background ?? []).filter(b => !finished.includes(b.id)) }))
     refreshSoon($, 500)
     // The PM's agents that finished: taken in, and each reply read as its first line and the file the rest is in.
-    if (e.text.includes('<task-notification>') && (await read($, me))?.isPm) {
-      const text = await takeNotices($, e.text)
-      if (text !== e.text) return next({ ...e, text })
-    }
+    const text = e.text.includes('<task-notification>') && (await read($, me))?.isPm ? await takeNotices($, e.text) : e.text
+    const input = text === e.text ? e : { ...e, text }
+    // The charge falls: said once, beside the prompt (meter.ts). What the engine writes itself, or a command, takes none.
+    const reminder = e.isMeta || e.command ? null : await takeReminder($).catch(() => null)
+    if (!reminder) return next(input)
+    const result = await next({ ...input, context: [...(e.context ?? []), reminder] })
+    if (result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
 
-    return next(e)
+    return result
   }).catch(($, e, next) => next(e))
 
   // The PM's Agent call: in the background, and in a worktree of its own unless it only reads (agentCallInput).
@@ -389,9 +393,12 @@ export const register: Register = (on, options) => {
       throw err
     })
     if (result.deny !== undefined || result.isError === true) await giveBack()
-    if (result.deny === undefined && result.isError !== true) await startAgent($, made.input, result.result, str(input.tool_use_id) ?? '')
+    if (result.deny !== undefined || result.isError === true) return result
+    await startAgent($, made.input, result.result, str(input.tool_use_id) ?? '')
+    // Found falling just now, by the look for this dispatch: the PM hears of it with the answer.
+    const reminder = await takeReminder($).catch(() => null)
 
-    return result
+    return reminder ? { ...result, context: [...(result.context ?? []), reminder] } : result
   }).catch(($, e, next) => next(e))
 
   // What the PM's agent is told beside its task: how to report, where to write the rest, and the guidelines; a QA
@@ -569,7 +576,7 @@ export const register: Register = (on, options) => {
   // Power-saving mode turned on or off in /config, in any window: what was held before is over (meter.ts).
   on('config.set', { key: rowOf('powerSaving') }, async ($, e, next) => {
     const result = await next(e)
-    if (result.deny === undefined && result.value !== e.previous) await powerRowChanged($, result.value).catch(err => $.ui.log(`project-pm: power: ${reason(err)}`))
+    if (result.deny === undefined) await powerRowChanged($, result.value, e.previous).catch(err => $.ui.log(`project-pm: power: ${reason(err)}`))
 
     return result
   }).catch(($, e, next) => next(e))
@@ -599,8 +606,10 @@ export const register: Register = (on, options) => {
           })
     if (isUnstarted(result)) await giveBack()
     if (e.agentId === undefined) await afterStartSession($, e as unknown as Record<string, unknown>, result).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
+    if (result.deny !== undefined || isUnstarted(result)) return result
+    const reminder = await takeReminder($).catch(() => null)
 
-    return result
+    return reminder ? { ...result, context: [...(result.context ?? []), reminder] } : result
   })
 
   on('tool.call', { tool: REPORT_TOOL }, async ($, e, next) => {
