@@ -2216,11 +2216,14 @@ export function deleteAfterExit(file: string, env: NodeJS.ProcessEnv, { tries = 
   try {
     writeFileSync(script, DELETE_SCRIPT)
     writeFileSync(note, ct('uninstall.deleteFailed', { file }))
-    const line = `""${script}" "${file}" "${dirname(file)}" "${note}" ${Math.max(1, Math.floor(tries))} ${show ? 1 : 0}"`
+    // cmd.exe puts a variable's value in the place of %its name% in this line, in a path too: a folder may be called that
+    // (T-168). So each path is a variable's value itself, which it does not read again.
+    const named = { PROJECT_PM_DELETE_SCRIPT: script, PROJECT_PM_DELETE_FILE: file, PROJECT_PM_DELETE_FOLDER: dirname(file), PROJECT_PM_DELETE_NOTE: note }
+    const line = `"${Object.keys(named).map(name => `"%${name}%"`).join(' ')} ${Math.max(1, Math.floor(tries))} ${show ? 1 : 0}"`
     // ping and notepad.exe by name: never from the folder uninstall was run in (the repository), nor that folder kept
     // as the script's, nor a ".", relative or empty entry on PATH (T-39 QA8, QA9).
     noProgramsFromCurrentFolder()
-    const child = spawn(systemCmd(), ['/d', '/s', '/c', line], { cwd: tmpdir(), env: childEnv(), detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
+    const child = spawn(systemCmd(), ['/d', '/s', '/c', line], { cwd: tmpdir(), env: { ...childEnv(), ...named }, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
     child.unref()
 
     return { script, note }

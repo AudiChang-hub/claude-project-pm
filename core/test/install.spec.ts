@@ -2780,6 +2780,30 @@ describe('deleting the running program once it ends (T-37 QA2 2)', () => {
     assert.ok(await until(() => !existsSync(scheduled.note), 5_000), 'the note for a failure was left behind')
   })
 
+  // cmd.exe puts a variable's value in the place of its name in the line it is given (T-168).
+  test('a folder with %a variable\'s name% in it, the temp folder\'s too: the program is still deleted (T-168)', onWindows, async () => {
+    const temp = process.env.TEMP
+    const named = join(w.root, 'Acme %PM_ACME% & Co')
+    mkdirSync(named)
+    process.env.PM_ACME = 'elsewhere'
+    process.env.TEMP = named
+    try {
+      const env = { ...w.env, PROJECT_PM_HOME: join(named, '.project-pm') }
+      const { bin } = paths(env)
+      mkdirSync(bin, { recursive: true })
+      const file = join(bin, 'project-pm-1.0.0.exe')
+      writeFileSync(file, 'Acme')
+      const scheduled = deleteAfterExit(file, env, { tries: 2, show: false })
+      assert.ok(scheduled && scheduled.script.startsWith(named))
+      assert.ok(await until(() => !existsSync(file) && !existsSync(bin) && !existsSync(scheduled.script), 15_000), 'the program, its folder or the script is still there')
+      assert.ok(!existsSync(scheduled.note))
+    } finally {
+      delete process.env.PM_ACME
+      if (temp === undefined) delete process.env.TEMP
+      else process.env.TEMP = temp
+    }
+  })
+
   test('when it never can, it stops trying and says so', onWindows, async () => {
     const { file } = runFromBin(60)
     const scheduled = deleteAfterExit(file, w.env, { tries: 2, show: false })
