@@ -1,6 +1,6 @@
 // The desktop board's warning that git no longer runs the push check, or that this cannot be told (T-150): what the
 // core's boards say (core/src/tools.ts), by the same rules (pushhook.ts). The core is not started for it: its program is
-// 100 MB. Looked at every five minutes, and as soon as the record of the setup changed; one git call a project at most.
+// 100 MB. Looked at every five minutes, and as soon as the record of the setup changed; a few git calls a project at most.
 
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
@@ -92,6 +92,11 @@ async function lostCheckOf($: EngineInterface, key: string, path: string): Promi
   return lost?.state === 'unsure' && isBehindLink ? null : lost
 }
 
+/** When the record of the setup was last written; null where there is none. */
+async function recordTime($: EngineInterface): Promise<number | null> {
+  return (await $.fs.stat(`${await coreHome($)}/install-log.json`).catch(() => null))?.mtimeMs ?? null
+}
+
 /** The poll's part of it, where a board is kept: the PM's session, or one with the pane open. */
 export async function pushCheckRound($: EngineInterface): Promise<void> {
   const self = await read($, me)
@@ -99,13 +104,15 @@ export async function pushCheckRound($: EngineInterface): Promise<void> {
   const isOpen = (await $.ui.panes()).some(pane => pane.id === PANE)
   if (!self.isPm && !isOpen) return
   const now = await $.clock.now()
-  const log = (await $.fs.stat(`${await coreHome($)}/install-log.json`).catch(() => null))?.mtimeMs ?? null
+  const log = await recordTime($)
   const others = isOpen && (await read($, scope)) === 'all' ? groupProjects((await read($, sessions)).list).filter(one => one.key !== self.projectKey) : []
   for (const { key, path } of [{ key: self.projectKey, path: self.projectPath }, ...others]) {
     const last = seen.get(key)
     if (last && last.log === log && now - last.at < LOOK_MS) continue
     seen.set(key, { at: now, log })
     const lost = await lostCheckOf($, key, path)
+    // The record of the setup changed meanwhile, as when setup is removed (T-167): the next round looks at what it says now.
+    if (lost && (await recordTime($)) !== log) continue
     if (lost === undefined || JSON.stringify((await read($, lostChecks))[key] ?? null) === JSON.stringify(lost)) continue
     await update($, lostChecks, all => {
       const { [key]: _, ...rest } = all

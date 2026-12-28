@@ -397,7 +397,7 @@ async function follow($: EngineInterface, project: string, version: string, held
   // One that was cut off as it was applied, and worked: this is where it is said.
   const isCutOff = held?.state === 'applying' && held.to === version && isAuto
   if (isOldNews || isCutOff) await settle($, project, said ?? held!.from, version, isAuto, left)
-  else if (isIts && (card.phase === 'ready' || (card.phase === 'failed' && card.error === 'log'))) {
+  else if (isIts && (card.phase === 'ready' || card.phase === 'removed' || (card.phase === 'failed' && card.error === 'log'))) {
     // It says that the project is not set up, or that this cannot be told.
     await changeCard($, s => (s.phase === card.phase && s.project === project ? { phase: 'set', project, changes: [], notes: [], error: null, failed: [], version } : s))
   }

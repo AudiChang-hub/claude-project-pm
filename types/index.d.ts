@@ -350,10 +350,11 @@ export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'plat
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's
  * program, then reading init's list); ready (the list is shown, 設定 waits); applying (init --yes); done (set up in this
- * session); set (set up before); removing (uninstall --yes); failed.
+ * session); set (set up before); removing (uninstall --yes); removed (set up once, and not any more: nothing is got
+ * ready before a press, T-167); failed.
  */
 export type Setup = {
-  phase: 'unknown' | 'fetching' | 'ready' | 'applying' | 'done' | 'set' | 'removing' | 'failed'
+  phase: 'unknown' | 'fetching' | 'ready' | 'applying' | 'done' | 'set' | 'removing' | 'removed' | 'failed'
   /** The project (its key) it stands for. */
   project: string
   /** What init would change, one line each, and its notes, as `init --json` lists them. */

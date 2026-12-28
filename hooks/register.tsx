@@ -58,6 +58,7 @@ import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, setAutoUpdate } from './autoupdate'
 import { pushCheckRound } from './pushcheck'
+import { clearLeftPrograms } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { POWER_ROW, changePower, dropHoldWhenOff, givePassBack, heldDispatch, meterAfterTurn, meterRound, powerRowChanged, setPowerSaving } from './meter'
@@ -258,6 +259,7 @@ async function start($: EngineInterface) {
   // Usage and power, on its own clock too: the first reading of the records takes a while (meter.ts).
   $.clock.every(POLL_MS, () => void meterRound($).catch(() => undefined))
   void dropHoldWhenOff($).catch(() => undefined)
+  void clearLeftPrograms($).catch(() => undefined)
   $.clock.after(800, () => void meterRound($).catch(() => undefined))
   refreshSoon($, 300)
   $.clock.after(1_000, () => void reloadIfUpdated($).catch(() => undefined))

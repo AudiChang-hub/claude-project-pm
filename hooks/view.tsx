@@ -949,7 +949,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const key = self.projectKey
     const phase: Setup['phase'] = setupNow.phase
     const isAskingRemove = asking === 'setup:remove'
-    if (phase === 'unknown' || (setupNow.isHidden && (phase === 'ready' || phase === 'fetching'))) return null
+    if (phase === 'unknown' || (setupNow.isHidden && (phase === 'ready' || phase === 'fetching' || phase === 'removed'))) return null
     // 移除設定, asked once more before anything is undone.
     const removeControls = () =>
       phase === 'removing' ? (
@@ -1047,6 +1047,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
     const listed = asks ?? (own?.state === 'ask' ? own.lines : [])
     const notes = isBesideOwn ? setupNow.notes.slice(0, setupNow.notes.length - saidIn(setupNow.notes).length) : setupNow.notes
     const readyText = () => {
+      if (phase === 'removed') return t('setup.again')
       if (!upgrade) return t(asks ? 'setup.introAsk' : 'setup.intro')
       if (asks) return t('setup.upgradeAsk', upgrade)
       if (phase === 'applying' && setupNow.download) return t('setup.downloading', { version: setupNow.download.version, mb: megabytes(setupNow.download.bytes) })
@@ -1093,7 +1094,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
               {changeText(line)}
             </Text>
           ))}
-        {(phase === 'ready' || phase === 'applying' || phase === 'done') && notes.length > 0 && (
+        {(phase === 'ready' || phase === 'applying' || phase === 'done' || phase === 'removed') && notes.length > 0 && (
           <Text key="setup-notes" size="caption" dimColor wrap="wrap">
             {[t('setup.notes'), ...notes].join('\n')}
           </Text>
@@ -1115,7 +1116,7 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
           </Text>
         )}
         {isFailed && autoTexts()}
-        {(phase === 'ready' || phase === 'applying' || canRetry || hasNews) && (
+        {(phase === 'ready' || phase === 'applying' || phase === 'removed' || canRetry || hasNews) && (
           <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
             {(phase === 'ready' || hasNews) && !isApplying && (
               <Button key="setup:apply" variant="primary" label={asks ? t(upgrade ? 'setup.upgradeAnyway' : 'setup.anyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined, listed)} />
@@ -1125,8 +1126,9 @@ export async function renderPane($: EngineInterface, e: RenderInputOf<'Pane', Re
                 {upgrade ? t('setup.upgrading') : t('setup.applying')}
               </Text>
             )}
+            {phase === 'removed' && <Button key="setup:apply" variant="primary" label={t('setup.button')} onPress={() => checkSetup($, path, key, true)} />}
             {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
-            {(phase === 'ready' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
+            {(phase === 'ready' || phase === 'removed' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
           </Box>
         )}
         {phase === 'done' && !isAskingAuto && removeControls()}

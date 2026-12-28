@@ -11,7 +11,7 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
-import type { AutoUpdate, Notice, Setup, SetupError } from '../types'
+import type { AutoUpdate, LostCheck, Notice, Setup, SetupError } from '../types'
 import { readCopy } from './actions'
 import { CORE_SERVER, coreHome, forgetCore, markSetUpHere } from './core'
 import { getLang, t } from './messages'
@@ -26,6 +26,7 @@ const notice = atom({ plugin: 'project-pm', key: 'notice' } as const, null as No
 /** Setup before it is checked. */
 export const NO_SETUP: Setup = { phase: 'unknown', project: '', changes: [], notes: [], error: null, failed: [] }
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
+const lostChecks = atom({ plugin: 'project-pm', key: 'lostChecks' } as const, {} as Record<string, LostCheck>)
 const auto = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
 
 /** What stopped a version's automatic update for a project (autoupdate.ts), kept for every window and the next start: they all go by it. */
@@ -48,6 +49,20 @@ export async function isApplied($: EngineInterface, project: string, to: string)
   const applied = (await $.store.get(appliedKey(project)).catch(() => null)) as { to?: unknown } | null | undefined
 
   return applied?.to === to
+}
+
+/**
+ * Kept once a project is seen set up (T-167): when it is not any more, its setup was removed, and nothing is got ready for
+ * it before the person asks for that.
+ */
+const wasSetUpKey = (project: string) => `wasSetUp:${project}`
+
+async function wasSetUp($: EngineInterface, project: string): Promise<boolean> {
+  return (await $.store.get(wasSetUpKey(project)).catch(() => null)) === true
+}
+
+async function markWasSetUp($: EngineInterface, project: string) {
+  if (!(await wasSetUp($, project))) await $.store.set(wasSetUpKey(project), true).catch(() => undefined)
 }
 
 /** What the store keeps of a project's automatic updates, or null. */
@@ -658,7 +673,8 @@ export async function coreVersionNow($: EngineInterface, log: unknown, projectPa
 
 /**
  * Where setup stands for this project: set up (init's log names it), or not, and then the program is got and init's
- * list read, so the pane can show what 設定 would change. Asked again for another project, or with `isRetry`.
+ * list read, so the pane can show what 設定 would change; where it was set up before, that waits for a press. Asked again
+ * for another project, or with `isRetry`: a press.
  */
 export async function checkSetup($: EngineInterface, projectPath: string, projectKey: string, isRetry = false): Promise<void> {
   if (isChecking) return
@@ -686,6 +702,7 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
     }
     const { log } = kept
     if (isProjectSetUp(log, projectKey)) {
+      await markWasSetUp($, projectKey)
       // Set up by an older core (T-74): 更新 gets this version's program and runs its init, as 設定 does. Nothing is
       // downloaded before the press.
       const from = await coreVersionNow($, log, projectPath, projectKey)
@@ -700,11 +717,16 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
 
       return
     }
+    // Its setup was removed: the program is got, and its list read, only at a press (T-167).
+    if (!isRetry && (await wasSetUp($, projectKey))) return await changeCard($, () => removedCard(projectKey))
     await preview($, projectPath, projectKey)
   } finally {
     isChecking = false
   }
 }
+
+/** The card of a project whose setup was removed (T-167). */
+const removedCard = (project: string): Setup => ({ ...NO_SETUP, phase: 'removed', project })
 
 /** What init asks about first, for the card: nothing of it where there is nothing (T-141). */
 const asksOf = (lines: string[]): Pick<Setup, 'asks'> => (lines.length ? { asks: lines } : {})
@@ -810,11 +832,12 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
       return mine(s => ({ ...s, phase: 'ready', isHidden: false, asks: lines, notes: texts(first.out?.notes) }))
     }
     if (state === 'notSetUp') {
-      // Setup was removed meanwhile, in another window say: the card is looked at anew.
+      // Setup was removed meanwhile, in another window say: the card is looked at anew. This is a press, and the program is
+      // there: what 設定 would change is listed (T-167).
       if (!(await isMine())) return
       await forgetAuto($, projectKey)
 
-      return mine(() => NO_SETUP)
+      return preview($, projectPath, projectKey)
     }
     // Someone at work holds an automatic update up, not the person's own; the core says so only once there is nothing
     // to ask about. Another window at the settings is no such thing: nothing was looked at yet.
@@ -842,6 +865,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
     if (!second.out || failed.length || second.exitCode !== 0) return stop('init', failed)
     news = texts(second.out.notes)
   }
+  await markWasSetUp($, projectKey)
   if ((await read($, setup)).upgrade) await markApplied($, projectKey, places.version)
   // As the automatic update does (T-137). What a first setup's card said before the press is not said again: only what came up since (T-151).
   await mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: news.filter(note => isNews(note) && (!!s.upgrade || !s.notes.includes(note))), error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
@@ -862,7 +886,7 @@ export async function removeSetup($: EngineInterface, projectPath: string, proje
 }
 
 async function removeRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
-  const { isMine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
+  const { isMine, mine, stop, step } = await begin($, projectKey, s => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // The downloaded copy when it is checked (Windows does not let a running program delete itself), else as setup gets one.
@@ -879,9 +903,50 @@ async function removeRun($: EngineInterface, projectPath: string, projectKey: st
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)
   if (!out || left.length) return stop('remove', notes.length ? notes : left)
+  await markWasSetUp($, projectKey)
   await forgetAuto($, projectKey)
+  // Its pushes are not checked any more, as the person asked: a warning of before says nothing now (T-167).
+  await update($, lostChecks, ({ [projectKey]: _, ...rest }) => rest)
+  const { folder, names } = await leftPrograms($)
+  if (names.length) {
+    await $.store.set(PROGRAM_LEFT_KEY, true).catch(() => undefined)
+    notes.push(t('setup.programLater', { folder: folder.replace(/\//g, '\\') }))
+  }
   if (!(await isMine())) return
   await update($, notice, () => ({ tone: 'good', text: notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed') }))
-  // Not set up any more: what 設定 would change is shown again.
-  await preview($, projectPath, projectKey)
+  // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167).
+  await mine(() => removedCard(projectKey))
+}
+
+/** Kept while a program that was in use as setup was removed may still lie in the core's folder (T-167). */
+const PROGRAM_LEFT_KEY = 'programLeft'
+/** What the core calls such a program (core/src/install.ts MOVED_ASIDE); nothing in it means anything to cmd.exe. */
+const LEFT_PROGRAM = /^project-pm-\d+\.\d+\.\d+\.exe\.old-[0-9a-f]{8}$/
+
+/** The programs moved aside in the core's folder, and how much else lies there. */
+async function leftPrograms($: EngineInterface): Promise<{ folder: string; names: string[]; others: number }> {
+  const folder = `${await coreHome($)}/bin`
+  const all = (await $.fs.exists(folder).catch(() => false)) ? (await $.fs.list(folder).catch(() => [])).map(entry => entry.name) : []
+  const names = all.filter(name => LEFT_PROGRAM.test(name))
+
+  return { folder, names, others: all.length - names.length }
+}
+
+/**
+ * Deletes what Windows would not as setup was removed, a program still in use then (T-167): at the start of a session,
+ * for the one that used it has mostly ended by then. What is still in use stays for the next time. By cmd.exe's own `del`,
+ * run in that folder: not every Claude Code the mod runs in lets it delete a file.
+ */
+export async function clearLeftPrograms($: EngineInterface): Promise<void> {
+  if ((await $.store.get(PROGRAM_LEFT_KEY).catch(() => null)) !== true) return
+  const root = (await $.env.get('SystemRoot'))?.trim()
+  if (!root || !isPlainProgram(root)) return
+  const cmd = `${root.replace(/[\\/]+$/, '')}\\System32\\cmd.exe`
+  const { folder, names } = await leftPrograms($)
+  if (names.length) await $.process.run([cmd, '/d', '/c', 'del', '/f', '/q', ...names], { cwd: folder, timeoutMs: 10_000 }).catch(() => null)
+  const now = await leftPrograms($)
+  if (now.names.length) return
+  // An empty folder only: rmdir takes no other.
+  if (names.length && !now.others) await $.process.run([cmd, '/d', '/c', 'rmdir', 'bin'], { cwd: folder.slice(0, folder.lastIndexOf('/')), timeoutMs: 10_000 }).catch(() => null)
+  await $.store.delete(PROGRAM_LEFT_KEY).catch(() => undefined)
 }
