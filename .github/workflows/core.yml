@@ -62,3 +62,13 @@ jobs:
         env:
           PROJECT_PM_TEMPLATE_LIVE: '1'
         run: node --import tsx --test --test-timeout=600000 test/ci-template-live.spec.ts
+      # The installer that puts the plugin into Antigravity (installer/windows): compiled with the compiler Windows has,
+      # tried in made-up user folders, and built with the plugin's zip; without the plugin, with a stand-in of its shape.
+      - name: Test the Antigravity installer, with the plugin in it
+        if: runner.os == 'Windows'
+        run: |
+          npm run --if-present antigravity
+          with=()
+          zip=dist/antigravity/project-pm-antigravity.zip
+          if [ -f "$zip" ]; then with=(-Zip "$(cygpath -w "$PWD/$zip")"); else echo "No plugin is built here: a stand-in is used."; fi
+          powershell -NoProfile -ExecutionPolicy Bypass -File ../installer/windows/test.ps1 "${with[@]}"
