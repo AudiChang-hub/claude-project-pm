@@ -14,7 +14,7 @@ import { isNewYearNowOn } from './newyearswitch'
 import { conditionOf } from './condition'
 import type { BodyCell, Condition } from './condition'
 import { bandWidth } from './sky'
-import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
+import { EVOLVE_S, PULSE_S, SPACE, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
 import { bandLines, bodyRows, clipCells } from './bandwords'
@@ -74,7 +74,7 @@ const BESIDE_AT = 580
 const BIG_W = 330
 /** From this many cells the percent stands at the right of the two lines; narrower, under them. */
 const RIGHT_AT = 56
-/** The New Year line's. */
+/** The New Year line's, on the picture's own dark ground (SPACE): it reads in a light theme too. */
 const GOLD = '#f2cd7a'
 /** The title's most in a narrow band, in cells: with what of it, two lines or so. */
 const TITLE_CELLS = 34
@@ -172,10 +172,12 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
         </Box>
       )}
       {greeting ? (
-        <Box key="band:new-year">
-          <Text size="footnote" color={GOLD} wrap="wrap">
-            {greeting}
-          </Text>
+        <Box key="band:new-year" flexDirection="row">
+          <Box flexShrink={1} paddingX="xs" backgroundColor={SPACE}>
+            <Text size="footnote" color={GOLD} wrap="wrap">
+              {greeting}
+            </Text>
+          </Box>
         </Box>
       ) : null}
     </Box>

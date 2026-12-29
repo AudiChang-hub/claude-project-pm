@@ -7,7 +7,7 @@ import { setLang, t } from '../hooks/messages'
 import { doneIn, newYearDay, newYearLine } from '../hooks/newyear'
 import type { DoneItem, Local } from '../hooks/newyear'
 import { setNewYear } from '../hooks/newyearswitch'
-import { growthOf, organismBand } from '../hooks/organism'
+import { SPACE, growthOf, organismBand } from '../hooks/organism'
 import type { OrganismOptions } from '../hooks/organism'
 import type { LedgerItem, Meter, Notice, ProjectFile } from '../types'
 import { DAY, HOUR, KEY, NOW, acmeState, every, item, pretend } from './acme'
@@ -276,6 +276,37 @@ test('what is said of the battery, the quota and power saving stays whole beside
       expect(rest(on)).toBe(rest(off))
     }
 })
+
+/** How far apart two colors are in light (WCAG 2): 4.5 and more is easy to read. */
+function contrast(a: string, b: string): number {
+  const light = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
+
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [x, y] = [light(a), light(b)].sort((p, q) => q - p) as [number, number]
+
+  return (x + 0.05) / (y + 0.05)
+}
+
+for (const bodyColumns of [42, 90])
+  test(`the gold reads in a light theme too: it has the picture's dark ground, no wider than the words (T-210, ${bodyColumns} cells)`, async () => {
+    setLang('en')
+    setNewYear(true)
+    const band = await acmeAt(FIRST).band({ bodyColumns })
+    // A row gives what is in it its own width; that one may shrink, so that the words wrap inside their ground.
+    const row = band.find('band:new-year')!
+    expect(row.props).toEqual({ key: 'band:new-year', flexDirection: 'row' })
+    const [ground, ...others] = [row.children].flat() as Drawn[]
+    expect([ground!.type, ground!.props, others.length]).toEqual(['Box', { flexShrink: 1, paddingX: 'xs', backgroundColor: SPACE }, 0])
+    const words = textProps(row)!
+    expect([words.wrap, words.dimColor]).toEqual(['wrap', undefined])
+    // Both are fixed colors, so no theme changes how far apart they are.
+    expect(contrast(String(words.color), String(ground!.props!.backgroundColor))).toBeGreaterThan(4.5)
+    expect(Math.round(contrast('#ffffff', '#000000'))).toBe(21)
+    // And it is the creature's own ground.
+    expect(picture(band)).toContain(`fill="${SPACE}" stroke="#2c3a57"`)
+  })
 
 // ── The switch ──
 
