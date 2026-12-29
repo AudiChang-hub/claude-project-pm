@@ -454,7 +454,8 @@ namespace ProjectPm.Setup.Tests
                     Test.Same(before, Home.Snapshot(home.Path));
                     Test.True(!inside.HasExited, "the other program goes on");
                 }
-                finally { inside.StandardInput.WriteLine("exit"); inside.WaitForExit(); }
+                // Its input ends, and so does it. A written "exit" starts with a byte order mark where the console is UTF-8 (GitHub), and is no command then.
+                finally { inside.StandardInput.Close(); Test.True(inside.WaitForExit(10000), "the other program ends"); }
                 home.Engine.Install(Test.New);
                 Test.Holds(home, "1.14.0");
             }
