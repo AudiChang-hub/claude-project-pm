@@ -8,7 +8,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [1.15.0] - 2026-12-29
 
 ### Added
-- **A New Year picture.** On December 31 the small creature above the prompt box wears a party hat, and a line says how many work items your project got done that year. On January 1 it has three fireworks as well and wishes you a happy New Year. Nothing moves, sessions and what waits on you stay in sight, and on January 2 all is as before. In the Claude Code desktop app only; **New Year picture** on the board's **Settings** page turns it off (T-210)
+- **A New Year picture.** On December 31 the small creature above the prompt box wears a party hat, and a line says how many work items your project got done that year. On January 1 it has up to three fireworks as well and wishes you a happy New Year. Nothing moves, sessions and what waits on you stay in sight, and on January 2 all is as before. In the Claude Code desktop app only; **New Year picture** on the board's **Settings** page turns it off (T-210)
 
 ## [1.14.1] - 2026-12-29
 
