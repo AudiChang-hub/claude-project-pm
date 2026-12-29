@@ -50,7 +50,7 @@ Your records stay in the `.project-pm` folder of your home folder. Delete that t
 
 ## Your data
 
-Everything stays on your computer. The plugin goes online only to look for and download updates from GitHub, and, if you use GitHub's `gh` program, to see whether your checks passed.
+Everything stays on your computer. The plugin goes online only to look for and download updates from GitHub, and, if you use GitHub's `gh` program, to see whether your checks passed and to read your GitHub user name for the records on this computer.
 
 ## Not tested yet
 
