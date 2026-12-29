@@ -91,6 +91,13 @@
     },
   }
 
+  /**
+   * The app this page is shown in as a panel (T-199, src/panel/bridge.js): it asks for the data, says the theme and has
+   * words of its own. The web board has none, and nothing below that asks for it runs there.
+   */
+  const host = window.projectPmHost || null
+  if (host) for (const key of Object.keys(WORDS)) Object.assign(WORDS[key], host.words[key])
+
   /** The pane's theme colors (hooks/sessions.ts STATUS .color), as this page's text tokens. */
   const TONES = ['claude', 'success', 'warning', 'error', 'permission', 'suggestion', 'planMode', 'inactive', 'subtle']
   const tone = look => (TONES.includes(look) ? `var(--c-${look})` : 'var(--muted)')
@@ -266,8 +273,8 @@
   if (fragment.get('t')) store.set('pm-token', fragment.get('t'))
   if (fragment.get('p')) store.set('pm-project', fragment.get('p'))
   if (location.hash) history.replaceState(null, '', location.pathname)
-  token = store.get('pm-token')
-  project = store.get('pm-project')
+  token = host ? 'host' : store.get('pm-token')
+  project = host ? host.project() : store.get('pm-project')
 
   function applyWords() {
     document.documentElement.lang = lang
@@ -887,12 +894,14 @@
       },
       /** The motions made again (the switch turned on) start on the clock. */
       startOnClock,
+      /** Drawn again where it was moved to in the page (T-199). */
+      redraw: () => draw(true),
     }
   })()
 
   // ── Theme: system, light, dark (a per-viewer convenience) ──
   const THEMES = ['auto', 'light', 'dark']
-  let theme = store.local('pm-theme') || 'auto'
+  let theme = host ? host.theme() || 'auto' : store.local('pm-theme') || 'auto'
   function setTheme(next) {
     theme = THEMES.includes(next) ? next : 'auto'
     if (theme === 'auto') delete document.documentElement.dataset.theme
@@ -909,6 +918,7 @@
   }
   $('theme').addEventListener('click', () => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]))
   setTheme(theme)
+  if (host) host.on('theme', setTheme)
   const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null
   if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => fx.retheme())
 
@@ -945,7 +955,11 @@
 
   // ── States ──
   /** `detail`: the server's own words, in place of the state's (T-113). */
+  let shownState = ''
   function showState(kind, isError, detail) {
+    // A panel asks again by itself: the same state is not said twice (a screen reader would read it each time).
+    if (host && shownState === kind && !$('state').hidden && $('board').hidden) return
+    shownState = kind
     const [title, body, command] = words.states[kind]
     const box = $('state')
     box.replaceChildren(el('h1', '', title), el('p', '', detail || body))
@@ -962,6 +976,7 @@
   }
 
   function showLoading() {
+    shownState = ''
     const box = $('state')
     const line = el('p')
     line.append(el('span', 'spinner'), document.createTextNode(words.loading))
@@ -971,6 +986,7 @@
   }
 
   async function api(path, withTag) {
+    if (host) return host.ask(path, withTag ? etag : '')
     const headers = { Authorization: `Bearer ${token}` }
     if (withTag && etag) headers['If-None-Match'] = etag
     return fetch(path, { headers, cache: 'no-store' })
@@ -1000,16 +1016,19 @@
     )
     select.closest('.picker').hidden = listed.length < 2
     if (!listed.length) return 'noProject'
-    if (!listed.some(p => p.key === project)) project = listed[0].key
+    if (!listed.some(p => p.key === project)) project = listed.some(p => p.key === data.current) ? data.current : listed[0].key
     select.value = project
     return 'ok'
   }
 
   async function load(isFirst) {
     clearTimeout(timer)
+    // A panel out of sight asks for nothing; back in sight it asks at once (below).
+    if (host && host.isAway()) return void (timer = setTimeout(() => load(isFirst), 1000))
     try {
       if (isFirst) {
-        showLoading()
+        // Tried again by itself, a panel keeps saying what it said.
+        if (isFirst !== 'again') showLoading()
         const state = await loadProjects()
         if (state !== 'ok') return showState(state, state === 'expired')
       }
@@ -1034,10 +1053,11 @@
       lastOk = Date.now()
       tickLive()
     } catch {
-      if (!board) showState('down', true)
+      if (!board && isFirst !== 'again') showState('down', true)
+      else if (!board) return
       else tickLive()
     } finally {
-      timer = setTimeout(() => load(false), 5000)
+      timer = setTimeout(() => load(host && !board ? 'again' : false), 5000)
     }
   }
 
@@ -1047,8 +1067,64 @@
     const isStale = !lastOk || age > 20
     live.classList.toggle('is-stale', isStale)
     $('live-text').textContent = isStale ? words.stale : words.updated(age)
+    if (host) tellLost(isStale && !!board && !host.isAway())
   }
   setInterval(tickLive, 1000)
+
+  // ── As a panel of another app (T-199) ──
+  /** Over the board as it last was: that it is not being updated, since when, and a button to ask again. */
+  let lost = null
+  function tellLost(isLost) {
+    if (!lost) {
+      if (!isLost) return
+      lost = el('div', 'lost')
+      lost.setAttribute('role', 'status')
+      $('board').before(lost)
+    }
+    if (lost.hidden === !isLost && lost.childElementCount) return
+    lost.hidden = !isLost
+    if (!isLost) return
+    const at = new Date(lastOk).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+    const retry = el('button', 'retry', words.retry)
+    retry.type = 'button'
+    retry.addEventListener('click', () => load(false))
+    lost.replaceChildren(el('p', '', words.lost(at)), retry)
+  }
+  if (host) {
+    // One column: what waits for the person and the work first, then the galaxy. In the page itself, not by CSS order,
+    // so the keyboard and a screen reader go the way the eye does.
+    const core = $('core-slot')
+    const hero = core.parentElement
+    const oneColumn = matchMedia('(max-width: 1039.98px)')
+    const place = () => {
+      const to = oneColumn.matches ? document.querySelector('.grid__main') : hero
+      if (core.parentElement === to) return
+      to.append(core)
+      galaxy.redraw()
+    }
+    oneColumn.addEventListener('change', place)
+    place()
+    // Back in sight: the board as it is now, not as it was when it was put away.
+    let wasAway = host.isAway()
+    const back = () => {
+      const isAway = host.isAway()
+      if (wasAway && !isAway) load(board ? false : true)
+      wasAway = isAway
+    }
+    document.addEventListener('visibilitychange', back)
+    addEventListener('resize', back)
+    host.on('project', key => {
+      if (key === project && board) return
+      project = key
+      etag = ''
+      board = null
+      load(true)
+    })
+    // A project taken up since the panel was opened joins the list.
+    setInterval(() => {
+      if (board && !host.isAway() && document.activeElement !== $('project')) loadProjects().catch(() => {})
+    }, 60000)
+  }
 
   // ── Pieces ──
 
