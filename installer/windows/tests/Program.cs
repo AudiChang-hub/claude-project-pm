@@ -17,6 +17,7 @@ namespace ProjectPm.Setup.Tests
                 Console.WriteLine(got.Manifest.Version + ", " + got.Files.Count + " files");
                 return 0;
             }
+            if (args.Length == 2 && args[0] == "--render") return WizardTests.Render(args[1]);
             return Test.Run(args.Length > 0 ? args[0] : null);
         }
     }

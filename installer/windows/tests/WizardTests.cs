@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace ProjectPm.Setup.Tests
+{
+    /// <summary>The window itself, off the screen and without taking the focus, pressed the way a screen reader presses it.</summary>
+    class Shown : IDisposable
+    {
+        public readonly Wizard Window;
+        public readonly List<string> Opened = new List<string>();
+
+        public Shown(Engine engine, byte[] zip, string version)
+        {
+            Window = new Wizard(engine, zip, version, new Texts(true), 1) { ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000 };
+            Window.Open = Opened.Add;
+            Window.Show();
+            Window.Begin();
+        }
+
+        public static void Pump(Func<bool> until)
+        {
+            var end = DateTime.UtcNow.AddSeconds(10);
+            while (!until())
+            {
+                Test.True(DateTime.UtcNow < end, "waited too long");
+                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+                System.Threading.Thread.Sleep(5);
+            }
+        }
+
+        public void Comes(params string[] screens)
+        {
+            Pump(() => screens.Contains(Window.Screen) || (Window.Screen == "failed" && !screens.Contains("failed")));
+            Test.True(screens.Contains(Window.Screen), Window.Screen + ": " + Says());
+        }
+
+        public string Says() { return string.Join("\n", Wizard.Under(Window).OfType<TextBlock>().Select(one => one.Text)); }
+
+        public void Press(string name)
+        {
+            var button = Window.Buttons().Single(one => one.Name == name);
+            Test.True(AutomationProperties.GetName(button).Length > 0, name);
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+        }
+
+        public void Dispose() { Window.Close(); }
+    }
+
+    static class WizardTests
+    {
+        [Test] static void TheWindowInstallsUpdatesAndRemoves()
+        {
+            using (var home = new Home())
+            {
+                var rest = home.Rest();
+                using (var one = new Shown(home.Make(), Test.Old, "1.13.0"))
+                {
+                    one.Comes("start");
+                    Test.True(one.Says().Contains("版本 1.13.0") && one.Says().Contains("沒找到 Git"), one.Says());
+                    one.Press("GetGit");
+                    one.Press("Install");
+                    one.Comes("done");
+                    Test.Holds(home, "1.13.0");
+                    one.Press("Start");
+                    Test.Names(one.Opened, "https://git-scm.com/download/win", home.Path + @"\AppData\Local\Programs\antigravity\antigravity.exe");
+                }
+                using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+                {
+                    one.Comes("update");
+                    one.Press("Install");
+                    one.Comes("done");
+                    Test.Holds(home, "1.14.0");
+                }
+                using (var one = new Shown(home.Make(), Test.Old, "1.13.0")) one.Comes("newer");
+                File.WriteAllText(home.Target + @"\mine.txt", "mine");
+                using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+                {
+                    one.Comes("repair");
+                    one.Press("Remove");
+                    one.Comes("confirm");
+                    Test.True(one.Window.Buttons().All(button => !button.IsDefault), "Enter alone must not remove");
+                    Test.Holds(home, "1.14.0", "mine.txt");
+                    one.Press("Cancel");
+                    one.Comes("repair");
+                    one.Press("Remove");
+                    one.Press("RemoveNow");
+                    one.Comes("removed");
+                    Test.True(one.Says().Contains("mine.txt"), one.Says());
+                }
+                Test.Names(Directory.GetFileSystemEntries(home.Target).Select(Path.GetFileName), "mine.txt");
+                Test.Same(rest, home.Rest());
+            }
+        }
+
+        [Test] static void TheWindowSaysWhatWentWrongAndTriesAgain()
+        {
+            using (var home = new Home())
+            {
+                home.Engine.Install(Test.Old);
+                using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+                {
+                    one.Comes("update");
+                    using (new FileStream(home.Target + @"\server\main.cjs", FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        one.Press("Install");
+                        one.Comes("failed");
+                        Test.True(one.Says().Contains("請關閉 Antigravity") && one.Says().Contains("原本的東西都還在"), one.Says());
+                        Test.Holds(home, "1.13.0");
+                    }
+                    one.Press("Again");
+                    one.Comes("done");
+                    Test.Holds(home, "1.14.0");
+                }
+            }
+        }
+
+        [Test] static void WithoutAntigravityTheWindowOffersItsPageAndLooksAgain()
+        {
+            using (var home = new Home(antigravity: false, config: false))
+            using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+            {
+                one.Comes("missing");
+                Test.True(one.Window.Buttons().All(button => button.Name != "Install"));
+                one.Press("GetAntigravity");
+                Test.Names(one.Opened, "https://antigravity.google/download");
+                home.Put(@"AppData\Local\Programs\antigravity\antigravity.exe", "not really");
+                one.Press("CheckAgain");
+                one.Comes("start");
+            }
+        }
+
+        // ---- Pictures of every screen, without the desktop
+
+        public static int Render(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            var places = new Places { Home = @"C:\Users\Acme", LocalAppData = @"C:\Users\Acme\AppData\Local", GitFolders = () => new string[0] };
+            Func<Installed, string, bool, Found> found = (state, version, git) => new Found { Antigravity = "x", AntigravityVersion = "2.43.1", Config = true, Git = git, State = state, Version = version };
+            var renamed = new Outcome();
+            var kept = new Outcome();
+            kept.Kept.AddRange(new[] { "my-notes.txt", "skills/project-pm/SKILL.md" });
+            var screens = new Dictionary<string, Action<Wizard>> {
+                { "1-start", w => w.First(found(Installed.Nothing, null, true)) },
+                { "1-start-no-git", w => w.First(found(Installed.Nothing, null, false)) },
+                { "1-no-antigravity", w => w.First(new Found()) },
+                { "2-working", w => { w.Working(); w.At(0, 1); w.At(1, 1); } },
+                { "2-failed", w => w.Failed(new SetupException(Problem.InUse, ""), () => { }) },
+                { "2-not-ours", w => w.Failed(new SetupException(Problem.NotOurs, @"C:\Users\Acme\.gemini\config\plugins\project-pm"), () => { }) },
+                { "3-done", w => { w.First(found(Installed.Nothing, null, true)); w.Done(renamed); } },
+                { "4-update", w => w.First(found(Installed.Older, "1.13.0", true)) },
+                { "4-repair", w => w.First(found(Installed.Same, "1.14.0", true)) },
+                { "4-newer", w => w.First(found(Installed.Newer, "1.15.0", true)) },
+                { "5-confirm", w => w.Confirm() },
+                { "5-removed", w => w.Removed(kept) },
+            };
+            foreach (var chinese in new[] { true, false })
+                foreach (var screen in screens) Picture(folder, screen.Key + (chinese ? "-zh" : "-en"), places, chinese, screen.Value, 1, false, 1.5);
+            foreach (var name in new[] { "1-start-no-git", "3-done", "5-confirm" })
+            {
+                Picture(folder, name + "-zh-text150", places, true, screens[name], 1.5, false, 1);
+                Picture(folder, name + "-en-text200", places, false, screens[name], 2, false, 1);
+                Picture(folder, name + "-zh-contrast", places, true, screens[name], 1, true, 1.5);
+            }
+            return 0;
+        }
+
+        static void Picture(string folder, string name, Places places, bool chinese, Action<Wizard> screen, double text, bool contrast, double dots)
+        {
+            var window = new Wizard(new Engine(places), Test.New, "1.14.0", new Texts(chinese), text);
+            window.Colours(contrast);
+            screen(window);
+            var top = (FrameworkElement)window.Content;
+            var size = new Size(window.Width, window.Height);
+            top.Measure(size);
+            top.Arrange(new Rect(size));
+            top.UpdateLayout();
+            var picture = new RenderTargetBitmap((int)Math.Ceiling(size.Width * dots), (int)Math.Ceiling(size.Height * dots), 96 * dots, 96 * dots, PixelFormats.Pbgra32);
+            picture.Render(top);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(picture));
+            using (var file = File.Create(Path.Combine(folder, name + ".png"))) png.Save(file);
+            window.Close();
+        }
+    }
+}

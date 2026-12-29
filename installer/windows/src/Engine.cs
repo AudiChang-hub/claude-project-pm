@@ -114,7 +114,7 @@ namespace ProjectPm.Setup
         public string Target { get { return Disk.Shown(target); } }
 
         /// <summary>Only the tests' program listens here, to fail or to end at a named moment.</summary>
-        internal Action<string> OnMoment;
+        internal Action<string> OnMoment = null;
 
         [Conditional("TESTS")]
         void Moment(string name) { if (OnMoment != null) OnMoment(name); }
