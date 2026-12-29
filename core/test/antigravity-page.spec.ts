@@ -94,8 +94,9 @@ describe('the board inside an app', { skip: exe ? false : 'no Edge or Chrome her
     assert.deepEqual([said.isKept, said.isBack], [true, true])
     host.setDown(true)
     try {
-      const down = await browser.evaluate<string>(host.url(), `${IN}?.querySelector('#state.is-error')`, `${IN}.getElementById('state').textContent`)
-      assert.match(down, /Project PM 沒有回應/)
+      const { down, isZh } = await browser.evaluate<{ down: string; isZh: boolean }>(host.url(), `${IN}?.querySelector('#state.is-error')`, `({ down: ${IN}.getElementById('state').textContent, isZh: /^zh/i.test(navigator.language) })`)
+      // Nothing has told the page the board's language yet, so it speaks the computer's own: GitHub's are English.
+      assert.match(down, isZh ? /Project PM 沒有回應/ : /Project PM does not answer/)
       assert.doesNotMatch(down, /git pm|Claude/)
     } finally {
       host.setDown(false)
