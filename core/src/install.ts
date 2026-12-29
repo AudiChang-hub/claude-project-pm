@@ -25,7 +25,7 @@ import { ct } from './messages'
 import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { gitFolder } from './project'
-import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, sleep, withLock, writeAtomic } from './store'
+import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -849,12 +849,47 @@ async function isInUse(file: string): Promise<boolean> {
   }
 }
 
-/** Moves the program `file` aside where it is in use and so cannot be deleted: where it is now, or null. It runs on, and nothing starts it by that name. */
-async function moveAsideInUse(file: string): Promise<string | null> {
-  if (!isThisProgram(file) && !(await isInUse(file))) return null
+/** Moves the program `file`, which is in use and so cannot be deleted, aside: where it is now, or null. It runs on, and nothing starts it by that name. */
+async function moveRunningAside(file: string): Promise<string | null> {
   const aside = `${file}.old-${randomBytes(4).toString('hex')}`
 
   return rename(file, aside).then(() => aside, () => null)
+}
+
+/**
+ * Deletes the program `file`, or moves it aside where it is in use: where it is then, or null where it is deleted. One
+ * held for a moment, as by a virus scanner, is tried again for about two seconds (T-195), but only while the file there
+ * is the one first tried: a program put in its place meanwhile is not this one to delete. Whether it is in use is asked
+ * once: a hold that comes up between the tries must not get a file moved that there is no right to delete. Throws why it
+ * could not be.
+ */
+async function removeProgram(file: string): Promise<string | null> {
+  const which = () => lstat(file, { bigint: true }).then(s => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`, (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : undefined))
+  const first = await which()
+  let aside: string | null = null
+  let failure: unknown
+  let isRunning: boolean | undefined
+  await retryHeld(
+    async () => {
+      try {
+        await rm(file, { force: true })
+      } catch (err) {
+        failure = err
+        isRunning ??= isThisProgram(file) || (await isInUse(file))
+        aside = isRunning ? await moveRunningAside(file) : null
+        if (!aside) throw err
+      }
+    },
+    async () => {
+      if (!failure) return
+      const now = await which()
+      if (now !== null && (now === undefined || now !== first)) throw failure
+    },
+    // 27 waits of 10 ms, each 5 ms longer than the one before: 2 s in all.
+    27,
+  )
+
+  return aside
 }
 
 /** Deletes the programs moved aside that nothing runs any more; the rest wait for the next time. */
@@ -1378,16 +1413,13 @@ async function undoWhole(done: Done & { kind: 'whole' }): Promise<string | void>
 /** Undoes one change; a file nobody changed since init is left exactly as it was before init. */
 export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
   switch (done.kind) {
-    case 'copy':
-      try {
-        await rm(done.file, { force: true })
-      } catch (err) {
-        // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy, or one that
-        // another process runs, a session's MCP server say (T-167). Trying again would not help while that is open. Out of
-        // the way it is in nobody's, a later setup's either, which deletes it (clearMovedAside).
+    case 'copy': {
+      // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy, or one that
+      // another process runs, a session's MCP server say (T-167). Trying again would not help while that is open. Out of
+      // the way it is in nobody's, a later setup's either, which deletes it (clearMovedAside).
+      const aside = await removeProgram(done.file)
+      if (aside) {
         const isSelf = isThisProgram(done.file)
-        const aside = await moveAsideInUse(done.file)
-        if (!aside) throw err
         const said = { file: basename(done.file), folder: dirname(done.file) }
         // This very one ends in a moment, and is deleted then by its new name alone: a program that is set up meanwhile has
         // the old one. Where a session runs it too, it stays as above, which is no reason to open a note.
@@ -1400,6 +1432,7 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       await clearMovedAside(dirname(done.file))
       await removeEmptyDirs(dirname(done.file), done.root ?? dirname(done.file))
       return
+    }
     case 'mcp': {
       const claude = await claudeProgram(ie, ie.home)
       const remove = ['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm']
