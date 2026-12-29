@@ -71,6 +71,8 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 ## 支援平台
 
+**以 Claude Code 為優先。** Project PM 是為 Claude Code 設計的，新功能會先在那裡做好、測過。Antigravity 版會跟上，在 Antigravity 允許的範圍內盡量做到一樣。目前各自能用到什麼，看下表。
+
 ✅ 可用 · ◐ 部分 · — 不提供
 
 | 功能 | Claude Code 桌面版 | Claude Code CLI¹ | Antigravity⁸ |

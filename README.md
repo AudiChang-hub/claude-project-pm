@@ -71,6 +71,8 @@ Every version in full: [CHANGELOG](CHANGELOG.md)
 
 ## Platform support
 
+**Claude Code comes first.** Project PM is designed for Claude Code, and new features are built and tested there first. The Antigravity version follows, with the aim of matching it as closely as Antigravity allows. The table shows what works today.
+
 ✅ available · ◐ partial · — not offered
 
 | Feature | Claude Code desktop | Claude Code CLI¹ | Antigravity⁸ |

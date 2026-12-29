@@ -4,6 +4,8 @@
 
 One conversation becomes your project's PM: it lists the work you ask for, hands it to subagents, follows it, and has it checked by someone else before anything counts as done. The board shows where everything stands, beside the chat.
 
+Project PM puts Claude Code first: new features are built and tested there, and this version follows as closely as Antigravity allows. [What works where today](../README.md#platform-support)
+
 ## You need
 
 - Antigravity.
