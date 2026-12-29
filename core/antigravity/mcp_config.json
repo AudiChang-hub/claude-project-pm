@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "project-pm": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.cjs"]
+    }
+  }
+}

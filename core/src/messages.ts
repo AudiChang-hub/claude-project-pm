@@ -324,6 +324,21 @@ const zhTW = {
   'ci.deps.none': '沒有找到套件清單（lockfile），這一步略過。',
   'ci.deps.why': '有漏洞的套件可能讓別人入侵你的程式或偷走資料。',
   'ci.deps.fix': '請 AI 執行套件升級（例如 npm audit fix、更新 requirements.txt），再跑一次測試。',
+  // ── The plugin inside Antigravity (T-199) ──
+  'antigravity.project': '專案資料夾的完整路徑（必填，每次都要帶）。',
+  'antigravity.needsProject': '這次什麼都沒做：請在 project 填專案資料夾的完整路徑，再呼叫一次。',
+  'antigravity.notGit': '這個資料夾（{path}）還不是 Git 專案。Git 會記下檔案的每次修改，Project PM 靠它確認做了什麼。用白話跟使用者說明，問要不要在這個資料夾執行 git init；同意了才執行，再試一次。',
+  'antigravity.noGit': '這台電腦找不到 Git，Project PM 需要它。請使用者到 https://git-scm.com 下載並安裝（照預設選項就好），裝完重開 Antigravity 再試一次。',
+  'antigravity.role': '你在 Antigravity 裡：規則裡的 Session、Agent、SendMessage 等，照 project-pm 技能的對照表換成這裡的工具。自動壓縮、額度重置後接手、Session 交接、封存、mod 會做的事，這裡都沒有，略過，不要說有做到。',
+  'antigravity.justClaimed': '使用者剛請你當這個專案的 PM。先呼叫 board，用幾句話報告現況：什麼在等使用者回覆、哪些停下但還沒做完、還有哪些工作項目沒結案。',
+  'antigravity.board': '在 Antigravity 左側的「Project PM」，或呼叫 show_board 開在對話旁邊',
+  'antigravity.cardOpen': '看板只能看。要處理這項工作，在對話裡跟 PM 說它的代號或名字。',
+  'antigravity.showBoard': '在對話旁邊打開 Project PM 看板（只能看，會自己更新）。使用者說「打開看板」「看進度」時用。',
+  'antigravity.showBoardProject': '專案資料夾的完整路徑：看板會直接顯示這個專案。沒給時由使用者在看板上選。',
+  'antigravity.shown': '看板已經打開，顯示「{project}」。',
+  'antigravity.shownNone': '看板已經打開。{path} 還沒有紀錄：先請 PM 登記第一件工作，看板才會有內容。',
+  'antigravity.shownAny': '看板已經打開，使用者可以在上面選專案。',
+  'antigravity.boardData': '看板畫面自己用的資料，只讀。',
 } as const
 
 type CoreKey = keyof typeof zhTW
@@ -639,6 +654,21 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'ci.deps.none': 'No package list (lockfile) was found, so this step was skipped.',
   'ci.deps.why': 'A vulnerable package can let others break into your program or take its data.',
   'ci.deps.fix': 'Ask the AI to upgrade the packages (npm audit fix, or newer versions in requirements.txt), then run the tests again.',
+  // ── The plugin inside Antigravity (T-199) ──
+  'antigravity.project': 'The full path of the project folder (required on every call).',
+  'antigravity.needsProject': 'Nothing was done: give the full path of the project folder in `project` and call again.',
+  'antigravity.notGit': 'This folder ({path}) is not a Git project yet. Git keeps every change to the files, and Project PM relies on it to see what was done. Tell the user in plain words and ask whether to run git init in this folder; run it only after a yes, then try again.',
+  'antigravity.noGit': 'No Git was found on this computer, and Project PM needs it. Ask the user to install it from https://git-scm.com (the choices it suggests are fine), reopen Antigravity and try again.',
+  'antigravity.role': 'You are in Antigravity: for the Session, Agent, SendMessage and so on in these rules, use the tools here that the project-pm skill lists for them. Compacting by itself, picking work up after a limit resets, session hand-overs, archiving and whatever the mod does are not there: skip them, and never say they were done.',
+  'antigravity.justClaimed': 'The user has just asked you to be the PM of this project. Call board first and report where things stand in a few sentences: what waits for the user, what stopped half done, and which work items are still open.',
+  'antigravity.board': 'under "Project PM" on the left in Antigravity, or call show_board to open it beside the chat',
+  'antigravity.cardOpen': 'This board only shows. To act on this work, tell the PM its code or name in the chat.',
+  'antigravity.showBoard': 'Opens the Project PM board beside the chat (it only shows, and keeps itself up to date). Use it when the user asks for the board or for progress.',
+  'antigravity.showBoardProject': 'The full path of the project folder, to show that project at once. Without it the user picks one on the board.',
+  'antigravity.shown': 'The board is open and shows "{project}".',
+  'antigravity.shownNone': 'The board is open. {path} has no records yet: have the PM add the first work item, and the board fills.',
+  'antigravity.shownAny': 'The board is open; the user can pick a project on it.',
+  'antigravity.boardData': 'Data for the board page itself; read only.',
 }
 
 const CORE: Record<Lang, Record<CoreKey, string>> = { 'zh-TW': zhTW, en }

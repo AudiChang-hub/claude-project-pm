@@ -21,6 +21,10 @@ export type Ctx = {
   facts: Facts
   /** The folders the MCP client says it works in (roots/list), when it says: they come before `cwd` (3.1). */
   roots?: () => Promise<string[]>
+  /** The app this program runs in as its plugin (T-199): what is said of Claude Code is said of that app's chat then. */
+  app?: 'antigravity'
+  /** Only looks: what the core would keep up in the data files by itself is left for the next change (T-199). */
+  isReadOnly?: boolean
 }
 
 /** What a tool answers: the words for the model, the same as JSON for programs, and whether the core itself failed. */

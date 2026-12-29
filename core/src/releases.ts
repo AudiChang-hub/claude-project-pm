@@ -102,7 +102,7 @@ export async function keptReleases(ctx: Ctx, ref: ProjectRef, project: CoreProje
   const found = await cachedReleases(ctx, ref)
   if (!found || same(found, kept)) return kept
   // A project nobody has taken up (no PM, no work item) gets no file for it: it is shown, not kept.
-  if (!project.pmId && !project.ledger.length) return found
+  if (ctx.isReadOnly || (!project.pmId && !project.ledger.length)) return found
   try {
     await changeProject(ref, current => (same(releasesOf(current.releases), found) ? null : { project: { ...current, releases: found }, result: null }), ctx.env, { isUpkeep: true })
   } catch {
