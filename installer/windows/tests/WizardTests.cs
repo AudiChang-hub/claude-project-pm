@@ -140,6 +140,40 @@ namespace ProjectPm.Setup.Tests
             }
         }
 
+        [Test] static void TheLastPageLeadsWithTheBoardAndLeavesTheSentenceForLater()
+        {
+            using (var home = new Home())
+            using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+            {
+                one.Comes("start");
+                one.Press("Install");
+                one.Comes("done");
+                var says = one.Says();
+                var board = says.IndexOf("點左側的「Project PM」", StringComparison.Ordinal);
+                var later = says.IndexOf("之後再做也可以", StringComparison.Ordinal);
+                var sentence = says.IndexOf("請當這個專案的 PM", StringComparison.Ordinal);
+                Test.True(board >= 0 && board < later && later < sentence, says);
+                Test.True(says.Contains("有新版會先問你") && !says.Contains("沒找到程式本身"), says);
+                Test.Same("Be the PM for this project", new Texts(false).Sentence);
+                Test.True(one.Window.Buttons().Any(button => button.Name == "Copy"));
+            }
+        }
+
+        [Test] static void TheLastPageWithoutTheProgramSaysToInstallItAndOffersNoOpening()
+        {
+            using (var home = new Home(antigravity: false))
+            using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+            {
+                one.Comes("start");
+                one.Press("Install");
+                one.Comes("done");
+                Test.True(one.Says().Contains("沒找到程式本身") && one.Says().Contains("請當這個專案的 PM"), one.Says());
+                Test.True(one.Window.Buttons().All(button => button.Name != "Start"));
+                one.Press("Done");
+                Test.Same("0", one.Opened.Count.ToString());
+            }
+        }
+
         // ---- Pictures of every screen, without the desktop
 
         public static int Render(string folder)
@@ -158,6 +192,7 @@ namespace ProjectPm.Setup.Tests
                 { "2-failed", w => w.Failed(new SetupException(Problem.InUse, ""), () => { }) },
                 { "2-not-ours", w => w.Failed(new SetupException(Problem.NotOurs, @"C:\Users\Acme\.gemini\config\plugins\project-pm"), () => { }) },
                 { "3-done", w => { w.First(found(Installed.Nothing, null, true)); w.Done(renamed); } },
+                { "3-done-no-program", w => { w.First(new Found { Config = true, Git = true }); w.Done(renamed); } },
                 { "4-update", w => w.First(found(Installed.Older, "1.13.0", true)) },
                 { "4-repair", w => w.First(found(Installed.Same, "1.14.0", true)) },
                 { "4-newer", w => w.First(found(Installed.Newer, "1.15.0", true)) },

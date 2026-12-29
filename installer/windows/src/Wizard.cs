@@ -203,6 +203,23 @@ namespace ProjectPm.Setup
             return row;
         }
 
+        /// <summary>A step of what to do next: its number in a ring, what to do, and what belongs to it.</summary>
+        FrameworkElement Step(string number, params FrameworkElement[] under)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 18) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            var sign = Words(number, "Lime", 15, true);
+            sign.HorizontalAlignment = HorizontalAlignment.Center;
+            sign.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(Coloured(new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = sign }, Border.BorderBrushProperty, "Lime"));
+            var right = new StackPanel();
+            foreach (var one in under) right.Children.Add(one);
+            Grid.SetColumn(right, 1);
+            row.Children.Add(right);
+            return row;
+        }
+
         Button Press(string name, string text, string style, Action act)
         {
             var button = new Button { Name = name, Content = new TextBlock { Text = text }, Margin = new Thickness(style == "Text" ? 0 : 10, 0, 0, 0), IsDefault = style == "Go" };
@@ -371,11 +388,16 @@ namespace ProjectPm.Setup
             var sentence = Words(texts.Sentence, "Ink", 15, true);
             sentence.VerticalAlignment = VerticalAlignment.Center;
             say.Children.Add(sentence);
-            var box = Coloured(Coloured(new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(14, 9, 7, 9), Margin = new Thickness(0, -2, 0, 16), Child = say }, Border.BorderBrushProperty, "Line"), Border.BackgroundProperty, "Panel");
-            var lines = new List<FrameworkElement> { box, Line("✓", "Green", texts.Say("看板在左側的「Project PM」", "The board is under Project PM on the left")), Line("✓", "Green", texts.Say("有新版會先問你，同意才更新", "New versions ask you first")) };
+            var box = Coloured(Coloured(new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(14, 9, 7, 9), Margin = new Thickness(0, 8, 0, 0), Child = say }, Border.BorderBrushProperty, "Line"), Border.BackgroundProperty, "Panel");
+            // The board comes first and needs nothing; the sentence is only for having the AI as PM.
+            var later = Coloured(new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 0, 7, 1), Margin = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Child = Words(texts.Say("之後再做也可以", "You can do this later"), "Dim", 12) }, Border.BorderBrushProperty, "Line");
+            var lines = new List<FrameworkElement> {
+                Step("1", Words(texts.Say("打開 Antigravity，點左側的「Project PM」", "Open Antigravity and click Project PM on the left"), "Ink", 15, true),
+                    Words(found.Antigravity != null ? texts.Say("看板就在這裡", "The board is there") : texts.Say("看板就在這裡。這台電腦上沒找到程式本身，還沒裝的話請先安裝", "The board is there. The program itself was not found here; install it first if you have not"), "Dim", 13)),
+                Step("2", Words(texts.Say("想讓 AI 幫你管進度，在專案的對話貼上", "To have the AI keep track of progress, paste this in the project's chat"), "Ink", 15, true), later, box) };
             foreach (var one in outcome.Renamed) lines.Add(Line("!", "Amber", texts.Say("你改過的檔案留成 ", "Your changed file is kept as ") + one.Value));
             if (outcome.LeftIn != null) lines.Add(Line("!", "Amber", texts.Say("還有不是這個程式放的檔案，留在這裡：", "Files this program did not make were left here:"), false, outcome.LeftIn));
-            Show("done", texts.Say("裝好了", "Installed"), texts.Say("在 Antigravity 開一個新對話，貼上這句話：", "Start a new conversation in Antigravity and paste this:"), lines, texts.Say("再開一次這個檔案就能移除", "Open this file again to remove it"), null,
+            Show("done", texts.Say("裝好了，可以直接用", "Installed and ready to use"), null, lines, texts.Say("有新版會先問你。再開一次這個檔案就能移除", "New versions ask you first. Open this file again to remove it"), null,
                 found.Antigravity == null ? Press("Done", texts.Close, "Go", Close) : Press("Start", texts.Say("打開 Antigravity", "Open Antigravity"), "Go", () => { if (Go(found.Antigravity)) Close(); }));
         }
 
