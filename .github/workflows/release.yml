@@ -82,6 +82,27 @@ jobs:
           path: release/${{ matrix.asset }}
           if-no-files-found: error
 
+      # The plugin for Antigravity and the Windows installer that has it inside, both of this version (T-201). They are one
+      # artifact; the jobs below refuse to go on without either.
+      - name: Build and test the Antigravity plugin and its installer
+        if: matrix.asset == 'project-pm-windows-x64.exe'
+        run: |
+          npm run antigravity
+          zip="$(cygpath -w "$PWD/dist/antigravity/project-pm-antigravity.zip")"
+          run() { powershell -NoProfile -ExecutionPolicy Bypass -File "$@"; }
+          run ../installer/windows/test.ps1 -Zip "$zip"
+          mkdir -p ../release-antigravity
+          run ../installer/windows/build.ps1 -Zip "$zip" -Out ../release-antigravity
+          cp dist/antigravity/project-pm-antigravity.zip ../release-antigravity/
+          run ../installer/windows/check.ps1 -Exe ../release-antigravity/project-pm-antigravity-setup.exe -Zip "$zip" -Version "$(node -p 'require("./package.json").version')"
+          ls -l ../release-antigravity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.asset == 'project-pm-windows-x64.exe'
+        with:
+          name: antigravity
+          path: release-antigravity/project-pm-antigravity*
+          if-no-files-found: error
+
   # The checksums of the five programs and Node.js's LICENSE, as their own artifact: on a run by hand, they are what to check a download against.
   checksums:
     needs: build
@@ -95,6 +116,11 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      - name: The Antigravity plugin and its installer are there
+        run: |
+          for file in project-pm-antigravity.zip project-pm-antigravity-setup.exe; do
+            [ -s "release/$file" ] || { echo "::error::$file is missing"; exit 1; }
+          done
       - name: SHA256SUMS
         run: |
           cd release
@@ -124,6 +150,11 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      - name: The Antigravity plugin and its installer are there
+        run: |
+          for file in project-pm-antigravity.zip project-pm-antigravity-setup.exe; do
+            [ -s "release/$file" ] || { echo "::error::$file is missing"; exit 1; }
+          done
       - name: Publish the release with SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
