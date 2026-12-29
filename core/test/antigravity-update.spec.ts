@@ -1,0 +1,267 @@
+/**
+ * The plugin's own update (T-199): it asks first, takes only what the release says it is, and whatever goes wrong the
+ * version in place stays or comes back. Nothing here reaches the network: the releases are made up.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { deflateRawSync } from 'node:zlib'
+
+import type { Fetch } from '../src/antigravity/update'
+import { ASSET, updateTool } from '../src/antigravity/update'
+import { isPlainName, readZip } from '../src/antigravity/zip'
+import { renameOver } from '../src/store'
+import type { World } from './helpers'
+import { world } from './helpers'
+
+const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
+const DIR = Buffer.from('PK\x01\x02', 'latin1')
+
+/** A zip as scripts/antigravity.mjs writes one; `mode`: the Unix mode an entry claims. */
+function zipOf(files: [name: string, text: string, mode?: number][]): Buffer {
+  const parts: Buffer[] = []
+  const list: Buffer[] = []
+  let at = 0
+  for (const [name, text, mode = 0] of files) {
+    const bytes = Buffer.from(text)
+    const packed = deflateRawSync(bytes)
+    const label = Buffer.from(name)
+    const common = Buffer.alloc(26)
+    common.writeUInt16LE(20, 0)
+    common.writeUInt16LE(8, 4)
+    common.writeUInt32LE(packed.length, 14)
+    common.writeUInt32LE(bytes.length, 18)
+    common.writeUInt16LE(label.length, 22)
+    parts.push(Buffer.from('PK\x03\x04', 'latin1'), common, label, packed)
+    const tail = Buffer.alloc(14)
+    tail.writeUInt32LE((mode << 16) >>> 0, 6)
+    tail.writeUInt32LE(at, 10)
+    list.push(DIR, Buffer.from([20, 0]), common, tail, label)
+    at += 30 + label.length + packed.length
+  }
+  const listed = Buffer.concat(list)
+  const end = Buffer.alloc(22)
+  end.write('PK\x05\x06', 0, 'latin1')
+  end.writeUInt16LE(files.length, 8)
+  end.writeUInt16LE(files.length, 10)
+  end.writeUInt32LE(listed.length, 12)
+  end.writeUInt32LE(at, 16)
+
+  return Buffer.concat([...parts, listed, end])
+}
+
+type Files = Record<string, string>
+const filesOf = (version: string, more: Files = {}): Files => ({ 'plugin.json': JSON.stringify({ name: 'project-pm', version }), 'server.cjs': `// ${version}\n`, 'skills/project-pm/SKILL.md': `# ${version}\n`, ...more })
+const withList = (version: string, files: Files): Files => ({ ...files, 'files.json': JSON.stringify({ version, files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha(text)])) }) })
+
+const treeOf = (dir: string): Files => Object.fromEntries((readdirSync(dir, { recursive: true }) as string[]).filter(name => statSync(join(dir, name)).isFile()).map(name => [name.replaceAll('\\', '/'), readFileSync(join(dir, name), 'utf8')]).sort())
+
+describe('the plugin\'s update', () => {
+  let w: World
+  let plugins: string
+  let root: string
+  let asked: string[]
+  /** What GitHub answers: the latest version, its zip, and its SHA256SUMS (made from the zip unless given). */
+  let latest: string
+  let zip: Buffer
+  let sums: string | null
+  let isOffline: boolean
+  const get: Fetch = async url => {
+    asked.push(url)
+    if (isOffline) throw new Error('no network')
+    if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify({ tag_name: `v${latest}` }))
+    if (url.endsWith('/SHA256SUMS')) return new Response(sums ?? `${'0'.repeat(64)}  project-pm-windows-x64.exe\n${sha(zip)}  ${ASSET}\n`)
+    if (url.endsWith(`/v${latest}/${ASSET}`)) return new Response(new Uint8Array(zip))
+
+    return new Response('', { status: 404 })
+  }
+  const release = (version: string, files = withList(version, filesOf(version))) => {
+    latest = version
+    zip = zipOf(Object.entries(files))
+  }
+  const put = (files: Files, dir = root) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true })
+      writeFileSync(join(dir, name), text)
+    }
+  }
+  const update = (input: Record<string, unknown>, rename?: typeof renameOver) => updateTool({ root, fetch: get, rename })(w.ctx('antigravity-client:1'), input)
+  /** The folder is the old version still, and nothing was left beside it. */
+  const isUntouched = (more: Files = {}) => {
+    assert.deepEqual(treeOf(root), Object.fromEntries(Object.entries({ ...withList('1.14.0', filesOf('1.14.0', { 'old.txt': 'old' })), ...more }).sort()))
+    assert.deepEqual(readdirSync(plugins), ['project-pm'])
+  }
+  beforeEach(() => {
+    w = world('en')
+    plugins = join(w.root, 'plugins')
+    root = join(plugins, 'project-pm')
+    asked = []
+    sums = null
+    isOffline = false
+    put(withList('1.14.0', filesOf('1.14.0', { 'old.txt': 'old' })))
+    release('1.15.0')
+  })
+  afterEach(() => w.done())
+
+  test('it asks first; once a day; "not now" is remembered; a check never installs by itself', async () => {
+    const first = await update({ action: 'check' })
+    assert.match(first.text, /v1\.15\.0 \(now v1\.14\.0\)/)
+    isUntouched()
+    asked = []
+    assert.match((await update({ action: 'check' })).text, /No update/)
+    assert.deepEqual(asked, [])
+    assert.match((await update({ action: 'check', asked: true })).text, /v1\.15\.0/)
+    await update({ action: 'later', version: '1.15.0' })
+    w.advance(86_400_000)
+    assert.match((await update({ action: 'check' })).text, /No update/)
+    release('1.16.0')
+    w.advance(86_400_000)
+    assert.match((await update({ action: 'check' })).text, /v1\.16\.0/)
+    isUntouched()
+  })
+
+  test('after a yes: the new version is in place whole, what it no longer has is gone, and only our own files were written', async () => {
+    const home = treeOf(w.home)
+    const out = await update({ action: 'install', version: '1.15.0' })
+    assert.equal(out.isError, false, out.text)
+    assert.deepEqual(treeOf(root), Object.fromEntries(Object.entries(withList('1.15.0', filesOf('1.15.0'))).sort()))
+    assert.deepEqual(readdirSync(plugins), ['project-pm'])
+    assert.deepEqual(treeOf(w.home), home)
+    assert.match((await update({ action: 'install', version: '1.15.0' })).text, /latest version, v1\.15\.0/)
+  })
+
+  test('only after "from now on" does a check update by itself, and never to a major version', async () => {
+    await update({ action: 'auto_on' })
+    release('2.0.0')
+    assert.match((await update({ action: 'check' })).text, /major new version/)
+    isUntouched()
+    release('1.15.0')
+    assert.match((await update({ action: 'check', asked: true })).text, /updated from v1\.14\.0 to v1\.15\.0/)
+    release('1.16.0')
+    await update({ action: 'auto_off' })
+    assert.match((await update({ action: 'check', asked: true })).text, /Nothing was updated yet/)
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(w.env.PROJECT_PM_HOME!, 'antigravity-plugin.json'), 'utf8')) as object).sort(), ['autoUpdate', 'checkedOn'])
+  })
+
+  test('another version than the person agreed to, an older one, no network: nothing changes', async () => {
+    assert.equal((await update({ action: 'install', version: '1.14.5' })).isError, true)
+    for (const input of [{ action: 'install' }, { action: 'install', version: '../1.15.0' }, { action: 'delete', version: '1.15.0' }, {}]) assert.equal((await update(input)).isError, true, JSON.stringify(input))
+    isOffline = true
+    assert.match((await update({ action: 'install', version: '1.15.0' })).text, /cannot be reached/)
+    isOffline = false
+    release('1.13.0')
+    assert.match((await update({ action: 'install', version: '1.13.0' })).text, /latest version, v1\.14\.0/)
+    isUntouched()
+  })
+
+  test('a download that is not what was released is thrown away', async () => {
+    const good = withList('1.15.0', filesOf('1.15.0'))
+    const tries: [string, () => void][] = [
+      ['another checksum', () => (sums = `${sha('x')}  ${ASSET}\n`)],
+      ['no checksum', () => (sums = `${sha(zip)}  other-${ASSET}\n`)],
+      ['two checksums', () => (sums = `${sha(zip)}  ${ASSET}\n${sha('x')}  ${ASSET}\n`)],
+      ['a file not listed', () => release('1.15.0', { ...good, 'more.txt': 'x' })],
+      ['a file changed', () => release('1.15.0', { ...good, 'server.cjs': 'x' })],
+      ['a file missing', () => release('1.15.0', Object.fromEntries(Object.entries(good).filter(([name]) => name !== 'server.cjs')))],
+      ['another version inside', () => release('1.15.0', withList('1.14.9', filesOf('1.14.9')))],
+      ['another plugin', () => release('1.15.0', withList('1.15.0', { ...filesOf('1.15.0'), 'plugin.json': '{"name":"other"}' }))],
+      ['not a zip', () => (zip = Buffer.from('nothing'))],
+    ]
+    for (const name of ['../out.txt', '..\\out.txt', '/out.txt', 'C:/out.txt', 'a/../../out.txt', '//host/share/x', 'NUL', 'skills/aux.md', 'a.', 'a/./b'])
+      tries.push([name, () => (zip = zipOf([...Object.entries(good), [name, 'x']]))])
+    tries.push(['a link', () => (zip = zipOf([...Object.entries(good), ['link', '../..', 0o120777]]))], ['one name twice', () => (zip = zipOf([...Object.entries(good), ['SERVER.cjs', 'x']]))])
+    for (const [what, make] of tries) {
+      sums = null
+      release('1.15.0')
+      make()
+      const out = await update({ action: 'install', version: '1.15.0' })
+      assert.equal(out.isError, true, `${what}: ${out.text}`)
+      isUntouched()
+    }
+    assert.ok(!existsSync(join(plugins, 'out.txt')) && !existsSync(join(w.root, 'out.txt')))
+  })
+
+  test('files no version shipped move along; one of ours that was changed, or one in the new version\'s way, stops it', async () => {
+    put({ 'mine/notes.txt': 'kept' })
+    assert.equal((await update({ action: 'install', version: '1.15.0' })).isError, false)
+    assert.equal(readFileSync(join(root, 'mine', 'notes.txt'), 'utf8'), 'kept')
+    release('1.16.0', withList('1.16.0', filesOf('1.16.0', { 'mine/notes.txt': 'theirs' })))
+    const clash = await update({ action: 'install', version: '1.16.0' })
+    assert.match(clash.text, /mine\/notes\.txt/)
+    release('1.17.0')
+    put({ 'skills/project-pm/SKILL.md': 'my own words' })
+    assert.match((await update({ action: 'install', version: '1.17.0' })).text, /skills\/project-pm\/SKILL\.md/)
+    assert.equal(readFileSync(join(root, 'skills/project-pm/SKILL.md'), 'utf8'), 'my own words')
+    assert.equal(readFileSync(join(root, 'mine', 'notes.txt'), 'utf8'), 'kept')
+  })
+
+  test('a folder that is a link, holds one, or has no list of files is left alone', async t => {
+    const real = join(w.root, 'checkout')
+    put(withList('1.14.0', filesOf('1.14.0')), real)
+    const before = treeOf(real)
+    const link = join(plugins, 'linked')
+    symlinkSync(real, link, 'junction')
+    const run = (at: string) => updateTool({ root: at, fetch: get })(w.ctx('antigravity-client:1'), { action: 'install', version: '1.15.0' })
+    assert.match((await run(link)).text, /is a link/)
+    symlinkSync(real, join(root, 'inner'), 'junction')
+    assert.match((await run(root)).text, /is a link/)
+    assert.deepEqual(treeOf(real), before)
+    const bare = join(plugins, 'bare')
+    put({ 'plugin.json': '{}' }, bare)
+    assert.match((await run(bare)).text, /no sound list/)
+    assert.deepEqual(treeOf(bare), { 'plugin.json': '{}' })
+    t.diagnostic(process.platform)
+  })
+
+  test('whichever rename fails, the old version is back', async () => {
+    for (const code of ['EIO', 'EPERM']) {
+      // The folder's own two renames, then (EPERM: a folder Windows holds) each file's.
+      for (let failing = 1; failing <= (code === 'EIO' ? 2 : 5); failing++) {
+        let n = 0
+        const rename: typeof renameOver = async (from, to) => {
+          n++
+          if (n === failing || (code === 'EPERM' && n === 1)) throw Object.assign(new Error(`${code} at ${n}`), { code })
+          await renameOver(from, to)
+        }
+        // Only the first refused is no failure: the files are changed one by one then (the next test).
+        if (code === 'EPERM' && failing === 1) continue
+        const out = await update({ action: 'install', version: '1.15.0' }, rename)
+        assert.equal(out.isError, true, `${code} ${failing}: ${out.text}`)
+        isUntouched()
+      }
+    }
+  })
+
+  test('the old folder cannot even go back: it is kept whole, and where is said', async () => {
+    let n = 0
+    const out = await update({ action: 'install', version: '1.15.0' }, async (from, to) => {
+      if (++n > 1) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      await renameOver(from, to)
+    })
+    assert.equal(out.isError, true)
+    const [left] = readdirSync(plugins)
+    assert.ok(out.text.includes(join(plugins, left!, 'old')), out.text)
+    assert.deepEqual(treeOf(join(plugins, left!, 'old')), Object.fromEntries(Object.entries(withList('1.14.0', filesOf('1.14.0', { 'old.txt': 'old' }))).sort()))
+  })
+
+  test('a program that watches a folder inside it does not stop the update (Windows holds the folder then)', async () => {
+    put({ 'mine/notes.txt': 'kept' })
+    const watcher = watch(join(root, 'skills'), () => {})
+    try {
+      const out = await update({ action: 'install', version: '1.15.0' })
+      assert.equal(out.isError, false, out.text)
+    } finally {
+      watcher.close()
+    }
+    assert.deepEqual(treeOf(root), Object.fromEntries(Object.entries({ ...withList('1.15.0', filesOf('1.15.0')), 'mine/notes.txt': 'kept' }).sort()))
+    assert.deepEqual(readdirSync(plugins), ['project-pm'])
+  })
+})
+
+test('names: only plain ones stay in a folder on every system', () => {
+  for (const name of ['server.cjs', 'skills/project-pm/SKILL.md', 'LICENSE', '_a-b.c']) assert.ok(isPlainName(name), name)
+  for (const name of ['', '.', '..', '.hidden', 'a//b', 'a/', '/a', 'a\\b', 'a:b', 'a b', 'com1.txt', 'x/NUL', 'a.', 'é', 'a\0'])  assert.ok(!isPlainName(name), name)
+  assert.throws(() => readZip(Buffer.alloc(0)))
+})

@@ -35,7 +35,7 @@ function isAsked(input: Json): boolean {
   return Object.entries(input).every(([name, value]) => fields.includes(name) && typeof value === (name === 'done' ? 'boolean' : 'string'))
 }
 
-export function antigravityApp(more: { tools: Json[]; call: (ctx: Ctx, name: string, input: Json) => Promise<ToolResult | null>; aside: string[] } = { tools: [], call: async () => null, aside: [] }): Extension {
+export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, name: string, input: Json) => Promise<ToolResult | null>; aside: string[] } = { tools: () => [], call: async () => null, aside: [] }): Extension {
   /** The project the chat last named: what a board opened by hand shows first. In memory only. */
   let current: string | null = null
 
@@ -91,7 +91,7 @@ export function antigravityApp(more: { tools: Json[]; call: (ctx: Ctx, name: str
         annotations: { readOnlyHint: true, openWorldHint: false },
         _meta: { ui: { visibility: ['app'] } },
       },
-      ...more.tools,
+      ...more.tools(),
     ],
     call: async (ctx, name, input, own) => {
       if (name === 'show_board') return showBoard(ctx, input)
