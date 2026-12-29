@@ -23,6 +23,8 @@ export const ASSET = 'project-pm-antigravity.zip'
 const LIST = 'files.json'
 const MAX_DOWNLOAD = 20 * 1024 * 1024
 const VERSION = /^\d+\.\d+\.\d+$/
+/** How long taking the PM role may wait to learn of a new version (T-203). */
+const CLAIM_LOOK = 3_000
 
 /** The person's choice, in the core's home. */
 type Choice = { autoUpdate?: boolean; skipVersion?: string; checkedOn?: string }
@@ -65,8 +67,8 @@ async function scan(dir: string, prefix = ''): Promise<Map<string, string>> {
 
 const isSame = (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([name, hash]) => b.get(name) === hash)
 
-async function download(get: Fetch, url: string): Promise<Buffer> {
-  const res = await get(url, { headers: { 'User-Agent': 'project-pm' }, signal: AbortSignal.timeout(90_000) })
+async function download(get: Fetch, url: string, limit = 90_000): Promise<Buffer> {
+  const res = await get(url, { headers: { 'User-Agent': 'project-pm' }, signal: AbortSignal.timeout(limit) })
   if (!res.ok || !res.body) throw new Error(`${url}: ${res.status}`)
   const chunks: Uint8Array[] = []
   let size = 0
@@ -78,8 +80,8 @@ async function download(get: Fetch, url: string): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-async function latestVersion(get: Fetch): Promise<string> {
-  const release = JSON.parse((await download(get, `https://api.github.com/repos/${REPO}/releases/latest`)).toString('utf8')) as { tag_name?: unknown }
+async function latestVersion(get: Fetch, limit?: number): Promise<string> {
+  const release = JSON.parse((await download(get, `https://api.github.com/repos/${REPO}/releases/latest`, limit)).toString('utf8')) as { tag_name?: unknown }
   const version = String(release.tag_name ?? '').replace(/^v/, '')
   if (!VERSION.test(version)) throw new Error('no version')
 
@@ -218,7 +220,32 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     })
   }
 
-  return async (ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> => {
+  /**
+   * What taking the PM role says about a new version, or '' (T-203): a short look-up, at most once a day. It never
+   * installs: that would hold the reply up, so with automatic updates on it asks for a check, which does.
+   */
+  const news = async (ctx: Ctx): Promise<string> => {
+    try {
+      const choice = await readChoice(ctx)
+      const today = new Date(ctx.now()).toISOString().slice(0, 10)
+      if (choice.checkedOn === today) return ''
+      const latest = await latestVersion(get, CLAIM_LOOK)
+      const now = await versionInPlace()
+      if (!now) return ''
+      const isNew = isOlderVersion(now, latest)
+      const isMajor = major(now) !== major(latest)
+      // Not noted as looked up: the check that installs it has to look again.
+      if (isNew && choice.autoUpdate === true && !isMajor) return ct('antigravity.updateAuto', { from: now, to: latest })
+      await choose(ctx, { checkedOn: today })
+      if (!isNew || choice.skipVersion === latest) return ''
+
+      return ct(isMajor ? 'antigravity.updateAskMajor' : 'antigravity.updateAsk', { from: now, to: latest, notes: `https://github.com/${REPO}/releases/tag/v${latest}` })
+    } catch {
+      return ''
+    }
+  }
+
+  const run = async (ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> => {
     const action = String(input.action)
     const version = typeof input.version === 'string' ? input.version.replace(/^v/, '') : ''
     try {
@@ -264,6 +291,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       return say(err instanceof Stop ? err.message : ct('antigravity.updateFailed', { reason: err instanceof Error ? err.message : String(err) }), true)
     }
   }
+
+  return Object.assign(run, { news })
 }
 
 export const updateDefinition = () => ({

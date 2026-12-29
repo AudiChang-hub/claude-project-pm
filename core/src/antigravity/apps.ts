@@ -13,6 +13,7 @@ import type { Extension, Tool } from '../mcp'
 import { RpcError } from '../mcp'
 import { ct } from '../messages'
 import { allProjects } from '../store'
+import { boardTool as progressOf } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -35,7 +36,7 @@ function isAsked(input: Json): boolean {
   return Object.entries(input).every(([name, value]) => fields.includes(name) && typeof value === (name === 'done' ? 'boolean' : 'string'))
 }
 
-export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, name: string, input: Json) => Promise<ToolResult | null>; aside: string[] } = { tools: () => [], call: async () => null, aside: [] }): Extension {
+export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, name: string, input: Json) => Promise<ToolResult | null>; aside: string[]; news?: (ctx: Ctx) => Promise<string> } = { tools: () => [], call: async () => null, aside: [] }): Extension {
   /** The project the chat last named: what a board opened by hand shows first. In memory only. */
   let current: string | null = null
 
@@ -70,7 +71,12 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     if (out.structured.error === 'not_git') return words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), true)
     if (!isAll && !out.isError) current = (await projectOf(ctx, { project: path }))?.key ?? current
 
-    return words(out.text, out.isError === true)
+    // Antigravity asks the person about each tool once: taking the PM role also says where things stand (T-203).
+    const isClaimed = input.action === 'claim' && !out.isError && typeof out.structured.pmId === 'string'
+    if (!isClaimed) return words(out.text, out.isError === true)
+    const progress = await progressOf(ctx, { project: path })
+
+    return words([out.text, progress.text, await more.news?.(ctx)].filter(Boolean).join('\n\n'))
   }
 
   return {

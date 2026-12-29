@@ -13,7 +13,7 @@ const root = dirname(process.argv[1]!)
 process.chdir(homedir())
 initLang()
 const update = updateTool({ root })
-const app = antigravityApp({ tools: () => [updateDefinition()], call: async (ctx, name, input) => (name === 'plugin_update' ? update(ctx, input) : null), aside: ['plugin_update'] })
+const app = antigravityApp({ tools: () => [updateDefinition()], call: async (ctx, name, input) => (name === 'plugin_update' ? update(ctx, input) : null), aside: ['plugin_update'], news: update.news })
 closeHome()
   .then(() => serveStdio(new McpSession({ app: 'antigravity' }, app)))
   .catch((err: unknown) => {

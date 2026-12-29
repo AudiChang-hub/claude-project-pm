@@ -122,6 +122,36 @@ describe('the plugin\'s update', () => {
     isUntouched()
   })
 
+  test('what taking the PM role says of a new version: once a day, never installed, and nothing when it cannot be known (T-203)', async () => {
+    const tool = updateTool({ root, fetch: get })
+    const news = () => tool.news(w.ctx('antigravity-client:1'))
+    isOffline = true
+    assert.equal(await news(), '')
+    isOffline = false
+    assert.match(await news(), /v1\.15\.0 \(now v1\.14\.0\)/)
+    assert.equal(asked.filter(url => url.includes('/download/')).length, 0)
+    isUntouched()
+    asked = []
+    assert.equal(await news(), '')
+    assert.deepEqual(asked, [])
+  })
+
+  test('taking the role: a version put off is not told again; a major one is asked about; with automatic updates it only asks for the check (T-203)', async () => {
+    const tool = updateTool({ root, fetch: get })
+    const news = () => tool.news(w.ctx('antigravity-client:1'))
+    await update({ action: 'later', version: '1.15.0' })
+    assert.equal(await news(), '')
+    await update({ action: 'auto_on' })
+    writeFileSync(join(w.env.PROJECT_PM_HOME!, 'antigravity-plugin.json'), JSON.stringify({ autoUpdate: true }))
+    assert.match(await news(), /plugin_update \(action: "check"\)/)
+    isUntouched()
+    assert.match((await update({ action: 'check' })).text, /from v1\.14\.0 to v1\.15\.0/)
+    release('2.0.0')
+    writeFileSync(join(w.env.PROJECT_PM_HOME!, 'antigravity-plugin.json'), JSON.stringify({ autoUpdate: true }))
+    assert.match(await news(), /major new version, v2\.0\.0/)
+    assert.equal(JSON.parse(readFileSync(join(root, 'files.json'), 'utf8')).version, '1.15.0')
+  })
+
   test('after a yes: the new version is in place whole, what it no longer has is gone, and only our own files were written', async () => {
     const home = treeOf(w.home)
     const out = await update({ action: 'install', version: '1.15.0' })

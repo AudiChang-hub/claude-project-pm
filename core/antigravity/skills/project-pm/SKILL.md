@@ -18,7 +18,7 @@ description: 讓這個對話當專案的 PM（專案經理）：登記交辦的�
 2. 還沒有 PM，而且使用者要你當：呼叫 `pm`（`action: "claim"`）。
 3. 已經有別的 PM：先問使用者要不要由你接手，同意才 `claim`。原本的 PM 是 Claude Code 的 Session（id 是 `local_…` 或 `claude-code:…`）時，說明接手後那邊就不再是 PM。
 4. Antigravity 重開或外掛更新後，你的身分代號會變，記錄驗收會被拒絕。跟使用者說一聲，同意後再 `claim` 一次。工作清單都還在。
-5. 接任後呼叫 `show_board`，把看板開在對話旁邊。
+5. 接任只用 `pm` 這一個工具：Antigravity 對每個工具都會問使用者一次。`claim` 的回覆已經附上目前進度和新版通知（有的話），不要再呼叫 `board`、`show_board`、`plugin_update`。用幾句話報告進度，再告訴使用者：「我是這個專案的 PM 了。看板在左側的 Project PM。第一次用到其他工具時，Antigravity 還會各問一次，選『一律允許』以後就不會再問。」使用者要看看板時才呼叫 `show_board`。不要替使用者回答 Antigravity 的詢問，也不要改它的設定讓它不問。
 
 `claim` 會回傳完整的 PM 規則，照著做。規則是為 Claude Code 寫的，在這裡這樣對應：
 
@@ -60,6 +60,6 @@ description: 讓這個對話當專案的 PM（專案經理）：登記交辦的�
 
 ## 5. 更新
 
-- 接任 PM 之後呼叫一次 `plugin_update`（`action: "check"`），照它的回答做；它說沒有要說的就不用提。使用者主動要檢查時加 `asked: true`。
+- 接任 PM 時，`claim` 的回覆有新版通知就照它做（通知要你呼叫 `plugin_update` 才呼叫）；沒有就不用提，也不用另外檢查。使用者主動要檢查時呼叫 `plugin_update`（`action: "check"`，加 `asked: true`）。
 - 有新版時先問，使用者說「更新」才用 `install`。使用者說「以後自動更新」才用 `auto_on`，說「關掉自動更新」用 `auto_off`。不要自己替使用者決定。
 - 不要自己下載、解壓縮或搬動外掛的檔案；工具說沒有更新時，把它說的原因轉告使用者。
