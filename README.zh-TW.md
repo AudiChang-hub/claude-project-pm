@@ -46,7 +46,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 
 **Claude Code CLI**（沒有桌面版時）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載你電腦用的檔，在專案資料夾裡加上 `init` 執行。沒加 `--yes` 之前不會改任何東西。也可以把檔案放進專案資料夾後按兩下：它會列出會改哪些地方，按 Enter 才設定；設定好之後再按兩下會打開看板。設定完成後，請先把這個檔案從專案資料夾刪掉，再 commit；程式已經複製到 `~/.project-pm/bin`。不刪的話，它會進 git 紀錄，而且 Mac 和 Linux 的檔案超過 GitHub 單檔 100 MB 的上限，push 會被拒。npm 版（`npx`）之後的版本才提供。
 
-**Google Antigravity**（Windows）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載 `project-pm-antigravity-setup.exe`，打開後按**安裝**。接著在 Antigravity 開一個新對話，跟它說：「由你擔任這個專案的 PM」。這個檔案沒有簽章，Windows 可能會說「不明的發行者」。其他電腦怎麼裝、怎麼更新和移除：[在 Antigravity 使用 Project PM](docs/antigravity.zh-TW.md)。
+**Google Antigravity**（Windows）：從 [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) 下載 `project-pm-antigravity-setup.exe`，打開後按**安裝**。接著在 Antigravity 開一個新對話，跟它說：「請當這個專案的 PM」（看板不用等這句話，左側的 **Project PM** 就是）。這個檔案沒有簽章，Windows 可能會說「不明的發行者」。其他電腦怎麼裝、怎麼更新和移除：[在 Antigravity 使用 Project PM](docs/antigravity.zh-TW.md)。
 
 逐步說明，以及 Windows 或 macOS 跳出警告時怎麼辦（放行步驟還沒實際驗證）：[core/README.zh-TW.md](core/README.zh-TW.md)。
 

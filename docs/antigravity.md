@@ -23,11 +23,18 @@ If you used the earlier trial, also take `project-pm` out of `~/.gemini/config/m
 
 ## Start
 
-1. Open your project in Antigravity.
-2. Say in a chat: **Be the PM for this project.**
+1. Open Antigravity and click **Project PM** on the left: the board is there.
+2. To have the AI keep track of progress, now or later: open your project and say in a chat: **Be the PM for this project.**
 3. From then on, tell that chat what you want done, and ask it "how is it going?" whenever you like.
 
 After Antigravity was closed, or the plugin updated, the PM may ask to take the role again. Say yes: your list of work is still there.
+
+## When Antigravity asks to use a tool
+
+Antigravity asks you before the plugin's tools are used for the first time, once for each tool. These are Antigravity's own safety questions: Project PM does not answer them for you, and changes no setting to avoid them. Choose **Always allow** to stop being asked about that tool; the other answers may bring the question back. The exact wording is Antigravity's.
+
+- Taking the PM role asks once, for `pm`. Its reply brings the progress and any new-version notice with it.
+- The first work item you hand over brings a question for `ledger`, and the others (`report`, `board`, `show_board`, `plugin_update`) each ask when first used.
 
 ## The board
 
@@ -38,7 +45,7 @@ It first shows what waits for you, then the work, and keeps itself up to date. W
 
 ## Updates
 
-When it takes the role, the PM looks for a new version, at most once a day, and **asks before it updates**. You can also ask it to check at any time. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
+When it takes the role, the PM is told of a new version, looked up at most once a day, and **asks before it updates**. You can also ask it to check at any time. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
 
 An update replaces only the plugin's folder. If a step fails, the version you had stays. If you changed one of the plugin's own files, the update stops and tells you which.
 

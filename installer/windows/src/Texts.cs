@@ -16,7 +16,7 @@ namespace ProjectPm.Setup
         public string Close { get { return Say("關閉", "Close"); } }
         public string Cancel { get { return Say("取消", "Cancel"); } }
         /// <summary>What the person says to Antigravity to begin.</summary>
-        public string Sentence { get { return Say("由你擔任這個專案的 PM", "Be the PM of this project"); } }
+        public string Sentence { get { return Say("請當這個專案的 PM", "Be the PM for this project"); } }
 
         /// <summary>What happened, and what to do.</summary>
         public string[] About(SetupException e)

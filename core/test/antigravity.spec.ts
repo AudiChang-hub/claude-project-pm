@@ -4,7 +4,9 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -13,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { build } from 'esbuild'
 
-import { setLang } from '../../hooks/messages'
+import { setLang, t } from '../../hooks/messages'
 import { BOARD_URI, antigravityApp } from '../src/antigravity/apps'
 import { boardPage } from '../src/antigravity/page'
 import { projectKey } from '../../hooks/sessions'
@@ -59,6 +61,16 @@ describe('every other client gets what it got before', () => {
         assert.deepEqual((await session.handle({ jsonrpc: '2.0', id: 3, method, params }))!.error, { code: -32601, message: `Method not found: ${method}` })
       for (const tool of ['show_board', 'board_data']) assert.equal(((await session.handle({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: tool, arguments: {} } }))!.error as { code: number }).code, -32602)
     })
+
+  test('their claim answers as before: the rules and no more, with no progress behind them (T-203)', async () => {
+    const session = new McpSession({ cwd: w.repo, env: w.env, run: hostWith() })
+    const call = async (name: string, args: Record<string, unknown>) => ((await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }))!.result as Answer).content[0]!.text
+    await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'claude-code' } } })
+    await call('ledger', { action: 'add', text: 'Add the Acme coupon field' })
+    const claimed = await call('pm', { action: 'claim' })
+    assert.ok(claimed.endsWith(t('role.justClaimed', { board: 'mcp__project-pm__board' })), claimed)
+    assert.ok(!claimed.includes('Add the Acme coupon field'))
+  })
 })
 
 for (const lang of LANGS)
@@ -205,3 +217,60 @@ test('the program itself, bundled as it ships, over stdio: it leaves the folder 
     w.done()
   }
 })
+
+/** Loaded into the program under test: its questions to GitHub go to TEST_GITHUB, on this computer. */
+const AWAY = `const real = globalThis.fetch
+globalThis.fetch = (url, init) => real(String(url).replace(/^https:\\/\\/(api\\.)?github\\.com/, process.env.TEST_GITHUB), init)
+`
+
+for (const [github, lang] of [['newer', 'en'], ['newer', 'zh-TW'], ['offline', 'en'], ['404', 'en'], ['very slow', 'en']] as const)
+  test(`taking the role takes the one tool, over the protocol (${lang}; GitHub: ${github}) (T-203)`, { timeout: 120_000 }, async () => {
+    const w = world(lang)
+    let asked = 0
+    const server = createServer((_, res) => {
+      asked++
+      if (github === 'newer') res.end(JSON.stringify({ tag_name: 'v9.0.0' }))
+      else if (github === '404') res.writeHead(404).end()
+      // Very slow: the answer begins and never ends.
+      else res.writeHead(200).write('{')
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    if (github === 'offline') await new Promise(done => server.close(done))
+    const client = new Client({ name: 'antigravity-client', version: '2.43.1' }, { capabilities: UI as never })
+    try {
+      const plugin = join(w.root, 'plugin')
+      const main = join(plugin, 'server.cjs')
+      await build({ entryPoints: [fileURLToPath(new URL('../src/antigravity/main.ts', import.meta.url))], outfile: main, bundle: true, platform: 'node', format: 'cjs', logLevel: 'error' })
+      writeFileSync(join(plugin, 'files.json'), JSON.stringify({ version: '1.14.0', files: {} }))
+      writeFileSync(join(w.root, 'away.cjs'), AWAY)
+      await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--require', join(w.root, 'away.cjs'), main], cwd: plugin, env: { ...(w.env as Record<string, string>), PROJECT_PM_LANG: lang, TEST_GITHUB: base }, stderr: 'pipe' }))
+      const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as unknown as Answer
+      const said = async (name: string, args: Record<string, unknown>) => (await call(name, args)).content[0]!.text
+      await call('ledger', { action: 'add', text: 'Add the Acme coupon field', project: w.repo })
+      // Refused: no Git there, or a hand-over that is not this one's to take.
+      for (const args of [{ project: w.home }, { project: w.repo, handover_from: 'local_acme' }]) {
+        const refused = await said('pm', { action: 'claim', ...args })
+        assert.ok(!refused.includes('Add the Acme coupon field') && !refused.includes('v9.0.0'), refused)
+      }
+      assert.ok(!(await said('pm', { action: 'status', project: w.repo })).includes('Add the Acme coupon field'))
+      assert.equal(asked, 0)
+      const from = Date.now()
+      const claimed = await call('pm', { action: 'claim', project: w.repo })
+      const text = claimed.content[0]!.text
+      assert.notEqual(claimed.isError, true, text)
+      assert.ok(Date.now() - from < 30_000, `${Date.now() - from} ms`)
+      assert.ok(text.includes('Add the Acme coupon field') && text.includes('T-01'), text)
+      assert.ok(text.includes(lang === 'en' ? 'Always allow' : '一律允許'), text)
+      assert.equal(text.includes('v9.0.0'), github === 'newer', text)
+      assert.equal(asked, github === 'offline' ? 0 : 1)
+      // The other two still answer when called on their own.
+      assert.equal((await call('show_board', { project: w.repo })).structuredContent!.project, projectKey(w.repo))
+      if (github === 'newer') assert.match(await said('plugin_update', { action: 'check', asked: true }), /v9\.0\.0/)
+    } finally {
+      await client.close()
+      server.closeAllConnections()
+      server.close()
+      w.done()
+    }
+  })
