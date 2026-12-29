@@ -8,22 +8,18 @@
  * There are two keys (T-114): the page's (`token`) opens /api alone, which only reads; /mcp, which can change things,
  * takes only the programs' (`mcpToken`), which no address, answer, log or error holds.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-import { getLang } from '../../hooks/messages'
-import { keyFile } from '../../hooks/sessions'
+import { boardData, projectsData } from './boarddata'
 import type { Ctx } from './context'
 import { newCtx } from './context'
 import { run as hostRun } from './host'
 import { McpSession, handleText } from './mcp'
 import { isBadPort } from './ports'
-import { projectRefOf } from './project'
-import { allProjects, paths, readJsonFile, writeAtomic } from './store'
-import { boardOf } from './tools'
-import type { CoreProject } from './types'
+import { paths, readJsonFile, writeAtomic } from './store'
 import { VERSION } from './version'
 import { ASSETS } from './web/assets.generated'
 
@@ -91,16 +87,6 @@ async function lockDown(file: string): Promise<boolean> {
   return (await hostRun(['icacls', file, '/inheritance:r', '/grant:r', `${who}:F`], process.cwd(), 10_000)) !== null
 }
 
-/**
- * Every project the core keeps, and those whose data cannot be read (T-113), each of these under the key asked about
- * (`key`) when that one's file is it, else under its file's name: which project it is stands in the file itself.
- */
-async function projectsKept(ctx: Ctx, key: string | null): Promise<{ kept: CoreProject[]; unreadable: { key: string; name: string; message: string }[] }> {
-  const { kept, unreadable } = await allProjects(ctx.env)
-
-  return { kept, unreadable: unreadable.map(({ file, name, message }) => ({ key: key && keyFile(key) === file ? key : file, name, message })) }
-}
-
 export type ServeOptions = { port?: number; env?: NodeJS.ProcessEnv; idleMs?: number; ctx?: Partial<Ctx>; onIdle?: () => void }
 
 /** Starts the server, writes server.json, and answers until closed (or idle for IDLE_MS). */
@@ -131,28 +117,17 @@ export async function serve(options: ServeOptions = {}): Promise<Served> {
     if (path === '/mcp') return mcp(req, res)
     // The page's API reads, whatever is added to it: nothing else is let through here.
     if (path.startsWith('/api/') && req.method !== 'GET') return send(res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8', { Allow: 'GET' })
-    if (path === '/api/projects' && req.method === 'GET') {
-      const { kept, unreadable } = await projectsKept(ctx, url.searchParams.get('p'))
-
-      return json(res, 200, { lang: getLang(), version: VERSION, unreadable: unreadable.map(({ key, name }) => ({ key, name })), projects: kept.map(p => ({ key: p.key, name: p.name, path: p.path, revision: p.revision ?? 0, open: p.ledger.filter(i => i.status === 'open').length })) })
-    }
+    if (path === '/api/projects' && req.method === 'GET') return json(res, 200, await projectsData(ctx, url.searchParams.get('p')))
     if (path === '/api/board' && req.method === 'GET') {
-      const key = url.searchParams.get('p')
-      const { kept, unreadable } = await projectsKept(ctx, key)
-      const chosen = kept.find(p => p.key === key) ?? (key ? undefined : kept[0])
-      const bad = chosen ? undefined : unreadable.find(p => p.key === key) ?? (key ? undefined : unreadable[0])
-      if (bad) return json(res, 500, { error: 'unreadable', message: bad.message, lang: getLang() })
-      if (!chosen) return json(res, 404, { error: 'no_project', lang: getLang() })
-      const { json: board } = await boardOf(ctx, projectRefOf(chosen.path), url.searchParams.get('done') === '1')
-      const body = JSON.stringify({ ...board, lang: getLang() })
-      const tag = `"${createHash('sha1').update(body).digest('base64url')}"`
-      if (req.headers['if-none-match'] === tag) {
-        res.writeHead(304, { ...SECURITY_HEADERS, ETag: tag, 'Cache-Control': 'no-cache' })
+      const board = await boardData(ctx, url.searchParams.get('p'), url.searchParams.get('done') === '1')
+      if (board.status !== 200) return json(res, board.status, board.body)
+      if (req.headers['if-none-match'] === board.tag) {
+        res.writeHead(304, { ...SECURITY_HEADERS, ETag: board.tag, 'Cache-Control': 'no-cache' })
 
         return res.end()
       }
 
-      return send(res, 200, body, 'application/json; charset=utf-8', { ETag: tag, 'Cache-Control': 'no-cache' })
+      return send(res, 200, board.text, 'application/json; charset=utf-8', { ETag: board.tag, 'Cache-Control': 'no-cache' })
     }
 
     return send(res, 404, 'Not found', 'text/plain; charset=utf-8')

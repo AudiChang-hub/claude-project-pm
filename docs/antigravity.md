@@ -1,0 +1,60 @@
+# Project PM in Antigravity
+
+[繁體中文](antigravity.zh-TW.md)
+
+One conversation becomes your project's PM: it lists the work you ask for, hands it to subagents, follows it, and has it checked by someone else before anything counts as done. The board shows where everything stands, beside the chat.
+
+## You need
+
+- Antigravity.
+- [Git](https://git-scm.com). If your project folder does not use Git yet, the PM asks whether to set it up.
+
+## Install
+
+**Windows, with the installer:** download it from the [latest release](https://github.com/AudiChang-hub/claude-project-pm/releases/latest) and double-click it. The installer is **not signed**, so Windows may say "Windows protected your PC" and "Unknown publisher". Go on (More info > Run anyway) only if you downloaded it from that page; `SHA256SUMS` there lists the checksum of every file.
+
+**By hand, on any system:**
+
+1. Download `project-pm-antigravity.zip` from the [latest release](https://github.com/AudiChang-hub/claude-project-pm/releases/latest).
+2. Make the folder `.gemini/config/plugins/project-pm` in your home folder, and unpack the zip into it. `plugin.json` must be directly in that folder.
+3. Antigravity picks it up within seconds, without a restart.
+
+If you used the earlier trial, also take `project-pm` out of `~/.gemini/config/mcp_config.json`, or the tools show up twice.
+
+## Start
+
+1. Open your project in Antigravity.
+2. Say in a chat: **Be the PM for this project.**
+3. From then on, tell that chat what you want done, and ask it "how is it going?" whenever you like.
+
+After Antigravity was closed, or the plugin updated, the PM may ask to take the role again. Say yes: your list of work is still there.
+
+## The board
+
+- **Beside the chat:** say "open the board".
+- **As a full page:** click **Project PM** on the left.
+
+It first shows what waits for you, then the work, and keeps itself up to date. With more than one project, choose at the top. The board only shows: to change something, tell the PM in the chat.
+
+## Updates
+
+The PM looks for a new version once a day and **asks before it updates**. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
+
+An update replaces only the plugin's folder. If a step fails, the version you had stays. If you changed one of the plugin's own files, the update stops and tells you which.
+
+## Remove
+
+Delete the folder `.gemini/config/plugins/project-pm` in your home folder, or open the Windows installer again and choose to remove.
+
+Your records stay in the `.project-pm` folder of your home folder. Delete that too only if you want them gone for good: Project PM in Claude Code uses the same records.
+
+## Your data
+
+Everything stays on your computer. The plugin goes online only to look for and download updates from GitHub, and, if you use GitHub's `gh` program, to see whether your checks passed.
+
+## Not tested yet
+
+- Tried in the real Antigravity 2.43.1 on Windows as an early trial only; macOS and Linux have not been tried in the app.
+- A computer without Node.js: Antigravity's documentation says it brings its own, which we have not confirmed. If Project PM does not show up, install [Node.js](https://nodejs.org) 20 or later and reopen Antigravity.
+- An update while Antigravity is running. If the board does not answer afterwards, close Antigravity and open it again.
+- Handing sessions over, compacting by itself and picking up work after a limit resets exist only in Claude Code.

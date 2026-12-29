@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "project-pm",
+  "displayName": "Project PM",
+  "version": "0.0.0",
+  "description": "Let one conversation be your project's PM: it lists the work, hands it to subagents, follows it, and has it checked independently before anything counts as done. The board sits beside the chat.",
+  "logo": "logo.svg",
+  "author": { "name": "AudiChang-hub", "url": "https://github.com/AudiChang-hub/claude-project-pm" },
+  "suggestedPrompts": ["Be the PM for this project", "Open the Project PM board", "請當這個專案的 PM", "打開 Project PM 看板"]
+}

@@ -22,6 +22,7 @@
     "typecheck": "node scripts/web-assets.mjs && tsc --noEmit",
     "build": "node scripts/build.mjs",
     "sea": "node scripts/sea.mjs",
+    "antigravity": "node scripts/antigravity.mjs",
     "pretest": "node scripts/web-assets.mjs",
     "prepack": "npm run build"
   },

@@ -119,7 +119,26 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
   return isStructured(env) ? tools : tools.map(({ outputSchema, ...tool }) => (void outputSchema, tool))
 }
 
-const TOOLS: Record<string, (ctx: Ctx, input: Json) => Promise<ToolResult>> = { board: boardTool, ledger: ledgerTool, report: reportTool, pm: pmTool }
+const TOOLS: Record<string, Tool> = { board: boardTool, ledger: ledgerTool, report: reportTool, pm: pmTool }
+
+export type Tool = (ctx: Ctx, input: Json) => Promise<ToolResult>
+type ToolDefinition = ReturnType<typeof toolDefinitions>[number]
+
+/**
+ * What a program that runs as an app's plugin adds to the server (T-199, antigravity/apps.ts). Without one, which is
+ * everywhere else, every answer is the core's own, as it always was.
+ */
+export type Extension = {
+  capabilities: Json
+  /** The tools shown, from the core's own. */
+  tools: (own: ToolDefinition[]) => unknown[]
+  /** Answers a call, by the core's own tool of that name where there is one; null for a tool nobody has. */
+  call: (ctx: Ctx, name: string, input: Json, own: Tool | undefined) => Promise<Json | null>
+  /** Answers another method, or undefined for one it does not know. */
+  method: (method: string, params: Json) => unknown
+  /** Tools answered beside the others, not in turn: a slow one of these holds nothing up. */
+  aside: ReadonlySet<string>
+}
 
 /** One MCP connection: who connected (initialize), and the tools it calls. */
 export class McpSession {
@@ -131,7 +150,10 @@ export class McpSession {
   private rootsAsked: Promise<string[]> | null = null
   private readonly waiting = new Map<string, (message: JsonRpc) => void>()
   private asked = 0
-  constructor(private readonly base: Partial<Ctx> = {}) {}
+  constructor(
+    private readonly base: Partial<Ctx> = {},
+    readonly extension: Extension | null = null,
+  ) {}
 
   /** The answer to one message, or null for a notification (and for an answer the client sent us). */
   async handle(message: JsonRpc): Promise<JsonRpc | null> {
@@ -204,26 +226,31 @@ export class McpSession {
         const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : ''
         const version = (PROTOCOL_VERSIONS as readonly string[]).includes(asked) ? asked : PROTOCOL_VERSIONS[0]
 
-        return { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'project-pm', version: VERSION } }
+        return { protocolVersion: version, capabilities: { tools: { listChanged: false }, ...this.extension?.capabilities }, serverInfo: { name: 'project-pm', version: VERSION } }
       }
       case 'ping':
         return {}
       case 'tools/list':
-        return { tools: toolDefinitions(this.context().env) }
+        return { tools: this.extension ? this.extension.tools(toolDefinitions(this.context().env)) : toolDefinitions(this.context().env) }
       case 'tools/call': {
         const ctx = this.context()
         const name = typeof params.name === 'string' ? params.name : ''
         const tool = TOOLS[name]
-        if (!tool) throw new RpcError(-32602, ct('error.unknownTool', { name }))
         const input = params.arguments && typeof params.arguments === 'object' ? (params.arguments as Json) : {}
+        const added = await this.extension?.call(ctx, name, input, tool)
+        if (added) return added
+        if (!tool) throw new RpcError(-32602, ct('error.unknownTool', { name }))
         const out = await tool(ctx, input)
 
         const answer = { content: [{ type: 'text', text: out.text }], isError: out.isError === true }
 
         return isStructured(ctx.env) ? { ...answer, structuredContent: out.structured } : answer
       }
-      default:
+      default: {
+        const added = this.extension?.method(method, params)
+        if (added !== undefined) return added
         throw new RpcError(-32601, `Method not found: ${method}`)
+      }
     }
   }
 }
@@ -285,11 +312,24 @@ function isAnswer(line: string): boolean {
   }
 }
 
+/** Whether a line calls a tool its extension answers beside the others. */
+function isAside(session: McpSession, line: string): boolean {
+  if (!session.extension) return false
+  try {
+    const one = JSON.parse(line) as JsonRpc | null
+
+    return one?.method === 'tools/call' && session.extension.aside.has(String(one.params?.name))
+  } catch {
+    return false
+  }
+}
+
 /** The stdio transport: one JSON message per line in, one per line out; nothing else is ever written to stdout. */
 export function serveStdio(session: McpSession, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Promise<void> {
   return new Promise(resolve => {
     let buffer = ''
     let pending = Promise.resolve()
+    const beside = new Set<Promise<void>>()
     input.setEncoding?.('utf8')
     session.send = message => output.write(`${JSON.stringify(message)}
 `)
@@ -306,6 +346,14 @@ export function serveStdio(session: McpSession, input: NodeJS.ReadableStream = p
           handleText(session, line).catch(() => undefined)
           continue
         }
+        if (isAside(session, line)) {
+          const one: Promise<void> = handleText(session, line)
+            .then(answer => void (answer && output.write(`${JSON.stringify(answer)}\n`)))
+            .catch(() => undefined)
+            .finally(() => beside.delete(one))
+          beside.add(one)
+          continue
+        }
         // Answers go out in the order the messages came in.
         pending = pending
           .then(async () => {
@@ -317,7 +365,7 @@ export function serveStdio(session: McpSession, input: NodeJS.ReadableStream = p
       }
     })
     input.on('end', () => {
-      void pending.then(() => resolve())
+      void pending.then(() => Promise.all(beside)).then(() => resolve())
     })
   })
 }

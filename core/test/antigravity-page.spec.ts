@@ -1,0 +1,104 @@
+/**
+ * The board inside an app (T-199), drawn by a real browser in a stand-in for the app: the same page as the web board,
+ * with its data over the app's messages, the app's theme, the work before the galaxy where it is one column, and a word
+ * when the connection is lost. Skipped where there is no Edge or Chrome, as the web board's own browser tests are.
+ */
+import assert from 'node:assert/strict'
+import { after, before, describe, test } from 'node:test'
+
+import { projectKey } from '../../hooks/sessions'
+import { setLang } from '../../hooks/messages'
+import { antigravityApp } from '../src/antigravity/apps'
+import { McpSession } from '../src/mcp'
+import type { AppHost } from './app-host'
+import { appHost } from './app-host'
+import type { Browser } from './browser'
+import { browserPath, openBrowser } from './browser'
+import type { World } from './helpers'
+import { hostWith, world } from './helpers'
+
+const exe = browserPath()
+const IN = `document.querySelector('iframe').contentDocument`
+const DRAWN = `${IN}?.getElementById('board')?.hidden === false`
+
+describe('the board inside an app', { skip: exe ? false : 'no Edge or Chrome here' }, () => {
+  let w: World
+  let browser: Browser
+  let host: AppHost
+  before(async () => {
+    w = world('zh-TW')
+    const session = new McpSession({ cwd: w.home, env: { ...w.env, PROJECT_PM_LANG: 'zh-TW' }, run: hostWith(), app: 'antigravity' }, antigravityApp())
+    await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'antigravity-client' } } })
+    setLang('zh-TW')
+    for (const args of [{ action: 'add', text: 'Add the Acme coupon field' }, { action: 'add', text: '<img src=x onerror=alert(1)>' }]) await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ledger', arguments: { ...args, project: w.repo } } })
+    host = await appHost(session, { isOpen: true })
+    browser = await openBrowser(exe!)
+  })
+  after(async () => {
+    await browser?.close()
+    await host?.close()
+    w?.done()
+  })
+
+  for (const [width, scheme] of [[400, 'dark'], [600, 'light'], [900, 'dark'], [1440, 'light']] as const)
+    test(`${width} px, ${scheme}: the app's theme, nothing wider than the panel, text no smaller than the web board's, and the work in its place`, { timeout: 120_000 }, async () => {
+      const seen = await browser.evaluate<Record<string, unknown>>(
+        host.url({ theme: scheme }), DRAWN,
+        `(() => { const d = ${IN}, win = d.defaultView
+          const follows = (a, b) => !!(d.querySelector(a).compareDocumentPosition(d.querySelector(b)) & 4)
+          const sizes = [...d.querySelectorAll('#board *')].filter(n => n.getClientRects().length && !n.closest('svg') && [...n.childNodes].some(c => c.nodeType === 3 && c.nodeValue.trim())).map(n => parseFloat(win.getComputedStyle(n).fontSize))
+          return { theme: d.documentElement.dataset.theme, wide: d.documentElement.scrollWidth - win.innerWidth, smallest: Math.min(...sizes), zoom: win.getComputedStyle(d.getElementById('board')).zoom,
+            isWorkFirst: follows('#attention', '#galaxy') && follows('#items', '#galaxy') && follows('#galaxy', '#sessions'), isGalaxyDrawn: !!d.querySelector('#galaxy svg'),
+            themeButton: win.getComputedStyle(d.getElementById('theme')).display, readonly: d.querySelector('.readonly').textContent, items: d.querySelectorAll('.item').length, injected: d.querySelectorAll('#items img').length } })()`,
+        { width, scheme: scheme === 'dark' ? 'light' : 'dark' },
+      )
+      const { smallest, readonly, wide, ...rest } = seen as { smallest: number; readonly: string; wide: number }
+      assert.deepEqual(rest, { theme: scheme, zoom: '1', isWorkFirst: width < 1040, isGalaxyDrawn: true, themeButton: 'none', items: 2, injected: 0 })
+      assert.ok(wide <= 0, `${wide} px too wide`)
+      assert.ok(smallest >= 12, `${smallest} px`)
+      assert.ok(!readonly.includes('Claude') && readonly.includes('對話'), readonly)
+    })
+
+  test('the theme follows the app while it is open, and the project the chat names is the one shown', { timeout: 120_000 }, async () => {
+    const theme = await browser.evaluate<string>(host.url({ theme: 'dark', project: projectKey(w.repo) }), DRAWN, `(async () => { tell({ method: 'ui/notifications/host-context-changed', params: { theme: 'light' } }); await new Promise(r => setTimeout(r, 300)); return ${IN}.documentElement.dataset.theme })()`)
+    assert.equal(theme, 'light')
+    assert.ok(host.asked().at(-1)!.includes(JSON.stringify(projectKey(w.repo))))
+  })
+
+  test('folded away it asks for nothing; opened again it asks at once', { timeout: 120_000 }, async () => {
+    const counts = await browser.evaluate<number[]>(
+      host.url(), DRAWN,
+      `(async () => { const calls = () => heard.filter(m => m === 'tools/call').length, wait = ms => new Promise(r => setTimeout(r, ms)), f = document.querySelector('iframe')
+        f.style.display = 'none'; await wait(300); const from = calls(); await wait(11000); const away = calls() - from
+        f.style.display = 'block'; await wait(1800); return [away, calls() - from] })()`,
+    )
+    assert.equal(counts[0], 0)
+    assert.ok(counts[1]! >= 1, String(counts))
+  })
+
+  test('reduced motion is respected', { timeout: 120_000 }, async () => {
+    const motion = await browser.evaluate<string>(host.url(), DRAWN, `${IN}.documentElement.dataset.motion`, { reducedMotion: true })
+    assert.equal(motion, 'off')
+  })
+
+  test('a server that stopped: the board stays, said to be as it was, and carries on by itself; with no board yet, what to do', { timeout: 120_000 }, async () => {
+    const lost = `${IN}.querySelector('.lost')`
+    const poll = `const until = async test => { for (let i = 0; i < 400 && !test(); i++) await new Promise(r => setTimeout(r, 100)); return test() }`
+    setTimeout(() => host.setDown(true), 3_000)
+    const stopped = browser.evaluate<{ text: string; isKept: boolean; isBack: boolean }>(host.url(), DRAWN, `(async () => { ${poll}
+      await until(() => ${lost} && !${lost}.hidden); const text = ${lost}.textContent, isKept = !${IN}.getElementById('board').hidden
+      return { text, isKept, isBack: await until(() => ${lost}.hidden) } })()`)
+    setTimeout(() => host.setDown(false), 30_000)
+    const said = await stopped
+    assert.match(said.text, /連線中斷/)
+    assert.deepEqual([said.isKept, said.isBack], [true, true])
+    host.setDown(true)
+    try {
+      const down = await browser.evaluate<string>(host.url(), `${IN}?.querySelector('#state.is-error')`, `${IN}.getElementById('state').textContent`)
+      assert.match(down, /Project PM 沒有回應/)
+      assert.doesNotMatch(down, /git pm|Claude/)
+    } finally {
+      host.setDown(false)
+    }
+  })
+})

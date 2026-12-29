@@ -555,7 +555,8 @@ export async function reportTool(ctx: Ctx, input: Record<string, unknown>): Prom
 // ── pm ──
 
 /** The PM's instructions (the mod's ROLE), with the tools' names as Claude Code calls them, and what a terminal lacks of them (T-124). */
-export function roleText(ref: ProjectRef, actor: string): string {
+export function roleText(ref: ProjectRef, actor: string, app?: Ctx['app']): string {
+  if (app) return `${t('role.text', { project: ref.name, path: ref.path, board: 'board', ledger: 'ledger' })}\n\n${ct('antigravity.role')}`
   const role = t('role.text', { project: ref.name, path: ref.path, board: BOARD_TOOL, ledger: LEDGER_TOOL })
 
   return actor.startsWith('local_') ? role : `${role}\n\n${ct('pm.inTerminal')}`
@@ -600,9 +601,9 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
       const before = done!.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
       // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
-      const next = before === ctx.actor ? '' : `\n\n${t('role.justClaimed', { board: BOARD_TOOL })}`
+      const next = before === ctx.actor ? '' : `\n\n${ctx.app ? ct('antigravity.justClaimed') : t('role.justClaimed', { board: BOARD_TOOL })}`
 
-      return { text: `${said}\n\n${roleText(ref, ctx.actor)}${next}`, structured: { pmId: ctx.actor, before: before ?? null, project: ref.name } }
+      return { text: `${said}\n\n${roleText(ref, ctx.actor, ctx.app)}${next}`, structured: { pmId: ctx.actor, before: before ?? null, project: ref.name } }
     }
     if (action === 'release') {
       const project = await loadProject(ref, ctx.env)
@@ -612,11 +613,11 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
       return { text: ct('pm.released', { project: ref.name }), structured: { pmId: null } }
     }
     const project = await loadProject(ref, ctx.env)
-    const url = await boardUrl(ctx, ref)
+    const url = ctx.app ? null : await boardUrl(ctx, ref)
     const open = project.ledger.filter(i => i.status === 'open').length
 
     return {
-      text: ct('pm.status', { project: ref.name, path: ref.path, pm: project.pmId ?? ct('pm.nobody'), open, total: project.ledger.length, url: url ?? (await howToOpen(ctx, ref)) }),
+      text: ct('pm.status', { project: ref.name, path: ref.path, pm: project.pmId ?? ct('pm.nobody'), open, total: project.ledger.length, url: ctx.app ? ct('antigravity.board') : (url ?? (await howToOpen(ctx, ref))) }),
       structured: { project: ref.name, path: ref.path, pmId: project.pmId, open, total: project.ledger.length, boardUrl: url },
     }
   } catch (err) {
@@ -892,7 +893,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const unreadAs = (key: 'board.installLogUnread' | 'board.pushProblemsUnread' | 'board.alertsUnread'): NoteUnread => (file, reason, isDamaged) =>
     attend(ct(key, { file, reason, next: ct(!isDamaged ? 'board.unreadShut' : key === 'board.installLogUnread' ? 'board.unreadLogDamaged' : 'board.unreadListDamaged') }))
   const configured = serverCoreVersion({ entries: await listIn(paths(ctx.env).installLog, 'entries') })
-  if (configured && isOlderVersion(VERSION, configured)) attend(ct('board.coreOutdated', { running: VERSION, configured }))
+  // Inside another app it is that app's plugin, updated on its own (T-199).
+  if (!ctx.app && configured && isOlderVersion(VERSION, configured)) attend(ct('board.coreOutdated', { running: VERSION, configured }))
   // Layer 1: commits that reached the remote past the pre-push check (6.2 point 5).
   const hook = await prePushInstalled(ref, ctx.env, unreadAs('board.installLogUnread'))
   const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)
@@ -1092,7 +1094,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       next: t('galaxy.card.next'),
       time: t('galaxy.card.time'),
       close: t('galaxy.card.close'),
-      open: t('galaxy.card.webOpen'),
+      open: ctx.app ? ct('antigravity.cardOpen') : t('galaxy.card.webOpen'),
     },
   }
   const json: BoardJson = {
