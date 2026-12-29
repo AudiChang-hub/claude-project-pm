@@ -22,32 +22,6 @@ With several sessions open on one project, work slips: a question waits an hour 
 
 Project PM makes one session the project's PM. It keeps a live board of every session and agent and a ledger of everything you asked for, and it won't call work done while anything is waiting on you, unfinished, waiting on CI, or not yet pushed or released.
 
-## New in v1.10
-
-- **See what the work costs.** In the PM's chat, the board's **Usage** page shows your account's 5-hour and 7-day quota and when each resets, the computer's battery, how much of its processor Claude uses, and an estimate of which work took your last 7 days of tokens. What can't be read is left out, never shown as 0.
-- **Power saving, on by itself on a laptop.** Below 50%, on battery power or when the charge falls though it is plugged in, the PM starts no new work until the battery is back at 75%. Turn it off on the board's **Settings** page and it stays off. Work already running goes on, and **Start this one anyway**, under **Needs you** on the **Work** page, lets one through.
-- **The creature has a body.** Stamina is the battery, food what is left of your 5-hour quota, heat the processor Claude uses. While power-saving mode holds new work, it sleeps. Press **Open** beside the creature to see all three.
-
-## New in v1.9
-
-- **Update asks before it writes over your changes.** If it would replace something you changed yourself, the board's **Settings** page lists it by name and changes nothing until you press **Update anyway**. An automatic update (new in v1.8, off by default) asks too, and so does the first **Set up** of another project (from v1.9.1).
-- **You know what the PM decides and what it asks.** It handles who does the work, the order and QA by itself. It asks you first about trade-offs, major changes, spending money, deleting data and publishing. [The PM's role](docs/pm-role.md) is one page.
-- **Ask how far along things are, and the PM answers with the board's percent** and step for each work item, not an estimate of its own.
-
-## New in v1.7
-
-- **How far along every work item is, in percent.** In the desktop app the board's **Work** page gives each item a bar, its percent and the step it is at ("Waiting for QA"). Press **Open** beside the creature, and each open item there has a ring that shows it too. The web board shows the percent too. The percent counts the steps an item has really passed, from assigned to closed; it is not a guess at the time left.
-- **Harder to close work that isn't done.** An agent that left code without a commit, and an owner that was archived before it finished, now hold the close, and the board says what to do.
-- **Your list survives a crash.** A data file damaged by a power cut is kept under another name instead of being written over, and the board tells you.
-
-## New in v1.6
-
-- **A creature you raise, above the prompt.** In the desktop app the PM's band is now a living alien organism. The PM is its beating core, and each session and agent is an organ whose shape and motion say what it is doing: a cell beating while it runs, a distress ring while it waits on you, a flashing lesion where CI failed. Energy flows along its tendrils, and two lines beside it say how much is being worked on, how much waits on you and what matters most.
-- **It evolves along the Kardashev scale.** Done work, releases and the project's age raise its Kardashev index, K = log₃(1 + X/216), from Sagan's formula. The creature grows from spore to colony, organism and hive mind, then becomes a Type I planetary civilization, then Type II stellar and Type III galactic, and keeps going as Type III+ with no final form. Press **Open** to see it large, with K, the next form, how far off it is, and its mood. Each evolution plays once. The formulas and their sources: [How it works](docs/how-it-works.md).
-- **No two projects grow alike.** Each project has a genome of its own that sets its symmetry, colors, markings and eyes, and its history adds traits: a plate for each release and a spine for each done item.
-
-The web board keeps the galaxy and the cosmic timeline. v1.5 (the cosmic timeline) and earlier: [CHANGELOG](CHANGELOG.md)
-
 ## Install
 
 **First, git.** Your computer needs [git](https://git-scm.com), and your project's folder has to be a git project (git keeps the history of your files).
@@ -77,6 +51,18 @@ To keep it updated: Claude Code does not update a plugin like this one by itself
 **Claude Code CLI** (no desktop app): download the file for your computer from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) and run it with `init` in your project's folder. It changes nothing until you add `--yes`. Or put the file in your project's folder and double-click it: it lists what will change, sets up when you press Enter, and opens the board once set up. Once it is set up, delete the file from your project's folder before you commit; setup has copied the program to `~/.project-pm/bin`. Left there, it gets into your git history, and the Mac and Linux files are over GitHub's limit of 100 MB for one file, so GitHub refuses your push. An npm version (`npx`) comes in a later release.
 
 Step by step, and what to do when Windows or macOS warns you (those steps are not yet checked on a real download): [core/README.md](core/README.md).
+
+## What's new
+
+- **v1.13: power saving, on by itself on a laptop.** Below 50%, on battery power or when the charge falls though it is plugged in, no new work starts until 75%. Work already running goes on.
+- **v1.12: a board of three short pages**, **Work**, **Usage** and **Settings**, and a small creature that you press **Open** to see large.
+- **v1.11: the board says when a newer Project PM is out**, and how to update.
+- **v1.10: see what the work costs**: your quota, this computer, and an estimate of where the last 7 days of tokens went.
+- **v1.9: an update asks before it writes over your changes.**
+- **v1.7: how far along every work item is, in percent**, counted from the steps it has really passed.
+- **v1.6: a creature that grows with your project**, above the prompt, along the Kardashev scale. No two projects grow alike. [How it works](docs/how-it-works.md)
+
+Every version in full: [CHANGELOG](CHANGELOG.md)
 
 ## Platform support
 
