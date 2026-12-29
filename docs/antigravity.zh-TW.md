@@ -11,7 +11,7 @@
 
 ## 安裝
 
-**Windows，用安裝程式：** 從[最新版本](https://github.com/AudiChang-hub/claude-project-pm/releases/latest)下載，按兩下打開。安裝程式**沒有數位簽章**，Windows 可能會顯示「Windows 已保護您的電腦」和「不明的發行者」。確定是從上面那一頁下載的，才按「其他資訊」→「仍要執行」；同一頁的 `SHA256SUMS` 列出每個檔案的核對碼。
+**Windows，用安裝程式：** 從[最新版本](https://github.com/AudiChang-hub/claude-project-pm/releases/latest)下載 `project-pm-antigravity-setup.exe`，按兩下打開。安裝程式**沒有數位簽章**，Windows 可能會顯示「Windows 已保護您的電腦」和「不明的發行者」。確定是從上面那一頁下載的，才按「其他資訊」→「仍要執行」；同一頁的 `SHA256SUMS` 列出每個檔案的核對碼。
 
 **自己放，任何系統都可以：**
 
@@ -38,7 +38,7 @@ Antigravity 關掉再打開，或外掛更新之後，PM 可能會問你要不�
 
 ## 更新
 
-PM 一天會查一次新版，**先問你，同意才更新**。你可以回答「更新」「先不要」或「以後自動更新」。開了自動更新，大改版還是會先問。說「關掉自動更新」就會改回先問。
+接任 PM 時會查有沒有新版（一天最多一次），**先問你，同意才更新**。你也可以隨時叫它檢查。你可以回答「更新」「先不要」或「以後自動更新」。開了自動更新，大改版還是會先問。說「關掉自動更新」就會改回先問。
 
 更新只會換掉外掛自己的資料夾，中途失敗會保留原本的版本。你改過外掛的檔案時，更新會停下來，告訴你是哪些檔案。
 
@@ -54,7 +54,7 @@ PM 一天會查一次新版，**先問你，同意才更新**。你可以回答�
 
 ## 還沒有測試過的
 
-- 只在 Windows 的 Antigravity 2.43.1 試過早期版本；macOS 和 Linux 還沒有在 Antigravity 裡實際試過。
-- 沒有安裝 Node.js 的電腦：Antigravity 的文件說它會用自己附的，我們還沒確認。看不到 Project PM 時，請安裝 [Node.js](https://nodejs.org) 20 以上的版本，再重開 Antigravity。
+- 用安裝程式裝進 Windows 11 的 Antigravity 2.43.1，實際打開過看板。macOS、Linux 和 Windows 10 還沒有在 Antigravity 裡實際試過。
+- 從來沒裝過 Node.js 的電腦。我們自己用 Antigravity 附的 Node.js 啟動外掛，可以正常執行，但還沒看過 Antigravity 自動這樣做。看不到 Project PM 時，請安裝 [Node.js](https://nodejs.org) 20 以上的版本，再重開 Antigravity。
 - Antigravity 開著的時候更新。更新後看板沒有回應的話，關掉 Antigravity 再打開。
 - Session 交接、自動整理對話、額度重置後接手，只有 Claude Code 有。

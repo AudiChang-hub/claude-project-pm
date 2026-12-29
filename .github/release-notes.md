@@ -4,7 +4,7 @@
 
 **Google 的 Antigravity 也能用 Project PM 了（Windows）。** 下載下面的 `project-pm-antigravity-setup.exe`，打開後按**安裝**。它只會新增一個外掛資料夾，不動其他東西，也不用重開 Antigravity。接著開一個新對話，跟它說「由你擔任這個專案的 PM」。看板在 Antigravity 左側和對話旁邊，和這台電腦上的 Claude Code 用同一份紀錄。更新前會先問你；再打開一次安裝檔就能移除。使用說明：[在 Antigravity 使用 Project PM](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/docs/antigravity.zh-TW.md)。**Claude Code 的部分沒有改變。** 這一版的完整內容：[CHANGELOG](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md)。
 
-You only need the files below to set the core up by hand (the CLI without the desktop app). 只有要自己手動安裝核心時（只用 CLI、沒有桌面版），才需要下面的檔案。
+For the Claude Code desktop app you need none of these files. They are for Antigravity, or to set the core up by hand (the CLI without the desktop app). 用 Claude Code 桌面版的話，不需要下載這裡的檔案。這些檔案是給 Antigravity 用的，或是要自己手動安裝核心時用（只用 CLI、沒有桌面版）。
 
 Download the file for your computer below, then follow the install guide: [English](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/core/README.md) · [中文](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/core/README.zh-TW.md).
 

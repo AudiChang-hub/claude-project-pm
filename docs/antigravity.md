@@ -11,7 +11,7 @@ One conversation becomes your project's PM: it lists the work you ask for, hands
 
 ## Install
 
-**Windows, with the installer:** download it from the [latest release](https://github.com/AudiChang-hub/claude-project-pm/releases/latest) and double-click it. The installer is **not signed**, so Windows may say "Windows protected your PC" and "Unknown publisher". Go on (More info > Run anyway) only if you downloaded it from that page; `SHA256SUMS` there lists the checksum of every file.
+**Windows, with the installer:** download `project-pm-antigravity-setup.exe` from the [latest release](https://github.com/AudiChang-hub/claude-project-pm/releases/latest) and double-click it. The installer is **not signed**, so Windows may say "Windows protected your PC" and "Unknown publisher". Go on (More info > Run anyway) only if you downloaded it from that page; `SHA256SUMS` there lists the checksum of every file.
 
 **By hand, on any system:**
 
@@ -38,7 +38,7 @@ It first shows what waits for you, then the work, and keeps itself up to date. W
 
 ## Updates
 
-The PM looks for a new version once a day and **asks before it updates**. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
+When it takes the role, the PM looks for a new version, at most once a day, and **asks before it updates**. You can also ask it to check at any time. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
 
 An update replaces only the plugin's folder. If a step fails, the version you had stays. If you changed one of the plugin's own files, the update stops and tells you which.
 
@@ -54,7 +54,7 @@ Everything stays on your computer. The plugin goes online only to look for and d
 
 ## Not tested yet
 
-- Tried in the real Antigravity 2.43.1 on Windows as an early trial only; macOS and Linux have not been tried in the app.
-- A computer without Node.js: Antigravity's documentation says it brings its own, which we have not confirmed. If Project PM does not show up, install [Node.js](https://nodejs.org) 20 or later and reopen Antigravity.
+- Installed with the setup window and opened in the real Antigravity 2.43.1 on Windows 11. macOS, Linux and Windows 10 have not been tried in the app.
+- A computer that never had Node.js. The plugin runs with the Node.js inside Antigravity when we start it that way ourselves, but we have not watched Antigravity do so. If Project PM does not show up, install [Node.js](https://nodejs.org) 20 or later and reopen Antigravity.
 - An update while Antigravity is running. If the board does not answer afterwards, close Antigravity and open it again.
 - Handing sessions over, compacting by itself and picking up work after a limit resets exist only in Claude Code.
