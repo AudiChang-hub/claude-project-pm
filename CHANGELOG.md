@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.14.1] - 2026-12-29
+
+### Changed
+- **A simpler start in Antigravity.** The setup window's last page and the guide say it as it is: click **Project PM** on the left and the board is there; telling the AI to be the PM can come later. Taking the PM role now asks you once: its answer brings the progress and any new version with it, where the AI used to call two more tools, each with a question of Antigravity's own (T-203)
+- The guide says when Antigravity asks before a tool is used, and that these are its own safety questions, which Project PM does not answer for you (T-203)
+- `project-pm board` in a terminal ends as soon as it has printed. It used to wait for checks whose answers it no longer used (T-200)
+
+### Fixed
+- On Windows, **Remove setup** could fail to delete Project PM's program when something else, such as a virus scanner, held the file for a moment. It now tries again for about two seconds (T-195)
+
 ## [1.14.0] - 2026-12-29
 
 ### Added
