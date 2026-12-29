@@ -2374,6 +2374,74 @@ for (const lang of LANGS) {
       assert.ok(!existsSync(copy))
     })
 
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      test(`a copy held for a moment (${code}) is tried again and removed (T-195)`, async () => {
+        const exe = join(w.root, 'Downloads', 'project-pm.exe')
+        write(exe, 'MZ acme stand-in for the program')
+        await init(ref, ie({ exe }), { yes: true, ci: false }, say)
+        const copy = binPath(w.env)
+        let until = 0
+        const restore = patchFs(fsp => {
+          const { rm } = fsp as unknown as { rm: (...args: unknown[]) => Promise<void> }
+          Object.assign(fsp, {
+            rm: async (file: unknown, ...more: unknown[]) => {
+              if (file === copy && Date.now() < (until ||= Date.now() + 300)) throw Object.assign(new Error(`${code}: acme`), { code })
+
+              return rm(file, ...more)
+            },
+          })
+        })
+        said = []
+        await uninstall(ref, ie({ exe }), { yes: true, hooksOnly: false }, say).finally(restore)
+        assert.ok(!said.some(text => text.includes(`${code}: acme`)), said.join('\n'))
+        assert.deepEqual((await readLog(w.env)).entries, [])
+        assert.ok(!existsSync(copy))
+      })
+    }
+
+    test('a program put in the copy\'s place while it is tried again is not deleted: a failure, and it stays recorded (T-195)', async () => {
+      const exe = join(w.root, 'Downloads', 'project-pm.exe')
+      write(exe, 'MZ acme stand-in for the program')
+      await init(ref, ie({ exe }), { yes: true, ci: false }, say)
+      const copy = binPath(w.env)
+      let tries = 0
+      const restore = patchFs(fsp => {
+        const { rm } = fsp as unknown as { rm: (...args: unknown[]) => Promise<void> }
+        Object.assign(fsp, {
+          rm: async (file: unknown, ...more: unknown[]) => {
+            if (file !== copy || tries++) return rm(file, ...more)
+            // As an install does: the new program is made beside it and renamed into place.
+            write(`${copy}.new`, 'MZ acme newer program')
+            renameSync(`${copy}.new`, copy)
+            throw Object.assign(new Error('EBUSY: acme'), { code: 'EBUSY' })
+          },
+        })
+      })
+      said = []
+      await uninstall(ref, ie({ exe }), { yes: true, hooksOnly: false }, say).finally(restore)
+      assert.equal(readFileSync(copy, 'utf8'), 'MZ acme newer program')
+      assert.ok(said.some(text => text.startsWith('! ') && text.includes('EBUSY: acme')), said.join('\n'))
+      assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['copy'])
+    })
+
+    test('a copy held for good is given up after a bounded wait: a failure, and it stays recorded (T-195)', async () => {
+      const exe = join(w.root, 'Downloads', 'project-pm.exe')
+      write(exe, 'MZ acme stand-in for the program')
+      await init(ref, ie({ exe }), { yes: true, ci: false }, say)
+      const copy = binPath(w.env)
+      let tries = 0
+      const restore = patchFs(fsp => {
+        const { rm } = fsp as unknown as { rm: (...args: unknown[]) => Promise<void> }
+        Object.assign(fsp, { rm: (file: unknown, ...more: unknown[]) => (file === copy && ++tries ? Promise.reject(Object.assign(new Error('EBUSY: acme'), { code: 'EBUSY' })) : rm(file, ...more)) })
+      })
+      said = []
+      await uninstall(ref, ie({ exe }), { yes: true, hooksOnly: false }, say).finally(restore)
+      assert.ok(tries > 1 && tries < 50, String(tries))
+      assert.ok(said.some(text => text.startsWith('! ') && text.includes('EBUSY: acme') && text.includes('uninstall --yes')), said.join('\n'))
+      assert.deepEqual((await readLog(w.env)).entries.map(e => e.kind), ['copy'])
+      assert.ok(existsSync(copy))
+    })
+
     test('a .project-pm/ folder in the project that git would commit gets a reminder, and .gitignore is left alone (2.1)', async () => {
       write(join(w.repo, '.project-pm', 'notes.json'), '{"acme":"draft"}')
       let out = await init(ref, ie(), { yes: false, ci: false }, say)

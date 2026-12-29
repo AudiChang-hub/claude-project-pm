@@ -202,20 +202,23 @@ async function dropUnfilled(lock: string, isOwn: (path: string) => Promise<boole
   await unlink(aside).catch(() => {})
 }
 
-/** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times, each after `check`, which throws where it may not be any more. */
-export async function renameOver(from: string, to: string, check: () => Promise<void> = async () => {}) {
+/** Runs `op`, again while it fails as a file does that another process has open for a moment (Windows), `retries` times more at most; each try after `check`, which throws where it may not be any more. */
+export async function retryHeld(op: () => Promise<void>, check: () => Promise<void> = async () => {}, retries = 20) {
   for (let attempt = 0; ; attempt++) {
     await check()
     try {
-      await rename(from, to)
-
-      return
+      return await op()
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (attempt >= 20 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err
+      if (attempt >= retries || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err
       await sleep(10 + attempt * 5)
     }
   }
+}
+
+/** Renames `from` over `to`. Windows refuses it while another process has either open for a moment: tried a few times, each after `check`, which throws where it may not be any more. */
+export async function renameOver(from: string, to: string, check?: () => Promise<void>) {
+  await retryHeld(() => rename(from, to), check)
 }
 
 /** Has the system put a file's bytes on the disk; a file system that has no such call goes without, as before. */
