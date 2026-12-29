@@ -9,10 +9,12 @@ import { claimOffered, dataDir, dismissBand, hideBand, readJson, startPmSession 
 import { t } from './messages'
 import { blockedText } from './projectfile'
 import { NO_METER } from './meter'
+import { newYearDay, newYearLine } from './newyear'
+import { isNewYearNowOn } from './newyearswitch'
 import { conditionOf } from './condition'
 import type { BodyCell, Condition } from './condition'
 import { bandWidth } from './sky'
-import { EVOLVE_S, PULSE_S, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
+import { EVOLVE_S, PULSE_S, SPACE, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
 import { bandLines, bodyRows, clipCells } from './bandwords'
@@ -72,6 +74,8 @@ const BESIDE_AT = 580
 const BIG_W = 330
 /** From this many cells the percent stands at the right of the two lines; narrower, under them. */
 const RIGHT_AT = 56
+/** The New Year line's, on the picture's own dark ground (SPACE): it reads in a light theme too. */
+const GOLD = '#f2cd7a'
 /** The title's most in a narrow band, in cells: with what of it, two lines or so. */
 const TITLE_CELLS = 34
 
@@ -107,12 +111,17 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const width = Math.min(bandWidth(e.props.bodyColumns), Math.floor(e.props.bodyColumns * 7.2)) - 24
   const isBeside = width >= BESIDE_AT
   const condition = conditionOf(noted, now)
+  // The turn of the year (T-210): the small creature's alone, and its switch is asked on these two days only.
+  const newYearNow = isBig ? null : newYearDay(now)
+  const newYear = newYearNow && (await isNewYearNowOn($)) ? newYearNow : null
+  const greeting = newYear ? newYearLine(newYear, file.ledger) : ''
   const draw = (age: (at: number) => number) =>
     organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, isBeside ? BIG_W : width, {
       view: isBig ? 'big' : 'small',
       evolve: evolve && { from: evolve.from, age: age(evolve.at) },
       pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
       condition,
+      newYear: newYear?.day,
     }).leaf
   // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
   const plain = draw(() => 0)
@@ -162,6 +171,15 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
           </Text>
         </Box>
       )}
+      {greeting ? (
+        <Box key="band:new-year" flexDirection="row">
+          <Box flexShrink={1} paddingX="xs" backgroundColor={SPACE}>
+            <Text size="footnote" color={GOLD} wrap="wrap">
+              {greeting}
+            </Text>
+          </Box>
+        </Box>
+      ) : null}
     </Box>
   )
   const progress = (

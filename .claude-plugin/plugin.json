@@ -38,6 +38,12 @@
       "description": "On (the default): while a board is open, Project PM asks GitHub's public API at most once a day on this computer for the number of its latest release, and the board says when it is newer than yours. Nothing of yours is sent, and nothing is downloaded. Off: it never asks. /pm new-version on|off sets it too.",
       "default": true
     },
+    "newYear": {
+      "type": "boolean",
+      "title": "New Year picture",
+      "description": "On (the default): on December 31 and January 1, the small creature above the prompt box in the desktop app wears a party hat and says how many work items got done that year. Nothing moves and nothing is sent. Off: those two days look like any other. The board's Settings page sets it too.",
+      "default": true
+    },
     "powerSaving": {
       "type": "boolean",
       "title": "Power-saving mode",

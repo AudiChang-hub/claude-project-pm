@@ -10,10 +10,10 @@ import type { EngineInterface } from 'claude-code'
 import { t } from './messages'
 import { keepNotice, unsay } from './notice'
 
-export type OptionName = 'language' | 'guidelines' | 'context' | 'autoUpdate' | 'powerSaving' | 'newVersionNotice'
+export type OptionName = 'language' | 'guidelines' | 'context' | 'autoUpdate' | 'powerSaving' | 'newVersionNotice' | 'newYear'
 export type OptionValue = string | boolean
-export const OPTIONS: readonly OptionName[] = ['language', 'guidelines', 'context', 'autoUpdate', 'powerSaving', 'newVersionNotice']
-const SWITCHES: ReadonlySet<OptionName> = new Set(['autoUpdate', 'powerSaving', 'newVersionNotice'])
+export const OPTIONS: readonly OptionName[] = ['language', 'guidelines', 'context', 'autoUpdate', 'powerSaving', 'newVersionNotice', 'newYear']
+const SWITCHES: ReadonlySet<OptionName> = new Set(['autoUpdate', 'powerSaving', 'newVersionNotice', 'newYear'])
 
 /** The option's row in `/config`, and its key in the mod's store. */
 export const rowOf = (name: OptionName) => `project-pm.${name}`
