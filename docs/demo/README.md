@@ -31,13 +31,13 @@ pictures only have to be taken again.
 - `hero.html` is a schematic Claude Code desktop window: the person asks the PM what is being worked on and what needs
   them, and the PM answers. Above the prompt is the PM's band, and beside the conversation the board's Work page, both as
   drawn. Only the question and the answer are written in the page; keep them in step with `acme.ts`.
-- `overview.html` is the v1.13.0 one-page overview: the two ways in (the desktop app through the mod, which uses the core
-  from v1.1 on, and the CLI through the core's MCP server and hooks) on one shared core and one ledger, the
+- `overview.html` is the v1.14.0 one-page overview: the three ways in (the desktop app through the mod, which uses the core
+  from v1.1 on, the CLI through the core's MCP server and hooks, and Antigravity through a plugin) on one shared core and one ledger, the
   v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with the pre-push hook, and v1.6's three pieces
   of the creature (T-92): the project as an alien organism you raise, its evolution on the Kardashev scale
   (K = log₃(1 + X/216)), and a genome of its own per project. Under them is what you see in the desktop app since v1.12.0
   (T-179): the small creature and the board's Work page, both as drawn, with notes on them and on the other two pages, and
-  one line on what else is new (power saving, T-181). Its four costs are the T-30 quota measurements in input-equivalent tokens (PM
+  one line on what else is new (Antigravity, T-199). Its four costs are the T-30 quota measurements in input-equivalent tokens (PM
   rule 10 in `hooks/messages.ts`, which the core's PM gets too). For a release, change its version, its notes and its line.
 - `rows.js` keeps only the rows that fit whole where the Work page is taller than its place (hero, overview), so that no
   words are cut in two.
@@ -69,7 +69,7 @@ pwsh docs/demo/capture.ps1    # draws, takes every page's pictures one by one, c
 ```
 
 - Name images to take only those: `pwsh docs/demo/capture.ps1 hero-dark.png`.
-- Before a release's version is in `plugin.json`, give it: `pwsh docs/demo/capture.ps1 -Version 1.13.0`.
+- Before a release's version is in `plugin.json`, give it: `pwsh docs/demo/capture.ps1 -Version 1.14.0`.
 - To look at a page first, run `node docs/demo/draw.mjs` and open it in a browser.
 
 `capture.ps1` leaves the pictures transparent outside their rounded corners, so GitHub's light or dark page shows through.

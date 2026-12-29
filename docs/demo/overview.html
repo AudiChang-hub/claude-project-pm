@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.13.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.14.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -53,7 +53,8 @@
   draw.mjs from acme.ts, the same as hero.html's): the small creature beside its two lines, and the board's Work page, the
   first of its three. The notes beside them say what is where; the ones of v1.7 and v1.10 are part of them now. Its line is
   what the board says to do after a setup or an update. v1.13.0 (T-181) replaces the line with power saving, on by itself
-  on a laptop; the notes stay, without their badge.
+  on a laptop; the notes stay, without their badge. v1.14.0 (T-199, T-201) adds a third way in, Google's Antigravity
+  through a plugin and its setup window, and has it in the line.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -149,16 +150,18 @@
   .stat.hot .tag { color: var(--red); border-color: rgba(255, 143, 122, .45); }
 
   /* v1.0: the two ways in, and the core's new pieces. */
-  .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; width: 760px; }
-  .way { background: var(--panel); border: 2px solid var(--line); border-radius: 18px; padding: 16px 22px; display: flex; align-items: center; gap: 16px; }
-  .way b { display: block; font-size: 24px; font-weight: 700; }
+  .ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; width: 100%; }
+  .way { background: var(--panel); border: 2px solid var(--line); border-radius: 18px; padding: 16px 18px; display: flex; align-items: center; gap: 14px; }
+  .way b { display: block; font-size: 22px; font-weight: 700; }
   .way small { display: block; font-size: 18px; color: var(--ink-2); margin-top: 4px; }
   .way.new { border-color: var(--violet); }
-  .way small .badge { margin-right: 10px; vertical-align: 2px; }
+  .way b .badge { margin-left: 10px; vertical-align: 3px; }
   .badge { font: 700 13px/1 var(--num); letter-spacing: .1em; color: var(--violet); border: 1.5px solid rgba(180, 156, 255, .5); border-radius: 6px; padding: 6px 8px 5px; white-space: nowrap; }
   :lang(zh-TW) .badge { font: 700 14px/1 var(--sans); letter-spacing: .04em; padding: 6px 8px; }
-  /* You → the two ways in → the PM: a stem, then a bracket whose ends meet each box at its middle (columns 400px apart). */
-  .fork, .join { display: flex; width: 400px; height: 22px; }
+  /* You → the three ways in → the PM: a stem, then a bracket whose ends meet each outer box at its middle, and a line
+     through the middle one (a column is a third of the width less its gaps). */
+  .fork, .join { display: flex; position: relative; width: calc((100% - 48px) / 3 * 2 + 48px); height: 22px; }
+  .fork::after, .join::after { content: ""; position: absolute; left: calc(50% - 2px); top: 0; bottom: 0; width: 4px; background: var(--ink); }
   .fork i, .join i { flex: 1; }
   .fork i:first-child { border-top: 4px solid var(--ink); border-left: 4px solid var(--ink); border-top-left-radius: 16px; }
   .fork i:last-child { border-top: 4px solid var(--ink); border-right: 4px solid var(--ink); border-top-right-radius: 16px; }
@@ -212,10 +215,11 @@ const COPY = {
     title: 'You only talk to the PM',
     you: 'You',
     ways: [
-      ['Claude Code desktop', 'Band · board pane · on the core', ''],
+      ['Claude Code desktop', 'Band · board · on the core', ''],
       ['Claude Code CLI', 'MCP server · hooks', ''],
+      ['Antigravity', 'Plugin · board by the chat', 'New'],
     ],
-    pm: 'One shared core · one ledger for both',
+    pm: 'One shared core · one ledger for all',
     session: ['Remembers', 'Follow-ups', 'Push · CI'],
     agent: ['One-off', 'Read-heavy', 'Background'],
     qaTitle: 'QA gate',
@@ -239,7 +243,7 @@ const COPY = {
       ['Usage', 'shows your quota, this computer and where the tokens went.', 'red'],
       ['Settings', 'has the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
-    fixes: ['New:', 'On a laptop, power saving is on by itself: below 50% and falling, even plugged in, no new work starts until 75%.'],
+    fixes: ['New:', 'Project PM also works in Google’s Antigravity on Windows: open the setup file, press Install, and the board is there.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -255,8 +259,9 @@ const COPY = {
     ways: [
       ['Claude Code 桌面版', '輸入框上方 · 看板面板 · 核心', ''],
       ['Claude Code CLI', 'MCP server · hook', ''],
+      ['Antigravity', '外掛 · 看板在對話旁', '新'],
     ],
-    pm: '共用核心 · 兩邊同一份交辦清單',
+    pm: '共用核心 · 同一份交辦清單',
     session: ['要記憶', '會追問', 'push · CI'],
     agent: ['做完就走', '大量讀取', '背景執行'],
     qaTitle: 'QA 關卡',
@@ -280,7 +285,7 @@ const COPY = {
       ['「用量」頁', '看額度、這台電腦，以及用量花在哪裡。', 'red'],
       ['「設定」頁', '有專案設定、自動更新、省電模式和網頁看板。網頁看板保留星系和宇宙年表。', 'blue'],
     ],
-    fixes: ['新增：', '筆電會自動開啟省電模式：電量低於 50% 又在掉時，就算插著電也先不派新工作，充到 75% 再繼續。'],
+    fixes: ['新增：', 'Google 的 Antigravity 也能用了（Windows）：打開安裝精靈按「安裝」，看板就在對話旁邊。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -304,6 +309,7 @@ const ICON = {
   ways: [
     '<rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path><path d="M14 4v13"></path>',
     '<rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m7 9 3 3-3 3M12 15h5"></path>',
+    '<path d="M9 3v5M15 3v5"></path><path d="M6 8h12v3a6 6 0 0 1-12 0z"></path><path d="M12 17v4"></path>',
   ],
   shield: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"></path><path d="m8.5 12 2.5 2.5 4.5-5"></path>',
   qa: [
@@ -327,7 +333,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.13.0</div>
+      <div class="eyebrow">PROJECT PM · v1.14.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -337,7 +343,7 @@ document.getElementById('poster').innerHTML = `
     <div class="row you">${svg(56, '#eef1f8', 1.8, ICON.person)}${c.you}</div>
     <div class="stem short"></div>
     <div class="fork"><i></i><i></i></div>
-    <div class="ways">${c.ways.map(([b, t, tag], i) => `<div class="way${tag ? ' new' : ''}">${svg(40, tag ? '#b49cff' : '#eef1f8', 1.8, ICON.ways[i])}<div><b>${b}</b><small>${tag ? `<span class="badge">${tag}</span>` : ''}${dot(t)}</small></div></div>`).join('')}</div>
+    <div class="ways">${c.ways.map(([b, t, tag], i) => `<div class="way${tag ? ' new' : ''}">${svg(40, tag ? '#b49cff' : '#eef1f8', 1.8, ICON.ways[i])}<div><b>${b}${tag ? `<span class="badge">${tag}</span>` : ''}</b><small>${dot(t)}</small></div></div>`).join('')}</div>
     <div class="join"><i></i><i></i></div>
     <div class="stem short"></div>
     <div class="row pm">${svg(64, '#0e1322', 1.8, ICON.clipboard)}<div><b>PM</b><small>${dot(c.pm)}</small></div></div>
@@ -370,7 +376,7 @@ document.getElementById('poster').innerHTML = `
     <div class="app dark"><div class="pane" id="work">${DRAWN[lang].work}</div></div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.13.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.14.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>

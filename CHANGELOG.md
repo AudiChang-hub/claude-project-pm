@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.14.0] - 2026-12-29
+
+### Added
+- **Project PM for Google's Antigravity, on Windows.** A plugin gives Antigravity's AI the PM's role, the ledger and the QA gate, and shows the board beside the chat or as a full page: what needs you first, then the work, then the galaxy. It keeps the same records as Claude Code on this computer, and reads them on this computer only (T-199)
+- **A setup window for it.** Download one file, open it, press **Install**: it adds one plugin folder and changes nothing else, without a restart of Antigravity. If a step fails, everything is put back. Open the file again to remove the plugin; your work records stay (T-201)
+- The plugin asks before it updates. Say *update automatically from now on* and it does so by itself, but still asks for a new major version. A download that does not match its checksum is not installed (T-199)
+
+Claude Code's side works as before.
+
 ## [1.13.0] - 2026-12-28
 
 ### Changed
