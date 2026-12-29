@@ -1,8 +1,8 @@
-// The board's third page (T-179): setting this project up and its updates (setupcard.tsx), the three switches of this
+// The board's third page (T-179): setting this project up and its updates (setupcard.tsx), the switches of this
 // computer, the board in the browser, and taking Project PM out of the project, last and asked once more.
 //
 // Each switch is the same option as its command (`/pm auto-update`, `/pm power`, `/pm new-version`) and its `/config`
-// row: options.ts keeps the two places it may lie in alike, and what is drawn is what this window goes by.
+// row (the New Year picture has no command): options.ts keeps the two places it may lie in alike, and what is drawn is what this window goes by.
 
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
@@ -13,6 +13,7 @@ import type { PaneInputs, PaneModel } from './boardmodel'
 import { t } from './messages'
 import { changePower, isPowerSavingOn, modeNow, powerWhy } from './meter'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn } from './newversion'
+import { changeNewYear, isNewYearNowOn, isNewYearOn } from './newyearswitch'
 import { say } from './notice'
 import { topicOf } from './options'
 import type { PaneInput, Parts } from './paneparts'
@@ -29,6 +30,7 @@ export async function lookAtSwitches($: EngineInterface) {
   await isStillOn($).catch(() => undefined)
   await modeNow($).catch(() => undefined)
   await isNoticeNowOn($).catch(() => undefined)
+  await isNewYearNowOn($)
 }
 
 /** Automatic updates (T-125), turned on or off from the board: what it does from now on, or why it was not saved. */
@@ -46,6 +48,11 @@ async function pressPower($: EngineInterface, value: boolean) {
 async function pressNewVersion($: EngineInterface, value: boolean) {
   const text = await changeNewVersionNotice($, value ? 'on' : 'off')
   await say($, topicOf('newVersionNotice'), text === t(value ? 'version.turnedOn' : 'version.turnedOff') ? 'good' : 'bad', text)
+}
+
+async function pressNewYear($: EngineInterface, value: boolean) {
+  const failure = await changeNewYear($, value)
+  await say($, topicOf('newYear'), failure === null ? 'good' : 'bad', failure ?? t(value ? 'newYear.turnedOn' : 'newYear.turnedOff'))
 }
 
 /** This plugin's version, read once: a newer one comes with a new copy of the module. */
@@ -134,6 +141,9 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
     small('settings:power-why', t(`power.why.${powerWhy()}`)),
     line('settings:line:2'),
     setting('settings:new-version', t('settings.newVersion'), switchButton('version:switch', t('settings.newVersion'), isNotice, () => pressNewVersion($, !isNotice))),
+    line('settings:line:new-year'),
+    setting('settings:new-year', t('settings.newYear'), switchButton('new-year:switch', t('settings.newYear'), isNewYearOn(), () => pressNewYear($, !isNewYearOn()))),
+    small('settings:new-year-what', t('newYear.what')),
     line('settings:line:3'),
     isAll ? null : setting('settings:pm', t('settings.pm'), small('settings:pm-who', t(pmText))),
     isAll ? null : line('settings:line:4'),

@@ -59,6 +59,7 @@ import { reloadIfUpdated } from './update'
 import { autoUpdateRound, changeAutoUpdate, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
 import { takeOverNotice, unsay } from './notice'
+import { isNewYearNowOn, isNewYearOn, setNewYear } from './newyearswitch'
 import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
 import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
@@ -191,6 +192,7 @@ async function goBy($: EngineInterface, name: OptionName, value: unknown) {
   else if (name === 'context') setThresholds(value)
   else if (name === 'autoUpdate') setAutoUpdate(value)
   else if (name === 'newVersionNotice') setNewVersionNotice(value)
+  else if (name === 'newYear') setNewYear(value)
   else if (name === 'language') {
     const isOther = resolveLang(value, systemLocale()) !== getLang()
     if (isOther && isStarted) await speak($, String(value))
@@ -199,12 +201,12 @@ async function goBy($: EngineInterface, name: OptionName, value: unknown) {
   await unsay($, topicOf(name))
 }
 
-/** The three switches of the board's settings page, as last looked at. */
-const switchesNow = () => ({ autoUpdate: isAutoUpdateOn(), powerSaving: isPowerSavingOn(), newVersionNotice: isNewVersionNoticeOn() })
+/** The switches of the board's settings page, as last looked at. */
+const switchesNow = () => ({ autoUpdate: isAutoUpdateOn(), powerSaving: isPowerSavingOn(), newVersionNotice: isNewVersionNoticeOn(), newYear: isNewYearOn() })
 
 /**
  * Goes by what the mod's store keeps of the options (options.ts): all of it at the start, before anything is decided by
- * them; then, at each poll, what another window saved, which no reload brings here. The three switches are asked again
+ * them; then, at each poll, what another window saved, which no reload brings here. The switches are asked again
  * at each use besides.
  */
 async function followOptions($: EngineInterface) {
@@ -216,10 +218,11 @@ async function followOptions($: EngineInterface) {
   await isStillOn($)
   await modeNow($)
   await isNoticeNowOn($).catch(() => undefined)
+  await isNewYearNowOn($)
   const now = switchesNow()
   // Power saving is off while its setting cannot be read, which nobody chose (meter.ts).
   const isUnread = why === 'unread' || powerWhy() === 'unread'
-  const changed = (['autoUpdate', 'powerSaving', 'newVersionNotice'] as const).filter(name => now[name] !== was[name] && !(name === 'powerSaving' && isUnread))
+  const changed = (['autoUpdate', 'powerSaving', 'newVersionNotice', 'newYear'] as const).filter(name => now[name] !== was[name] && !(name === 'powerSaving' && isUnread))
   // Changed in another window: what this board said of it is no longer so (T-178).
   for (const name of changed) await unsay($, topicOf(name))
   // The board's words and buttons go by them, and nothing else may have changed.
@@ -318,6 +321,7 @@ export const register: Register = (on, options) => {
   setAutoUpdate(options.autoUpdate)
   setPowerSaving(options.powerSaving)
   setNewVersionNotice(options.newVersionNotice)
+  setNewYear(options.newYear)
 
   on('session.start', async ($, e, next) => {
     await start($)

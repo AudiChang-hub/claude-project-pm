@@ -29,6 +29,8 @@ import type { MessageKey } from './messages'
 import { isHeldBack, needRank, stepWord } from './progress'
 import type { Progress, ProgressStep } from './progress'
 import { conditionAlt } from './condition'
+import { fireworksIn, hatOn } from './party'
+import type { Box, Oval } from './party'
 import type { BodyCell, Condition } from './condition'
 import type { AgentState } from '../types'
 
@@ -626,7 +628,8 @@ const UNDER_Y = 221
 
 // ── Bodies, one per stage, centred on 0 0 ──
 
-type Body = { r: number; rx?: number; svg: string }
+/** `head`: how far out the PM's own rim is, where that is not `r`; `eyes`: the middle of each. */
+type Body = { r: number; rx?: number; svg: string; head?: number; eyes?: Pt[] }
 /** The core: the PM, beating, its membrane fevered (a wave) while anything is sick. */
 function coreOf(r: number, g: Genome, isFever: boolean, word = true): string {
   const P = g.palette
@@ -636,14 +639,19 @@ function coreOf(r: number, g: Genome, isFever: boolean, word = true): string {
     (word ? `<text y="${n2(r * 0.36 + 0.5)}" text-anchor="middle" ${FONT} font-size="${r >= 13 ? 13 : 11}" font-weight="700" fill="${INK}" paint-order="stroke" stroke="${SPACE}" stroke-width="2.6" stroke-linejoin="round">PM</text>` : '')
   )
 }
+const EYE = 3.3
+/** Where its eyes are, `n` along the rim at radius r. */
+const eyesAt = (n: number, r: number, at = -Math.PI / 2, spread = 0.42): Pt[] =>
+  Array.from({ length: n }, (_, i) => {
+    const a = at + (i - (n - 1) / 2) * spread
+
+    return [Math.cos(a) * r, Math.sin(a) * r]
+  })
 /** Its eyes, `n` along the rim at radius r: open with a glint (thriving), half-lidded (sick), darting (restless), shut (sleepy). */
 function eyesOf(n: number, r: number, mood: Mood, g: Genome, s: number, at = -Math.PI / 2, spread = 0.42): string {
   let out = ''
-  for (let i = 0; i < n; i++) {
-    const a = at + (i - (n - 1) / 2) * spread
-    const x = Math.cos(a) * r
-    const y = Math.sin(a) * r
-    const er = 3.3 * Math.min(1.1, s)
+  for (const [x, y] of eyesAt(n, r, at, spread)) {
+    const er = EYE * Math.min(1.1, s)
     const ball = `<circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(er)}" fill="#eaf8ff" stroke="${SPACE}" stroke-width="1"/>`
     if (mood === 'sleepy') out += `<path d="M${n2(x - er)} ${n2(y)}Q${n2(x)} ${n2(y + er * 0.9)} ${n2(x + er)} ${n2(y)}" fill="none" stroke="#eaf8ff" stroke-width="1.4" stroke-linecap="round"/>`
     else if (mood === 'sick') out += `${ball}<circle cx="${n2(x)}" cy="${n2(y + er * 0.35)}" r="${n2(er * 0.42)}" fill="${SPACE}"/><path d="M${n2(x - er)} ${n2(y)}A${n2(er)} ${n2(er)} 0 0 1 ${n2(x + er)} ${n2(y)}Z" fill="${g.palette.deep}" stroke="${SPACE}" stroke-width=".8"/>`
@@ -722,7 +730,7 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
     let ring = ''
     for (let i = 0; i < rings; i++) ring += `<path d="${blob(env + 3 + i * 2.6, 5, 1.2, i)}" fill="none" stroke="${P.core}" stroke-opacity=".55" stroke-width=".8"${i === rings - 1 ? '' : ' stroke-dasharray="2 2"'}/>`
 
-    return { r: env + 4 + rings * 2.6, svg: `${ring}<path d="${blob(env, 5, 2, 0.5)}" fill="${P.mem}" fill-opacity=".08" stroke="${P.core}" stroke-width="1.2"/>${cells}${core(coreR)}${eyesOf(1, env - 3, mood, g, s)}` }
+    return { r: env + 4 + rings * 2.6, eyes: eyesAt(1, env - 3), svg: `${ring}<path d="${blob(env, 5, 2, 0.5)}" fill="${P.mem}" fill-opacity=".08" stroke="${P.core}" stroke-width="1.2"/>${cells}${core(coreR)}${eyesOf(1, env - 3, mood, g, s)}` }
   }
   if (stage === 2) {
     // Organism: a membrane round a nervous core, a carapace of release plates (the newest bright), eyes on its rim, a
@@ -737,6 +745,7 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
     return {
       r: r + 4 * s,
       rx,
+      eyes: eyesAt(tr.eyes, r - 1, -Math.PI / 2, 0.36),
       svg: `${shed}${spines(tr.spines, r)}<path d="${shape}" transform="scale(${rx} 1)" fill="${P.mem}" fill-opacity=".1" stroke="${P.core}" stroke-width="1.5"/><g transform="scale(${rx} 1)">${pattern(r * 0.92)}</g>${swirl}${plates(tr.plates, coreR + 2, r - 3, rx)}${armour(tr.armour, r)}${core(coreR)}${eyesOf(tr.eyes, r - 1, mood, g, s, -Math.PI / 2, 0.36)}`,
     }
   }
@@ -747,15 +756,17 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
     const dist = 31 * s
     let subs = ''
     let cables = ''
+    const eyes: Pt[] = []
     for (let i = 0; i < k; i++) {
       const a = (i / k) * TAU - Math.PI / 2
       const b = ((i + 1) / k) * TAU - Math.PI / 2
       const [x, y] = [Math.cos(a) * dist, Math.sin(a) * dist]
+      eyes.push([x, y])
       cables += `<path d="M0 0L${n2(x)} ${n2(y)}M${n2(x)} ${n2(y)}Q${n2(Math.cos((a + b) / 2) * dist * 0.6)} ${n2(Math.sin((a + b) / 2) * dist * 0.6)} ${n2(Math.cos(b) * dist)} ${n2(Math.sin(b) * dist)}" fill="none" stroke="${P.core}" stroke-width="2.4" stroke-opacity=".45"/>`
       subs += `<g transform="translate(${n2(x)} ${n2(y)})"><circle r="${n2(sub)}" fill="${P.mem}" fill-opacity=".14" stroke="${P.core}" stroke-width="1.3"/>${plates(Math.max(3, Math.round(tr.plates / k)), 4 * s, sub - 2)}${eyesOf(1, 0, mood, g, s, 0, 0)}</g>`
     }
 
-    return { r: dist + sub + 3, svg: `${spines(tr.spines, dist + sub)}<circle r="${n2(dist + sub + 1)}" fill="${P.mem}" fill-opacity=".05" stroke="${P.core}" stroke-opacity=".5" stroke-dasharray="3 3"/>${cables}${subs}${core(coreR)}` }
+    return { r: dist + sub + 3, eyes, svg: `${spines(tr.spines, dist + sub)}<circle r="${n2(dist + sub + 1)}" fill="${P.mem}" fill-opacity=".05" stroke="${P.core}" stroke-opacity=".5" stroke-dasharray="3 3"/>${cables}${subs}${core(coreR)}` }
   }
   const rand = rng(g.seed + stage)
   if (stage === 4) {
@@ -787,6 +798,8 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
 
     return {
       r: orbitR + 2,
+      head: r + 2,
+      eyes: eyesAt(tr.eyes, r - 1, -Math.PI / 2, 0.36),
       svg: `${ell('back')}<circle r="${n2(r + 2.5)}" fill="none" stroke="${P.core}" stroke-opacity=".45" stroke-dasharray="2 3"/><defs><clipPath id="og-world"><circle r="${n2(r - 0.8)}"/></clipPath></defs><circle r="${n2(r)}" fill="${P.deep}" stroke="${P.core}" stroke-width="1.5"/><g clip-path="url(#og-world)">${land}${grid}${lights}</g>${armour(tr.armour, r)}${core(12 * s)}${eyesOf(tr.eyes, r - 1, mood, g, s, -Math.PI / 2, 0.36)}${ell('front')}${sats}`,
     }
   }
@@ -816,7 +829,7 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
     const wa = rand() * TAU
     const world = `<g transform="translate(${n2(Math.cos(wa) * (R + 6))} ${n2(Math.sin(wa) * (R * 0.5))})"><circle r="${n2(4.5 * s)}" fill="${P.deep}" stroke="${P.core}" stroke-width="1"/><path d="M${n2(-6.5 * s)} 0H${n2(6.5 * s)}" stroke="${P.nerve}" stroke-width=".9"/></g>`
 
-    return { r: R + 4, svg: `<path d="${corona}Z" fill="${P.core}" fill-opacity=".22" stroke="${P.core}" stroke-width="1"/>${swarm}${world}${core(r)}${eyesOf(tr.eyes, r + 1, mood, g, s, -Math.PI / 2, 0.5)}` }
+    return { r: R + 4, head: r + 6, eyes: eyesAt(tr.eyes, r + 1, -Math.PI / 2, 0.5), svg: `<path d="${corona}Z" fill="${P.core}" fill-opacity=".22" stroke="${P.core}" stroke-width="1"/>${swarm}${world}${core(r)}${eyesOf(tr.eyes, r + 1, mood, g, s, -Math.PI / 2, 0.5)}` }
   }
   // Type III, galactic: spiral arms from the genome (radial 4, bilateral 2 off a bar, spiral 3), a star along them for
   // each done item, a Dyson node for each release, the PM its bulge. Past it (Type III+), each whole K one more dwarf
@@ -867,6 +880,8 @@ function bodyOf(stage: number, tr: Traits, g: Genome, mood: Mood, s: number, isF
 
   return {
     r: reach,
+    head: 13 * s + 6,
+    eyes: eyesAt(tr.eyes, 13 * s + 2, -Math.PI / 2, 0.45),
     svg: `<ellipse rx="${n2(R)}" ry="${n2(R * 0.92)}" fill="${P.mem}" fill-opacity=".05" stroke="${P.core}" stroke-opacity=".3" stroke-dasharray="2 3"/>${beyond}<path d="${armPath}" fill="none" stroke="${P.nerve}" stroke-opacity=".35" stroke-width="${n2(3.2 * s * k)}" stroke-linecap="round"/><path d="${armPath}" fill="none" stroke="${P.nerve}" stroke-width="1"/>${stars}${nodes}${armour(tr.armour, 15 * s)}${core(13 * s)}${eyesOf(tr.eyes, 13 * s + 2, mood, g, s, -Math.PI / 2, 0.45)}`,
   }
 }
@@ -953,9 +968,18 @@ export type OrganismOptions = {
    * organs without words; `big` once opened. Neither has panels, figures or a list. Left out: all of it in one picture.
    */
   view?: 'small' | 'big'
+  /** The two days of the New Year (T-210), on the small creature alone: a party hat on `eve`, still fireworks with it on `first`. */
+  newYear?: 'eve' | 'first'
 }
 /** The small creature: drawn in a field twice its size, with its organs larger against its body, so that they still read. */
 export const SMALL = { width: 104, height: 84, zoom: 2, organs: 1.7 } as const
+/** How far out an organ is drawn, its motions included and its faint glow not, before SMALL.organs. */
+const drawnTo = (n: { form: FormId; isAgent: boolean; art: FormArt }): number => {
+  if (n.form === 'running') return n.isAgent ? 11.2 : 10.5
+  if (n.form === 'distress') return 18.6
+
+  return n.form === 'background' || n.form === 'mitosis' || n.form === 'pod' ? 15 : n.art.half / SMALL.organs + 0.7
+}
 /** More organs than these never stand clear in either picture: no more are tried, for each try lays them all out. */
 const MOST_ORGANS = { small: 10, big: 24 } as const
 export type OrganismLeaf = { key: string; source: string; alt: string; width: number; height: number }
@@ -1268,6 +1292,8 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
 
   // ── Limbs from the body to each organ, in the genome's limb style; energy along the live ones ──
   let limbs = ''
+  /** Where the limbs run. */
+  const limbDots: Pt[] = []
   let beads = ''
   let buds = ''
   /** Where each ringed bud is, for its words once every other word has its place. */
@@ -1307,6 +1333,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     const a = Math.atan2(n.y - cy, n.x - cx)
     const end: Pt = [n.x - Math.cos(a) * (n.art.half - 1), n.y - Math.sin(a) * (n.art.half - 1)]
     const pts = limbTo(end[0], end[1])
+    limbDots.push(...pts.filter((_, i) => i % 4 === 0))
     const c = polyline(pts)
     const isSlack = n.form === 'dormant'
     const col = isSlack ? SLACK : n.form === 'lesion' ? HUE.fail : P.nerve
@@ -1482,6 +1509,27 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     const hue = stepHue(it.progress.step)
     const fill = hue === HUE.run ? INK2 : hue
     words += (isNamed ? null : labelOf(x, y, RING_HALF, `${it.code} ${pct}`, fill, false, out)) ?? labelOf(x, y, RING_HALF, pct, fill, false, out) ?? ''
+  }
+
+  // ── The New Year's two days: a hat on the PM, and fireworks where there is room (party.ts) ──
+  let hat = ''
+  let fireworks = ''
+  if (isSmall && o.newYear) {
+    const at = (r: number, rx = 1): Oval => ({ x: cx, y: cy, rx: r * rx, ry: r })
+    const round = (x: number, y: number, r: number): Oval => ({ x, y, rx: r, ry: r })
+    const organsAt = nodes.map(n => round(n.x, n.y, drawnTo(n) * SMALL.organs))
+    const face = [round(cx, cy, 14 * s), ...(body0.eyes ?? []).map(([x, y]) => round(cx + x, cy + y, EYE * Math.min(1.1, s) + 0.5))]
+    // The z's as far as they drift, every word, and the frame's own marks.
+    const inTheWay: Box[] = [...boxes.filter(b => b[5] || b[4] === 'zzZ' || b[4] === 'zz').map((b): Box => [b[0], b[1] - (b[5] ? 0 : 6), b[2] + (b[5] ? 0 : 3), b[3]]), [width - 13, 5, width - 5, 13], [5, height - 13, 13, height - 5], [width - 40, 4, width - 16, 5]]
+    const field = { width, height, boxes: inTheWay }
+    const forHat = { ...field, ovals: [...organsAt, ...face] }
+    const put = hatOn(at(body0.head ?? body0.r, body0.rx), forHat) ?? (body0.head ? hatOn(at(body0.r, body0.rx), forHat) : null)
+    hat = put?.svg ?? ''
+    if (o.newYear === 'first') {
+      // Off the body with what grows on it and circles it, and off the limbs.
+      const around = at(body0.r + (tr.symbiotes ? 14 : 8), (bodyRx + 14) / (body0.r + 14))
+      fireworks = fireworksIn({ ...field, ovals: [around, ...organsAt, ...limbDots.map(([x, y]) => round(x, y, 3)), ...(put?.dots ?? []).map(([x, y, r]) => round(x, y, Math.max(r, 1)))] })
+    }
   }
 
   // ── The panels, and the list under them ──
@@ -1761,7 +1809,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const [shownW, shownH] = isSmall ? [SMALL.width, SMALL.height] : [width, total]
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${shownW}" height="${shownH}" viewBox="0 0 ${width} ${total}" class="og${isEvolving ? ' og-evolve' : ''}${sleep ? ' og-asleep' : ''}"${age ? ` style="--og-age:${n2(age)}s"` : ''}>` +
-    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ''}${aura}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${more}${lift ? '</g>' : ''}</svg>`
+    `<title>${escapeText(title)}</title><style>svg:root{width:100%;height:100%}${sleep ? ASLEEP_CSS : motionCss(v.beat)}</style>${defs}${frame}${lift ? `<g transform="translate(0 ${-lift})">` : ''}${aura}${fireworks}<g data-part="tendrils">${limbs}</g>${beads}${returning}${spores}${buds}${evolve}${body}${symbiotes}${zz}<g data-part="organs">${organs}</g>${hat}${dim}${zzz}${leaders}${panels}${under}${progress}${sleep ? `<g opacity="${SLEEP_WORDS}">${words}</g>` : words}${more}${lift ? '</g>' : ''}</svg>`
   const alt = altOf(input, growth, v, mood, moodN, name, everyNode) + (o.condition ? conditionAlt(o.condition) : '')
   if (lift) for (const box of boxes) [box[1], box[3]] = [box[1] - lift, box[3] - lift]
 
