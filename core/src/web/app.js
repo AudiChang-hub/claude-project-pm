@@ -1112,7 +1112,7 @@
       wasAway = isAway
     }
     document.addEventListener('visibilitychange', back)
-    addEventListener('resize', back)
+    new ResizeObserver(back).observe(document.documentElement)
     host.on('project', key => {
       if (key === project && board) return
       project = key

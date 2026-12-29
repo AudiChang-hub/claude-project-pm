@@ -83,8 +83,8 @@
     theme: () => theme,
     project: () => project,
     on: (name, listener) => (listeners[name] = listener),
-    /** Out of sight: a hidden page, or a panel folded away (it has no size then). */
-    isAway: () => document.hidden || !innerWidth || !innerHeight,
+    /** Out of sight: a hidden page, or a panel folded away (nothing of it is laid out then; innerWidth keeps its last value). */
+    isAway: () => document.hidden || !document.documentElement.getBoundingClientRect().width,
     words: {
       en: {
         readonly: 'This board only shows. To close, hand over or drop a work item, tell the PM in the chat, for example "close T-03".',

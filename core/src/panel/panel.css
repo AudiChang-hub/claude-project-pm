@@ -4,7 +4,7 @@
 :root[data-host] .theme {
   display: none;
 }
-/* The app has the page's title already, and its panel has no room to keep a bar on top of. */
+/* Over the board as it last was, while the server does not answer. */
 .lost {
   display: flex;
   flex-wrap: wrap;
