@@ -1,0 +1,60 @@
+# 在 Antigravity 使用 Project PM
+
+[English](antigravity.md)
+
+讓一個對話當你專案的 PM：登記你交代的工作、派子代理去做、追進度，做完由另一個代理驗收才算完成。看板就在對話旁邊，隨時看得到做到哪裡。
+
+## 需要準備
+
+- Antigravity。
+- [Git](https://git-scm.com)。專案資料夾還沒有用 Git 的話，PM 會問你要不要設定。
+
+## 安裝
+
+**Windows，用安裝程式：** 從[最新版本](https://github.com/AudiChang-hub/claude-project-pm/releases/latest)下載，按兩下打開。安裝程式**沒有數位簽章**，Windows 可能會顯示「Windows 已保護您的電腦」和「不明的發行者」。確定是從上面那一頁下載的，才按「其他資訊」→「仍要執行」；同一頁的 `SHA256SUMS` 列出每個檔案的核對碼。
+
+**自己放，任何系統都可以：**
+
+1. 從[最新版本](https://github.com/AudiChang-hub/claude-project-pm/releases/latest)下載 `project-pm-antigravity.zip`。
+2. 在你的家目錄建立資料夾 `.gemini/config/plugins/project-pm`，把 zip 解壓縮到裡面。`plugin.json` 要直接在這個資料夾裡。
+3. Antigravity 幾秒內就會讀到，不用重開。
+
+用過先前試用版的話，請把 `~/.gemini/config/mcp_config.json` 裡的 `project-pm` 拿掉，不然工具會出現兩份。
+
+## 開始使用
+
+1. 在 Antigravity 打開你的專案。
+2. 在對話裡說：**請當這個專案的 PM**。
+3. 之後要做什麼都跟這個對話說，想知道進度就問它「現在進度怎麼樣？」。
+
+Antigravity 關掉再打開，或外掛更新之後，PM 可能會問你要不要讓它重新接任。說好就可以，工作清單都還在。
+
+## 看板
+
+- **開在對話旁邊：** 說「打開看板」。
+- **整頁顯示：** 點左側的 **Project PM**。
+
+看板先列要你處理的事，再來是工作進度，會自己更新。有好幾個專案時，在最上面選。看板只能看，要改什麼就在對話裡跟 PM 說。
+
+## 更新
+
+PM 一天會查一次新版，**先問你，同意才更新**。你可以回答「更新」「先不要」或「以後自動更新」。開了自動更新，大改版還是會先問。說「關掉自動更新」就會改回先問。
+
+更新只會換掉外掛自己的資料夾，中途失敗會保留原本的版本。你改過外掛的檔案時，更新會停下來，告訴你是哪些檔案。
+
+## 移除
+
+刪除家目錄裡的 `.gemini/config/plugins/project-pm` 資料夾，或再打開一次 Windows 安裝程式，選擇移除。
+
+你的紀錄會留在家目錄的 `.project-pm` 資料夾。確定不要了才刪它：Claude Code 裡的 Project PM 也用同一份紀錄。
+
+## 你的資料
+
+資料都在你的電腦上。外掛只有在向 GitHub 查詢和下載新版時會連網；你有用 GitHub 的 `gh` 程式時，也會用它看檢查有沒有通過。
+
+## 還沒有測試過的
+
+- 只在 Windows 的 Antigravity 2.43.1 試過早期版本；macOS 和 Linux 還沒有在 Antigravity 裡實際試過。
+- 沒有安裝 Node.js 的電腦：Antigravity 的文件說它會用自己附的，我們還沒確認。看不到 Project PM 時，請安裝 [Node.js](https://nodejs.org) 20 以上的版本，再重開 Antigravity。
+- Antigravity 開著的時候更新。更新後看板沒有回應的話，關掉 Antigravity 再打開。
+- Session 交接、自動整理對話、額度重置後接手，只有 Claude Code 有。
