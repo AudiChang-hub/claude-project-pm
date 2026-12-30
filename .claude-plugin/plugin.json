@@ -1,8 +1,8 @@
 {
   "name": "project-pm",
   "version": "1.15.0",
-  "description": "One PM session per project: a live board of every Claude Code session (waiting on you, stopped mid-plan, CI still running) and a ledger of the work you asked for, so nothing slips.",
-  "author": { "name": "billy", "url": "https://github.com/AudiChang-hub" },
+  "description": "A project manager for Claude Code: see multiple sessions on one live board (waiting on you, stopped mid-plan, CI still running), track the work you asked for, and have it checked by an independent QA agent before it is pushed.",
+  "author": { "name": "AudiChang-hub", "url": "https://github.com/AudiChang-hub" },
   "license": "MIT",
   "repository": "https://github.com/AudiChang-hub/claude-project-pm",
   "types": "./types/index.d.ts",
