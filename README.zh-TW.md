@@ -1,6 +1,6 @@
 # Project PM：Claude Code 的專案 PM
 
-[English](README.md) | **繁體中文**
+[English](README.md) | **繁體中文** | [介紹網頁](https://audichang-hub.github.io/claude-project-pm/zh-TW/)
 
 [![CI](https://github.com/AudiChang-hub/claude-project-pm/actions/workflows/ci.yml/badge.svg)](https://github.com/AudiChang-hub/claude-project-pm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
