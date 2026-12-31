@@ -30,12 +30,15 @@ describe('the programs a board left open starts (T-236)', { timeout: 600_000 }, 
   let running = 0
   let most = 0
   let slow: (() => Promise<unknown>) | null
+  /** Programs that fail at once, as one that cannot start under load does. */
+  let fails: ((argv: string[]) => boolean) | null
   const host = hostWith()
   const run: Run = async (argv, cwd, ms) => {
     started.push(argv)
     most = Math.max(most, ++running)
     try {
       if (slow) await slow()
+      if (fails?.(argv)) return null
 
       return await host(argv, cwd, ms)
     } finally {
@@ -48,7 +51,7 @@ describe('the programs a board left open starts (T-236)', { timeout: 600_000 }, 
     ref = (await resolveProject(w.repo))!
     started = []
     running = most = 0
-    slow = null
+    slow = fails = null
     ctx = w.ctx('web', { run })
     await ledgerTool(w.ctx(), { action: 'add', text: 'Acme coupon' })
   })
@@ -248,5 +251,67 @@ describe('the programs a board left open starts (T-236)', { timeout: 600_000 }, 
     const { json } = await boardOf(ctx, ref, false, { programs: 40, waitMs: 6_000 })
     assert.equal(json.isCheckingCi, false)
     assert.notEqual(statusOf(json as unknown as Board, 'dev1'), 'unreleased')
+  })
+
+  /** Fails the first program `is` names, once. */
+  const failOnce = (is: (argv: string[]) => boolean) => {
+    let isDone = false
+    fails = argv => !isDone && is(argv) && (isDone = true)
+  }
+
+  test('a list of remote branches that fails once is no answer: a pushed commit is not shown as not pushed', async () => {
+    remote()
+    const sha = w.commit('coupon.js', 'export const code = "ACME10"\n', 'Acme code')
+    git(w.repo, 'push', '-q')
+    await report('dev1', sha)
+    failOnce(argv => argv.includes('for-each-ref') && argv.includes('refs/remotes'))
+    let { board } = await refresh()
+    assert.notEqual(statusOf(board, 'dev1'), 'unreleased')
+    assert.equal(board.isCheckingCi, true)
+    board = await minute()
+    assert.notEqual(statusOf(board, 'dev1'), 'unreleased')
+    assert.equal(board.isCheckingCi, false)
+    // Failing once more, after a new commit: what was known stands.
+    failOnce(argv => argv.includes('for-each-ref') && argv.includes('refs/remotes'))
+    w.commit('more.js', 'export const more = 1\n', 'Acme more')
+    board = (await refresh()).board
+    assert.notEqual(statusOf(board, 'dev1'), 'unreleased')
+    assert.equal(board.isCheckingCi, true)
+    assert.equal((await minute()).isCheckingCi, false)
+    await still()
+  })
+
+  test('a commit pushed past the check is named within a minute though git, or its upstream, failed once', async () => {
+    remote()
+    installed()
+    for (const [i, word] of ['--since', '@{u}', '--no-walk'].entries()) {
+      const sha = w.commit(`sale ${i}.js`, `export const sale = ${i}\n`, `Acme sale ${i}`)
+      git(w.repo, 'push', '-q')
+      failOnce(argv => argv.some(arg => arg.startsWith(word)))
+      const { board } = await refresh()
+      if (word === '--since') assert.equal(board.isCheckingCi, true)
+      w.advance(60_000)
+      assert.equal((await refresh()).board.noPush?.commits[0], sha, word)
+    }
+    await still()
+  })
+
+  test('a git that always fails is asked within the cap, each question about once a minute', async () => {
+    remote()
+    installed()
+    const shas = commits(10)
+    await passed(shas.slice(0, 5))
+    for (const [i, sha] of shas.entries()) await report(`dev${i}`, sha)
+    fails = argv => argv[0] === 'git'
+    await minute()
+    const from = started.length
+    const board = await minute()
+    assert.equal(board.isCheckingCi, true)
+    assert.equal(statusOf(board, 'dev0'), 'done')
+    const asked = started.slice(from).map(argv => argv.join(' '))
+    for (const one of asked) assert.ok(asked.filter(other => other === one).length <= 2, one)
+    // Back again: right within a minute.
+    fails = null
+    assert.equal(statusOf(await minute(), 'dev0'), 'unreleased')
   })
 })

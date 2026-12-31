@@ -29,7 +29,7 @@ export type Facts = {
  * given in, the programs on their way, and what was last found, which stands while the rest is caught up.
  */
 type BoardMemory = {
-  kept: Map<string, { out: string | null; stamp: string; until: number }>
+  kept: Map<string, { out: string | null; stamp: string; until: number; isUnknown: boolean }>
   flights: Map<string, Promise<string | null>>
   push: Map<string, PushCheck>
   last: Map<string, unknown>
@@ -171,8 +171,12 @@ const AT_ONCE = 3
 const MINUTE = 60_000
 /** `git status` cannot be told from the refs: asked again within the minute the board promises. */
 const STATUS_HOLD_MS = 50_000
-/** A git that failed is asked again, though nothing changed; one that ran out of time, sooner. */
-const FAILED_HOLD_MS = 10 * MINUTE
+/**
+ * A git that failed is asked again within the minute, though nothing changed: it may not have started at all. Where
+ * failing is an answer (mayFail) and it failed twice so, it stands for longer.
+ */
+const FAILED_HOLD_MS = 50_000
+const NONE_HOLD_MS = 10 * MINUTE
 const KEPT_MAX = 20_000
 /** Commits named in one command (Windows allows 32,767 characters). */
 const NAMED_AT_ONCE = 300
@@ -202,14 +206,32 @@ function stateOf(look: Look, cwd: string): Promise<RepoState | null> {
   return state
 }
 
+/**
+ * Whether failing is how the program says no: no upstream, no such commit, no common commit, no commit yet for HEAD's
+ * tags, GitHub not to be asked. Any other that fails has said nothing.
+ */
+function mayFail(argv: string[]): boolean {
+  if (argv[0] !== 'git') return true
+  if (argv.includes('--git-path')) return false
+
+  return ['rev-parse', 'symbolic-ref', 'cat-file', 'merge-base'].includes(argv[1]!) || argv.includes('--merged')
+}
+
 type Asking = { argv: string[]; cwd: string; timeoutMs?: number; scope: string; stamp: string; holdMs?: number | ((out: string) => number) }
 
-/** A program's answer: the one kept, while `stamp` is what it was; one on its way; else asked, while this refresh may. */
+/**
+ * A program's answer: the one kept, while `stamp` is what it was; one on its way; else asked, while this refresh may.
+ * Throws Later for one that failed and said nothing: what the board last found stands until it is asked again.
+ */
 async function ask(look: Look, one: Asking): Promise<string | null> {
   const { now, board } = look.facts
   const key = [one.scope, ...one.argv].join('\0')
   const held = board.kept.get(key)
-  if (held && held.stamp === one.stamp && now() < held.until) return held.out
+  if (held && held.stamp === one.stamp && now() < held.until) {
+    if (!held.isUnknown) return held.out
+    look.isLeft = true
+    throw new Later()
+  }
   const flight = `${one.stamp}\0${key}`
   let answer = board.flights.get(flight)
   if (!answer) {
@@ -244,10 +266,13 @@ async function start(look: Look, { argv, cwd, timeoutMs = GIT_TIMEOUT_MS, stamp,
     const began = performance.now()
     const out = await run(argv, cwd, timeoutMs)
     const hold = typeof holdMs === 'number' ? holdMs : holdMs(out ?? '')
-    const failedHold = performance.now() - began >= timeoutMs * 0.9 ? MINUTE : FAILED_HOLD_MS
+    const isUnknown = out === null && !mayFail(argv)
+    const before = board.kept.get(key)
+    const isNone = out === null && !isUnknown && before?.out === null && before.stamp === stamp && performance.now() - began < timeoutMs * 0.9
     board.kept.delete(key)
-    board.kept.set(key, { out, stamp, until: now() + (out === null ? Math.min(hold, failedHold) : hold) })
+    board.kept.set(key, { out, stamp, until: now() + (out === null ? Math.min(hold, isNone ? NONE_HOLD_MS : FAILED_HOLD_MS) : hold), isUnknown })
     if (board.kept.size > KEPT_MAX) board.kept.delete(board.kept.keys().next().value!)
+    if (isUnknown) throw new Later()
 
     return out
   } finally {
@@ -265,7 +290,7 @@ export function lookRun(look: Look): Run {
     if (!state) return null
     if (argv[0] !== 'git') return ask(look, { argv, cwd, timeoutMs, scope: state.common, stamp: '', holdMs: MINUTE })
     // Where git's hooks are may also be set in files not looked at here (the system's settings).
-    const holdMs = state.local === null ? MINUTE : argv.includes('--git-path') ? FAILED_HOLD_MS : Infinity
+    const holdMs = state.local === null ? MINUTE : argv.includes('--git-path') ? NONE_HOLD_MS : Infinity
 
     return ask(look, { argv, cwd, timeoutMs, scope: cwd, stamp: state.local ?? '', holdMs })
   }
@@ -297,7 +322,7 @@ export async function orLast<T>(look: Look, key: string, find: () => Promise<T>)
 const askShared = (look: Look, state: RepoState, args: string[], holdMs: Asking['holdMs'] = Infinity) =>
   ask(look, { argv: ['git', ...args], cwd: state.top, scope: state.common, stamp: state.shared ?? '', holdMs: state.shared === null ? MINUTE : holdMs })
 
-/** The commits `names` (hashes, short or full) stand for, those the repository lacks left out; null when git did not answer. */
+/** The commits `names` (hashes, short or full) stand for, those the repository lacks left out; null outside git. */
 export async function commitsOf(look: Look, cwd: string, names: string[]): Promise<Map<string, string> | null> {
   const state = await stateOf(look, cwd)
   if (!state) return null
@@ -311,9 +336,8 @@ export async function commitsOf(look: Look, cwd: string, names: string[]): Promi
     // One it lacks may still come without any branch moving: asked again after a minute.
     const hold = (out: string) => (some.every(name => fullOf(fulls(out), name)) ? Infinity : MINUTE)
     const out = await askShared(look, state, ['rev-list', '--no-walk', '--ignore-missing', ...some.map(name => `${name}^{commit}`)], hold)
-    if (out === null) return null
     for (const name of some) {
-      const full = fullOf(fulls(out), name)
+      const full = fullOf(fulls(out ?? ''), name)
       if (full) found.set(name, full)
     }
   }
@@ -362,8 +386,7 @@ async function notOnRemote(look: Look, state: RepoState, shas: string[]): Promis
   for (let i = 0; i < all.length; i += NAMED_AT_ONCE) {
     const some = all.slice(i, i + NAMED_AT_ONCE)
     const out = await askShared(look, state, ['rev-list', ...some, '--not', '--remotes'])
-    // Git did not say: no guess either way.
-    const left = new Set(out === null ? some : out.split('\n'))
+    const left = new Set((out ?? '').split('\n'))
     for (const sha of some) if (left.has(sha)) missing.add(sha)
   }
 
@@ -392,7 +415,7 @@ export async function boardFacts(look: Look, asks: Asked[], first: Promise<unkno
     if (!one.cwd || (!own && !left?.kinds.some(kind => kind === 'commit' || kind === 'push'))) continue
     const state = await stateOf(look, one.cwd)
     if (!state) {
-      // Its folder is gone: git would not start there.
+      // Its folder is gone, or in no repository: git has nothing to say there.
       found.get(one.id)!.push = { words: one.text, sha: own ?? left?.sha ?? '', isPushed: false, isClean: false, isOwn: false, checkedAt: facts.now() }
       continue
     }

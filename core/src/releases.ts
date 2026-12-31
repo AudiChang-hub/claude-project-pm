@@ -98,12 +98,12 @@ export async function refsKey(repo: string): Promise<string | null> {
  * Where a session's folder stands in git, read from files alone (T-236), so the board knows whether an answer of git's
  * still stands. `shared`: every local and remote branch (what is pushed depends on nothing else but the commits, which
  * never change); `local`: that, with the checkout's HEAD, the tags and git's settings. Both null where the branches
- * cannot be read so (a reftable, no repository): an answer then stands for a minute.
+ * cannot be read so (a reftable, a bare repository): an answer then stands for a minute.
  */
 export type RepoState = { top: string; common: string; shared: string | null; local: string | null; shallow: string; head: string | null }
 
 /**
- * The state of the repository `cwd` is in; null when there is no such folder (a worktree removed since). `read`: the
+ * The state of the repository `cwd` is in; null when there is none, or no such folder (a worktree removed since). `read`: the
  * branches read so far, by repository, so many worktrees of one read them once.
  */
 export async function repoState(cwd: string, read = new Map<string, Promise<string>>()): Promise<RepoState | null> {
@@ -112,7 +112,8 @@ export async function repoState(cwd: string, read = new Map<string, Promise<stri
   let top = resolve(cwd)
   while ((await stampOf(join(top, '.git'))) === '-') {
     const above = dirname(top)
-    if (above === top) return unread(cwd)
+    // None above it: no repository, but for a bare one, whose folder holds HEAD itself.
+    if (above === top) return (await stampOf(join(cwd, 'HEAD'))) === '-' ? null : unread(cwd)
     top = above
   }
   const key = await refsKey(top)
