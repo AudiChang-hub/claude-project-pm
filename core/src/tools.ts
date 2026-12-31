@@ -78,7 +78,7 @@ import type { Cosmos } from '../../types'
 import { coreThresholds } from './quota'
 import type { Ctx, ToolResult } from './context'
 import { projectOf } from './context'
-import { checkCi, checkPush, heldCi } from './facts'
+import { ASKED_ONCE, REFRESH, boardFacts, checkCi, checkPush, commitsOf, lookRun, newLook, orLast, quietRun } from './facts'
 import { alertText, guidelinesAlerts } from './guard'
 import { GIT_TIMEOUT_MS } from './host'
 import { plainLocalPath } from './localpath'
@@ -656,9 +656,6 @@ export async function boardUrl(ctx: Ctx, ref?: ProjectRef): Promise<string | nul
 
 // ── board ──
 
-/** How long the board waits on git and GitHub before it answers with what it holds (3.1: every call within 10 s). */
-const FACTS_WAIT_MS = 6_000
-
 export type BoardJson = {
   /** pmName: the PM as people read it (T-43); pmId stays for programs. */
   project: { name: string; path: string; key: string; pmId: string | null; pmName: string | null }
@@ -760,7 +757,7 @@ export async function boardTool(ctx: Ctx, input: Record<string, unknown>, isForP
   const ref = await projectOf(ctx, input)
   if (!ref) return notGit(ctx, input)
   try {
-    const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true)
+    const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true, ASKED_ONCE)
 
     return { text: isForPeople ? peopleText : text, structured: withoutGalaxy(json) }
   } catch (err) {
@@ -784,7 +781,7 @@ async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boole
     const boards: { text: string; peopleText: string; json: BoardJson }[] = []
     for (const name of names) {
       const one = kept.find(p => `${projectRefOf(p.path).file}.json` === name)
-      if (one) boards.push(await boardOf(ctx, projectRefOf(one.path), isIncludingDone))
+      if (one) boards.push(await boardOf(ctx, projectRefOf(one.path), isIncludingDone, ASKED_ONCE))
     }
     const texts = [...boards.map(b => (isForPeople ? b.peopleText : b.text)), ...unreadable.map(one => one.message)]
 
@@ -804,8 +801,12 @@ function isRunning(pid: number | undefined): boolean {
   }
 }
 
-/** The board of one project: the mod's board text, and the same as JSON for the web board and other programs. */
-export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
+/**
+ * The board of one project: the mod's board text, and the same as JSON for the web board and other programs. `most`: the
+ * programs it may start and how long it waits on them before it answers with what it holds (T-236; 3.1: every call
+ * within 10 s).
+ */
+export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean, most = REFRESH): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
   const project = await loadProject(ref, ctx.env)
   const owners = project.ledger.filter(i => i.status === 'open' && i.owner).map(i => i.owner!)
   let found: ProjectSessions
@@ -820,34 +821,38 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   // The PM is not one of the sessions it follows (the desktop app's list leaves the asking session out too).
   found = { ...found, sessions: found.sessions.filter(s => s.id !== project.pmId) }
   const now = ctx.now()
-  // Git and GitHub for every idle session whose words leave a push or CI: asked in parallel, waited on for a while. A
-  // desktop session's are what the PM's mod found at its last round (E2): not asked again.
+  const look = newLook(ctx.facts, most)
+  const releases = keptReleases(ctx, ref, project, quietRun(look))
+  // The push check: its record in the setup's log, the commits pushed past it, and whether git still runs it.
+  const logUnread: Parameters<NoteUnread>[] = []
+  const hook = await prePushInstalled(ref, ctx.env, (...said) => void logUnread.push(said))
+  const hookAsks = Promise.all([
+    hook && orLast(look, `pushed ${ref.key}`, () => pushedUnchecked(project, ref.path, lookRun(look), hook.baseline, names => commitsOf(look, ref.path, names))),
+    hook && orLast(look, `check ${ref.key}`, () => pushCheckGone(ref, lookRun(look), hook.file)),
+  ])
+  // Its failure is the board's, told where it is awaited below.
+  hookAsks.catch(() => {})
+  // Git and GitHub for every idle session whose words leave a push or CI, and every owner no longer listed. A desktop
+  // session's are what the PM's mod found at its last round (E2): not asked again.
   const words = found.words
   const ci: Record<string, CiCheck> = { ...found.ci }
   const push: Record<string, PushCheck> = { ...found.push }
-  let isCheckingCi = false
-  const asks = found.everyone
-    .filter(s => !s.isRunning && (hasReport(found.tracks[s.id]) || !!words[s.id]) && !found.ci[s.id] && !found.push[s.id])
-    .map(async s => {
-      const facts = await factsFor(ctx, s.id, s.cwd, found.tracks[s.id], words[s.id])
-      if (facts.ci) ci[s.id] = facts.ci
-      if (facts.push) push[s.id] = facts.push
-    })
-  // The owners no longer listed, by what is known at once until git and GitHub answer.
-  const gone: Record<string, GoneOwner> = Object.fromEntries(found.gone.map(one => [one.session.id, goneOwnerOf(one, found.ci[one.session.id] ?? heldCi(ctx.facts, one.session.id, ciWords(one.track, one.word)), found.push[one.session.id] ?? ctx.facts.push.get(one.session.id))]))
-  for (const one of found.gone) asks.push(goneWithFacts(ctx, one, found).then(owner => void (gone[one.session.id] = owner)))
-  const all = Promise.all(asks).then(() => true)
-  const isAnswered = await Promise.race([all, new Promise<boolean>(resolve => setTimeout(() => resolve(false), FACTS_WAIT_MS).unref?.())])
-  if (!isAnswered) {
-    isCheckingCi = true
-    // What the slow ones already know stays; the rest answer next time.
-    for (const s of found.everyone) {
-      const track = found.tracks[s.id]
-      const held = track || words[s.id] ? heldCi(ctx.facts, s.id, ciWords(track, words[s.id])) : undefined
-      if (held && !ci[s.id]) ci[s.id] = held
-      const pushed = ctx.facts.push.get(s.id)
-      if (pushed && !push[s.id]) push[s.id] = pushed
-    }
+  const isAsked = (id: string, track: Track | undefined, word: LastWord | undefined) => !found.ci[id] && !found.push[id] && (!!track || !!word)
+  const askOf = (id: string, cwd: string, track: Track | undefined, word: LastWord | undefined) => ({ id, cwd, text: ciWords(track, word), saidAt: track?.turnAt || now })
+  const facts = await boardFacts(
+    look,
+    [
+      ...found.everyone.filter(s => !s.isRunning && (hasReport(found.tracks[s.id]) || !!words[s.id]) && isAsked(s.id, found.tracks[s.id], words[s.id])).map(s => askOf(s.id, s.cwd, found.tracks[s.id], words[s.id])),
+      ...found.gone.filter(one => isAsked(one.session.id, one.track, one.word)).map(one => askOf(one.session.id, one.session.cwd, one.track, one.word)),
+    ],
+    hookAsks,
+  )
+  const gone: Record<string, GoneOwner> = {}
+  for (const one of found.gone) gone[one.session.id] = goneOwnerOf(one, found.ci[one.session.id] ?? facts.get(one.session.id)?.ci, found.push[one.session.id] ?? facts.get(one.session.id)?.push)
+  for (const s of found.everyone) {
+    const known = facts.get(s.id)
+    if (known?.ci) ci[s.id] = known.ci
+    if (known?.push) push[s.id] = known.push
   }
   // The person's closing of their work items settles ended agents, as the mod's checkAgents does (T-49).
   // And the PM's own marks of them (agent_done, T-74), as the mod's checkAgents takes them in.
@@ -866,7 +871,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     // Every project's: an owner may work from another project's folder, as the pane reads it (T-59).
     ledgers: { ...Object.fromEntries((await keptProjects(ctx.env)).map(one => [projectRefOf(one.path).key, one.ledger])), [ref.key]: project.ledger },
     agents: agents.length ? agents : undefined,
-    heldOwners: await heldOwnersOf(ctx, ref, project, found),
+    heldOwners: await heldOwnersOf({ ...ctx, run: quietRun(look) }, ref, project, found),
     stepsLost: Object.fromEntries(Object.entries(found.stepsLost).map(([id, file]) => [heldKey(id), file])),
     now,
     isIncludingDone,
@@ -896,17 +901,17 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   // Inside another app it is that app's plugin, updated on its own (T-199).
   if (!ctx.app && configured && isOlderVersion(VERSION, configured)) attend(ct('board.coreOutdated', { running: VERSION, configured }))
   // Layer 1: commits that reached the remote past the pre-push check (6.2 point 5).
-  const hook = await prePushInstalled(ref, ctx.env, unreadAs('board.installLogUnread'))
-  const pushed = hook === null ? null : await pushedUnchecked(project, ref.path, ctx.run, hook.baseline)
+  for (const said of logUnread) unreadAs('board.installLogUnread')(...said)
+  const [pushed, lostCheck] = await hookAsks
   if (pushed?.commits.length) attend(ct('board.noPush', { branch: pushed.branch, n: pushed.commits.length, sha: pushed.commits[0]!.slice(0, 7) }))
   // The push check init put in, when git no longer runs it, or that cannot be told (T-107).
-  const lostCheck = hook && (await pushCheckGone(ref, ctx.run, hook.file))
   if (lostCheck) attend(lostCheck.state === 'missing' ? ct('board.pushCheckMissing', { folder: lostCheck.folder }) : ct('board.pushCheckUnsure', { file: lostCheck.file }))
   // Pushes the check let through because it could not check them (6.2), for a week.
   const problems = await pushProblems(ref, ctx.env, now, unreadAs('board.pushProblemsUnread'))
   for (const problem of problems) attend(ct('board.pushNotChecked', { when: localMinute(problem.at), reason: problem.reason }))
   // The guidelines file changed without the person agreeing (guard.ts: only noticed, never put back), for a week.
   for (const alert of await guidelinesAlerts(ref, ctx.env, now, unreadAs('board.alertsUnread'))) attend(alertText(alert, localMinute(alert.at)), alertText(alert, localMinute(alert.at), who))
+  const isCheckingCi = look.isLeft
   const notes = [...(sessionsError ? [ct('board.noSessionsRead', { error: sessionsError })] : []), ...(isCheckingCi ? [ct('board.ciChecking')] : [])]
   for (const note of notes) {
     text += `\n\n${note}`
@@ -1071,7 +1076,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const bodyJson = (list: ReturnType<typeof galaxySvg>['bodies']): CosmosBodyJson[] =>
     list.map(b => ({ key: b.key, ref: b.ref, isSession: !!b.ref && !b.isAgent, type: b.type, typeName: bodyName(b.type), cls: BODY_CLASS[b.type], clsWord: classWord(BODY_CLASS[b.type]), word: b.word, name: b.name, card: b.card }))
   // The project's history (T-80): its ledger and the releases git holds (kept in the project file, which the pane reads).
-  const history = cosmicOf(project.ledger, await keptReleases(ctx, ref, project), now)
+  const history = cosmicOf(project.ledger, await releases, now)
   // Its layers are a picture of their own under the galaxy's (history.backWide, backNarrow): the galaxy's frame unfilled.
   const wide = galaxySvg(scene, 'web', { id: 'gw', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })
   const narrow = galaxySvg(scene, 'narrow', { id: 'gn', isInteractive: true, lastOpen: kept.lastOpen, isUnder: true })

@@ -28,11 +28,13 @@ const ZERO = /^0+$/
 
 export { HOOK_MARKER, hookRecords }
 
-/** The commits of verdicts that let work out: a pass, or a skip with its reason; only those this repository holds. */
+/** The commits as the verdicts that let work out name them: a pass, or a skip with its reason. */
+const qaNames = (project: CoreProject): string[] => [...new Set(project.ledger.filter(i => i.qa && i.qa.commit && (i.qa.result === 'pass' || (i.qa.result === 'skipped' && i.qa.note.trim()))).map(i => i.qa!.commit!))]
+
+/** Those of them this repository holds. */
 export async function qaCommits(project: CoreProject, cwd: string, run: Run): Promise<string[]> {
-  const named = [...new Set(project.ledger.filter(i => i.qa && i.qa.commit && (i.qa.result === 'pass' || (i.qa.result === 'skipped' && i.qa.note.trim()))).map(i => i.qa!.commit!))]
   const held: string[] = []
-  for (const sha of named) {
+  for (const sha of qaNames(project)) {
     const full = await run(['git', 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`], cwd, GIT_TIMEOUT_MS)
     if (full) held.push(full)
   }
@@ -40,9 +42,9 @@ export async function qaCommits(project: CoreProject, cwd: string, run: Run): Pr
   return held
 }
 
-/** The commits in `range` (rev-list arguments) that no QA record covers, newest first. */
-export async function uncovered(project: CoreProject, cwd: string, run: Run, range: string[]): Promise<string[] | null> {
-  const covers = await qaCommits(project, cwd, run)
+/** The commits in `range` (rev-list arguments) that no QA record covers, newest first. `held`: the QA records' commits, where they were looked up already. */
+export async function uncovered(project: CoreProject, cwd: string, run: Run, range: string[], held?: string[]): Promise<string[] | null> {
+  const covers = held ?? (await qaCommits(project, cwd, run))
   // `^sha` first: a --not in `range` flips every argument after it, the ^ of these too.
   const out = await run(['git', 'rev-list', ...covers.map(sha => `^${sha}`), ...range], cwd, GIT_TIMEOUT_MS * 3)
   if (out === null) return null
@@ -198,9 +200,11 @@ export async function skipPush(ref: ProjectRef, reason: string, run: Run, env: N
  * Commits on the current branch's remote that no QA record covers: pushed past the check (`git push --no-verify`).
  * Only commits the remote got after init put the hook in (`baseline`, the remote branches then) and after the
  * ledger's first item (before it the project did not use the PM, and the check let everything through).
- * Null when there is no remote branch to ask about.
+ * Null when there is no remote branch to ask about. `commitsOf` looks many commits up at once (each name to the full hash,
+ * those the repository lacks left out; null when git did not answer): the board's, which asks again every few seconds
+ * (T-236). Only the board's: the check before a push looks each one up itself.
  */
-export async function pushedUnchecked(project: CoreProject, cwd: string, run: Run, baseline: string[]): Promise<{ branch: string; commits: string[] } | null> {
+export async function pushedUnchecked(project: CoreProject, cwd: string, run: Run, baseline: string[], commitsOf?: (names: string[]) => Promise<Map<string, string> | null>): Promise<{ branch: string; commits: string[] } | null> {
   if (!project.ledger.length) return null
   let remote = await run(['git', 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], cwd, GIT_TIMEOUT_MS)
   if (!remote) {
@@ -209,10 +213,14 @@ export async function pushedUnchecked(project: CoreProject, cwd: string, run: Ru
     if (guess && (await run(['git', 'rev-parse', '--verify', '--quiet', `refs/remotes/${guess}`], cwd, GIT_TIMEOUT_MS))) remote = guess
   }
   if (!remote) return null
-  const known: string[] = []
-  for (const sha of baseline) if ((await run(['git', 'cat-file', '-e', `${sha}^{commit}`], cwd, GIT_TIMEOUT_MS)) !== null) known.push(`^${sha}`)
+  const names = qaNames(project)
+  const found = commitsOf ? await commitsOf([...names, ...baseline]) : undefined
+  if (found === null) return null
+  const covers = found && names.flatMap(name => found.get(name) ?? [])
+  const known: string[] = found ? baseline.flatMap(sha => (found.has(sha) ? [`^${sha}`] : [])) : []
+  if (!found) for (const sha of baseline) if ((await run(['git', 'cat-file', '-e', `${sha}^{commit}`], cwd, GIT_TIMEOUT_MS)) !== null) known.push(`^${sha}`)
   const from = Math.min(...project.ledger.map(i => i.createdAt))
-  const commits = await uncovered(project, cwd, run, [`--since=${Math.floor(from / 1000) - 1}`, ...known, remote])
+  const commits = await uncovered(project, cwd, run, [`--since=${Math.floor(from / 1000) - 1}`, ...known, remote], covers)
   if (commits === null) return null
 
   return { branch: remote, commits }
