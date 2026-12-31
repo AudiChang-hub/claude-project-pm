@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.15.1] - 2026-12-31
+
+### Fixed
+- **An open board no longer keeps the computer busy.** With finished work that was not pushed yet, or with many QA records, the board in Antigravity and the web board started up to hundreds of short git commands on every refresh, every few seconds. On Windows that could use up the whole processor, and the board kept saying that the connection was lost. The board now keeps what git said until something in the repository changes, starts at most 10 commands per refresh and 3 at a time, and asks for the rest on the next refreshes. The check before a push works as before (T-236)
+
 ## [1.15.0] - 2026-12-29
 
 ### Added

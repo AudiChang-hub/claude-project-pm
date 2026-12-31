@@ -1,10 +1,10 @@
 ## project-pm {{VERSION}}
 
-**A New Year picture, in the Claude Code desktop app.** On December 31 and January 1 the small creature above the prompt box wears a party hat and says how many work items your project got done that year. On January 2 all is as before; a switch on the board's **Settings** page turns it off. Everything in this version: [CHANGELOG](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
+**Fixed: an open board could keep the computer busy.** With finished work that was not pushed yet, or with many QA records, the board in Antigravity and the web board ran git over and over, which could use up the processor on Windows and make the board say that the connection was lost. If you use Antigravity, please update: tell your PM *Update Project PM*, then close Antigravity and open it again. Everything in this version: [CHANGELOG](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md).
 
 **Project PM for Google's Antigravity (Windows)** works as before. Download `project-pm-antigravity-setup.exe` below, open it and press **Install**. It adds one plugin folder and changes nothing else; Antigravity needs no restart. Then open a new chat and say: *Be the PM for this project.* The board is in Antigravity's left bar and beside the chat, on the same records as Claude Code on this computer. The plugin asks before it updates; open the setup file again to remove it. The guide: [Project PM in Antigravity](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/docs/antigravity.md).
 
-**跨年畫面（Claude Code 桌面版）。** 12 月 31 日和 1 月 1 日，輸入框上方的小生命體會戴上派對帽，並說你的專案這一年完成了幾件工作。1 月 2 日就恢復原樣，在看板的「**設定**」頁也可以關掉。這一版的完整內容：[CHANGELOG](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md)。
+**修正：看板開著時可能讓電腦一直很忙。** 有做完但還沒推送的工作，或驗收紀錄很多時，Antigravity 的看板和網頁看板會不停執行 git，在 Windows 上可能吃光處理器，看板也會反覆顯示連線中斷。使用 Antigravity 的人請更新：跟 PM 說「更新 Project PM」，再把 Antigravity 關掉重開。這一版的完整內容：[CHANGELOG](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/CHANGELOG.md)。
 
 **Google 的 Antigravity 版（Windows）** 用法不變。下載下面的 `project-pm-antigravity-setup.exe`，打開後按**安裝**。它只會新增一個外掛資料夾，不動其他東西，也不用重開 Antigravity。接著開一個新對話，跟它說「請當這個專案的 PM」。看板在 Antigravity 左側和對話旁邊，和這台電腦上的 Claude Code 用同一份紀錄。更新前會先問你；再打開一次安裝檔就能移除。使用說明：[在 Antigravity 使用 Project PM](https://github.com/AudiChang-hub/claude-project-pm/blob/{{TAG}}/docs/antigravity.zh-TW.md)。
 
