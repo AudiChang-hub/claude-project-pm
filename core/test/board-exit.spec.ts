@@ -11,12 +11,12 @@ import { serverCommand, world } from './helpers'
 /** How long the slow git runs, far longer than the board waits for it. */
 const SLOW_MS = 30_000
 
-/** Loaded before the program: its `git status` takes SLOW_MS, as many slow checks one after another would. */
+/** Loaded before the program: its `git rev-list`, which looks the reported commit up, takes SLOW_MS, as many slow checks one after another would. */
 const SLOW_GIT = `
 const cp = require('node:child_process')
 const real = cp.execFile
 cp.execFile = function (file, args, options, done) {
-  if (!args.includes('status')) return real.apply(cp, arguments)
+  if (!args.includes('rev-list')) return real.apply(cp, arguments)
   process.stderr.write('SLOW\\n')
   return real.call(cp, process.execPath, ['-e', 'setTimeout(() => {}, ${SLOW_MS})'], { ...options, cwd: require('node:os').tmpdir(), timeout: ${SLOW_MS} }, done)
 }
