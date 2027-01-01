@@ -43,7 +43,7 @@ const asked = new WeakMap<Run, Map<string, { key: string; found: Release[] }>>()
 const asking = new WeakMap<Run, Map<string, Promise<Release[] | null>>>()
 
 /** A checkout's own git folder and the one its repository's worktrees share; null when `.git` names none. */
-async function gitDirsOf(repo: string): Promise<{ gitDir: string; common: string } | null> {
+export async function gitDirsOf(repo: string): Promise<{ gitDir: string; common: string } | null> {
   let gitDir = join(repo, '.git')
   if ((await stat(gitDir)).isFile()) {
     const to = /^gitdir:\s*(.+)$/m.exec(await readFile(gitDir, 'utf8'))?.[1]?.trim()

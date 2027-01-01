@@ -26,6 +26,7 @@ import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { gitFolder } from './project'
 import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
+import { gitDirsOf } from './releases'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -686,6 +687,88 @@ async function hookTaken(file: string, text: string | null, command: string): Pr
   return isRunningIt ? ct('init.hookRunsLocal', { file }) : null
 }
 
+// ── git's alias for the check, in the project's own git settings ──
+
+/** Git could not read, or change, the project's settings file (T-278): `isHeld` where another program had it to the end. */
+class GitConfigError extends Error {
+  constructor(
+    message: string,
+    readonly isHeld: boolean,
+  ) {
+    super(message)
+  }
+}
+
+/** How long git's settings file is waited for while another program is seen to have it. */
+const GIT_HELD_MS = 3_000
+
+/**
+ * Whether another program has git's settings file now: another git, which puts its lock beside it, or (Windows) one that
+ * lets nobody move it. Given the name it has, a file stays as it is; only one in use is then busy (isForbidden).
+ */
+async function isGitHeld(file: string): Promise<boolean> {
+  if (await isThere(`${file}.lock`)) return true
+
+  return process.platform === 'win32' && rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EBUSY')
+}
+
+/**
+ * Runs `git config --local` with `args` in `repo`, again where it fails (T-278): for a few seconds while another program
+ * has the file, and three times at most while none is seen to, as one may have let go of it just now. So a file that is
+ * broken, or not to be changed, holds nothing up. `isSettled` is asked before each further try: nothing is left to do
+ * then. What it printed; null where the value asked for is not set (exit 1, with not a word), or there is no such file.
+ */
+async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], isSettled: () => Promise<boolean> = async () => false): Promise<string | null> {
+  const started = Date.now()
+  let free = 0
+  for (let attempt = 0; ; attempt++) {
+    let [reason, code]: [string, number | null] = ['', null]
+    const said = await run(['git', 'config', '--local', ...args], repo, undefined, (why, exit) => ([reason, code] = [why, exit]))
+    if (said !== null) return said
+    const isReading = args[0] === '--get'
+    if (isReading && !reason && (code === 1 || code === null)) return null
+    const file = await gitDirsOf(repo).then(dirs => dirs && join(dirs.common, 'config'), () => null)
+    if (isReading && (!file || !(await isThere(file)))) return null
+    const isHeld = !!file && (await isGitHeld(file))
+    if (!isHeld) free++
+    if (free > 3 || Date.now() - started > GIT_HELD_MS) {
+      if (!file || !reason) throw new GitConfigError(ct('init.gitRefused'), isHeld)
+      throw new GitConfigError(ct(isHeld ? 'init.gitHeld' : 'init.gitCannot', { file, lock: `${file}.lock`, reason: reason.replace(/\s*\n\s*/g, ' ') }), isHeld)
+    }
+    await sleep(Math.min(250, 50 * (attempt + 1)))
+    if (await isSettled()) return ''
+  }
+}
+
+/** The project's git alias pm, or null where it has none; GitConfigError where git cannot say, which is not the same. */
+const aliasOf = (repo: string, run: InstallEnv['run']) => gitConfig(repo, ['--get', 'alias.pm'], run)
+
+/** aliasOf, for a look before anything is changed: where git cannot read its settings for good, that is said when the alias is set. */
+const aliasForNow = (repo: string, run: InstallEnv['run']) =>
+  aliasOf(repo, run).catch((err: unknown) => {
+    if (!(err instanceof GitConfigError) || err.isHeld) throw err
+
+    return null
+  })
+
+/** Another program set the alias while this run was at it: what it set stays (T-278). */
+class AliasMeanwhileError extends Error {
+  constructor() {
+    super(ct('init.aliasMeanwhile'))
+  }
+}
+
+/** Sets the project's git alias pm to `to`, or takes it out (null), where it is `from` still. */
+async function setAlias(repo: string, from: string | null, to: string | null, run: InstallEnv['run']) {
+  const isSettled = async () => {
+    const now = await aliasOf(repo, run)
+    if (now !== to && now !== from) throw new AliasMeanwhileError()
+
+    return now === to
+  }
+  await gitConfig(repo, to === null ? ['--unset', 'alias.pm'] : ['alias.pm', to], run, isSettled)
+}
+
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
 export function separatorFor(text: string): string {
   if (!text.length || text.endsWith('\n\n')) return ''
@@ -862,6 +945,8 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     if (skillNow !== null && wrote.length && whereOursIs(skillNow, wrote, text) === null) notes.push(ct('init.partChanged', { file: skill, end: END }))
     else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
   }
+  // Before the hooks folder: git tells neither while its settings file is in use, and this waits for it (T-278).
+  const alias = await aliasForNow(ref.path, ie.run)
   const hooksDir = await gitHooksDir(ie, ref.path)
   const hook = hooksDir && join(hooksDir, 'pre-push')
   const hookRead = hook && (await checkReadable(hook, log.entries.some(e => e.project === ref.key) ? hookText : lookedInto))
@@ -870,7 +955,6 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     if (taken) notes.push(taken)
     else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
-  const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
   if (alias && alias !== aliasValue && !isOurAlias) notes.push(ct('init.aliasTaken', { command: `${command} skip "…"` }))
@@ -1303,7 +1387,7 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
     }
     case 'alias': {
       const old = recorded(log, ref, 'alias', e => e.repo === change.repo)
-      const now = old ? await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo) : null
+      const now = old ? await aliasForNow(change.repo, ie.run) : null
 
       return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited'), copy: ALIAS_COPY }
     }
@@ -1489,11 +1573,11 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       return { ...kept, at, existed: isMoved || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key, isMoved }
     }
     case 'alias': {
-      const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+      const before = await aliasOf(change.repo, ie.run)
       // As of the files: what it was is kept first (T-149).
       if (before !== null && before !== change.value) await keepText(ALIAS_COPY, before, ie)
-      const set = await ie.run(['git', 'config', '--local', 'alias.pm', change.value], change.repo)
-      if (set === null) throw new Error('git config alias.pm failed')
+      await setAlias(change.repo, before, change.value, ie.run)
+      trace.isPut = true
 
       return { ...change, at, existed: before !== null, ...(before !== null ? { before } : {}), project: ref.key }
     }
@@ -1659,15 +1743,20 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       return
     }
     case 'alias': {
-      const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], done.repo)
+      const now = await aliasOf(done.repo, ie.run)
       if (now !== done.value) return
       // One that is init's own was there because the record of it was lost (T-126).
       const before = done.before !== done.value ? done.before : undefined
-      const change = before !== undefined ? ['alias.pm', before] : ['--unset', 'alias.pm']
-      if ((await ie.run(['git', 'config', '--local', ...change], done.repo)) !== null) return
-      if (before === undefined) throw new ByHandError(ct('uninstall.aliasLeft', { command: `git config --local ${change.join(' ')}` }))
-      // The value may hold a key: where it is kept is said, never the value (T-151).
-      throw new ByHandError(ct('uninstall.aliasNotBack', { how: await howToSetAlias(before, ie) }))
+      try {
+        return await setAlias(done.repo, now, before ?? null, ie.run)
+      } catch (err) {
+        // Another program's own by now: as one that was there when this was asked.
+        if (err instanceof AliasMeanwhileError) return
+        const why = (err as Error).message
+        if (before === undefined) throw new ByHandError(`${why} ${ct('uninstall.aliasLeft', { command: 'git config --local --unset alias.pm' })}`)
+        // The value may hold a key: where it is kept is said, never the value (T-151).
+        throw new ByHandError(`${why} ${ct('uninstall.aliasNotBack', { how: await howToSetAlias(before, ie) })}`)
+      }
     }
     case 'retire':
       return
@@ -1809,7 +1898,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return { what, back: ifBegun(() => undo({ ...change, at: ie.now }, ie)), how: async () => '' }
     }
     case 'alias': {
-      const was = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+      const was = await aliasOf(change.repo, ie.run)
 
       const args = was === null ? ['--unset', 'alias.pm'] : ['alias.pm', was]
       // The command holds the value: said only where that is init's own, as one of the person's may hold a key (T-149).
@@ -1818,8 +1907,15 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return {
         what,
         back: async () => {
-          if ((await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === was) return
-          if ((await ie.run(['git', 'config', '--local', ...args], change.repo)) === null) throw new Error(ct('init.gitRefused'))
+          const now = await aliasOf(change.repo, ie.run)
+          if (now === was) return
+          // What another program set, before this run got to it or after, stays (T-278).
+          if (now !== change.value) {
+            if (trace.isPut) throw new AliasMeanwhileError()
+
+            return
+          }
+          await setAlias(change.repo, now, was, ie.run)
         },
         how: async () =>
           isOwn
@@ -1912,7 +2008,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     }
   } catch (err) {
     if (err instanceof HookHeldError) return { ...refuse(ct('install.fileUnread', { file: err.file, reason: (err.cause as Error).message })), isHeld: true }
-    if (err instanceof UnreadFileError) return refuse(err.message)
+    if (err instanceof UnreadFileError || err instanceof GitConfigError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
 
     return refuse(ct('init.brokenLink', { reason: err.message }))
@@ -2253,7 +2349,7 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     const file = hooksDir && join(hooksDir, 'pre-push')
     if (file ? relative(await placeOf(file), place) !== '' : !own) continue
     if (own) users.push(own)
-    else if (alias || (await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], folder!)) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })
+    else if (alias || (await aliasOf(folder!, ie.run).catch(() => '')) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })
   }
 
   return users

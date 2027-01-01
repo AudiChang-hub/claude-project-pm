@@ -3,6 +3,7 @@
  * Windows, below), on Windows each by the full path it is found at on PATH's plain local folders, and the paths it
  * keeps its data under.
  */
+import type { ExecFileException } from 'node:child_process'
 import { execFile } from 'node:child_process'
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -14,7 +15,10 @@ export const GIT_TIMEOUT_MS = 4_000
 export const GH_TIMEOUT_MS = 8_000
 
 /** What a command printed (trimmed) when it exits 0; null when it fails, is missing or takes too long. */
-export type Run = (argv: string[], cwd: string, timeoutMs?: number) => Promise<string | null>
+export type Run = (argv: string[], cwd: string, timeoutMs?: number, onFail?: OnFail) => Promise<string | null>
+
+/** Told why a command failed (T-278): what it said on its error output, and its exit code; null for one that did not start, or took too long. */
+export type OnFail = (said: string, code: number | null) => void
 
 const MAX_BUFFER = 16 * 1024 * 1024
 
@@ -46,11 +50,14 @@ export function systemCmd(): string {
   return systemProgram('cmd.exe')
 }
 
-export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS) =>
+export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS, onFail) =>
   new Promise(resolve => {
     const [command, ...args] = argv
     if (!command) return resolve(null)
-    const done = (err: Error | null, stdout: string) => resolve(err ? null : String(stdout).trim())
+    const done = (err: ExecFileException | null, stdout: string, stderr: string) => {
+      if (err) onFail?.(String(stderr).trim(), typeof err.code === 'number' ? err.code : null)
+      resolve(err ? null : String(stdout).trim())
+    }
     try {
       if (process.platform !== 'win32') {
         execFile(command, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
