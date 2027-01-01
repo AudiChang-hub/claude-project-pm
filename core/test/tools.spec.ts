@@ -465,8 +465,9 @@ for (const lang of LANGS) {
       assert.equal((await loadProject(ref, w.env)).pmId, 'local_old')
     })
 
-    test('the program writes a project\'s file in one place alone, the one that keeps the PM (T-252)', () => {
+    test('the program writes a project\'s file in one place alone, the one that keeps the PM (T-252)', t => {
       const src = join(import.meta.dirname, '..', 'src')
+      if (!existsSync(join(src, 'store.ts'))) return t.skip('bundled, without its sources')
       const lines = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts') && !f.includes('generated')).flatMap(f => readFileSync(join(src, f), 'utf8').split('\n').map(line => ({ f, line })))
       const where = (what: RegExp) => lines.filter(one => what.test(one.line)).map(one => one.f)
       // Who knows where a project's file is, and the two writes of it (both copies), below the gate.
