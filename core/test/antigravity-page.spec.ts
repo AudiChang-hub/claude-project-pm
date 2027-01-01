@@ -4,6 +4,8 @@
  * when the connection is lost. Skipped where there is no Edge or Chrome, as the web board's own browser tests are.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { projectKey } from '../../hooks/sessions'
@@ -15,7 +17,7 @@ import { appHost } from './app-host'
 import type { Browser } from './browser'
 import { browserPath, openBrowser } from './browser'
 import type { World } from './helpers'
-import { hostWith, world } from './helpers'
+import { git, hostWith, world } from './helpers'
 
 const exe = browserPath()
 const IN = `document.querySelector('iframe').contentDocument`
@@ -58,6 +60,22 @@ describe('the board inside an app', { skip: exe ? false : 'no Edge or Chrome her
       assert.ok(smallest >= 12, `${smallest} px`)
       assert.ok(!readonly.includes('Claude') && readonly.includes('對話'), readonly)
     })
+
+  test('a narrow pane with two projects: the whole header inside it, the button on one line, no sideways scroll (T-229)', { timeout: 120_000 }, async () => {
+    const other = join(w.root, 'Anti測試用專案 (1)')
+    mkdirSync(other)
+    git(other, 'init')
+    const session = new McpSession({ cwd: w.home, env: { ...w.env, PROJECT_PM_LANG: 'zh-TW' }, run: hostWith(), app: 'antigravity' }, antigravityApp())
+    await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ledger', arguments: { action: 'add', text: 'Add the Acme coupon field', project: other } } })
+    for (const width of [420, 385, 365, 340, 280]) {
+      const seen = await browser.evaluate<{ over: number; wide: number; height: number; listed: number }>(
+        host.url({ width, project: projectKey(other) }), DRAWN,
+        `(() => { const d = ${IN}, client = d.documentElement.clientWidth, shown = [...d.querySelectorAll('.top *')].filter(n => n.getClientRects().length && !n.closest('.visually-hidden') && n.tagName !== 'OPTION')
+          return { over: Math.max(...shown.map(n => n.getBoundingClientRect().right)) - client, wide: d.documentElement.scrollWidth - client, height: d.getElementById('motion').getBoundingClientRect().height, listed: d.querySelectorAll('#project option').length } })()`,
+      )
+      assert.ok(seen.over <= 0 && seen.wide <= 0 && seen.height < 44 && seen.listed === 2, `${width} px: ${JSON.stringify(seen)}`)
+    }
+  })
 
   test('the theme follows the app while it is open, and the project the chat names is the one shown', { timeout: 120_000 }, async () => {
     const theme = await browser.evaluate<string>(host.url({ theme: 'dark', project: projectKey(w.repo) }), DRAWN, `(async () => { tell({ method: 'ui/notifications/host-context-changed', params: { theme: 'light' } }); await new Promise(r => setTimeout(r, 300)); return ${IN}.documentElement.dataset.theme })()`)

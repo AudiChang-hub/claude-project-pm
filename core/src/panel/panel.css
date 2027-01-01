@@ -67,10 +67,54 @@
   .kpi {
     grid-template-columns: minmax(0, 1fr);
   }
-  .brand__name {
-    display: inline;
-  }
   .metric__sub {
+    font-size: 12px;
+  }
+}
+/* Too narrow for the list beside the button without cutting the project's name: it takes a line of its own. */
+@media (max-width: 519.98px) {
+  .top .picker select {
+    max-width: none;
+  }
+}
+@media (max-width: 359.98px) {
+  .top__inner:has(.picker:not([hidden])) .top__tools {
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* The mark stays beside the button, on the first line. */
+  .top__inner:has(.picker:not([hidden])) .brand {
+    align-self: flex-start;
+    min-height: 36px;
+  }
+  .top .picker:not([hidden]) {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .top .picker select {
+    flex: 1;
+  }
+}
+/* The three figures in smaller cells, so that they do not push the page sideways. */
+@media (max-width: 319.98px) {
+  .hero__deck {
+    padding-inline: 6px;
+  }
+  .metric {
+    width: 88px;
+    height: 80px;
+    margin-right: -22px;
+  }
+  .metric:nth-child(2) {
+    margin-top: 40px;
+  }
+  .metric dd {
+    font-size: 24px;
+  }
+  .metric dt,
+  .metric__sub {
+    max-width: 64px;
     font-size: 12px;
   }
 }
