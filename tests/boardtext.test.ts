@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { MESSAGES, setLang, t } from '../hooks/messages'
 import type { Lang } from '../hooks/messages'
-import { boardText, ledgerText } from '../hooks/sessions'
+import { boardText, heldKey, ledgerText } from '../hooks/sessions'
 import type { BoardInput } from '../hooks/sessions'
 import { NOW, bigProject, longItem, middleProject, report, session, smallProjects, track } from './acmeledger'
 
@@ -87,6 +87,30 @@ for (const lang of LANGS) {
         expect(brief(input)).toContain('feedbee')
         // Who has each item that asks for nothing itself, and how they stand.
         expect(lineOf(101, items)).toContain(t('board.owner.status', { title: '優惠券欄位', tag: t('status.asking.tag'), elsewhere: '' }))
+      }
+    }))
+
+  test(`T-238 (${lang}): each item's percent and step is in the summary, once, as its row in the whole telling has it`, () =>
+    said(lang, () => {
+      const PROGRESS = /\d+%(?:・| · )[^｜|；;]+/g
+      const own = (line: string) => (line.match(PROGRESS) ?? []).map(one => one.trim())
+      // An agent whose record cannot be read: its row has none.
+      const noRecord = { ...middleProject(), ledger: [...middleProject().ledger, longItem(300, 'agent:gone99')], heldOwners: { [heldKey('agent:gone99')]: { why: 'its record is damaged', hasDelivered: false } } }
+      for (const input of [bigProject(), noRecord, ...smallProjects().map(one => one.input)]) {
+        const [whole, text] = [boardText(input), brief(input)].map(one => one.split('\n')) as [string[], string[]]
+        for (const { id, text: title } of openOf(input)) {
+          const expected = own(whole.find(line => line.startsWith(`- ${codeOf(id)} (id ${id}) `))!)
+          expect([id, expected.length]).toEqual([id, id === 300 ? 0 : 1])
+          // Its lines have its title too; those of a session or an agent that name it do not.
+          const name = title.startsWith(titled(id)) ? titled(id) : title
+          const at = text.flatMap((line, i) => (line.includes(codeOf(id)) && line.includes(name) ? [i] : []))
+          expect([id, at.length > 0]).toEqual([id, true])
+          const first = text[at[0]!]!
+          // One of several that nobody has: said where their list starts, for all of them.
+          const head = first.startsWith('  ') ? text.slice(0, at[0]).findLast(line => line.startsWith('- '))! : first
+          expect([id, own(head)]).toEqual([id, expected])
+          for (const i of first.startsWith('  ') ? at : at.slice(1)) expect([id, own(text[i]!)]).toEqual([id, []])
+        }
       }
     }))
 

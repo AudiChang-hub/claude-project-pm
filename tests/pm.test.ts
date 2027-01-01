@@ -11,6 +11,7 @@ import { READ_ONLY_TYPES, agentToMark, commitOfLine, firstLine, isSettledAgent, 
 import { MESSAGES, getLang, placeholders, resolveLang, setLang, t } from '../hooks/messages'
 import type { Lang, MessageKey } from '../hooks/messages'
 import { installOf, isReplaced } from '../hooks/update'
+import { stepWord } from '../hooks/progress'
 import { boardAddressOf, coreProgramOf, isPlainProgram } from '../hooks/webboard'
 import { MAX_PROGRAM_BYTES, assetFor, curlFailure, installedCoreVersion, isGithubUrl, isOlderVersion, isProjectSetUp, jsonOf, sumFor } from '../hooks/setup'
 import { Sha256, fromBase64 } from '../hooks/sha256'
@@ -723,7 +724,7 @@ test('T-238: the board and the ledger answer the model in short; full gives the 
   const call = async (tool: string, input: object) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
 
   const board = await call('board', {})
-  expect(board).toContain(`${t('board.attention.unassignedMany', { n: 2 })}\n  T-02 項目 2\n  T-03 項目 3`)
+  expect(board).toContain(`${t('board.attention.unassignedMany', { n: 2, progress: t('progress.at', { pct: 0, step: stepWord('unassigned') }) })}\n  T-02 項目 2\n  T-03 項目 3`)
   for (const id of [1, 2, 3]) expect(board.split(`項目 ${id}`).length - 1).toBe(1)
   const list = await call('ledger', { action: 'list' })
   for (const text of [board, list]) expect(text).not.toMatch(/匯出的金額|備註 \d/)
@@ -745,7 +746,7 @@ test('an owner working from another project is not lost; only one gone from the 
   world(on, 'local_pm', files)
   await $.session.start(START)
 
-  const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const board = String(((await $.tool.call({ tool: 'mcp__project-pm__board', full: true } as never)) as { result?: unknown }).result)
   expect(board).not.toMatch(/T-01「項目 1」的負責 Session/)
   expect(board).toMatch(/T-01 \(id 1\) \[open\] 項目 1｜負責：別的專案（已結束・其他專案的 Session）/)
   expect(board).toMatch(/\[負責人失聯\] 工作項目 T-02「項目 2」的負責 Session local_gone 已不在清單中/)
@@ -6521,7 +6522,7 @@ test('the ledger as both copies hold it, merged as the core merges them; a repor
   mock.clock(on, { now: NOW })
   world(on, 'local_pm', files)
   await $.session.start(START)
-  const text = String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const text = String(((await $.tool.call({ tool: 'mcp__project-pm__board', full: true } as never)) as { result?: unknown }).result)
   expect(text).toMatch(/T-01 \(id 1\) \[open\] 列表頁加匯出 CSV/)
   expect(text).toMatch(/T-02 \(id 2\) \[open\] 修正稅金進位/)
   expect(text).not.toMatch(/舊的說法/)

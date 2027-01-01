@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
+import { stepWord } from '../../hooks/progress'
 import type { LedgerItem } from '../../types'
 import { longItem } from '../../tests/acmeledger'
 import { boardCommand } from '../src/cli'
@@ -51,7 +52,7 @@ for (const lang of LANGS) {
       assert.ok(lineOf(61).startsWith(t('board.attention.qaAwaiting', { code: 'T-61' }).split('T-61')[0]!), lineOf(61))
       assert.match(lineOf(62), /one cent short.*bad0001/)
       assert.match(lineOf(63), /Waiting for the user to pick A or B/)
-      assert.ok(brief.includes(`\n${t('board.attention.unassignedMany', { n: 45 })}\n  T-65 項目65：`), brief)
+      assert.ok(brief.includes(`\n${t('board.attention.unassignedMany', { n: 45, progress: t('progress.at', { pct: 0, step: stepWord('unassigned') }) })}\n  T-65 項目65：`), brief)
       // Every project's too; and the done ones on request, in the summary's words.
       assert.ok((await boardTool(w.ctx(), { scope: 'all' })).text.includes(brief.split('\n').find(line => line.includes('T-62'))!))
       const done = (await boardTool(w.ctx(), { include_done: true })).text

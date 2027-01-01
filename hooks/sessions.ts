@@ -2459,7 +2459,7 @@ export function boardText(input: BoardInput): string {
   const isDelivered = deliveredOf(input)
   const qaOf = (item: LedgerItem) => qaShown(item, isDelivered(item.owner))
   /** How far along its steps an item is, from the facts the pane and the web board go by; '' where this board cannot tell. */
-  const progressText = (item: LedgerItem) => {
+  const progressWords = (item: LedgerItem) => {
     const one = item.owner ? sessionOf(item.owner) : undefined
     const lost = one ? undefined : goneOf(input.gone, item.owner)
     const session = one ? { ...one, ...tracks[one.id], status: status(one), words: ciWords(tracks[one.id], words[one.id]) } : lost && goneFacts(lost)
@@ -2468,7 +2468,12 @@ export function boardText(input: BoardInput): string {
     // An agent it has no record of has begun, at the least: not the step of an owner that has not (T-124).
     if (!progress || (isAgentId(item.owner) && !agent && progress.step === 'assigned')) return ''
 
-    return t('board.itemProgress', { progress: t('progress.at', { pct: progress.percent, step: stepWord(progress.step) }) })
+    return t('progress.at', { pct: progress.percent, step: stepWord(progress.step) })
+  }
+  const progressText = (item: LedgerItem) => {
+    const progress = progressWords(item)
+
+    return progress && t('board.itemProgress', { progress })
   }
   if (openLedger.length) lines.splice(breakdownAt, 0, openBreakdown(openLedger.map(item => ({ item, qa: qaOf(item) }))).text)
   // Who checked it: by name for people, by id for the model (whoOf).
@@ -2487,7 +2492,7 @@ export function boardText(input: BoardInput): string {
   }
   const standing = (item: LedgerItem) => `${qaPart(item)}${progressText(item)}`
   const ownerAndStanding = (item: LedgerItem) => `${t('board.itemOwner', { owner: ownerText(item.owner) })}${standing(item)}`
-  const tellUnassigned = (item: LedgerItem) => tell(item, t('board.attention.unassigned', lineOf(item)), () => qaPart(item))
+  const tellUnassigned = (item: LedgerItem) => tell(item, t('board.attention.unassigned', lineOf(item)), () => standing(item))
   for (const item of openLedger) {
     const damaged = item.owner ? input.stepsLost?.[heldKey(item.owner)] : undefined
     if (item.owner && damaged) {
@@ -2515,12 +2520,21 @@ export function boardText(input: BoardInput): string {
     }
   }
   for (const item of openLedger) {
-    for (const line of qaAttention([{ ...item, text: lineOf(item).text }], isDelivered, ownerText, whoOf(input))) tell(item, line, () => (qaOf(item) === 'awaiting' ? '' : ownerAndStanding(item)))
+    for (const line of qaAttention([{ ...item, text: lineOf(item).text }], isDelivered, ownerText, whoOf(input))) tell(item, line, () => (qaOf(item) === 'awaiting' ? progressText(item) : ownerAndStanding(item)))
   }
-  const untouched = input.isBrief ? openLedger.filter(item => isUntouched(item) && !told.has(item.id)) : []
-  if (untouched.length === 1) tellUnassigned(untouched[0]!)
-  else if (untouched.length) {
-    attention.push(t('board.attention.unassignedMany', { n: untouched.length }), ...untouched.map(item => `  ${itemCode(item.id)} ${clip(item.text, ITEM_SHORT)}`))
+  // Told together only where they stand alike: how far they are is said once, for all of them.
+  const alike = new Map<string, LedgerItem[]>()
+  for (const item of input.isBrief ? openLedger : []) {
+    if (!isUntouched(item) || told.has(item.id)) continue
+    const progress = progressWords(item)
+    alike.set(progress, [...(alike.get(progress) ?? []), item])
+  }
+  for (const [progress, untouched] of alike) {
+    if (untouched.length === 1) {
+      tellUnassigned(untouched[0]!)
+      continue
+    }
+    attention.push(t('board.attention.unassignedMany', { n: untouched.length, progress }), ...untouched.map(item => `  ${itemCode(item.id)} ${clip(item.text, ITEM_SHORT)}`))
     for (const item of untouched) told.add(item.id)
   }
   lines.push('', t('board.section.attention'), attention.length ? attention.join('\n') : t('board.none'))
