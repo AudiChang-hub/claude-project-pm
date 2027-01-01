@@ -114,6 +114,14 @@ export const cases = (): Record<string, Case> => ({
   'a .csproj with its packages.lock.json': { files: { 'Acme.csproj': '<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n', 'packages.lock.json': JSON.stringify({ version: 1, dependencies: { 'net8.0': { 'Newtonsoft.Json': { type: 'Direct', requested: '[13.0.3, )', resolved: '13.0.3', contentHash: 'aaaa' } } } }) }, state: 'pass', says: [`Acme.csproj: ${count(1)}\n`, `packages.lock.json: ${count(1)}\n`] },
   'a .csproj names only its direct packages': { files: { 'Acme.csproj': '<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n', 'Plain.csproj': '<Project></Project>\n' }, state: 'partly', says: [`Acme.csproj: ${count(1)} ${ct('ci.deps.direct')}`], not: ['Plain.csproj'] },
   'nothing could be looked up': { files: { 'package-lock.json': npm({ lodash: '4.17.4' }) }, env: { https_proxy: 'http://127.0.0.1:9' }, state: 'fail', says: [ct('ci.deps.stopped').replace('%s', '127'), ct('ci.deps.rerun')], not: [count(1)] },
+  // Sound lists: their names are printed as well (T-247). The old form of a command counts anywhere in a line.
+  'a folder named like a command in the old form': { files: { '##[error]x/package-lock.json': SOUND, 'a ##[stop-commands]x/requirements.txt': SIX }, state: 'pass', says: [`##[error]x/package-lock.json: ${count(1)}`, `a ##[stop-commands]x/requirements.txt: ${count(1)}`] },
+  'folders named like a command, with sound lists': {
+    posix: true,
+    files: { '::stop-commands::x/package-lock.json': SOUND, ' ::error::x/requirements.txt': SIX, '\r::error::y/package-lock.json': SOUND },
+    state: 'pass',
+    says: [`::stop-commands::x/package-lock.json: ${count(1)}`, `::error::x/requirements.txt: ${count(1)}`, `::error::y/package-lock.json: ${count(1)}`],
+  },
   'names made to mislead': {
     posix: true,
     files: Object.fromEntries(['n\nError running x extractor: y', 'q"u\'o', '%0A::error::x', '$(touch PWNED)', '`touch PWNED`', 'a|b', 'c: d, e', '<b>%s', '\n::stop-commands::x'].flatMap(name => [[`${name}/package-lock.json`, WEB_PAGE], [`${name}/requirements.txt`, WEB_PAGE]])),

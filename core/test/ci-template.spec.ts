@@ -178,6 +178,20 @@ const WEB = '<html>502 Bad Gateway</html>'
 type Recorded = { code: number; report: '' | { results: unknown[] }; log: string }
 const RECORDED = JSON.parse(readFileSync(new URL('./fixtures/osv-2.8.1.json', import.meta.url), 'utf8')) as Record<string, Recorded>
 
+/**
+ * The lines GitHub's runner takes as a command (actions/runner 55f52e5: OutputManager.cs OnDataReceived,
+ * ActionCommandManager.cs TryProcessCommand, ActionCommand.cs TryParseV2 and TryParse): "::name …::" where a line
+ * starts, else "##[name …]" anywhere in it. A carriage return ends a line too.
+ */
+const COMMANDS = ['add-mask', 'add-matcher', 'add-path', 'debug', 'echo', 'endgroup', 'error', 'group', 'notice', 'remove-matcher', 'save-state', 'set-env', 'set-output', 'stop-commands', 'warning']
+function commandsIn(out: { stdout: string; stderr: string }): string[] {
+  const is = (found: RegExpExecArray | null) => found !== null && COMMANDS.includes(found[1]!.split(' ')[0]!.toLowerCase())
+
+  return `${out.stdout}\n${out.stderr}`.split(/\r\n?|\n/).filter(line => is(/^\s*::(.*?)::/.exec(line)) || is(/##\[(.*?)\]/.exec(line)))
+}
+/** Commands that are not the step's own marks. */
+const foreign = (out: { stdout: string; stderr: string }) => commandsIn(out).filter(line => !/^::(error|warning) (file=[^:,]*,)?title=[^:,]*::/.test(line) || !line.includes(`title=${ct('ci.deps.step')}::`))
+
 for (const lang of LANGS) {
   describe(`the package step on what the real scanner printed (${lang}, T-247)`, () => {
     let root: string
@@ -279,6 +293,34 @@ for (const lang of LANGS) {
       const [one, good] = only('a sound list')
       const out = play(one, { ...good, log: `${good.log}\n::stop-commands::acme\n  ::error::acme\n` })
       assert.ok(!out.stdout.concat(out.stderr).split('\n').some(line => /^\s*::(stop|error)/.test(line)), out.stdout)
+    })
+
+    test('no name, line or log is a command to GitHub, in either form, and the marks of the step still are (T-247)', () => {
+      const names = ['::stop-commands::acme', '##[error]acme', 'acme ##[stop-commands]x']
+      const sign = (level: string, file = '') => `::${level} ${file}title=${ct('ci.deps.step')}::`
+      const files = { '##[error]x/package-lock.json': '{}', 'requirements.txt': `six==1.17.0\nkit##[stop-commands]acme\n::error::acme\n` }
+      const list = (path: string, packages: object[]) => ({ source: { path: `/@DIR@/${path}`, type: 'lockfile' }, packages })
+      const known = (group: object) => names.map(name => ({ package: { name, version: '1.0.0', ecosystem: 'npm' }, groups: [group] }))
+      const log = names.map(name => `${name}\nScanned \r${name}\r\n`).join('')
+      for (const [group, marks] of [[{ ids: ['MAL-2027-1'], max_severity: '' }, 1], [{ ids: ['GHSA-acme'], max_severity: '9.8' }, names.length], [{ ids: ['GHSA-acme\r::error::x'], max_severity: '9.8' }, names.length]] as const) {
+        const results = [list('##[error]x/package-lock.json', known(group)), list('requirements.txt', [{ package: { name: 'six', version: '1.17.0', ecosystem: 'PyPI' } }])]
+        const out = play({ files, state: 'fail' }, { code: 1, report: { results }, log })
+        assert.equal(out.code, 1, out.stdout)
+        assert.deepEqual(foreign(out), [])
+        assert.equal(commandsIn(out).filter(line => line.startsWith(sign('error'))).length, marks, out.stdout)
+        assert.equal(commandsIn(out).filter(line => line.startsWith(sign('warning', 'file=requirements.txt,'))).length, 1, out.stdout)
+        // Said all the same, as text.
+        for (const line of ['osv-scanner: ::stop-commands::acme', 'osv-scanner: # #[error]acme', 'osv-scanner: # #[error]x/package-lock.json: ']) assert.ok(out.stdout.includes(`${line}`), out.stdout)
+      }
+      const crashed = play({ files, state: 'fail' }, { code: 0, report: { results: [{ source: { path: 1 } , packages: [] }] }, log }, 'node() { printf "%s\\n" "::error::acme" "##[error]acme" >&2; return 1; }')
+      assert.deepEqual(foreign(crashed), [])
+      assert.equal(commandsIn(crashed).length, 1, crashed.stdout)
+    })
+
+    test('GitHub runs the step without pipefail: it still fails where it should', () => {
+      const [one, good] = only('a sound list')
+      for (const out of [play(one, { ...good, code: 137 }, 'set +o pipefail'), play(one, good, 'set +o pipefail\nnode() { return 1; }'), play(one, good, 'set +o pipefail\ncurl() { return 22; }')]) assert.equal(out.code, 1, out.stdout)
+      assert.equal(play(one, good, 'set +o pipefail').code, 0)
     })
   })
 }

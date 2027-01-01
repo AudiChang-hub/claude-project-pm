@@ -178,8 +178,8 @@ jobs:
           row "$FAIL" "$FAILED" "$FIX"
           exit 1
 
-      # ── 3. Package security: osv-scanner (Apache-2.0) reads the lockfiles; only high risk (CVSS 7 or more) fails,
-      # and a list it could not read. A list counts as checked only when the scanner's report names it with its packages.
+      # ── 3. Package security: osv-scanner (Apache-2.0) reads the lockfiles. High risk (CVSS 7 or more),
+      # a malicious package and a list it could not read fail.
       - name: {{pm:ci.deps.step}}
         if: ${{ !cancelled() }}
         env:
@@ -216,8 +216,12 @@ jobs:
           CRASHED: {{pm:ci.deps.crashed}}
           CRASHED_FIX: {{pm:ci.deps.crashedFix}}
         run: |
+          # One way out: behind a word of ours and without "##[", no line is a command to GitHub. Only our own marks use 3.
+          set -o pipefail
+          exec 3>&1
+          {
           fail() {
-            echo "::error title=$STEP::$1 $2"
+            echo "::error title=$STEP::$1 $2" >&3
             printf '| %s | %s | %s | %s | %s |\n' "$STEP" "$FAIL" "$1" "$WHY" "$2" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
@@ -227,9 +231,8 @@ jobs:
           cd "$(pwd -P)"
           # --all-packages: the report also names the packages without a known problem.
           "$tool" scan source --recursive --all-packages --format json . > "$RUNNER_TEMP/osv.json" 2> "$RUNNER_TEMP/osv.log" && code=0 || code=$?
-          # Behind a word of our own, no file name in the log can pass for a command to GitHub.
-          sed 's/^/osv-scanner: /' "$RUNNER_TEMP/osv.log"
-          echo "osv-scanner ended with $code"
+          cat "$RUNNER_TEMP/osv.log"
+          echo "osv-scanner ended with $code" >&3
           node -e '
           const fs = require("fs")
           const path = require("path")
@@ -241,20 +244,19 @@ jobs:
           const real = file => { try { return fs.realpathSync(file) } catch { return path.resolve(file) } }
           const text = file => { try { return fs.readFileSync(file, "utf8").replace(/\0/g, "") } catch {} }
 
-          // Names and lines come from the repository: on one line, no password in an address; html: as plain text.
+          // Names and lines of the repository: on one line, no password in an address; html: plain text.
           const clean = value => value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\/\/[^\/@\s]*@/g, "//...@").slice(0, 150)
           const html = value => clean(value).replace(/[&<>|`*_~$\[\]\\]/g, sign => "&#" + sign.charCodeAt() + ";")
           const fill = (text, ...values) => text.replace(/%s/g, () => values.shift())
           const mark = (level, text, file) =>
-            console.log("::" + level + " " + (file ? "file=" + file.replace(/[%\r\n:,]/g, encodeURIComponent) + "," : "") + "title=" + say.STEP + "::" + text.replaceAll("%", "%25"))
+            console.log("::" + level + " " + (file ? "file=" + file.replace(/[%\r\n:,]/g, encodeURIComponent) + "," : "") + "title=" + say.STEP + "::" + text.replace(/[%\r\n]/g, encodeURIComponent))
           const finish = (state, what, fix, more = "") => {
             fs.appendFileSync(say.GITHUB_STEP_SUMMARY, "| " + [say.STEP, state, what, say.WHY, fix || "-"].join(" | ") + " |\n" + more)
             process.exit(state === say.FAIL ? 3 : 0)
           }
 
           // 1. Did the scanner get to the end? 0: nothing found, 1: something found, 128: no package read, 127: an error.
-          // Two kinds of error leave the rest checked: a list it could not read (extractor), and packages that others
-          // bring along (transitivedependency). After any other, nothing was looked up.
+          // Two errors leave the rest checked: a list it could not read, and packages that others bring along.
           const errors = log.split(/^(?=Error running )/m).filter(part => part.startsWith("Error running "))
           const unreadable = errors.filter(part => /^Error running \S+ extractor:/.test(part))
           const indirect = errors.filter(part => /^Error running transitivedependency\/\S+ enricher:/.test(part))
@@ -265,7 +267,7 @@ jobs:
           const problems = results.flatMap(one => one.packages ?? []).flatMap(one => (one.groups ?? []).map(group => ({ ...one.package, ...group })))
           const garbled = /[\p{C}\ufffd]/u
           if (!report || errors.length > known || !{ 0: true, 1: problems.length, 127: known, 128: true }[code]) {
-            // Package names that are no text (a list saved as UTF-16) stop the look-up of every list, at each run.
+            // Package names that are no text (a list saved as UTF-16) stop the look-up of every list.
             const torn = results.filter(one => one.packages?.some(one => garbled.test(one.package.name))).map(one => html(inside(one.source.path)))
             const what = fill(say.STOPPED, code)
             const fix = torn.length ? torn.join(", ") + ": " + say.UNREAD_FIX : say.RERUN
@@ -321,7 +323,7 @@ jobs:
           const all = [...lists.values()].filter(one => one.packages.length || one.unread || !included.has(one.key))
           if (!all.length) finish(say.SKIP, say.NONE)
 
-          // 4. Say it: the known problems, then each list with what was checked in it and what was not.
+          // 4. Say it: the known problems, then each list.
           const what = []
           const fixes = new Set()
           const names = (found, show) => found.map(one => show(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")
@@ -343,7 +345,7 @@ jobs:
             const loose = show => one.loose.slice(0, 20).map(show).join(", ") + (one.loose.length > 20 ? fill(say.MORE, one.loose.length - 20) : "")
             const said = show => show(one.file) + ": " + [...(one.count && !one.unread ? [fill(say.COUNT, one.count)] : []), ...gaps.map(gap => fill(say[gap], loose(show)))].join(" ")
             if (gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
-            else console.log(said(clean))
+            else console.error(said(clean))
             return { gap: gaps.length > 0, text: "- " + said(html) + "\n" }
           })
           const gap = lines.some(line => line.gap)
@@ -352,5 +354,6 @@ jobs:
           if (gap) what.push(total ? say.PART : say.NOTHING)
           if (low.length) fixes.add(fill(say.LOW, low.length, names(low, html)))
           finish(bad ? say.FAIL : gap ? say.PARTLY : say.PASS, what.join(" "), [...fixes].join(" "), "\n" + say.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
-          ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" || { [ $? -eq 3 ] || fail "$CRASHED" "$CRASHED_FIX"; exit 1; }
+          ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" >&3 || { [ $? -eq 3 ] || fail "$CRASHED" "$CRASHED_FIX"; exit 1; }
+          } 2>&1 | sed -u 's/\r/ /g; s/^/osv-scanner: /; s/##\[/# #[/g'
 # project-pm:end

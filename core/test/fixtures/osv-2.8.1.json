@@ -923,5 +923,101 @@
   "code": 128,
   "report": "",
   "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/%0A::error::x/requirements.txt file and found 0 packages\nScanned /@DIR@/c: d, e/requirements.txt file and found 0 packages\nScanned /@DIR@/n\nError running x extractor: y/requirements.txt file and found 0 packages\nScanned /@DIR@/`touch PWNED`/requirements.txt file and found 0 packages\nScanned /@DIR@/<b>%s/requirements.txt file and found 0 packages\nScanned /@DIR@/q\"u'o/requirements.txt file and found 0 packages\nScanned /@DIR@/$(touch PWNED)/requirements.txt file and found 0 packages\nScanned /@DIR@/a|b/requirements.txt file and found 0 packages\nScanned /@DIR@/\n::stop-commands::x/requirements.txt file and found 0 packages\nEnd status: 27 dirs visited, 72 inodes visited, 18 Extract calls, 2.323361ms elapsed, 2.323449ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/%0A::error::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/c: d, e/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/n\nError running x extractor: y/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/`touch PWNED`/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/q\"u'o/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/$(touch PWNED)/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/a|b/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/\n::stop-commands::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/<b>%s/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
+ },
+ "a folder named like a command in the old form": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/##[error]x/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/a ##[stop-commands]x/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/a ##[stop-commands]x/requirements.txt file and found 1 package\nScanned /@DIR@/##[error]x/package-lock.json file and found 1 package\nEnd status: 22 dirs visited, 53 inodes visited, 2 Extract calls, 2.015825ms elapsed, 2.016185ms wall time\n"
+ },
+ "folders named like a command, with sound lists": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/\r::error::y/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/ ::error::x/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/::stop-commands::x/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ ::error::x/requirements.txt file and found 1 package\nScanned /@DIR@/::stop-commands::x/package-lock.json file and found 1 package\nScanned /@DIR@/\r::error::y/package-lock.json file and found 1 package\nEnd status: 23 dirs visited, 55 inodes visited, 3 Extract calls, 3.935181ms elapsed, 3.935677ms wall time\n"
  }
 }
