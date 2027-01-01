@@ -2,10 +2,11 @@
  * The QA workflow init --ci writes (docs/design/v1-core.md 6.3). The YAML is parsed as GitHub would; the steps that
  * need no network (finding the tests, running them, the private words) run here in bash, as GitHub runs them
  * (`bash -eo pipefail`), on Acme projects. gitleaks and osv-scanner download Linux programs: they run on GitHub only.
+ * The package step runs here on what the real osv-scanner printed for each case of osv-cases.ts (fixtures/osv-2.8.1.json).
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -16,6 +17,7 @@ import { setLang } from '../../hooks/messages'
 import { ct } from '../src/messages'
 import { ciTemplate } from '../src/templates'
 import { LANGS, git } from './helpers'
+import { acme, cases, expectCase, runPackages, type Case } from './osv-cases'
 
 type Step = { name?: string; id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string> }
 type Job = { env?: Record<string, string>; needs?: unknown; if?: unknown; steps: Step[] }
@@ -168,6 +170,83 @@ for (const lang of LANGS) {
       const unset = runStep(step(ct('ci.terms.step')), dir, { BLOCKED_TERMS: '' })
       assert.equal(unset.code, 0, unset.stderr)
       assert.ok(unset.summary.includes(`| ${ct('ci.skip')} | ${ct('ci.terms.none')} |`), unset.summary)
+    })
+  })
+}
+
+const WEB = '<html>502 Bad Gateway</html>'
+type Recorded = { code: number; report: '' | { results: unknown[] }; log: string }
+const RECORDED = JSON.parse(readFileSync(new URL('./fixtures/osv-2.8.1.json', import.meta.url), 'utf8')) as Record<string, Recorded>
+
+for (const lang of LANGS) {
+  describe(`the package step on what the real scanner printed (${lang}, T-247)`, () => {
+    let root: string
+    beforeEach(() => {
+      setLang(lang)
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'pm-osv-')))
+    })
+    afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+    /** The step on the files of `one`; the scanner gives back `said`, and `extra` is read by bash before the step. */
+    const play = (one: Case, said: { code: number; report: unknown; log: string }, extra = '') => {
+      const dir = acme(root, one)
+      const here = dir.replaceAll('\\', '/')
+      const at = (text: string) => text.replaceAll('/@DIR@', here).replaceAll('@DIR@', here.replace(/^\//, ''))
+      const put = (name: string, text: string) => {
+        writeFileSync(join(root, name), text)
+
+        return join(root, name).replaceAll('\\', '/')
+      }
+      const scanner = put('scanner.sh', `#!/bin/bash\ncat '${put('report', at(typeof said.report === 'string' ? said.report : JSON.stringify(said.report)))}'\ncat '${put('log', at(said.log))}' >&2\nexit ${said.code}\n`)
+      const job = (parse(ciTemplate()) as Workflow).jobs.qa!
+      // Functions, not programs on the PATH: git's bash on Windows puts its own curl first.
+      const env = { BASH_ENV: put('stand-ins.sh', `curl() { while [ "$1" != -o ]; do shift; done; cp '${scanner}' "$2"; }\nsha256sum() { :; }\n${extra}\n`) }
+
+      return runPackages(bashPath(), job.steps.find(s => s.name === ct('ci.deps.step'))!, job.env!, root, dir, env)
+    }
+    const only = (name: string) => [cases()[name]!, RECORDED[name]!] as const
+    const row = (what: string, fix: string) => `| ${ct('ci.deps.step')} | ${ct('ci.fail')} | ${what} | ${ct('ci.deps.why')} | ${fix} |\n`
+
+    test('every case has a recording, and every recording a case', () => assert.deepEqual(Object.keys(RECORDED).sort(), Object.keys(cases()).sort()))
+
+    for (const name of Object.keys(cases())) {
+      test(name, { skip: cases()[name]!.posix && process.platform === 'win32' ? 'Windows cannot hold these file names' : false }, () => {
+        const out = play(...only(name))
+        expectCase(cases()[name]!, out)
+        assert.deepEqual(readdirSync(out.temp).sort(), ['osv-scanner', 'osv.json', 'osv.log', 'step.sh', 'summary.md'])
+      })
+    }
+
+    test('a scanner that did not finish, or gave no report, never passes and never says there is no list', () => {
+      const [one, good] = only('a sound list')
+      const bad: [number, unknown, string][] = [[126, '', ''], [127, '', ''], [137, '', ''], [127, good.report, good.log], [130, good.report, good.log], [0, '', ''], [0, WEB, ''], [0, {}, ''], [1, good.report, good.log], [0, good.report, `${good.log}Error running vulnmatch/osvdev enricher: offline\n`]]
+      for (const [code, report, log] of bad) {
+        const out = play(one, { code, report, log })
+        assert.equal(out.code, 1, out.stdout)
+        assert.equal(out.summary, row(ct('ci.deps.stopped').replace('%s', String(code)), ct('ci.deps.rerun')))
+      }
+    })
+
+    test('the program that sums up breaks down, or is not there: the summary says so, and not to run it again', () => {
+      const [one, good] = only('a sound list')
+      for (const out of [play(one, { ...good, report: { results: [null] } }), play(one, good, 'node() { return 1; }'), play(one, good, 'node() { return 134; }')]) {
+        assert.equal(out.code, 1, out.stdout)
+        assert.equal(out.summary, row(ct('ci.deps.crashed'), ct('ci.deps.crashedFix')))
+      }
+    })
+
+    test('a tool that cannot be downloaded, or is not the published one', () => {
+      for (const extra of ['curl() { return 22; }', 'sha256sum() { return 1; }']) {
+        const out = play(...only('a sound list'), extra)
+        assert.equal(out.code, 1, out.stdout)
+        assert.equal(out.summary, row(ct('ci.deps.download'), ct('ci.deps.rerun')))
+      }
+    })
+
+    test('no file name in the log can speak to GitHub', () => {
+      const [one, good] = only('a sound list')
+      const out = play(one, { ...good, log: `${good.log}\n::stop-commands::acme\n  ::error::acme\n` })
+      assert.ok(!out.stdout.concat(out.stderr).split('\n').some(line => /^\s*::(stop|error)/.test(line)), out.stdout)
     })
   })
 }

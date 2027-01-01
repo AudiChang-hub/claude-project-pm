@@ -17,6 +17,7 @@ import { setLang } from '../../hooks/messages'
 import { ct } from '../src/messages'
 import { ciTemplate } from '../src/templates'
 import { LANGS, git } from './helpers'
+import { acme, cases, expectCase, runPackages } from './osv-cases'
 
 type Step = { name?: string; id?: string; uses?: string; run?: string; env?: Record<string, string> }
 type Job = { env?: Record<string, string>; steps: Step[] }
@@ -92,3 +93,29 @@ for (const lang of LANGS) {
     })
   })
 }
+
+describe('the package step with the real osv-scanner (T-247)', { skip: LIVE ? false : 'needs Linux and the network: PROJECT_PM_TEMPLATE_LIVE=1 (core.yml)' }, () => {
+  setLang('en')
+  const recorded: Record<string, unknown> = {}
+  for (const name of Object.keys(cases())) {
+    test(name, { timeout: 300_000 }, () => {
+      setLang('en')
+      const one = cases()[name]!
+      const job = (parse(ciTemplate()) as { jobs: Record<string, Job> }).jobs.qa!
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'pm-osv-')))
+      try {
+        const dir = acme(root, one)
+        const out = runPackages('bash', job.steps.find(step => step.name === ct('ci.deps.step'))!, job.env!, root, dir, one.env)
+        const code = Number(/^osv-scanner ended with (\d+)$/m.exec(out.stdout)?.[1])
+        const report = readFileSync(join(out.temp, 'osv.json'), 'utf8')
+        // The advisories themselves are long and not read: left out of the recording.
+        const results = report && JSON.parse(report).results.map((one: { source: unknown; packages?: { package: unknown; groups?: unknown }[] }) => ({ source: one.source, packages: one.packages?.map(({ package: found, groups }) => ({ package: found, groups })) }))
+        recorded[name] = JSON.parse(JSON.stringify({ code, report: report && { results }, log: readFileSync(join(out.temp, 'osv.log'), 'utf8') }).replaceAll(dir.slice(1), '@DIR@'))
+        if (process.env.PROJECT_PM_OSV_RECORD) writeFileSync(process.env.PROJECT_PM_OSV_RECORD, `${JSON.stringify(recorded, null, 1)}\n`)
+        expectCase(one, out)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  }
+})

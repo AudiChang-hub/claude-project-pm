@@ -1,0 +1,619 @@
+{
+ "a sound list": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.358335ms elapsed, 1.358519ms wall time\n"
+ },
+ "no list at all": {
+  "code": 128,
+  "report": "",
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 18 dirs visited, 47 inodes visited, 0 Extract calls, 495.312µs elapsed, 495.381µs wall time\nNo package sources found, --help for usage information.\n"
+ },
+ "a high risk": {
+  "code": 1,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      },
+      {
+       "package": {
+        "name": "lodash",
+        "version": "4.17.4",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/lodash@4.17.4?source=PUBLIC_REGISTRY"
+       },
+       "groups": [
+        {
+         "ids": [
+          "GHSA-29mw-wpgm-hmr9"
+         ],
+         "aliases": [
+          "CVE-2020-28500",
+          "GHSA-29mw-wpgm-hmr9"
+         ],
+         "max_severity": "5.3"
+        },
+        {
+         "ids": [
+          "GHSA-35jh-r3h4-6jhm"
+         ],
+         "aliases": [
+          "CVE-2021-23337",
+          "GHSA-35jh-r3h4-6jhm"
+         ],
+         "max_severity": "7.2"
+        },
+        {
+         "ids": [
+          "GHSA-4xc9-xhrj-v574"
+         ],
+         "aliases": [
+          "CVE-2018-16487",
+          "GHSA-4xc9-xhrj-v574"
+         ],
+         "max_severity": ""
+        },
+        {
+         "ids": [
+          "GHSA-fvqr-27wr-82fm"
+         ],
+         "aliases": [
+          "CVE-2018-3721",
+          "GHSA-fvqr-27wr-82fm"
+         ],
+         "max_severity": "6.5"
+        },
+        {
+         "ids": [
+          "GHSA-jf85-cpcp-j695"
+         ],
+         "aliases": [
+          "CVE-2019-10744",
+          "GHSA-jf85-cpcp-j695",
+          "SNYK-JS-LODASH-450202"
+         ],
+         "max_severity": "9.1"
+        },
+        {
+         "ids": [
+          "GHSA-p6mc-m468-83gw"
+         ],
+         "aliases": [
+          "CVE-2020-8203",
+          "GHSA-p6mc-m468-83gw"
+         ],
+         "max_severity": "7.4"
+        },
+        {
+         "ids": [
+          "GHSA-r5fr-rjxr-66jc"
+         ],
+         "aliases": [
+          "CVE-2026-4800",
+          "GHSA-r5fr-rjxr-66jc"
+         ],
+         "max_severity": "8.1"
+        },
+        {
+         "ids": [
+          "GHSA-x5rq-j2xg-h7qm"
+         ],
+         "aliases": [
+          "CVE-2019-1010266",
+          "GHSA-x5rq-j2xg-h7qm",
+          "SNYK-JS-LODASH-73639"
+         ],
+         "max_severity": "6.5"
+        },
+        {
+         "ids": [
+          "GHSA-xxjr-mmjv-4gpg"
+         ],
+         "aliases": [
+          "CVE-2025-13465",
+          "GHSA-xxjr-mmjv-4gpg"
+         ],
+         "max_severity": "6.9"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 620.468µs elapsed, 620.552µs wall time\n"
+ },
+ "Maven with several modules": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/core/pom.xml",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "org.slf4j:slf4j-api",
+        "version": "2.0.13",
+        "ecosystem": "Maven",
+        "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.13"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/web/pom.xml",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "example.acme:core",
+        "version": "1.0",
+        "ecosystem": "Maven",
+        "purl": "pkg:maven/example.acme/core@1.0"
+       }
+      },
+      {
+       "package": {
+        "name": "org.slf4j:slf4j-api",
+        "version": "2.0.13",
+        "ecosystem": "Maven",
+        "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.13"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/pom.xml file and found 0 packages\nScanned /@DIR@/core/pom.xml file and found 1 package\nScanned /@DIR@/web/pom.xml file and found 2 packages\nEnd status: 23 dirs visited, 56 inodes visited, 3 Extract calls, 699.818µs elapsed, 699.88µs wall time\nWarning: enricher transitivedependency/pomxml may be risky when run on untrusted artifacts. Please ensure you trust the source code and artifacts.\nfailed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\nError running transitivedependency/pomxml enricher: failed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\n"
+ },
+ "a private package": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/api/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "pytz",
+        "version": "2026.1.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pytz@2026.1.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "acme-internal-kit-zz",
+        "version": "1.0.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/acme-internal-kit-zz@1.0.0"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 2 packages\nScanned /@DIR@/api/requirements.txt file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 927.698µs elapsed, 928.053µs wall time\nfailed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\nError running transitivedependency/requirements enricher: failed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\n"
+ },
+ "an error page as package-lock.json": {
+  "code": 128,
+  "report": "",
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 399.784µs elapsed, 399.84µs wall time\nNo package sources found, --help for usage information.\n"
+ },
+ "damaged lists the scanner says nothing of, beside a good one": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/d/yarn.lock",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "<!DOCTYPE html>",
+        "version": "",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/%3C%21DOCTYPE%20html%3E"
+       }
+      },
+      {
+       "package": {
+        "name": "<html><body>502 Bad Gateway</body></html>",
+        "version": "",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/%3Chtml%3E%3Cbody%3E502%20Bad%20Gateway%3C%2Fbody%3E%3C%2Fhtml%3E"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/ok/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/b/Pipfile.lock file and found 0 packages\nScanned /@DIR@/e/uv.lock file and found 0 packages\nScanned /@DIR@/f/Gemfile.lock file and found 0 packages\nScanned /@DIR@/h/mix.lock file and found 0 packages\nScanned /@DIR@/g/Gemfile.lock file and found 0 packages\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nScanned /@DIR@/a/composer.lock file and found 0 packages\nFailed to determine version of <!DOCTYPE html> while parsing a yarn.lock\nFailed to determine version of <html><body>502 Bad Gateway</body></html> while parsing a yarn.lock\nScanned /@DIR@/d/yarn.lock file and found 2 packages\nScanned /@DIR@/c/pubspec.lock file and found 0 packages\nEnd status: 41 dirs visited, 91 inodes visited, 9 Extract calls, 942.272µs elapsed, 942.332µs wall time\nFiltered 2 local/unscannable package/s from the scan.\n"
+ },
+ "a UTF-16 list that stops the look-up of all": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/api/gradle.lockfile",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "��o\u0000r\u0000g\u0000.\u0000s\u0000l\u0000f\u00004\u0000j\u0000:\u0000s\u0000l\u0000f\u00004\u0000j\u0000-\u0000a\u0000p\u0000i\u0000",
+        "version": "\u00002\u0000.\u00000\u0000.\u00001\u00003\u0000",
+        "ecosystem": "Maven",
+        "purl": "pkg:maven/%FF%FEo%00r%00g%00.%00s%00l%00f%004%00j%00/%00s%00l%00f%004%00j%00-%00a%00p%00i%00@%002%00.%000%00.%001%003%00"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "lodash",
+        "version": "4.17.4",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/lodash@4.17.4?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/api/gradle.lockfile file and found 1 package\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 640.731µs elapsed, 640.79µs wall time\nError running vulnmatch/osvdev enricher: proto: field osv.Package.name contains invalid UTF-8\n"
+ },
+ "sound lists with no packages": {
+  "code": 0,
+  "report": {
+   "results": []
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 0 packages\nScanned /@DIR@/go.mod file and found 1 package\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 19 dirs visited, 50 inodes visited, 3 Extract calls, 1.105407ms elapsed, 1.105612ms wall time\n"
+ },
+ "lists the scanner does not open": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/ok/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 27 dirs visited, 64 inodes visited, 1 Extract calls, 630.931µs elapsed, 630.991µs wall time\n"
+ },
+ "lists the scanner says it could not read": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/ok/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 28 dirs visited, 65 inodes visited, 4 Extract calls, 890.223µs elapsed, 890.302µs wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/b/package-lock.json: could not extract: unexpected end of JSON input\n\t@DIR@/a/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nError running python/poetrylock extractor: @DIR@/c/poetry.lock: could not extract: toml: line 1: expected '.' or '=', but got '{' instead\n"
+ },
+ "no list read, one of them damaged": {
+  "code": 128,
+  "report": "",
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 348.603µs elapsed, 348.662µs wall time\nError running javascript/packagelockjson extractor: @DIR@/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
+ },
+ "a damaged list git does not know": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-odd@3.0.1?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 18 dirs visited, 46 inodes visited, 2 Extract calls, 543.753µs elapsed, 543.814µs wall time\nError running javascript/packagelockjson extractor: @DIR@/acme-cache/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n"
+ },
+ "requirements.txt, line by line": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "rsa",
+        "version": "4.9.1",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/rsa@4.9.1"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "unknown"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "pyasn1",
+        "version": "0.6.5",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pyasn1@0.6.5"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nopenAndExtractFromFile(\"@DIR@/gone.txt\"): open @DIR@/gone.txt: no such file or directory\nScanned /@DIR@/requirements.txt file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 613.959µs elapsed, 614.031µs wall time\n"
+ },
+ "requirements.txt, every way to write a version": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      },
+      {
+       "package": {
+        "name": "pytz",
+        "version": "2026.1.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pytz@2026.1.0"
+       }
+      },
+      {
+       "package": {
+        "name": "typing-extensions",
+        "version": "4.15",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/typing-extensions@4.15"
+       }
+      },
+      {
+       "package": {
+        "name": "zope-interface",
+        "version": "8.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/zope-interface@8.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "unknown"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "setuptools",
+        "version": "84.2.1",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/setuptools@84.2.1"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      },
+      {
+       "package": {
+        "name": "typing-extensions",
+        "version": "4.15.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/typing-extensions@4.15.0"
+       }
+      },
+      {
+       "package": {
+        "name": "zope-interface",
+        "version": "8.0.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/zope-interface@8.0.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 4 packages\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 422.497µs elapsed, 422.556µs wall time\n"
+ },
+ "a .csproj names only its direct packages": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/Acme.csproj",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "Newtonsoft.Json",
+        "version": "13.0.3",
+        "ecosystem": "NuGet",
+        "purl": "pkg:nuget/Newtonsoft.Json@13.0.3"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/Plain.csproj file and found 0 packages\nScanned /@DIR@/Acme.csproj file and found 1 package\nEnd status: 18 dirs visited, 47 inodes visited, 2 Extract calls, 492.295µs elapsed, 492.339µs wall time\n"
+ },
+ "nothing could be looked up": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "lodash",
+        "version": "4.17.4",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/lodash@4.17.4?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 513.246µs elapsed, 513.31µs wall time\nError running vulnmatch/osvdev enricher: max retries exceeded: attempt 4: request failed: Post \"https://api.osv.dev/v1/querybatch\": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused\n"
+ },
+ "names made to mislead": {
+  "code": 128,
+  "report": "",
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/%0A::error::x/requirements.txt file and found 0 packages\nScanned /@DIR@/c: d, e/requirements.txt file and found 0 packages\nScanned /@DIR@/n\nError running x extractor: y/requirements.txt file and found 0 packages\nScanned /@DIR@/`touch PWNED`/requirements.txt file and found 0 packages\nScanned /@DIR@/<b>%s/requirements.txt file and found 0 packages\nScanned /@DIR@/q\"u'o/requirements.txt file and found 0 packages\nScanned /@DIR@/$(touch PWNED)/requirements.txt file and found 0 packages\nScanned /@DIR@/a|b/requirements.txt file and found 0 packages\nScanned /@DIR@/\n::stop-commands::x/requirements.txt file and found 0 packages\nEnd status: 27 dirs visited, 72 inodes visited, 18 Extract calls, 1.022914ms elapsed, 1.022974ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/%0A::error::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/c: d, e/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/n\nError running x extractor: y/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/`touch PWNED`/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/$(touch PWNED)/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/\n::stop-commands::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/<b>%s/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/q\"u'o/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/a|b/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
+ }
+}
