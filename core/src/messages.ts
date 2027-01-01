@@ -364,7 +364,7 @@ const zhTW = {
   'antigravity.updateChanged': '沒有更新：外掛資料夾 {path} 裡有被改過、或會和新版撞名的檔案，為了不蓋掉它們，什麼都沒有改：{files}。請先把它們移到別的地方，再更新一次。',
   'antigravity.updateBusy': '這次什麼都沒做：另一個視窗正在更新 Project PM。請稍後再檢查一次。',
   'antigravity.updateStuck': '更新沒有完成，舊版暫時也放不回去。舊版完整留在 {old}，不要刪它：請關掉 Antigravity 再打開，會自動處理；還是不行的話，打開安裝程式。',
-  'antigravity.updateFailed': '沒有更新（{reason}）。原本的版本照常使用。',
+  'antigravity.updateFailed': '更新沒有成功，舊版照常能用。請重開 Antigravity 再試，或用安裝程式更新。（原因：{reason}）',
 } as const
 
 type CoreKey = keyof typeof zhTW
@@ -720,7 +720,7 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'antigravity.updateChanged': 'Not updated: the plugin\'s folder {path} holds files that were changed, or whose names the new version needs. So as not to overwrite them, nothing was changed: {files}. Move them elsewhere, then update again.',
   'antigravity.updateBusy': 'Nothing was done: another window is updating Project PM right now. Check again in a moment.',
   'antigravity.updateStuck': 'The update was not finished, and the version before could not be put back for now. It is whole at {old}; do not delete it. Close Antigravity and open it again, and this is put right by itself; if not, open the installer.',
-  'antigravity.updateFailed': 'Not updated ({reason}). The version in place goes on working.',
+  'antigravity.updateFailed': 'Not updated. The old version still works: reopen Antigravity and try again, or use the installer. (Cause: {reason})',
 }
 
 const CORE: Record<Lang, Record<CoreKey, string>> = { 'zh-TW': zhTW, en }

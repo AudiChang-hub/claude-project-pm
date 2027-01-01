@@ -127,6 +127,25 @@ namespace ProjectPm.Setup
         {
             var names = plan.From.Keys.Union(plan.To.Keys).ToList();
             if (!names.All(ClearWay)) return;
+            // A whole version that is neither of this change's: the person's choice since. What this change left goes.
+            if (Whole(target))
+            {
+                string list = HashAt(Disk.Join(target, Manifest.Name)), before, after;
+                plan.From.TryGetValue(Manifest.Name, out before);
+                plan.To.TryGetValue(Manifest.Name, out after);
+                if (list != before && list != after)
+                {
+                    var theirs = ManifestIn(target).Files.Keys.Concat(new[] { Manifest.Name }).ToList();
+                    foreach (var name in names.Where(name => !theirs.Any(other => Clashes(name, other))))
+                    {
+                        string hash;
+                        if (plan.From.TryGetValue(name, out hash)) Drop(name, hash);
+                        if (plan.To.TryGetValue(name, out hash)) Drop(name, hash);
+                    }
+                    Finish(work, plan);
+                    return;
+                }
+            }
             Func<Dictionary<string, string>, string, bool> every = (hashes, folder) => hashes.All(one => HashAt(Disk.Join(target, one.Key)) == one.Value || HashAt(Disk.Join(work + folder, one.Key)) == one.Value);
             var forward = every(plan.To, @"\new");
             if (!forward && !every(plan.From, @"\old")) return;
@@ -143,6 +162,7 @@ namespace ProjectPm.Setup
             }
             var gone = plan.From.Keys.Where(name => !plan.To.ContainsKey(name)).ToList();
             if (forward)
+            try
             {
                 // First what is in the way of a new one: a file where a folder comes, or the other way round.
                 foreach (var name in gone) if (plan.To.Keys.Any(other => Clashes(name, other))) Drop(name, plan.From[name]);
@@ -156,7 +176,13 @@ namespace ProjectPm.Setup
                 }
                 foreach (var name in gone) Drop(name, plan.From[name]);
             }
-            else
+            // It cannot be finished: back to the old one, where that is all there.
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is UnauthorizedAccessException) || !every(plan.From, @"\old")) throw;
+                forward = false;
+            }
+            if (!forward)
             {
                 foreach (var name in plan.To.Keys.Where(name => !plan.From.ContainsKey(name))) Drop(name, plan.To[name]);
                 foreach (var one in plan.From)
@@ -166,11 +192,18 @@ namespace ProjectPm.Setup
                     var temp = work + @"\tmp";
                     Directory.CreateDirectory(at.Substring(0, at.LastIndexOf('\\')));
                     // Whole beside it first, then in its place: a kill in between leaves no half of a file.
+                    // One left from before may be read-only, and could not be written over.
+                    Disk.DeleteFile(temp);
                     File.Copy(Disk.Join(work + @"\old", one.Key), temp, true);
                     Replace(temp, at);
                     Moment("update restored");
                 }
             }
+            Finish(work, plan);
+        }
+
+        void Finish(string work, Plan plan)
+        {
             // Something in old/ is the person's: the folder stays, and nothing is to act on it.
             if (plan.From.Any(one => { var now = HashAt(Disk.Join(work + @"\old", one.Key)); return now != null && now != one.Value; }))
             {
@@ -207,6 +240,9 @@ namespace ProjectPm.Setup
         {
             Disk.Patiently(() =>
             {
+                // Windows lets nothing take the place of a file marked read-only: the mark goes first.
+                var a = Disk.Attributes(to);
+                if (a != null && (a.Value & FileAttributes.ReadOnly) != 0) File.SetAttributes(to, a.Value & ~FileAttributes.ReadOnly);
                 if (!MoveFileEx(from, to, 1)) throw new IOException(to, unchecked((int)(0x80070000u | (uint)Marshal.GetLastWin32Error())));
             });
         }

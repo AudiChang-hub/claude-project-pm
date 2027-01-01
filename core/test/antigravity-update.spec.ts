@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
@@ -261,6 +261,45 @@ describe('the plugin\'s update', () => {
         assert.equal(out.isError, true, `${code} ${failing}: ${out.text}`)
         isUntouched()
       }
+    }
+  })
+
+  test('the replacing of every file fails once, each in turn, and the old version is back', async () => {
+    const names = Object.keys(withList('1.15.0', filesOf('1.15.0')))
+    for (const code of ['EIO', 'EPERM']) {
+      for (const name of names) {
+        let refused = 0
+        const out = await update({ action: 'install', version: '1.15.0' }, async (from, to) => {
+          if (to === join(root, name) && !refused++) throw Object.assign(new Error(`${code} at ${name}`), { code })
+          await renameOver(from, to)
+        })
+        assert.ok(refused > 0, `${name} was never replaced`)
+        assert.equal(out.isError, true, `${code} ${name}: ${out.text}`)
+        isUntouched()
+      }
+    }
+  })
+
+  test('read-only files are updated too', async () => {
+    for (const name of Object.keys(treeOf(root))) chmodSync(join(root, name), 0o444)
+    const out = await update({ action: 'install', version: '1.15.0' })
+    assert.equal(out.isError, false, out.text)
+    assert.deepEqual(treeOf(root), Object.fromEntries(Object.entries(withList('1.15.0', filesOf('1.15.0'))).sort()))
+    assert.deepEqual(readdirSync(plugins), ['project-pm'])
+  })
+
+  test('a failed update is told in plain words, with the technical cause last, in both languages', async () => {
+    const fail = async () => {
+      throw Object.assign(new Error('EIO: a cause'), { code: 'EIO' })
+    }
+    const first = await update({ action: 'install', version: '1.15.0' }, async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to)))
+    assert.match(first.text, /^Not updated\. .*still works.*installer.*\(Cause: EIO: a cause\)$/)
+    const zh = world('zh-TW')
+    try {
+      const out = await updateTool({ root, fetch: get, rename: async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to)) })(zh.ctx('antigravity-client:1'), { action: 'install', version: '1.15.0' })
+      assert.match(out.text, /^更新沒有成功.*舊版.*安裝程式.*（原因：EIO: a cause）$/)
+    } finally {
+      zh.done()
     }
   })
 

@@ -4,11 +4,12 @@
  * The folder itself never moves: its files are replaced one at a time, each by one rename, so there is always a
  * program for Antigravity to start. Beside it, a work folder holds the new files (new/), copies of the ones in place
  * (old/), who is at work (owner.json) and, before the first file is changed, what is going from what to what
- * (plan.json). Whoever finds it with its owner gone finishes the change from new/, or else puts old/ back. A work
+ * (plan.json). Whoever finds it with its owner gone finishes the change from new/, or else puts old/ back; another
+ * whole version that somebody put in the folder since then stays. A work
  * folder that holds a link is left as it is: nothing is read, written or deleted through one.
  */
 import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { renameOver } from '../store'
@@ -68,6 +69,12 @@ async function isClearWay(root: string, name: string): Promise<boolean> {
   return true
 }
 
+/** Windows lets nothing take the place of a file marked read-only: the mark goes first. */
+async function unlock(path: string) {
+  const found = await lstat(path).catch(() => null)
+  if (found?.isFile() && !(found.mode & 0o200)) await chmod(path, found.mode | 0o200).catch(() => {})
+}
+
 /** Takes away a file of ours that is as `hash` says, and the folders it leaves empty; another one stays. */
 async function drop(root: string, name: string, hash: string, { moment }: Hooks) {
   if ((await hashOf(join(root, name))) !== hash) return
@@ -96,6 +103,7 @@ export async function apply(root: string, work: string, { from, to }: Plan, hook
     if ((await hashOf(at)) === to[name]) continue
     await mkdir(dirname(at), { recursive: true })
     await moment?.()
+    await unlock(at)
     try {
       await rename(join(work, 'new', name), at)
     } catch (err) {
@@ -118,8 +126,11 @@ export async function restore(root: string, work: string, { from, to }: Plan, ho
       const temp = join(work, 'tmp')
       await mkdir(dirname(at), { recursive: true })
       // Whole beside it first, then in its place: a kill in between leaves no half of a file.
+      // One left from before may be read-only, and could not be written over.
+      await rm(temp, { force: true })
       await copyFile(join(work, 'old', name), temp)
       await moment?.()
+      await unlock(at)
       await rename(temp, at)
       await moment?.()
     } catch {
@@ -185,13 +196,42 @@ function planIn(text: string): Plan | null {
   }
 }
 
-/** Finishes the change a plan speaks of, or undoes it; with neither possible, everything stays as it is. */
-async function settle(root: string, work: string, plan: Plan, hooks: Hooks) {
+/** The list of the version in the folder, where every file it names is as it says; else null. */
+async function wholeIn(root: string): Promise<{ list: List; hash: string } | null> {
+  const text = await textOf(join(root, LIST))
+  const list = listOf(text)
+  if (!list) return null
+  for (const [name, hash] of Object.entries(list.files)) if (!(await isClearWay(root, name)) || (await hashOf(join(root, name))) !== hash) return null
+
+  return { list, hash: sha(Buffer.from(text)) }
+}
+
+/** Takes a settled work folder away, unless something in old/ is the person's. */
+async function finish(work: string, from: Hashes, hooks: Hooks) {
+  for (const [name, hash] of Object.entries(from)) if (![null, hash].includes(await hashOf(join(work, 'old', name)))) return release(work)
+  await clear(work, hooks)
+}
+
+/**
+ * Finishes the change a plan speaks of, or else undoes it; with neither possible, everything stays as it is. Returns
+ * where the old version is whole when it could not be put back.
+ */
+async function settle(root: string, work: string, plan: Plan, hooks: Hooks): Promise<{ stuck: string } | void> {
   const { from, to } = plan
   const names = [...new Set([...Object.keys(from), ...Object.keys(to)])]
   for (const name of names) if (!(await isClearWay(root, name))) return
+  // A whole version that is neither of this change's: the person's choice since. What this change left goes.
+  const there = await wholeIn(root)
+  if (there && there.hash !== from[LIST] && there.hash !== to[LIST]) {
+    const theirs = [LIST, ...Object.keys(there.list.files)]
+    for (const name of names.filter(name => !theirs.some(other => clashes(name, other)))) {
+      for (const hash of [from[name], to[name]]) if (hash) await drop(root, name, hash, hooks)
+    }
+
+    return finish(work, from, hooks)
+  }
   const every = async (hashes: Hashes, dir: string) => (await Promise.all(Object.entries(hashes).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash || (await hashOf(join(work, dir, name))) === hash))).every(Boolean)
-  const isForward = await every(to, 'new')
+  let isForward = await every(to, 'new')
   if (!isForward && !(await every(from, 'old'))) return
   // Neither the old nor the new: written since, by the person. Kept beside ours.
   for (const name of names) {
@@ -199,23 +239,33 @@ async function settle(root: string, work: string, plan: Plan, hooks: Hooks) {
     if (!now || now === from[name] || now === to[name]) continue
     let at = `${join(root, name)}.yours`
     for (let n = 2; (await hashOf(at)) !== null && (await hashOf(at)) !== now; n++) at = `${join(root, name)}.yours${n}`
-    await copyFile(join(root, name), at)
+    // Kept already, by a run that was ended: read-only as the file was, it is not to be written over.
+    if ((await hashOf(at)) === null) await copyFile(join(root, name), at)
   }
-  if (isForward) await apply(root, work, plan, hooks)
-  else if (!(await restore(root, work, plan, hooks))) return
-  for (const [name, hash] of Object.entries(from)) if (![null, hash].includes(await hashOf(join(work, 'old', name)))) return release(work)
-  await clear(work, hooks)
+  if (isForward) {
+    try {
+      await apply(root, work, plan, hooks)
+    } catch (err) {
+      // It cannot be finished: back to the old one, where that is all there.
+      if (!(await every(from, 'old'))) throw err
+      isForward = false
+    }
+  }
+  if (!isForward && !(await restore(root, work, plan, hooks))) return { stuck: join(work, 'old') }
+  await finish(work, from, hooks)
 }
 
 /**
  * Puts right what updates that were killed left beside `root`. 'busy': one is running now, and nothing of it was
- * touched. What cannot be done now, for a file that is held, is done the next time.
+ * touched. 'stuck': neither version could be made whole, and the old one is there. What cannot be done now, for a
+ * file that is held, is done the next time.
  */
-export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'busy' | void> {
+export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'busy' | { stuck: string } | void> {
   const plugins = dirname(root)
   const found = (await readdir(plugins).catch(() => [] as string[])).filter(name => WORK.test(name))
   if (!found.length || !(await lstat(root).then(one => one.isDirectory(), () => false))) return
   let isBusy = false
+  let stuck: { stuck: string } | void = undefined
   for (const name of found) {
     const work = join(plugins, name)
     try {
@@ -227,7 +277,7 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
       const planText = await textOf(join(work, 'plan.json'))
       const isOurs = (await hashOf(join(work, 'owner.json'))) !== null
       const plan = planText ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
-      if (plan) await settle(root, work, plan, hooks)
+      if (plan) stuck = (await settle(root, work, plan, hooks)) ?? stuck
       // Ended before the first file of the folder was to change.
       else if (!planText && isOurs) await clear(work, hooks)
       else await rmdir(work).catch(() => {})
@@ -236,7 +286,7 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
     }
   }
 
-  return isBusy ? 'busy' : undefined
+  return isBusy ? 'busy' : stuck
 }
 
 /** Says this process is at work in `work`. */

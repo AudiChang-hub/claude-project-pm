@@ -171,7 +171,10 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
 
     // One at a time: of two windows, the second finds it done.
     return alone(ctx.env, async () => {
-      if ((await recoverUpdate(root)) === 'busy') throw new Stop(ct('antigravity.updateBusy'))
+      const found = await recoverUpdate(root)
+      if (found === 'busy') throw new Stop(ct('antigravity.updateBusy'))
+      // Half of each version: what is in the folder now was not changed by the person.
+      if (found) throw new Stop(ct('antigravity.updateStuck', { old: found.stuck }))
       const now = await versionInPlace()
       if (now && !isOlderVersion(now, version)) return say(ct('antigravity.updateDone', { from, to: now }))
       const left = await replaceFolder(root, files, rename)
@@ -254,7 +257,10 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
 
   /** At the program's start: what an update that was killed left half done (T-202). */
   const recover = async (env: NodeJS.ProcessEnv = process.env) => {
-    if ((await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) await alone(env, () => recoverUpdate(root))
+    if (!(await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) return
+    const found = await alone(env, () => recoverUpdate(root))
+    // Standard output is the protocol's.
+    if (found && found !== 'busy') process.stderr.write(`${ct('antigravity.updateStuck', { old: found.stuck })}\n`)
   }
 
   return Object.assign(run, { news, recover })

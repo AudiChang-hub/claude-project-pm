@@ -31,10 +31,17 @@ namespace ProjectPm.Setup.Tests
             File.WriteAllText(path, text);
         }
 
+        /// <summary>As the update does it: a read-only mark does not stop it.</summary>
+        static void Delete(string path)
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+        }
+
         static void Over(string from, string to)
         {
             Directory.CreateDirectory(to.Substring(0, to.LastIndexOf('\\')));
-            if (File.Exists(to)) File.Delete(to);
+            if (File.Exists(to)) Delete(to);
             File.Move(from, to);
         }
 
@@ -63,7 +70,7 @@ namespace ProjectPm.Setup.Tests
                 var name = one;
                 if (!from.ContainsKey(name) || from[name] != to[name]) steps.Add(() => Over(In(work + @"\new", name), In(home.Target, name)));
             }
-            foreach (var one in from.Keys.Where(name => !to.ContainsKey(name))) { var name = one; steps.Add(() => File.Delete(In(home.Target, name))); }
+            foreach (var one in from.Keys.Where(name => !to.ContainsKey(name))) { var name = one; steps.Add(() => Delete(In(home.Target, name))); }
             foreach (var one in new[] { "new", "old" }) { var folder = one; steps.Add(() => Directory.Delete(work + "\\" + folder, true)); }
             steps.Add(() => File.Delete(work + @"\plan.json"));
             steps.Add(() => File.Delete(work + @"\owner.json"));
@@ -208,6 +215,58 @@ namespace ProjectPm.Setup.Tests
                     home.Engine.Recover();
                     Test.Same(before, Home.Snapshot(home.Path), where ?? "the folder");
                 }
+        }
+
+        /// <summary>Marked read-only, as a folder copied from a disc or a backup is.</summary>
+        static void Lock(Home home)
+        {
+            foreach (var item in Disk.Walk(home.Target).Where(one => !one.Folder)) File.SetAttributes(Disk.Join(home.Target, item.Path), FileAttributes.ReadOnly);
+        }
+
+        [Test] static void WithReadOnlyFilesAnUpdateKilledAtAnyStepIsPutRight()
+        {
+            var seen = new HashSet<string>();
+            var pid = Dead();
+            int count;
+            using (var home = Installed()) count = Steps(home, pid).Count;
+            for (var n = 0; n <= count; n++)
+                using (var home = Installed())
+                {
+                    Lock(home);
+                    var steps = Steps(home, pid);
+                    for (var i = 0; i < n; i++) steps[i]();
+                    home.Engine.Recover();
+                    seen.Add(Whole(home, "step " + n));
+                }
+            Test.Names(seen.OrderBy(one => one), "1.13.0", "1.14.0");
+        }
+
+        [Test] static void WhenItCannotBeFinishedTheOldVersionComesBack()
+        {
+            using (var home = Installed())
+            {
+                Mid(home, Dead());
+                var program = In(home.Target, "server/main.cjs");
+                // The steps replace it after plugin.json: put the old one back where they did not.
+                File.WriteAllText(program, All("1.13.0")["server/main.cjs"]);
+                Write(In(home.Plugins + "\\" + Work + @"\new", "server/main.cjs"), All("1.14.0")["server/main.cjs"]);
+                // Open like this it can be read, and nothing can take its place.
+                using (new FileStream(program, FileMode.Open, FileAccess.Read, FileShare.Read)) home.Engine.Recover();
+                Test.Same("1.13.0", Whole(home, "held"));
+            }
+        }
+
+        [Test] static void AnotherWholeVersionPutThereAfterTheKillStays()
+        {
+            using (var home = Installed())
+            {
+                Mid(home, Dead());
+                foreach (var one in All("1.15.0")) Write(In(home.Target, one.Key), one.Value);
+                home.Engine.Recover();
+                Test.Same("1.15.0", File.ReadAllText(home.Target + @"\plugin.json").Contains("1.15.0") ? "1.15.0" : "another");
+                Test.Holds(home, "1.15.0", "mine.txt");
+                Test.Same(string.Join(", ", Clean), string.Join(", ", home.InPlugins()));
+            }
         }
 
         // ---- What a removal left

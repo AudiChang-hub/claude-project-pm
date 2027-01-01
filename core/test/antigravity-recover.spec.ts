@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -151,6 +151,100 @@ if (process.env.PM_CHILD) {
         await recoverUpdate(one.root)
         assert.equal(treeOf(one.root)['server.cjs.yours'], 'my own')
         assert.equal(treeOf(one.root)['server.cjs'], 's15')
+      } finally {
+        one.done()
+      }
+    })
+
+    /** Marked read-only, as a folder copied from a disc or a backup is. */
+    const lock = (root: string) => {
+      for (const name of Object.keys(treeOf(root))) chmodSync(join(root, name), 0o444)
+    }
+
+    test('with read-only files, killed at every step, the next start brings back one complete version', async () => {
+      const seen = new Set<unknown>()
+      for (let at = 1; ; at++) {
+        const one = fresh()
+        try {
+          lock(one.root)
+          const wasKilled = killedAt('update', one.root, at)
+          canStart(one.root, `step ${at}`)
+          await recoverUpdate(one.root)
+          seen.add(isWhole(one.plugins, one.root, `step ${at}`))
+          if (!wasKilled) break
+        } finally {
+          one.done()
+        }
+      }
+      assert.equal(seen.size, 2)
+    })
+
+    /** Killed with plugin.json of the new version in place and the program still the old one. */
+    const halfDone = (locked = false) => {
+      for (let at = 1; ; at++) {
+        const one = fresh()
+        if (locked) lock(one.root)
+        assert.ok(killedAt('update', one.root, at), 'no step left the folder half done')
+        if (readFileSync(join(one.root, 'plugin.json'), 'utf8') === 'p15') return one
+        one.done()
+      }
+    }
+    const refusing = (refuse: (from: string, to: string) => boolean): typeof renameOver => async (from, to) => {
+      if (refuse(from, to)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      await renameOver(from, to)
+    }
+
+    test('when it cannot be finished, the old version comes back whole', async () => {
+      const one = halfDone()
+      try {
+        await recoverUpdate(one.root, { rename: refusing((from, to) => from.includes('new') && to.endsWith('server.cjs')) })
+        assert.equal(isWhole(one.plugins, one.root, 'not finished'), OLD)
+      } finally {
+        one.done()
+      }
+    })
+
+    test('when it can be neither finished nor undone, everything stays, and it is said where the old one is', async () => {
+      const one = halfDone()
+      try {
+        const out = await recoverUpdate(one.root, { rename: refusing(() => true) })
+        const [work] = readdirSync(one.plugins).filter(name => name !== 'project-pm')
+        assert.deepEqual(out, { stuck: join(one.plugins, work!, 'old') })
+        canStart(one.root, 'stuck')
+        await recoverUpdate(one.root)
+        isWhole(one.plugins, one.root, 'the next time')
+      } finally {
+        one.done()
+      }
+    })
+
+    test('a read-only file the person changed is kept beside ours, even when putting it right is killed', async () => {
+      for (let at = 1; ; at++) {
+        const one = halfDone(true)
+        try {
+          chmodSync(join(one.root, 'server.cjs'), 0o644)
+          writeFileSync(join(one.root, 'server.cjs'), 'my own')
+          chmodSync(join(one.root, 'server.cjs'), 0o444)
+          const wasKilled = killedAt('recover', one.root, at)
+          await recoverUpdate(one.root)
+          assert.equal(treeOf(one.root)['server.cjs.yours'], 'my own', `step ${at}`)
+          assert.equal(treeOf(one.root)['server.cjs'], 's15', `step ${at}`)
+          assert.deepEqual(readdirSync(one.plugins), ['project-pm'], `step ${at}`)
+          if (!wasKilled) break
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('another whole version the person put there after the kill stays', async () => {
+      const other = withList('1.16.0', { 'plugin.json': 'p16', 'mcp_config.json': 'm', 'server.cjs': 's16', 'skills/a/SKILL.md': 'a16' })
+      const one = halfDone()
+      try {
+        put(one.root, other)
+        await recoverUpdate(one.root)
+        assert.deepEqual(treeOf(one.root), sorted({ ...other, ...MINE }))
+        assert.deepEqual(readdirSync(one.plugins), ['project-pm'])
       } finally {
         one.done()
       }
