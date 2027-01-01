@@ -182,8 +182,8 @@ jobs:
       - name: {{pm:ci.deps.step}}
         if: ${{ !cancelled() }}
         env:
-          VERSION: 2.7.1
-          SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          VERSION: 2.8.1
+          SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
           STEP: {{pm:ci.deps.step}}
           PASSED: {{pm:ci.deps.passed}}
           FAILED: {{pm:ci.deps.failed}}

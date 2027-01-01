@@ -1,0 +1,35 @@
+name: Packages
+
+# This repository's own packages against the known vulnerabilities (osv-scanner, Apache-2.0), on changes and in the
+# daily check (claude-daily.yml), since an advisory can appear while nothing changes here (T-234). The tool is pinned
+# and checked against its checksum, as in the QA workflow template (core/templates/project-pm-qa.yml).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the lockfile
+        env:
+          VERSION: 2.7.1
+          SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          tool="$RUNNER_TEMP/osv-scanner"
+          curl -sSfL --retry 3 -o "$tool" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64"
+          echo "$SHA256  $tool" | sha256sum -c -
+          chmod +x "$tool"
+          report="$RUNNER_TEMP/osv.json"
+          "$tool" scan source --lockfile core/package-lock.json --format json > "$report" && code=0 || code=$?
+          node core/scripts/osv-gate.mjs "$report" "$code"

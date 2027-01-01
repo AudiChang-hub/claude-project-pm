@@ -66,6 +66,14 @@ posts (steps 6 and 7), which the owner makes by hand.
    git tag v1.0.0 && git push origin v1.0.0
    ```
 
+   **Daily check of the newest Claude Code** (`claude-daily.yml`): GitHub switches schedules off in a
+   quiet repository. This says when it last ran and how it ended (older than two days: turn it on
+   again with `gh workflow enable claude-daily.yml`):
+
+   ```bash
+   gh run list --repo AudiChang-hub/claude-project-pm --workflow claude-daily.yml --event schedule --limit 1 --json createdAt,status,conclusion,url
+   ```
+
 6. **r/ClaudeAI**, after v1.9.0 is released: the owner leaves the short comment from
    [reddit-claudeai.md](reddit-claudeai.md) in the pinned weekly thread by hand. The full post follows
    once the account has more than 100 karma.

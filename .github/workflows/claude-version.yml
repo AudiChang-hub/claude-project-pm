@@ -1,0 +1,49 @@
+name: Claude Code version
+
+# CI and Core against one Claude Code version, for claude-daily.yml (T-227). The version is remembered as passed only
+# when every job of both passed.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      claude_code_version: ${{ inputs.version }}
+  core:
+    uses: ./.github/workflows/core.yml
+    with:
+      claude_code_version: ${{ inputs.version }}
+  result:
+    needs: [ci, core]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Say the result
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+          CORE_RESULT: ${{ needs.core.result }}
+        run: |
+          said='did NOT pass'
+          if [ "$CI_RESULT" = success ] && [ "$CORE_RESULT" = success ]; then said=passed; fi
+          printf '### Claude Code %s: %s\n\nCI: %s. Core: %s. [Changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#%s)\n' \
+            "$VERSION" "$said" "$CI_RESULT" "$CORE_RESULT" "${VERSION//./}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Note the version
+        if: needs.ci.result == 'success' && needs.core.result == 'success'
+        run: echo "$VERSION" > claude-passed.txt
+      - name: Remember that it passed
+        if: needs.ci.result == 'success' && needs.core.result == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: claude-passed.txt
+          key: claude-code-passed-${{ inputs.version }}
