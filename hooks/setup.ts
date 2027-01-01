@@ -239,6 +239,22 @@ export function jsonOf(stdout: string): Record<string, unknown> | null {
   }
 }
 
+/** What the core lists in its answers, each a list of texts where it is there. */
+const LISTS = ['changes', 'notes', 'asks', 'failed', 'lines'] as const
+const isTexts = (value: unknown) => Array.isArray(value) && value.every(one => typeof one === 'string')
+
+/**
+ * The core's answer, where it makes sense: each of its lists is one, and where it is to say how something went, it has
+ * `tells`, which does. Null for any other, whatever the exit code (T-251).
+ */
+export function answerOf(stdout: string, tells?: 'failed' | 'state'): Record<string, unknown> | null {
+  const out = jsonOf(stdout)
+  if (!out || Array.isArray(out)) return null
+  if (tells && (tells === 'state' ? typeof out.state !== 'string' : !isTexts(out[tells]))) return null
+
+  return LISTS.every(list => out[list] === undefined || isTexts(out[list])) ? out : null
+}
+
 export const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [])
 
 /**
@@ -279,25 +295,29 @@ async function curlOf($: EngineInterface, platform: string | undefined): Promise
   return (await $.fs.exists('/usr/bin/curl')) ? '/usr/bin/curl' : null
 }
 
-/** Asks again what gave no answer: once is chance, and what comes of none (no version for this computer) has no button to try again. */
+/** Asks again what gave no answer: once is chance. Null where there is none the second time either. */
 async function askTwice<T>(ask: () => Promise<T>): Promise<T | null> {
   for (let nth = 0; nth < 2; nth++) {
     try {
       return await ask()
     } catch {
-      // A Claude Code without what is asked for throws here both times.
+      // Asked once more, or given up on.
     }
   }
 
   return null
 }
 
-/** This computer's processor, as uname names it (Windows: its program is x64, which ARM runs too). */
-async function machineOf($: EngineInterface, platform: string | undefined): Promise<string> {
+/** This computer's processor, as uname names it (Windows: its program is x64, which ARM runs too); null where uname does not say. */
+async function machineOf($: EngineInterface, platform: string | undefined): Promise<string | null> {
   if (platform === 'windows') return 'x86_64'
-  const ran = await askTwice(() => $.process.run(['/usr/bin/uname', '-m'], { timeoutMs: 10_000 }))
 
-  return ran?.exitCode === 0 ? ran.stdout.trim() : ''
+  return askTwice(async () => {
+    const { exitCode, stdout } = await $.process.run(['/usr/bin/uname', '-m'], { timeoutMs: 10_000 })
+    if (exitCode !== 0 || !stdout.trim()) throw new Error(`uname: exit code ${exitCode}`)
+
+    return stdout.trim()
+  })
 }
 
 /**
@@ -413,7 +433,9 @@ function wordOn(kept: Checked, file: string): string {
 async function keptChecks($: EngineInterface): Promise<Checked | null> {
   let kept: Checked
   try {
-    kept = ((await $.store.get(CHECKED_KEY)) ?? {}) as Checked
+    const said = await $.store.get(CHECKED_KEY)
+    // What makes no sense says nothing of any file (T-251).
+    kept = said && typeof said === 'object' && !Array.isArray(said) ? (said as Checked) : {}
   } catch {
     return null
   }
@@ -452,17 +474,23 @@ export async function isStillChecked($: EngineInterface, file: string): Promise<
 }
 
 /**
- * Whether `file` still has the SHA-256 it was checked with, read afresh (about 3 s for the program) right before it
- * changes anything. When it does not, it is never run, is forgotten as checked, and (the mod's own download) is emptied.
+ * Null where `file` still has the SHA-256 it was checked with, read afresh (about 3 s for the program) right before it
+ * changes anything; else why it is not to be run. When it has another one, it is forgotten as checked, and (the mod's own
+ * download) is emptied. One that cannot be read now may be the same all the same (T-251): it stays as it is, for the next
+ * time.
  */
-export async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
+export async function whyNotRun($: EngineInterface, file: string, places: Places): Promise<'checksum' | 'unread' | null> {
   await keptChecks($)
   const sha = ownChecks.get(file)?.one?.sha
-  if (sha && (await sha256Of($, file).catch(() => '')) === sha) return true
+  if (sha) {
+    const now = await sha256Of($, file).catch(() => null)
+    if (now === null) return 'unread'
+    if (now === sha) return null
+  }
   await keepChecked($, file, null)
   if (file === places.downloaded) await $.fs.write(file, '').catch(() => undefined)
 
-  return false
+  return 'checksum'
 }
 
 async function markChecked($: EngineInterface, file: string, sha: string) {
@@ -485,13 +513,15 @@ export async function downloadFolder($: EngineInterface): Promise<string> {
 
 export async function placesOf($: EngineInterface): Promise<Places | SetupError> {
   const version = await modVersion($)
-  // That cannot be read: no word of this computer, and it may be tried again.
+  // What cannot be told is no word of this computer, and may be tried again (T-251): the version, its system, its processor.
   if (!version) return 'download'
-  // A Claude Code without `$.session.info` (2.1.317) is then an unknown platform (the manual route) instead of a failed check.
   const info = await askTwice(() => $.session.info())
-  const platform = info?.platform
-  if (info?.isHosted) return 'platform'
-  const asset = assetFor(platform, await machineOf($, platform))
+  if (!info) return 'download'
+  const { platform } = info
+  if (info.isHosted) return 'platform'
+  const machine = await machineOf($, platform)
+  if (machine === null) return 'download'
+  const asset = assetFor(platform, machine)
   if (!asset) return 'platform'
   const ext = platform === 'windows' ? '.exe' : ''
 
@@ -523,7 +553,7 @@ const GIVEN_UP_MS = 24 * 60 * 60_000
 /** How long the card says that a press has just looked. */
 const ASKED_MS = 60_000
 /** What asking may come to, but for the files not being there. */
-const TROUBLES = ['offline', 'blocked', 'download', 'checksum'] as const
+const TROUBLES = ['offline', 'blocked', 'download', 'checksum', 'unread'] as const
 type NotReady = { version: string; checks: number; nextAt: number; trouble?: SetupError }
 /** As the store has it: the last version asked for, and all others: one left out would be counted from nothing again. */
 type KeptNotReady = NotReady & { others?: NotReady[] }
@@ -630,9 +660,9 @@ export async function showNotReady($: EngineInterface, project: string, upgrade:
   await changeCard($, s => (s.project !== project || !(s.phase === 'ready' || s.error === 'notReady') || (s.error === 'notReady' && isSameWait(s.notReady, card.notReady)) ? s : { ...card, ...putOff(s) }))
 }
 
-/** The files are there: a card that waited for them offers the update again, to `to` where the mod is another version by now. */
-export async function endNotReady($: EngineInterface, project: string, to?: string) {
-  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: to ? { ...s.upgrade, to } : s.upgrade, ...putOff(s) } : s))
+/** The files are there, or (`trouble`) something else stands in the way: a card that waited for them offers the update again, to `to` where the mod is another version by now. */
+export async function endNotReady($: EngineInterface, project: string, to?: string, trouble?: SetupError) {
+  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: to ? { ...s.upgrade, to } : s.upgrade, ...putOff(s), ...(trouble ? { trouble } : {}) } : s))
 }
 
 const releaseUrl = (version: string) => `https://github.com/${REPO}/releases/download/v${version}`
@@ -652,9 +682,9 @@ async function askRelease($: EngineInterface, places: Places): Promise<SetupErro
   return code === '404' ? 'notReady' : /^(200|30[12378])$/.test(code) ? null : 'download'
 }
 
-/** A card that waited says what stands in the way now instead; one that was put off stays so: an update is offered again, and a first setup says it once it is called back. */
+/** A card that waited says what stands in the way now instead; one that was put off stays so: an update is offered again, and both say it once they are called back. */
 async function showTrouble($: EngineInterface, project: string, trouble: SetupError) {
-  if ((await read($, setup)).isHidden) return endNotReady($, project)
+  if ((await read($, setup)).isHidden) return endNotReady($, project, undefined, trouble)
   await changeCard($, s => (s.project === project && s.error === 'notReady' ? { ...s, error: trouble, notReady: undefined } : s))
 }
 
@@ -767,7 +797,7 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   const expected = sumFor(sums, places.asset)
   if (!expected) return ended('download')
   // The installed program (init copied it from a download of its own) is taken when it matches; else ours.
-  if ((await $.fs.exists(places.installed)) && (await sha256Of($, places.installed).catch(() => '')) === expected) {
+  if ((await $.fs.exists(places.installed)) && (await askTwice(() => sha256Of($, places.installed))) === expected) {
     await markChecked($, places.installed, expected)
     places.isJustRead = true
     await forgetNotReady($, places.version)
@@ -786,7 +816,10 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
 
     return got === 'notReady' ? notOut() : ended(got)
   }
-  if ((await sha256Of($, places.downloaded).catch(() => '')) !== expected) {
+  const sha = await askTwice(() => sha256Of($, places.downloaded))
+  // Not checked, so never run: the next try gets it anew.
+  if (sha === null) return ended('unread')
+  if (sha !== expected) {
     // Never run, and nothing left that could be: what came is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
@@ -917,12 +950,22 @@ async function begin($: EngineInterface, projectKey: string, start: (s: Setup) =
 }
 type Begun = Awaited<ReturnType<typeof begin>>
 
-/** Goes through the steps of what `begin` put on the card. What fails there and no step foresees (the disk or the engine gives no answer, say) ends it too: the card never stays as if it went on (T-206). */
+/** How often the card is told how it ended, where the telling fails too. */
+const END_TRIES = 3
+
+/** Goes through the steps of what `begin` put on the card. What fails there and no step foresees (the disk or the engine gives no answer, say) ends it too: the card never stays as if it went on (T-206), not even where saying so fails at first (T-251). */
 async function seeThrough($: EngineInterface, { stop, at }: Begun, steps: () => Promise<void>) {
   try {
     await steps()
   } catch (error) {
-    await (at.finish ? at.finish() : stop(at.error, at.failed))
+    for (let nth = 0; nth < END_TRIES; nth++) {
+      try {
+        await (at.finish ? at.finish() : stop(at.error, at.failed))
+        break
+      } catch {
+        // Tried again.
+      }
+    }
     $.ui.log(`project-pm: setup: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -1121,14 +1164,15 @@ async function previewSteps($: EngineInterface, projectPath: string, projectKey:
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   // As before whatever else the core is run for: not one that changed since its check, though it only looks here.
-  if (!places.isJustRead && !(await isStillTheSame($, program, places))) return stop('checksum')
+  const why = places.isJustRead ? null : await whyNotRun($, program, places)
+  if (why) return stop(why)
   if (!(await step())) return
   at.error = 'init'
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
-  if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   // Git was asked before the download, and did not say that: the core only got no answer from it.
-  if (out.error === 'notGit') return stop('gitUnclear')
+  if (ran && jsonOf(ran.stdout)?.error === 'notGit') return stop('gitUnclear')
+  const out = ran ? answerOf(ran.stdout) : null
+  if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
   await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
@@ -1169,7 +1213,7 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
 
 /** `listed`: what the card already lists for the person to agree to, who pressed all the same, and the version it is of. */
 async function applyRun($: EngineInterface, projectPath: string, projectKey: string, listed: { to?: string; lines: string[] }, upgrade?: Setup['upgrade']): Promise<void> {
-  const card = await begin($, projectKey, ({ asks: _asks, download: _download, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
+  const card = await begin($, projectKey, ({ asks: _asks, download: _download, isRemoval: _isRemoval, trouble: _trouble, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   await seeThrough($, card, () => applySteps($, projectPath, projectKey, listed, card))
 }
 
@@ -1186,8 +1230,9 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
   /** Runs the core; null where it is not to be run (the card says why, or is another copy's). */
   const run = async (args: string[]) => {
     // Checked once more right before it changes anything: a file changed since its check is never run.
-    if (!(await isStillTheSame($, program, places))) {
-      await stop('checksum')
+    const why = await whyNotRun($, program, places)
+    if (why) {
+      await stop(why)
 
       return null
     }
@@ -1203,7 +1248,7 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
       return null
     }
 
-    return { out: ran ? jsonOf(ran.stdout) : null, exitCode: ran?.exitCode }
+    return { out: ran ? answerOf(ran.stdout, args[0] === 'update' ? 'state' : args.includes('--yes') ? 'failed' : undefined) : null, exitCode: ran?.exitCode }
   }
   let isUpdated = false
   /** What the core has to say of an update that worked: something it left alone, say. */
@@ -1276,7 +1321,8 @@ export async function removeSetup($: EngineInterface, projectPath: string, proje
 }
 
 async function removeRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
-  const card = await begin($, projectKey, s => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
+  // An update the card spoke of is not what is under way, or did not finish, from here on (T-251).
+  const card = await begin($, projectKey, ({ upgrade: _upgrade, trouble: _trouble, ...s }) => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [], isRemoval: true }))
   await seeThrough($, card, () => removeSteps($, projectPath, projectKey, card))
 }
 
@@ -1288,19 +1334,28 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
   // Nothing waits to remove it later: it says so, and the press is the person's to make again.
   if (program !== places.installed && program !== places.downloaded) return stop(program === 'notReady' ? 'notReadyRemove' : (program as SetupError))
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
-  if (!(await isStillTheSame($, program, places))) return stop('checksum')
+  const why = await whyNotRun($, program, places)
+  if (why) return stop(why)
   if (!(await step({}, true))) return
   at.error = 'remove'
   const { ran, isRefused } = await startCore($, program, ['uninstall', '--yes', '--json'], projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
+  const out = ran ? answerOf(ran.stdout, 'failed') : null
   forgetCore()
   if (isRefused) return stop('cannotRun')
   const left = texts(out?.failed)
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)
   if (!out || left.length) return stop('remove', notes.length ? notes : left)
-  // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167).
-  const finish = () => mine(() => removedCard(projectKey))
+  // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167). What the core said
+  // of it is told whatever comes in between (T-251): on the card itself where the notice cannot be shown.
+  const finish = async () => {
+    if (!(await isMine())) return
+    const isSaid = await say($, 'setup', 'good', notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed')).then(
+      () => true,
+      () => false,
+    )
+    await mine(() => ({ ...removedCard(projectKey), notes: isSaid ? [] : notes }))
+  }
   at.finish = finish
   await markWasSetUp($, projectKey)
   await forgetAuto($, projectKey)
@@ -1311,8 +1366,6 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
     await $.store.set(PROGRAM_LEFT_KEY, true).catch(() => undefined)
     notes.push(t('setup.programLater', { folder: folder.replace(/\//g, '\\') }))
   }
-  if (!(await isMine())) return
-  await say($, 'setup', 'good', notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed'))
   await finish()
 }
 

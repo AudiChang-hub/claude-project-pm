@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -508,7 +508,10 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   }
   // What an earlier version's says of that is said from now on, whatever holds this one up; its own says it itself.
   if (!before) await keepOnCard($, project, left)
-  if (before && ((now < before.nextAt && !isWaiting) || tries >= MAX_TRIES)) {
+  // A time further off than any that is set here was set before the clock was put back: it is due (T-251).
+  const spacing = before?.error === 'offline' || (before?.error === 'download' && !tries) ? OFFLINE_MS : AGAIN_MS
+  const isEarly = !!before && now < before.nextAt && before.nextAt - now <= spacing
+  if (before && ((isEarly && !isWaiting) || tries >= MAX_TRIES)) {
     await show($, before)
 
     return LOOK_MS
@@ -581,7 +584,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     return LOOK_MS
   }
   // Checked once more right before it changes anything, as 更新 does; that takes seconds, so who is at work is asked again.
-  if (!(await isStillTheSame($, program, places))) return failed('checksum')
+  // One that cannot be read counts as a try, as one that is another file does: neither goes on for ever.
+  const why = await whyNotRun($, program, places)
+  if (why) return failed(why)
   const still = await workIn($, self, await $.clock.now())
   if (still.length) return waits(still)
   if (!(await isStillOn($))) return turnedOff()
@@ -596,7 +601,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   hasRun = true
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
+  const out = ran ? answerOf(ran.stdout, 'state') : null
   const isHeldUpAgain = heldUp === `${project} ${to}`
   heldUp = out?.state === 'busy' ? `${project} ${to}` : null
   forgetCore()

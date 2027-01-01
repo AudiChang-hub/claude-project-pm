@@ -353,7 +353,7 @@ export type Scope = 'project' | 'all'
  * uninstall did not finish. T-164: no git that works here, git did not say whether this is a git project, this computer
  * would not let the checked program run.
  */
-export type SetupError = 'offline' | 'blocked' | 'notReady' | 'notReadyRemove' | 'download' | 'checksum' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
+export type SetupError = 'offline' | 'blocked' | 'notReady' | 'notReadyRemove' | 'download' | 'checksum' | 'unread' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
 
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's
@@ -376,6 +376,8 @@ export type Setup = {
   notReady?: { version: string; isGivenUp: boolean; askedAt?: number }
   /** What init or uninstall could not do, as it says it. */
   failed: string[]
+  /** It is 移除設定 that is under way, or that did not finish (T-251), whatever `error` says of why. */
+  isRemoval?: boolean
   /** The person hid the card for this session. */
   isHidden?: boolean
   /** While curl downloads the program: its version, and its size as the release lists it (null: not known). */
@@ -384,6 +386,8 @@ export type Setup = {
   checked?: { version: string; bytes: number | null }
   /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
   upgrade?: { from: string; to: string }
+  /** What stood in the way of `upgrade` when it was last asked for, while the card was put off (T-251): said once it is called back. */
+  trouble?: SetupError
   /**
    * What the person has to agree to before `upgrade` is made, as `project-pm update` lists it (T-137): shown until 仍要更新
    * or 先不要. Without `upgrade`: what of the person's own a first setup writes over, as `init --json` lists it (T-141).

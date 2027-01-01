@@ -1085,3 +1085,391 @@ test('that a program is another one is written down for the other windows, and t
   await press(a, 'setup:apply')
   expect([a.setup().error, c.store.get(CHECKS)]).toEqual(['checksum', { ...OTHER, [DOWNLOADED]: null }])
 })
+
+// ── T-251: the rest of what may go wrong ──
+
+/** What is said of a removal that did not finish, in all three places, whatever the reason. */
+const REMOVAL = { 'zh-TW': '移除設定沒有完成', en: 'Removing the setup didn’t finish' }
+for (const lang of LANGS)
+  for (const net of ['offline', 'blocked', 'down', 'tampered'] as const)
+    for (const from of ['set up before', 'just updated'] as const)
+      test(`a removal (${from}) that is ${net} is told as a removal in all three places, and not as a setup or an update (${lang})`, async () => {
+        const { c, open } = computer('fine')
+        const a = open(from === 'just updated' ? 'older' : 'current')
+        setLang(lang)
+        await a.look()
+        if (from === 'just updated') await press(a, 'setup:apply')
+        c.net = net
+        c.store.clear()
+        a.files.delete(DOWNLOADED)
+        await removeSetup(a.$, PATH, KEY)
+        const error = net === 'down' ? 'download' : net === 'tampered' ? 'checksum' : net
+        const said = await a.surfaces()
+        expect([a.setup().phase, a.setup().error, said.buttons]).toEqual(['failed', error, ['setup:retry']])
+        expect([said.card, said.work, said.band].map(words => words.includes(REMOVAL[lang]))).toEqual([true, true, true])
+        expect(said.card).toContain(t(`setup.error.${error}`))
+        for (const words of [said.card, said.work, said.band].map(all => all.replace(REMOVAL[lang], ''))) for (const key of ['ask.setupFailed', 'ask.updateFailed', 'setup.manual'] as const) expect(words).not.toContain(t(key, { to: NEW, url: 'https://github.com/AudiChang-hub/claude-project-pm/releases' }))
+        // Once it is over, a setup that fails is one again.
+        await press(a, 'setup:retry')
+        expect([a.setup().phase, a.setup().isRemoval]).toEqual(['set', undefined])
+      })
+
+for (const net of ['offline', 'blocked'] as const)
+  test(`on, ${net}, and then the clock is put back five days: tried again at once, and no more often than before`, async () => {
+    const { c, open } = computer(net)
+    const a = open()
+    setAutoUpdate(true)
+    await pass(12 * MINUTE, [a])
+    const record = () => c.store.get(`autoUpdate:${KEY}`) as AutoUpdate
+    const tries = net === 'blocked' ? 1 : 0
+    expect([record().error, record().tries]).toEqual([net, tries])
+    const { asks } = c
+    now -= 5 * DAY
+    await pass(12 * MINUTE, [a])
+    // Once, and then as far apart as ever: an hour, or a day and three times in all.
+    expect([c.asks, record().tries, record().nextAt - now <= (net === 'blocked' ? DAY : HOUR)]).toEqual([asks + 1, tries * 2, true])
+    if (net === 'blocked') {
+      for (let nth = 0; nth < 4; nth++) {
+        now -= 5 * DAY
+        await pass(12 * MINUTE, [a])
+      }
+      expect([c.asks, record().tries]).toEqual([asks + 2, 3])
+      return
+    }
+    c.net = 'fine'
+    now -= 5 * DAY
+    await pass(12 * MINUTE, [a])
+    expect([a.w.updates, a.setup().phase]).toEqual([1, 'done'])
+  })
+
+for (const lang of LANGS)
+  for (const net of ['offline', 'blocked', 'down'] as const)
+    test(`off, an update that was put off and then is ${net}: called back, it says why, and the next press says it no more (${lang})`, async () => {
+      const { c, open } = computer()
+      const a = open()
+      c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+      await a.look()
+      setLang(lang)
+      a.put('setup', { ...a.setup(), isHidden: true })
+      c.net = net
+      await pass(12 * MINUTE, [a])
+      const why = t(net === 'down' ? 'setup.error.download' : `setup.error.${net}`)
+      // Put off, it stays so, and calls for nobody.
+      const hidden = await a.surfaces()
+      expect([hidden.card, hidden.work, hidden.settings.has('setup:show')]).toEqual(['', '', true])
+      await press(a, 'setup:show')
+      const said = await a.surfaces()
+      expect([said.card.includes(why), said.buttons]).toEqual([true, ['setup:apply', 'setup:hide']])
+      await press(a, 'setup:apply')
+      expect([a.setup().phase, a.setup().trouble]).toEqual(['failed', undefined])
+      c.net = 'fine'
+      await press(a, 'setup:retry')
+      if (a.setup().phase === 'ready') await press(a, 'setup:apply')
+      expect([a.setup().phase, a.setup().trouble, (await a.surfaces()).card.includes(why)]).toEqual(['done', undefined, false])
+    })
+
+test('on, an update that was put off and then is offline: called back, it says why', async () => {
+  const { c, open } = computer('offline')
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  await press(a, 'setup:hide')
+  await pass(12 * MINUTE, [a])
+  expect([c.asks > 0, a.setup().isHidden]).toEqual([true, true])
+  await press(a, 'setup:show')
+  expect((await a.surfaces()).card).toContain(t('setup.error.offline'))
+})
+
+/** Reading the program fails `times` times once it has been checked: as its SHA-256 is read afresh. */
+function unreadable(a: Window, times = 1) {
+  let isChecked = false
+  const left = { times }
+  tap(a, (name, call, [file]) => {
+    if (name === 'store.delete' && file === KEPT) isChecked = true
+    if (isChecked && name === 'fs.read' && /project-pm-[\d.]+\.exe$/.test(String(file)) && left.times-- > 0) return Promise.reject(new Error('EBUSY'))
+
+    return call()
+  })
+}
+const UNREAD = { 'zh-TW': '讀不到檔案，請再試一次。', en: 'The file can’t be read. Please try again.' }
+
+for (const flow of ['an update', 'a first setup', 'a removal'] as const)
+  for (const lang of LANGS)
+    test(`${flow}: a program that cannot be read once, right before it is run, is not run, and is not called another file; 重試 does not get it again (${lang})`, async () => {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      const { c, open } = computer('fine')
+      const a = open(is)
+      await before(a)
+      setLang(lang)
+      const list = [...a.w.runs]
+      // A first setup's program was checked as its changes were listed.
+      unreadable(a)
+      if (flow === 'a first setup') await a.$.store.delete(KEPT)
+      await act(a)
+      const said = await a.surfaces()
+      expect([a.setup().error, said.card.includes(UNREAD[lang]), said.card.includes(t('setup.error.checksum')), said.buttons, a.w.runs]).toEqual(['unread', true, false, ['setup:retry'], list])
+      expect([a.files.get(DOWNLOADED), (c.store.get(CHECKS) as Record<string, { sha: string }>)[DOWNLOADED]?.sha]).toEqual([PROGRAM, SHA])
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect([a.setup().phase, a.w.downloads, a.w.runs.at(-1)]).toEqual([ends, 1, runs.at(-1)])
+    })
+
+test('a program whose reading fails once right after it came, or where init put it, is read again: no second download', async () => {
+  for (const where of [DOWNLOADED, INSTALLED]) {
+    const { open } = computer('fine')
+    const a = open()
+    if (where === INSTALLED) a.files.set(INSTALLED, PROGRAM)
+    let left = 1
+    tap(a, (name, call, [file]) => (name === 'fs.read' && file === where && left-- > 0 ? Promise.reject(new Error('EBUSY')) : call()))
+    await a.look()
+    await press(a, 'setup:apply')
+    expect([where, left < 1, a.setup().phase, a.w.downloads]).toEqual([where, true, 'done', where === INSTALLED ? 0 : 1])
+  }
+})
+
+test('a program that cannot be read at all after it came is told so, and not run', async () => {
+  const { open } = computer('fine')
+  const a = open()
+  tap(a, (name, call, [file]) => (name === 'fs.read' && file === DOWNLOADED ? Promise.reject(new Error('EBUSY')) : call()))
+  await a.look()
+  await press(a, 'setup:apply')
+  expect([a.setup().error, a.w.runs]).toEqual(['unread', []])
+})
+
+test('on, a program that cannot be read right before it is run: three tries, a day apart, by one download, and none of them runs it', async () => {
+  const { c, open } = computer('fine')
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  unreadable(a, Infinity)
+  const tries = () => c.store.get(`autoUpdate:${KEY}`) as AutoUpdate
+  await pass(12 * MINUTE, [a])
+  expect([tries().error, tries().tries, (await a.surfaces()).card.includes(t('setup.error.unread'))]).toEqual(['unread', 1, true])
+  await pass(6 * DAY, [a], 5 * MINUTE)
+  expect([tries().tries, a.w.runs, a.w.downloads]).toEqual([3, [], 1])
+})
+
+test('on, a program that could not be read once is updated to at the next try, without another download', async () => {
+  const { open } = computer('fine')
+  const a = open()
+  setAutoUpdate(true)
+  unreadable(a)
+  await pass(25 * HOUR, [a], 5 * MINUTE)
+  expect([a.w.updates, a.w.downloads, a.setup().phase]).toEqual([1, 1, 'done'])
+})
+
+// What fails is any call of the engine, and then the next write or two of its state: how the card is told that it failed.
+for (const flow of ALL)
+  for (const more of [1, 2])
+    test(`${flow}: whichever call fails, and then the ${more === 1 ? 'next write' : 'next two writes'} of the card too, it does not stay as if it went on`, async () => {
+      const { is, before, act, ends } = FLOWS[flow]
+      for (let nth = 0, isOver = false; !isOver; nth++) {
+        const { open } = computer('fine')
+        const a = open(is)
+        await before(a)
+        const rest = a.setup().phase
+        let count = 0
+        let failed = ''
+        let left = more
+        tap(a, (name, call, [atom]) => {
+          if (!failed && count++ === nth) failed = name
+          else if (!failed || left < 1 || name !== 'state.set' || (atom as { key: string }).key !== 'setup') return call()
+          else left--
+
+          return Promise.reject(new Error('EIO'))
+        })
+        await act(a).catch(() => undefined)
+        isOver = !failed
+        expect([nth, failed, [rest, 'failed', ends].includes(a.setup().phase)]).toEqual([nth, failed, true])
+      }
+    })
+
+const LEFT = ['Acme: SKILL.md was kept, for you changed it', 'Acme: delete it yourself when you do not need it']
+test('a removal that worked, and whatever small step after it fails: what was not put back, and what to do about it, is still told', async () => {
+  let fails = 0
+  for (let nth = 0, isOver = false; !isOver; nth++) {
+    const { open } = computer('fine')
+    const a = open('current')
+    await a.look()
+    let isRemoved = false
+    let count = 0
+    let failed = ''
+    tap(a, async (name, call, [argv]) => {
+      if (isRemoved && !failed && count++ === nth) {
+        failed = name
+        throw new Error('EIO')
+      }
+      if (name !== 'process.run' || (argv as string[])[1] !== 'uninstall') return call()
+      await call()
+      isRemoved = true
+
+      return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: LEFT, failed: [] }), stderr: '' }
+    })
+    await removeSetup(a.$, PATH, KEY)
+    isRemoved = false
+    isOver = !failed
+    if (failed) fails++
+    const { settings } = await a.surfaces()
+    expect([nth, failed, a.setup().phase, LEFT.map(line => settings.words().includes(line))]).toEqual([nth, failed, 'removed', [true, true]])
+  }
+  expect(fails).toBeGreaterThan(5)
+})
+
+test('a removal that worked where no notice can be shown: the card itself tells what was not put back', async () => {
+  const { open } = computer('fine')
+  const a = open('current')
+  await a.look()
+  let isShut = true
+  tap(a, async (name, call, [first]) => {
+    if (isShut && name.startsWith('state.') && (first as { key: string }).key === 'notice') throw new Error('EIO')
+    if (name !== 'process.run' || (first as string[])[1] !== 'uninstall') return call()
+    await call()
+
+    return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: LEFT, failed: [] }), stderr: '' }
+  })
+  await removeSetup(a.$, PATH, KEY)
+  isShut = false
+  const { card } = await a.surfaces()
+  expect([a.setup().phase, a.setup().notes, LEFT.map(line => card.includes(line))]).toEqual(['removed', LEFT, [true, true]])
+})
+
+for (const what of ['session.info', 'uname', 'uname, with an exit code'] as const)
+  for (const flow of ALL)
+    test(`${flow}: a computer that does not say what it is (${what}) however often it is asked is not one without a version, and can be tried again`, async () => {
+      const { is, before, act, ends } = FLOWS[flow]
+      const { open } = computer('fine')
+      const a = open(is)
+      onLinux(a)
+      await before(a)
+      let isBroken = true
+      tap(a, (name, call, [argv]) => {
+        const isAsked = what === 'session.info' ? name === what : name === 'process.run' && /uname$/.test((argv as string[])[0]!)
+        if (!isBroken || !isAsked) return call()
+
+        return what === 'uname, with an exit code' ? Promise.resolve({ exitCode: 1, stdout: '', stderr: '' }) : Promise.reject(new Error('EAGAIN'))
+      })
+      await act(a)
+      const said = await a.surfaces()
+      expect([a.setup().error, said.card.includes(t('setup.error.platform')), said.buttons]).toEqual(['download', false, ['setup:retry']])
+      isBroken = false
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect(a.setup().phase).toBe(ends)
+    })
+
+test('a computer that says what it is, and that there is no program for, still says so', async () => {
+  for (const [platform, machine] of [['linux', 'riscv64'], ['freebsd', 'amd64']]) {
+    const { open } = computer('fine')
+    const a = open('none')
+    onLinux(a)
+    tap(a, async (name, call, [argv]) => (name === 'session.info' ? { platform, isHosted: false } : name === 'process.run' && /uname$/.test((argv as string[])[0]!) ? { exitCode: 0, stdout: machine, stderr: '' } : call()))
+    await a.look()
+    expect([a.setup().error, a.w.downloads]).toEqual(['platform', 0])
+  }
+})
+
+for (const flow of ALL)
+  test(`${flow}: a store whose checks are no list of files is taken as one that has none`, async () => {
+    for (const odd of ['acme', '', 5, 0, true, false, ['acme'], [], null, { [DOWNLOADED]: 'acme', [INSTALLED]: 5 }]) {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      const { c, open } = computer('fine')
+      const a = open(is)
+      c.store.set(CHECKS, odd)
+      await before(a)
+      await act(a)
+      const at = JSON.stringify(odd)
+      expect([at, a.setup().phase, a.w.runs, a.w.downloads]).toEqual([at, ends, runs, 1])
+      const kept = c.store.get(CHECKS) as Record<string, { sha: string }>
+      expect([at, kept[DOWNLOADED]?.sha, Object.keys(kept).filter(file => !file.endsWith('.exe'))]).toEqual([at, SHA, []])
+    }
+  })
+
+/** What the core may answer that is none, though its exit code is 0. `{}` is one only where it is to say how something went: a list of changes may have none. */
+const ODD = [[], ['acme'], 5, 'acme', null, {}, { changes: 'acme', notes: [], failed: 'acme', state: 5 }, { changes: [5], notes: [], failed: [5], state: ['updated'] }, { changes: [], notes: 'acme', failed: [], state: 'updated', lines: [] }, { changes: [], notes: [], failed: null, state: 'updated', lines: 'acme' }]
+/** The core answers `verb` with `said`, and does nothing. */
+function answering(a: Window, verb: (args: string) => boolean, said: unknown) {
+  const held = { isOn: true }
+  tap(a, async (name, call, [argv]) => (held.isOn && name === 'process.run' && /project-pm-[\d.]+\.exe$/.test((argv as string[])[0]!) && verb((argv as string[]).slice(1).join(' ')) ? { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } : call()))
+
+  return held
+}
+
+for (const [flow, verb] of [['the list of a first setup', 'init --json'], ['a first setup', 'init --json'], ['a first setup', 'init --yes --json'], ['an update', 'update'], ['a removal', 'uninstall --yes --json']] as const)
+  test(`${flow}: an answer to ${verb} that makes no sense is none, and is never taken for done`, async () => {
+    for (const said of ODD.filter(one => verb !== 'init --json' || JSON.stringify(one) !== '{}')) {
+      const { is, before, act, ends } = FLOWS[flow]
+      const { open } = computer('fine')
+      const a = open(is)
+      await before(a)
+      const held = answering(a, args => args === verb, said)
+      await act(a)
+      const at = JSON.stringify(said)
+      const { card, buttons } = await a.surfaces()
+      expect([at, a.setup().phase, a.setup().error, buttons]).toEqual([at, 'failed', flow === 'a removal' ? 'remove' : 'init', ['setup:retry']])
+      if (flow === 'an update') expect([at, card.includes(t('auto.noAnswer'))]).toEqual([at, true])
+      held.isOn = false
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect([at, a.setup().phase]).toEqual([at, ends])
+    }
+  })
+
+test('on, an answer to the update that makes no sense is none, and is never taken for done', async () => {
+  for (const said of ODD) {
+    const { c, open } = computer('fine')
+    const a = open()
+    setAutoUpdate(true)
+    await a.look()
+    answering(a, args => args === 'update', said)
+    await pass(12 * MINUTE, [a])
+    const at = JSON.stringify(said)
+    const { error, tries } = (c.store.get(`autoUpdate:${KEY}`) ?? {}) as Partial<AutoUpdate>
+    expect([at, error, tries, a.setup().phase, (await a.surfaces()).card.includes(t('auto.noAnswer'))]).toEqual([at, 'init', 1, 'ready', true])
+  }
+})
+
+for (const flow of ['an update', 'a first setup', 'a removal'] as const)
+  for (const [had, before] of [['an older check of the program', { size: 7, mtimeMs: 7, sha: 'acme' }], ['a word that it is not to be trusted', null]] as const)
+    for (const [what, gone] of [['all that was kept of any file', undefined], ['what was kept of this one', {}]] as const)
+      test(`${flow}: a store that had ${had}, and that loses ${what} once it is checked, does not stop it`, async () => {
+        const { is, act, ends } = FLOWS[flow]
+        const { c, open } = computer('fine')
+        const a = open(is)
+        c.store.set(CHECKS, { ...OTHER, [DOWNLOADED]: before })
+        const lose = () => void (gone ? c.store.set(CHECKS, OTHER) : c.store.delete(CHECKS))
+        let isMarked = false
+        tap(a, async (name, call, [key]) => {
+          if (name === 'store.set' && key === CHECKS) isMarked = true
+          if (name === 'store.delete' && key === KEPT && isMarked) lose()
+
+          return call()
+        })
+        await FLOWS[flow].before(a)
+        await act(a)
+        // A first setup begins anew with the press: what the store has lost by then is got once more.
+        expect([isMarked, a.setup().phase, a.setup().error, a.w.downloads]).toEqual([true, ends, null, flow === 'a first setup' ? 2 : 1])
+      })
+
+for (const flow of ALL)
+  test(`${flow}: a download that is another file than the published one is emptied`, async () => {
+    const { is, before, act } = FLOWS[flow]
+    const { c, open } = computer('fine')
+    const a = open(is)
+    await before(a)
+    c.net = 'tampered'
+    c.store.clear()
+    await act(a)
+    expect([a.setup().error, a.files.get(DOWNLOADED)]).toEqual(['checksum', ''])
+  })
+
+test('a program that is another file by the time it is to run is emptied where the mod got it, and left where init put it', async () => {
+  for (const where of [DOWNLOADED, INSTALLED]) {
+    const { c, open } = computer('fine')
+    const a = open()
+    c.store.set(CHECKS, { [where]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
+    a.files.set(where, SWAPPED)
+    await a.look()
+    await press(a, 'setup:apply')
+    expect([where, a.setup().error, a.w.runs, a.files.get(where)]).toEqual([where, 'checksum', [], where === DOWNLOADED ? '' : SWAPPED])
+  }
+})
