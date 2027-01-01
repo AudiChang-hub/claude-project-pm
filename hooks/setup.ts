@@ -417,7 +417,9 @@ function wordOn(kept: Checked, file: string): string {
 async function keptChecks($: EngineInterface): Promise<Checked | null> {
   let kept: Checked
   try {
-    kept = ((await $.store.get(CHECKED_KEY)) ?? {}) as Checked
+    const said = await $.store.get(CHECKED_KEY)
+    // What makes no sense says nothing of any file (T-251).
+    kept = said && typeof said === 'object' && !Array.isArray(said) ? (said as Checked) : {}
   } catch {
     return null
   }

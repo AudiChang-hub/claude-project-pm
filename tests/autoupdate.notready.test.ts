@@ -1361,3 +1361,18 @@ test('a computer that says what it is, and that there is no program for, still s
     expect([a.setup().error, a.w.downloads]).toEqual(['platform', 0])
   }
 })
+
+for (const flow of ALL)
+  test(`${flow}: a store whose checks are no list of files is taken as one that has none`, async () => {
+    for (const odd of ['acme', '', 5, 0, true, false, ['acme'], [], null, { [DOWNLOADED]: 'acme', [INSTALLED]: 5 }]) {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      const { c, open } = computer('fine')
+      const a = open(is)
+      c.store.set(CHECKS, odd)
+      await before(a)
+      await act(a)
+      const at = JSON.stringify(odd)
+      expect([at, a.setup().phase, a.w.runs, a.w.downloads]).toEqual([at, ends, runs, 1])
+      expect([at, (c.store.get(CHECKS) as Record<string, { sha: string }>)[DOWNLOADED]?.sha]).toEqual([at, SHA])
+    }
+  })
