@@ -454,12 +454,10 @@ const MAX_NOT_READY = 18
 const GIVEN_UP_MS = 24 * 60 * 60_000
 /** How long the card says that a press has just looked. */
 const ASKED_MS = 60_000
-/** How many other versions are kept beside the last one asked for. */
-const MAX_OTHERS = 4
 /** What asking may come to, but for the files not being there. */
 const TROUBLES = ['offline', 'blocked', 'download', 'checksum'] as const
 type NotReady = { version: string; checks: number; nextAt: number; trouble?: SetupError }
-/** As the store has it: the last version asked for, and the others. */
+/** As the store has it: the last version asked for, and all others: one left out would be counted from nothing again. */
 type KeptNotReady = NotReady & { others?: NotReady[] }
 
 /**
@@ -467,6 +465,8 @@ type KeptNotReady = NotReady & { others?: NotReady[] }
  * as long as the store still has that. Without it GitHub would be asked at every poll.
  */
 const unsaved = new Map<string, { one: NotReady | null; over: string }>()
+/** As the module has it when it is loaded anew, which a change of the automatic update in `/config` does. */
+export const forgetUnsaved = () => unsaved.clear()
 
 /** All that the store has, the last one asked for first; what makes no sense in it is left out. */
 async function keptNotReady($: EngineInterface): Promise<NotReady[]> {
@@ -496,7 +496,7 @@ export async function notReadyOf($: EngineInterface, version: string): Promise<N
 async function keepNotReady($: EngineInterface, version: string, one: NotReady | null) {
   const others = (await keptNotReady($)).filter(each => each.version !== version)
   const [last, ...more] = one ? [one, ...others] : others
-  await (last ? $.store.set(NOT_READY_KEY, more.length ? { ...last, others: more.slice(0, MAX_OTHERS) } : last) : $.store.delete(NOT_READY_KEY)).catch(() => undefined)
+  await (last ? $.store.set(NOT_READY_KEY, more.length ? { ...last, others: more } : last) : $.store.delete(NOT_READY_KEY)).catch(() => undefined)
   const now = (await keptNotReady($)).find(each => each.version === version)
   if (asKept(now) === asKept(one)) unsaved.delete(version)
   else unsaved.set(version, { one, over: asKept(now) })
@@ -584,10 +584,9 @@ async function askRelease($: EngineInterface, places: Places): Promise<SetupErro
   return code === '404' ? 'notReady' : /^(200|30[12378])$/.test(code) ? null : 'download'
 }
 
-/** A card that waited says what stands in the way now instead; one that was put off offers the update again, and stays put off. */
+/** A card that waited says what stands in the way now instead; one that was put off stays so: an update is offered again, and a first setup says it once it is called back. */
 async function showTrouble($: EngineInterface, project: string, trouble: SetupError) {
-  const isPutOff = await read($, setup).then(s => !!s.isHidden && !!s.upgrade)
-  if (isPutOff) return endNotReady($, project)
+  if ((await read($, setup)).isHidden) return endNotReady($, project)
   await changeCard($, s => (s.project === project && s.error === 'notReady' ? { ...s, error: trouble, notReady: undefined } : s))
 }
 

@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -56,6 +56,8 @@ let isOffElsewhere = false
 /** The mod's store had the last word (options.ts), or could not be read: then nothing is downloaded. */
 let isByStore = false
 let isStoreUnread = false
+/** The store took nothing as an update was last looked for (autoUpdateRound): none is made by itself until it does. */
+let isStoreShut = false
 /** Off, and no download left (autoUpdateRound). */
 let isCleared = false
 
@@ -65,9 +67,13 @@ export function setAutoUpdate(value: unknown) {
   isOffElsewhere = false
   isByStore = false
   isCleared = false
+  isStoreShut = false
+  forgetUnsaved()
 }
 
 export const isAutoUpdateOn = () => isOn && !isOffElsewhere && !isStoreUnread
+/** Whether an update is made by itself: on, and what it has to keep of it can be kept. Else the person has the buttons, as where it is off. */
+export const isAutoUpdateAtWork = () => isAutoUpdateOn() && !isStoreShut
 
 /**
  * Whether it is on now, by what is saved: another window may have changed it since this copy was loaded. Asked before
@@ -656,11 +662,23 @@ let nextLook = 0
 
 /** Whether a card that waits for a release may leave the asking to this: on, and this version not given up on (T-206). */
 export async function isGotByItself($: EngineInterface): Promise<boolean> {
-  if (!(await isStillOn($))) return false
+  if (!(await isStillOn($)) || isStoreShut) return false
   const self = await read($, me)
   const record = self ? await recordOf($, self.projectKey) : null
 
   return !(record && record.to === (await modVersion($)) && record.tries >= MAX_TRIES)
+}
+
+/** Whether the store takes what is written. */
+async function doesStoreTake($: EngineInterface): Promise<boolean> {
+  try {
+    await $.store.set('storeProbe', true)
+    await $.store.delete('storeProbe')
+
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -672,7 +690,8 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
   isLooking = true
   try {
     const now = await $.clock.now()
-    if (now < nextLook) return
+    // One further off than any that is set was set before the clock was put back.
+    if (now < nextLook && nextLook - now <= LOOK_MS) return
     // Off as it was loaded says nothing of what is saved: while that is not known, nothing is put away.
     if (!isOn && !(await isStillOn($)) && isStoreUnread) {
       nextLook = now + SOON_MS
@@ -699,7 +718,12 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
 
       return
     }
-    const wait = await look($, self, now)
+    if (isStoreShut && !(await doesStoreTake($))) return
+    isStoreShut = false
+    const wait = await look($, self, now).catch(async err => {
+      isStoreShut = !(await doesStoreTake($))
+      throw err
+    })
     nextLook = (await $.clock.now()) + wait
     if (!isAutoUpdateOn() && !isStoreUnread) await clearAll($)
   } finally {

@@ -465,3 +465,80 @@ test('on, files waited for are asked for when they are due, though an earlier tr
   await pass(8 * MINUTE, [a])
   expect(a.w.updates).toBe(1)
 })
+
+// ── What the third acceptance found ──
+
+for (const net of ['offline', 'blocked', 'tampered'] as const)
+  test(`a first setup that was put off stays away as another window comes upon ${net === 'tampered' ? 'a file that does not match' : net}, and says so once it is called back`, async () => {
+    const { c, open } = computer()
+    const b = open('none')
+    c.store.set(KEPT, waiting(18, now))
+    await b.look()
+    await (await b.surfaces()).settings.press('setup:hide')
+    const trouble = net === 'tampered' ? 'checksum' : net
+    c.store.set(KEPT, waiting(18, now + DAY, { trouble }))
+    await pass(5 * MINUTE, [b])
+    const said = await b.surfaces()
+    expect([c.asks, said.card, said.work, said.band.includes(t('band.waiting', { n: 1 })), said.settings.has('setup:show')]).toEqual([0, '', '', false, true])
+    await said.settings.press('setup:show')
+    await pass(MINUTE, [b])
+    expect((await b.surfaces()).card).toContain(t(`setup.error.${trouble}`))
+  })
+
+test('on, with a store that takes nothing: no promise of an update by itself, Update once the files are there, and by itself again once the store takes what is written', async () => {
+  const { c, open } = computer()
+  const a = open()
+  setAutoUpdate(true)
+  c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+  await a.look()
+  c.isStoreShut = true
+  await pass(12 * MINUTE, [a])
+  let said = await a.surfaces()
+  expect([said.card.includes(t('setup.notReady.press', { version: NEW })), said.card.includes(t('setup.notReady.auto', { version: NEW }))]).toEqual([true, false])
+  await pass(DAY, [a])
+  said = await a.surfaces()
+  expect([said.buttons, said.card.includes(t('setup.notReady.daily')), said.work.includes(t('ask.notReady', { version: NEW }))]).toEqual([['setup:check', 'setup:hide'], false, true])
+  expect(c.asks).toBeLessThanOrEqual(40)
+  c.net = 'fine'
+  await said.settings.press('setup:check')
+  await pass(HOUR, [a])
+  said = await a.surfaces()
+  expect([said.buttons, said.card.includes(t('auto.soon')), said.work.includes(t('ask.update', { to: NEW })), a.w.updates]).toEqual([['setup:apply', 'setup:hide'], false, true, 0])
+  c.isStoreShut = false
+  await pass(12 * MINUTE, [a])
+  expect(a.w.updates).toBe(1)
+})
+
+test('on, with a store that takes nothing, files that come within the first hours bring Update by themselves', async () => {
+  const { c, open } = computer()
+  const a = open()
+  setAutoUpdate(true)
+  c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+  await a.look()
+  c.isStoreShut = true
+  await pass(30 * MINUTE, [a])
+  c.net = 'fine'
+  await pass(30 * MINUTE, [a])
+  expect([a.setup().phase, (await a.surfaces()).buttons]).toEqual(['ready', ['setup:apply', 'setup:hide']])
+})
+
+test('on, the clock put back by three days while it waits: it looks again, and updates', async () => {
+  const { c, open } = computer()
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  await pass(20 * MINUTE, [a])
+  expect(a.setup().error).toBe('notReady')
+  now -= 3 * DAY
+  c.net = 'fine'
+  await pass(20 * MINUTE, [a])
+  expect(a.w.updates).toBe(1)
+})
+
+test('off, seven versions waited for at once ask 18 times each in a day, and no more', async () => {
+  const { c, open } = computer()
+  const windows = ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].map(version => open('older', version))
+  for (const one of windows) one.put('setup', cardOf({ upgrade: { from: OLD, to: one.w.version }, notReady: { version: one.w.version, isGivenUp: false } }))
+  await pass(DAY, windows)
+  expect(c.asks).toBe(7 * 18)
+})

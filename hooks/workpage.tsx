@@ -25,7 +25,7 @@ import { heldWords, meterNow } from './condition'
 import { NO_SETUP } from './setup'
 import { waitOf } from './setupcard'
 import { HOLD_BELOW } from './power'
-import { isAutoUpdateOn } from './autoupdate'
+import { isAutoUpdateAtWork } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import type { PaneInputs, PaneModel } from './boardmodel'
 import { cellsOf, clipCells } from './bandwords'
@@ -528,11 +528,11 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     if (!now.upgrade) return row(t('ask.setup'), t('ask.setupText'))
     if (now.asks) return row(t('ask.updateAsk', { to }))
     // On its own, an automatic update needs no one, until it stopped to ask or did not work.
-    const state = isAutoUpdateOn() && facts.auto?.project === self.projectKey ? facts.auto.state : null
+    const state = isAutoUpdateAtWork() && facts.auto?.project === self.projectKey ? facts.auto.state : null
     if (state === 'ask') return row(t('ask.updateAsk', { to }))
     if (state === 'failed') return row(t('ask.updateFailed', { to }))
 
-    return isAutoUpdateOn() ? [] : row(t('ask.update', { to }))
+    return isAutoUpdateAtWork() ? [] : row(t('ask.update', { to }))
   }
 
   /** Where git no longer runs the push check (T-150), and the damaged data files a sound copy stood in for (T-113). */

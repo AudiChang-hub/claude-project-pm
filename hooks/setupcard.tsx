@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AutoUpdate, Me, Setup } from '../types'
 import { t } from './messages'
 import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, saidIn, withoutAsks } from './setup'
-import { MAX_TRIES, isAutoUpdateOn } from './autoupdate'
+import { MAX_TRIES, isAutoUpdateAtWork } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import type { PaneInput } from './paneparts'
 
@@ -35,7 +35,7 @@ export function waitOf(s: Setup, autoNow: AutoUpdate | null): { text: string; mo
     return { text: t(isGivenUp ? 'setup.notReady.removeGivenUp' : 'setup.notReady.remove', { version }), title: t('ask.notReadyRemove'), sub: t(isGivenUp ? 'ask.notReadyRemoveGivenUp' : 'ask.notReadyRemoveText', { version }), needsYou: true, isGivenUp }
   const own = upgrade && autoNow?.project === s.project && autoNow.to === upgrade.to ? autoNow : null
   // The automatic update gets it, unless it has given this version up (autoupdate.ts isGotByItself).
-  const isByItself = isAutoUpdateOn() && !!upgrade && !(own && own.tries >= MAX_TRIES)
+  const isByItself = isAutoUpdateAtWork() && !!upgrade && !(own && own.tries >= MAX_TRIES)
   if (!isGivenUp) return { text: t(!upgrade ? 'setup.notReady.first' : isByItself ? 'setup.notReady.auto' : 'setup.notReady.press', { version }), title: t('ask.preparing', { version }), needsYou: false, isGivenUp }
 
   return { text: t(upgrade ? 'setup.notReady.givenUp' : 'setup.notReady.givenUpFirst', { version }), ...(isByItself ? { more: t('setup.notReady.daily') } : {}), title: t('ask.notReady', { version }), sub: t('ask.notReadyText'), needsYou: !isByItself, isGivenUp }
@@ -54,7 +54,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   // Set up, it is a line of the settings page (settingspage.tsx), and no card.
   if (phase === 'unknown' || phase === 'set' || phase === 'removing') return null
   if (setupNow.isHidden && (phase === 'ready' || phase === 'fetching' || phase === 'removed')) return null
-  const isAuto = isAutoUpdateOn()
+  const isAuto = isAutoUpdateAtWork()
   const isFailed = phase === 'failed'
   // A release that is not there yet (T-206): nothing went wrong, so no red, and nothing to press before it is given up on.
   const wait = waitOf(setupNow, autoNow)
