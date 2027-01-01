@@ -367,8 +367,11 @@ export type Setup = {
   changes: string[]
   notes: string[]
   error: SetupError | null
-  /** With error 'notReady' (T-206): the version whose files GitHub does not have yet, and whether it is no longer asked for by itself. */
-  notReady?: { version: string; isGivenUp: boolean }
+  /**
+   * With error 'notReady' or 'notReadyRemove' (T-206): the version whose files GitHub does not have yet, whether it was
+   * asked for often enough, and, for a minute, when a press last looked.
+   */
+  notReady?: { version: string; isGivenUp: boolean; askedAt?: number }
   /** What init or uninstall could not do, as it says it. */
   failed: string[]
   /** The person hid the card for this session. */

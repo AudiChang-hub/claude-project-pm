@@ -23,6 +23,7 @@ import { needsButton, setAutoCompact, undoAutoCompact } from './quota'
 import { NO_METER, letOnePass } from './meter'
 import { heldWords, meterNow } from './condition'
 import { NO_SETUP } from './setup'
+import { waitOf } from './setupcard'
 import { HOLD_BELOW } from './power'
 import { isAutoUpdateOn } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
@@ -518,6 +519,9 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     if (!self || self.isScratch || isAll || now.project !== self.projectKey) return []
     const row = (title: string, sub?: string): Ask[] => [{ key: 'ask:setup', title, sub, actions: [settingsButton('ask:setup-open')] }]
     const to = now.upgrade?.to ?? ''
+    // A release whose files are not there yet did not fail (T-206): here only where nothing goes on without the person.
+    const wait = waitOf(now, facts.auto)
+    if (wait) return wait.needsYou && !now.isHidden ? row(wait.title, wait.sub) : []
     if (now.phase === 'failed') return row(now.error === 'remove' ? t('ask.removeFailed') : now.upgrade ? t('ask.updateFailed', { to }) : t('ask.setupFailed'))
     if (now.phase === 'done') return row(now.upgrade ? t('ask.updateDone', { to }) : t('ask.setupDone'))
     if (now.phase !== 'ready' || now.isHidden) return []
