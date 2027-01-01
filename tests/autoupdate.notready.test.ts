@@ -6,7 +6,7 @@ import { expect, test as kitTest } from 'claude-code/testing'
 
 import { autoUpdateRound, isGotByItself, setAutoUpdate } from '../hooks/autoupdate'
 import { setLang, t } from '../hooks/messages'
-import { NO_SETUP, checkSetup, notReadyRound } from '../hooks/setup'
+import { NO_SETUP, applySetup, checkSetup, isStillChecked, notReadyRound, removeSetup } from '../hooks/setup'
 import { Sha256 } from '../hooks/sha256'
 import type { AutoUpdate, Setup } from '../types'
 import { DAY, HOUR, KEY, MINUTE, NOW, PATH, acmeState, pretend } from './acme'
@@ -20,6 +20,8 @@ const LANGS = ['zh-TW', 'en'] as const
 
 const test = (name: string, body: () => Promise<void>) =>
   kitTest(`T-206: ${name}`, { timeoutMs: 120_000 }, async () => {
+    // The module remembers from one test to the next what it checked: from here on a store that has something says what holds.
+    await isStillChecked({ store: { get: async () => ({}) } } as never, '')
     try {
       await body()
     } finally {
@@ -29,6 +31,7 @@ const test = (name: string, body: () => Promise<void>) =>
 
 /** Goes on from one test to the next, as the module's own memory of the clock does. */
 let now = NOW
+let computers = 0
 type Net = 'notOut' | 'noAsset' | 'fine' | 'offline' | 'blocked' | 'down' | 'tampered'
 type Is = 'older' | 'none' | 'current'
 
@@ -36,7 +39,8 @@ type Is = 'older' | 'none' | 'current'
 function computer(net: Net = 'notOut') {
   now += 10 * DAY
   setLang('zh-TW')
-  const c = { net, asks: 0, store: new Map<string, unknown>(), isStoreShut: false }
+  // The time of every file: another on each computer, for the module remembers from one test to the next what it checked.
+  const c = { net, asks: 0, store: new Map<string, unknown>(), isStoreShut: false, mtimeMs: ++computers }
   const open = (is: Is = 'older', version = NEW) => {
     const files = new Map<string, string>([['C:/Windows/System32/curl.exe', 'MZ']])
     const setUpBy = (by: string) => files.set(LOG, JSON.stringify({ version: by, entries: [{ kind: 'mcp', command: [`C:\\home\\.project-pm\\bin\\project-pm-${by}.exe`, 'mcp'] }, { kind: 'prepush', project: KEY, command: `"C:/home/.project-pm/bin/project-pm-${by}.exe"` }] }))
@@ -78,8 +82,8 @@ function computer(net: Net = 'notOut') {
         exists: async (file: string) => files.has(norm(file)),
         read: async (file: string, as?: { offset: number; length: number }) => (/plugin\.json$/.test(file) ? `{"version":"${w.version}"}` : as ? { base64: btoa(textAt(file).slice(as.offset, as.offset + as.length)) } : textAt(file)),
         write: async (file: string, text: string) => void files.set(norm(file), text),
-        stat: async (file: string) => ({ kind: 'file', size: textAt(file).length, mtimeMs: 1 }),
-        list: async (folder: string) => [...files].flatMap(([name, text]) => (name.startsWith(`${norm(folder)}/`) ? [{ name: name.slice(folder.length + 1), size: text.length, mtimeMs: 1 }] : [])),
+        stat: async (file: string) => ({ kind: 'file', size: textAt(file).length, mtimeMs: c.mtimeMs }),
+        list: async (folder: string) => [...files].flatMap(([name, text]) => (name.startsWith(`${norm(folder)}/`) ? [{ name: name.slice(folder.length + 1), size: text.length, mtimeMs: c.mtimeMs }] : [])),
       },
       session: { info: async () => ({ platform: 'windows', isHosted: false }), usage: async () => ({ rateLimits: [] }) },
       http: {
@@ -271,7 +275,7 @@ for (const [name, is, isOn] of [['off', 'older', false], ['on', 'older', true], 
     // The automatic update begins nothing without its lease in the store.
     if (isOn) return
     expect([c.asks, (await a.surfaces()).buttons]).toEqual([18, ['setup:check', 'setup:hide']])
-    // Without the store a program cannot be kept as checked, so that a first setup gets no further.
+    // For a first setup that press also gets the program, which goes on without the store too: see “A store that takes nothing, at a press”.
     if (is === 'none') return
     c.net = 'fine'
     await (await a.surfaces()).settings.press('setup:check')
@@ -605,7 +609,7 @@ for (const is of ['older', 'none'] as const)
 test('a check the store will not let go of is not trusted again: the next press gets the program anew', async () => {
   const { c, open } = computer('fine')
   const a = open()
-  c.store.set(CHECKS, { [INSTALLED]: { size: PROGRAM.length, mtimeMs: 1, sha: SHA } })
+  c.store.set(CHECKS, { [INSTALLED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
   a.files.set(INSTALLED, SWAPPED)
   c.isStoreShut = true
   await a.look()
@@ -705,3 +709,240 @@ test('on, a store that stops taking anything as the download ends: the card is n
   await press(a, 'setup:apply')
   expect([a.w.updates, a.setup().phase]).toEqual([1, 'done'])
 })
+
+// ── Whatever fails while the card says that something goes on ──
+
+type Call = (...args: never[]) => Promise<unknown>
+/** Every call of the engine goes through `through`, by its name (`fs.stat`), but for what only draws. */
+function tap({ $ }: Window, through: (name: string, call: () => Promise<unknown>, args: unknown[]) => Promise<unknown>) {
+  for (const [part, calls] of Object.entries($ as unknown as Record<string, Record<string, Call>>)) {
+    if (part === 'plugin') continue
+    for (const [name, call] of Object.entries(calls)) if (typeof call === 'function' && name !== 'resolve') calls[name] = (...args) => through(`${part}.${name}`, () => call(...args), args)
+  }
+}
+
+/** The same computer with Linux on it: the system's own programs are elsewhere, and two more of them are asked. */
+function onLinux(a: Window) {
+  const { info } = a.$.session
+  const { run } = a.$.process
+  const { fetch } = a.$.http
+  a.files.set('/usr/bin/curl', 'ELF')
+  Object.assign(a.$.session, { info: async () => ({ ...(await info()), platform: 'linux' }) })
+  Object.assign(a.$.http, {
+    fetch: async (url: string, more: never) => {
+      const got = await fetch(url, more)
+
+      return { ...got, text: got.text.replace('windows-x64.exe', 'linux-x64') }
+    },
+  })
+  Object.assign(a.$.process, {
+    run: async ([program, ...args]: string[], more: never) => {
+      if (/uname$|chmod$/.test(program!)) return { exitCode: 0, stdout: 'x86_64', stderr: '' }
+
+      return run([program!.replace('/usr/bin/curl', 'curl.exe'), ...args], more)
+    },
+  })
+}
+
+/** The ways something goes on, each from a card at rest: how it gets there, the act itself, and how the card ends. */
+const FLOWS = {
+  'the list of a first setup': { is: 'none', before: async () => undefined, act: (a: Window) => a.look(), ends: 'ready', runs: RUNS.none.slice(0, 1) },
+  'a first setup': { is: 'none', before: (a: Window) => a.look(), act: (a: Window) => applySetup(a.$, PATH, KEY), ends: 'done', runs: RUNS.none },
+  'an update': { is: 'older', before: (a: Window) => a.look(), act: (a: Window) => applySetup(a.$, PATH, KEY), ends: 'done', runs: RUNS.older },
+  'a removal': { is: 'current', before: (a: Window) => a.look(), act: (a: Window) => removeSetup(a.$, PATH, KEY), ends: 'removed', runs: ['uninstall --yes --json'] },
+} as const
+type Flow = keyof typeof FLOWS
+const ALL = Object.keys(FLOWS) as Flow[]
+
+for (const [flow, system] of [...ALL.map(one => [one, 'Windows'] as const), ['the list of a first setup', 'Linux'] as const])
+  for (const how of ['answers with an error', 'throws at once'] as const)
+    test(`${flow}, on ${system}: whichever call of the engine ${how}, once, the card does not go on saying that it is at it, and can be pressed`, async () => {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      for (let nth = 0, isOver = false; !isOver; nth++) {
+        const { open } = computer('fine')
+        const a = open(is)
+        if (system === 'Linux') onLinux(a)
+        await before(a)
+        const rest = a.setup().phase
+        let count = 0
+        let failed = ''
+        let isOn = true
+        tap(a, (name, call) => {
+          if (!isOn || count++ !== nth) return call()
+          failed = name
+          if (how === 'throws at once') throw new Error('EIO')
+
+          return Promise.reject(new Error('EIO'))
+        })
+        await act(a).catch(() => undefined)
+        isOn = false
+        isOver = !failed
+        const { phase } = a.setup()
+        const at = `${nth} ${failed}`
+        if (isOver) expect([at, phase, a.w.runs, a.w.downloads]).toEqual([at, ends, runs, 1])
+        // It had not begun (the card is as it was), it did not finish, and says so, or it did all the same.
+        expect([at, [rest, 'failed', ends].includes(phase)]).toEqual([at, true])
+        // The store alone is no reason not to, nor to say that the file is another one, nor to get it twice.
+        if (/^store/.test(failed) && how === 'answers with an error') expect([at, phase, a.w.downloads]).toEqual([at, ends, 1])
+        if (phase !== 'failed') continue
+        const said = await a.surfaces()
+        expect([at, said.buttons, said.card.length > 0]).toEqual([at, ['setup:retry'], true])
+        // Once what failed answers again, the same buttons bring it to its end.
+        await press(a, 'setup:retry')
+        if (a.setup().phase === 'ready') await press(a, 'setup:apply')
+        expect([at, is === 'current' ? ['set', 'done', 'removed'].includes(a.setup().phase) : a.setup().phase]).toEqual([at, is === 'current' ? true : 'done'])
+      }
+    })
+
+test('a lookup of curl that fails is told, with a button, in all three', async () => {
+  for (const flow of ALL) {
+    const { is, before, act } = FLOWS[flow]
+    const { open } = computer('fine')
+    const a = open(is)
+    await before(a)
+    let isBroken = true
+    tap(a, (name, call, [file]) => (isBroken && name === 'fs.exists' && /curl\.exe$/.test(String(file)) ? Promise.reject(new Error('EIO')) : call()))
+    await act(a).catch(() => undefined)
+    isBroken = false
+    const said = await a.surfaces()
+    expect([flow, a.setup().phase, said.card.includes(t('setup.error.download')), said.buttons, a.w.runs.length]).toEqual([flow, 'failed', true, ['setup:retry'], flow === 'a first setup' ? 1 : 0])
+  }
+})
+
+// ── What is known of a file, where the store cannot be read, or says something else ──
+
+for (const flow of ALL)
+  test(`${flow}: a store that cannot be read any more once the program is checked changes nothing: one download, and no word of another file`, async () => {
+    for (const times of [1, Infinity]) {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      const { open } = computer('fine')
+      const a = open(is)
+      let left = 0
+      // The wait for the release is forgotten right after the program was marked as checked.
+      tap(a, (name, call, [key]) => {
+        if (name === 'store.delete' && key === KEPT) left = times
+        if (name === 'store.get' && key === CHECKS && left-- > 0) return Promise.reject(new Error('EBUSY'))
+
+        return call()
+      })
+      await before(a)
+      await act(a)
+      expect([times, a.setup().phase, a.w.runs, a.w.downloads]).toEqual([times, ends, runs, 1])
+    }
+  })
+
+test('a file another window does not trust any more is got anew, whatever this one remembers of it, also where the store then cannot be read', async () => {
+  for (const isReadable of [true, false]) {
+    const { c, open } = computer('fine')
+    const a = open('none')
+    await a.look()
+    expect(a.w.downloads).toBe(1)
+    c.store.set(CHECKS, {})
+    let looks = 0
+    tap(a, (name, call, [key]) => (name === 'store.get' && key === CHECKS && looks++ && !isReadable ? Promise.reject(new Error('EBUSY')) : call()))
+    await press(a, 'setup:apply')
+    expect([isReadable, a.setup().phase, a.w.downloads]).toEqual([isReadable, 'done', 2])
+  }
+})
+
+test('a file another window has checked anew goes by that one’s check, not by what this one remembers', async () => {
+  const { c, open } = computer('fine')
+  const a = open('none')
+  await a.look()
+  c.store.set(CHECKS, { [DOWNLOADED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: 'acme' } })
+  const before = [...a.w.runs]
+  await press(a, 'setup:apply')
+  expect([(await a.surfaces()).card.includes(t('setup.error.checksum')), a.w.runs]).toEqual([true, before])
+})
+
+const OTHER = { 'C:/data/core/auto-acme-project-pm-1.2.0.exe': { size: 5, mtimeMs: 5, sha: 'acme' } }
+for (const what of ['marked', 'forgotten'] as const)
+  test(`the other files’ checks stay as one is ${what}, also where the store cannot be read at that moment`, async () => {
+    for (const isReadable of [true, false]) {
+      const { c, open } = computer('fine')
+      const a = open()
+      c.store.set(CHECKS, { ...OTHER, ...(what === 'forgotten' ? { [INSTALLED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } } : {}) })
+      if (what === 'forgotten') a.files.set(INSTALLED, SWAPPED)
+      await a.look()
+      // The whole file is read right before it is marked, or forgotten.
+      let hasRead = false
+      tap(a, (name, call, [key]) => {
+        if (name === 'fs.read' && (key === INSTALLED || key === DOWNLOADED)) hasRead = true
+
+        return hasRead && !isReadable && name === 'store.get' && key === CHECKS ? Promise.reject(new Error('EBUSY')) : call()
+      })
+      await press(a, 'setup:apply')
+      expect([isReadable, a.setup().phase, c.store.get(CHECKS)]).toEqual([isReadable, what === 'marked' ? 'done' : 'failed', expect.objectContaining(OTHER)])
+    }
+  })
+
+test('a file that was swapped while the store gave no answer is not trusted once it does, though the store still has its check', async () => {
+  const { c, open } = computer('fine')
+  const a = open()
+  c.store.set(CHECKS, { [INSTALLED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
+  a.files.set(INSTALLED, SWAPPED)
+  await a.look()
+  let isShut = false
+  tap(a, (name, call, [file]) => {
+    if (name === 'fs.read' && file === INSTALLED) isShut = true
+
+    return isShut && /^store/.test(name) ? Promise.reject(new Error('EBUSY')) : call()
+  })
+  await press(a, 'setup:apply')
+  expect([(await a.surfaces()).card.includes(t('setup.error.checksum')), a.w.runs, a.w.downloads]).toEqual([true, [], 0])
+  tap(a, (_name, call) => {
+    isShut = false
+
+    return call()
+  })
+  expect(c.store.get(CHECKS)).toHaveProperty([INSTALLED])
+  await press(a, 'setup:retry')
+  await press(a, 'setup:apply')
+  expect([a.setup().phase, a.w.runs, a.w.downloads]).toEqual(['done', RUNS.older, 1])
+})
+
+// ── Read afresh before it is run ──
+
+test('the list of a first setup is not read from a program that was swapped since its check', async () => {
+  const { c, open } = computer('fine')
+  const a = open('none')
+  c.store.set(CHECKS, { [DOWNLOADED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
+  a.files.set(DOWNLOADED, SWAPPED)
+  await a.look()
+  const said = await a.surfaces()
+  expect([said.card.includes(t('setup.error.checksum')), said.buttons, a.w.runs, a.w.downloads]).toEqual([true, ['setup:retry'], [], 0])
+  await press(a, 'setup:retry')
+  expect([a.setup().phase, a.w.runs, a.w.downloads]).toEqual(['ready', ['init --json'], 1])
+})
+
+for (const flow of [...ALL, 'an update by itself'] as const)
+  for (const isHere of [true, false])
+    test(`${flow}, ${isHere ? 'with a program checked before' : 'with a download'}: each start of the core comes after the whole program was read, and a download is not read twice for one start`, async () => {
+      const { c, open } = computer('fine')
+      const a = open(flow === 'an update by itself' ? 'older' : FLOWS[flow].is)
+      if (isHere) {
+        c.store.set(CHECKS, { [INSTALLED]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
+        a.files.set(INSTALLED, PROGRAM)
+      }
+      let reads = 0
+      const starts: number[] = []
+      tap(a, (name, call, [first]) => {
+        if (name === 'fs.read' && (first === INSTALLED || /\/core\/(auto-.*)?project-pm-/.test(String(first)))) reads++
+        if (name === 'process.run' && /project-pm-[\d.]+\.exe$/.test((first as string[])[0]!)) {
+          starts.push(reads)
+          reads = 0
+        }
+
+        return call()
+      })
+      if (flow === 'an update by itself') {
+        setAutoUpdate(true)
+        await a.look()
+        await pass(12 * MINUTE, [a])
+      } else {
+        await FLOWS[flow].before(a)
+        await FLOWS[flow].act(a)
+      }
+      expect([starts.length, starts.every(n => n > 0)]).toEqual([flow === 'an update by itself' ? 1 : FLOWS[flow].runs.length, true])
+      if (flow === 'the list of a first setup') expect(starts).toEqual([1])
+    })
