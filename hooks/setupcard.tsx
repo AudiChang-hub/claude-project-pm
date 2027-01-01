@@ -76,6 +76,8 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   const said = saidIn(setupNow.notes).filter(line => !isFailed || !setupNow.failed.includes(line))
   const before = said.length > 1 ? said : []
   const isBesideOwn = !!own && !asks && (isFailed || phase === 'ready')
+  // Why an update that was put off could not be had (T-251), where the automatic update does not say it itself.
+  const trouble = phase === 'ready' && upgrade && !asks && !own ? setupNow.trouble : undefined
   const autoLines = (): { text: string; isBad?: boolean }[] => {
     if (!isAuto || asks || (isFailed ? !own : !upgrade || phase !== 'ready')) return []
     if (!own) return [{ text: t('auto.soon') }]
@@ -155,6 +157,11 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
           {line}
         </Text>
       ))}
+      {trouble && (
+        <Text key="setup-trouble" size="caption" color="error" wrap="wrap">
+          {t(`setup.error.${trouble}`)}
+        </Text>
+      )}
       {!isFailed && autoTexts()}
       {(phase === 'ready' || phase === 'applying') && setupNow.checked && (
         <Text key="setup-checked" size="caption" dimColor wrap="wrap">

@@ -1141,3 +1141,38 @@ for (const net of ['offline', 'blocked'] as const)
     await pass(12 * MINUTE, [a])
     expect([a.w.updates, a.setup().phase]).toEqual([1, 'done'])
   })
+
+for (const lang of LANGS)
+  for (const net of ['offline', 'blocked', 'down'] as const)
+    test(`off, an update that was put off and then is ${net}: called back, it says why, and the next press says it no more (${lang})`, async () => {
+      const { c, open } = computer()
+      const a = open()
+      c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+      await a.look()
+      setLang(lang)
+      a.put('setup', { ...a.setup(), isHidden: true })
+      c.net = net
+      await pass(12 * MINUTE, [a])
+      const why = t(net === 'down' ? 'setup.error.download' : `setup.error.${net}`)
+      // Put off, it stays so, and calls for nobody.
+      const hidden = await a.surfaces()
+      expect([hidden.card, hidden.work, hidden.settings.has('setup:show')]).toEqual(['', '', true])
+      await press(a, 'setup:show')
+      const said = await a.surfaces()
+      expect([said.card.includes(why), said.buttons]).toEqual([true, ['setup:apply', 'setup:hide']])
+      c.net = 'fine'
+      await press(a, 'setup:apply')
+      expect([a.setup().phase, a.setup().trouble, (await a.surfaces()).card.includes(why)]).toEqual(['done', undefined, false])
+    })
+
+test('on, an update that was put off and then is offline: called back, it says why', async () => {
+  const { c, open } = computer('offline')
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  await press(a, 'setup:hide')
+  await pass(12 * MINUTE, [a])
+  expect([c.asks > 0, a.setup().isHidden]).toEqual([true, true])
+  await press(a, 'setup:show')
+  expect((await a.surfaces()).card).toContain(t('setup.error.offline'))
+})

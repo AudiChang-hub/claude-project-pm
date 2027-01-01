@@ -630,9 +630,9 @@ export async function showNotReady($: EngineInterface, project: string, upgrade:
   await changeCard($, s => (s.project !== project || !(s.phase === 'ready' || s.error === 'notReady') || (s.error === 'notReady' && isSameWait(s.notReady, card.notReady)) ? s : { ...card, ...putOff(s) }))
 }
 
-/** The files are there: a card that waited for them offers the update again, to `to` where the mod is another version by now. */
-export async function endNotReady($: EngineInterface, project: string, to?: string) {
-  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: to ? { ...s.upgrade, to } : s.upgrade, ...putOff(s) } : s))
+/** The files are there, or (`trouble`) something else stands in the way: a card that waited for them offers the update again, to `to` where the mod is another version by now. */
+export async function endNotReady($: EngineInterface, project: string, to?: string, trouble?: SetupError) {
+  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: to ? { ...s.upgrade, to } : s.upgrade, ...putOff(s), ...(trouble ? { trouble } : {}) } : s))
 }
 
 const releaseUrl = (version: string) => `https://github.com/${REPO}/releases/download/v${version}`
@@ -652,9 +652,9 @@ async function askRelease($: EngineInterface, places: Places): Promise<SetupErro
   return code === '404' ? 'notReady' : /^(200|30[12378])$/.test(code) ? null : 'download'
 }
 
-/** A card that waited says what stands in the way now instead; one that was put off stays so: an update is offered again, and a first setup says it once it is called back. */
+/** A card that waited says what stands in the way now instead; one that was put off stays so: an update is offered again, and both say it once they are called back. */
 async function showTrouble($: EngineInterface, project: string, trouble: SetupError) {
-  if ((await read($, setup)).isHidden) return endNotReady($, project)
+  if ((await read($, setup)).isHidden) return endNotReady($, project, undefined, trouble)
   await changeCard($, s => (s.project === project && s.error === 'notReady' ? { ...s, error: trouble, notReady: undefined } : s))
 }
 
@@ -1169,7 +1169,7 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
 
 /** `listed`: what the card already lists for the person to agree to, who pressed all the same, and the version it is of. */
 async function applyRun($: EngineInterface, projectPath: string, projectKey: string, listed: { to?: string; lines: string[] }, upgrade?: Setup['upgrade']): Promise<void> {
-  const card = await begin($, projectKey, ({ asks: _asks, download: _download, isRemoval: _isRemoval, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
+  const card = await begin($, projectKey, ({ asks: _asks, download: _download, isRemoval: _isRemoval, trouble: _trouble, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   await seeThrough($, card, () => applySteps($, projectPath, projectKey, listed, card))
 }
 
@@ -1277,7 +1277,7 @@ export async function removeSetup($: EngineInterface, projectPath: string, proje
 
 async function removeRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
   // An update the card spoke of is not what is under way, or did not finish, from here on (T-251).
-  const card = await begin($, projectKey, ({ upgrade: _upgrade, ...s }) => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [], isRemoval: true }))
+  const card = await begin($, projectKey, ({ upgrade: _upgrade, trouble: _trouble, ...s }) => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [], isRemoval: true }))
   await seeThrough($, card, () => removeSteps($, projectPath, projectKey, card))
 }
 
