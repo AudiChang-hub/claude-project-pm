@@ -6199,6 +6199,8 @@ function coreServer(files: Files, called: string[]): Counts {
       const project = file ? JSON.parse(file) : { key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: null, isDismissed: false, ledger: [], nextId: 1 }
       if (tool === 'pm' && args.action === 'claim') project.pmId = 'local_pm'
       if (tool === 'pm' && args.action === 'release') project.pmId = null
+      // As every version of the core says it: who the PM is, which the mod asks before it claims (T-252).
+      if (tool === 'pm' && args.action === 'status') return { text: `專案「${PROJECT.split('/').at(-1)}」（${PROJECT}）\nPM：${project.pmId ?? '（沒有）'}\n工作項目：0`, isError: false }
       const text = JSON.stringify({ ...project, schema: 2, revision: (project.revision ?? 0) + 1 })
       files.set(CORE_PROJECT_FILE, text)
       files.set(PROJECT_FILE, text)
@@ -6222,7 +6224,7 @@ test('with the core, the mod registers none of its tools, the core answers them,
 
   const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
   expect(said).toBe('這個對話已擔任「Acme 商店後台」的 PM。')
-  expect(called).toEqual(['pm claim'])
+  expect(called).toEqual(['pm status', 'pm claim'])
   expect(JSON.parse(files.get(CORE_PROJECT_FILE)!).pmId).toBe('local_pm')
   // No board, ledger or report of the mod's own beside the core's (3.7).
   expect(tools).toEqual(['pm'])
@@ -6238,7 +6240,7 @@ test('with the core, the mod registers none of its tools, the core answers them,
   expect(denied.deny).toMatch(/^Agent 只能讀 ledger/)
 
   expect(String(((await $.command.run({ command: 'pm', args: 'off' } as never)) as { text?: unknown }).text)).toMatch(/卸任/)
-  expect(called).toEqual(['pm claim', 'pm release'])
+  expect(called).toEqual(['pm status', 'pm claim', 'pm release'])
   expect(JSON.parse(files.get(CORE_PROJECT_FILE)!).pmId).toBe(null)
 })
 

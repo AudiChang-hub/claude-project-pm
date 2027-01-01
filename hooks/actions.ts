@@ -2260,6 +2260,8 @@ export async function claim($: EngineInterface, handoverFrom?: string, onWait?: 
   return claiming!
 }
 let claiming: Promise<Claimed> | null = null
+/** The core's answer for a folder it finds no project for, in any version since 1.16.0 (error.notGit). */
+const NO_PROJECT = /不在 git repo|not in a git repository/
 
 async function makePm($: EngineInterface, handoverFrom?: string, onWait?: () => void): Promise<Claimed> {
   const refused = (text: string): Claimed => ({ text, isDone: false, more: [] })
@@ -2278,8 +2280,8 @@ async function makePm($: EngineInterface, handoverFrom?: string, onWait?: () => 
     }
     const { project, blocked } = await (handoverFrom ? openProject($, self!.projectKey, self!.projectName, self!.projectPath) : takeProject($, self!))
     if (blocked) return { why: blocked }
-    // It finds no project here: no Git, or git does not answer.
-    if (seat && 'refused' in seat) return { why: (await gitMissing($, folder)) ?? t('claim.noRepo') }
+    // It finds no project here (no Git, or git does not answer), which it says for the model; any other reason is said as it is (T-113).
+    if (seat && 'refused' in seat) return { why: (await gitMissing($, folder)) ?? (NO_PROJECT.test(seat.refused) ? t('claim.noRepo') : seat.refused) }
     // It does not answer, and knows whose repository this is, where the mod cannot tell.
     if (!seat && !handoverFrom && (await usesCore($)) && !isRepoKnown()) return { why: (await gitMissing($, folder)) ?? t('claim.noRepo') }
 
