@@ -357,6 +357,145 @@ if (process.env.PM_CHILD) {
       }
     })
 
+    /** Plans that say nothing: cut off, zeros after a power cut, or JSON of another shape. */
+    const torn = ['', '{bad', '\0\0\0\0', 'null', '{}', '[]', '{"from":{},"to":{}}', '{"from":[],"to":[]}', JSON.stringify({ from: { 'server.cjs': sha('s14') }, to: { 'server.cjs': sha('s15') } }), JSON.stringify({ from: { 'files.json': 1 }, to: { 'files.json': 2 } })]
+    type Stage = 'before' | 'mid' | 'after'
+    /** An update ended before its first change, with plugin.json replaced, or with the new version in place; its plan is `text`. */
+    const tornAt = (stage: Stage, text: string, change: Files = {}, lost: string[] = []) => {
+      const one = fresh()
+      const work = join(one.plugins, '.project-pm-update-abc123')
+      put(join(work, 'old'), OLD)
+      put(join(work, 'new'), NEW)
+      put(work, { 'plan.json': text, 'owner.json': '{"pid":0}' })
+      if (stage !== 'before') rmSync(join(one.root, 'turns'))
+      const moved = stage === 'before' ? [] : stage === 'mid' ? ['plugin.json'] : Object.keys(NEW).filter(name => name !== 'mcp_config.json')
+      for (const name of moved) {
+        put(one.root, { [name]: NEW[name]! })
+        rmSync(join(work, 'new', name))
+      }
+      for (const name of lost) rmSync(join(work, name), { force: true })
+      put(one.root, change)
+
+      return { ...one, work }
+    }
+
+    test('a plan that is empty or damaged: the version that is all there comes back, and nothing is said', async () => {
+      const [noOld, noNew] = ['old/plugin.json', 'new/server.cjs']
+      const cases: [Stage, string[], Files | null][] = [
+        ['before', [], null], ['before', [noOld], null], ['before', [noNew], OLD], ['before', [noOld, noNew], OLD],
+        ['mid', [], null], ['mid', [noOld], NEW], ['mid', [noNew], OLD],
+        ['after', [], NEW], ['after', [noOld], NEW], ['after', [noOld, 'old/files.json'], NEW],
+        // A list is lost too: the one in the folder is still the old version's.
+        ['mid', ['old/files.json'], NEW], ['mid', ['new/files.json'], OLD], ['mid', ['old/files.json', 'new/files.json'], OLD],
+      ]
+      for (const text of torn) {
+        for (const [stage, lost, wanted] of cases) {
+          const why = `${JSON.stringify(text)} ${stage} without ${lost.join()}`
+          const one = tornAt(stage, text, {}, lost)
+          try {
+            assert.equal(await recoverUpdate(one.root), undefined, why)
+            const now = treeOf(one.root)
+            const version = wanted ?? (now['server.cjs'] === 's15' ? NEW : OLD)
+            // Without the new version's list, what it put in place cannot be known to be ours: kept beside.
+            if (lost.includes('new/files.json')) {
+              assert.equal(now['plugin.json.yours'], 'p15', why)
+              delete now['plugin.json.yours']
+            }
+            // Nor, without the old version's, what it alone had.
+            if (lost.includes('old/files.json') && stage === 'after') delete now['gone/old.txt']
+            assert.deepEqual(now, sorted({ ...version, ...MINE }), why)
+            if (!lost.includes('old/files.json') || stage === 'mid' && lost.length === 1) assert.deepEqual(readdirSync(one.plugins), ['project-pm'], why)
+            // Whatever is kept is not acted on again, nor is it said later.
+            put(one.root, { 'server.cjs': 'my own' })
+            assert.equal(await recoverUpdate(one.root), undefined, why)
+            assert.equal(treeOf(one.root)['server.cjs'], 'my own', why)
+          } finally {
+            one.done()
+          }
+        }
+      }
+    })
+
+    test('a plan that is empty or damaged, and neither version can be shown to be whole: said each time, and everything stays', async () => {
+      const cases: [string[], Files][] = [
+        [['old/plugin.json', 'new/server.cjs'], {}],
+        [['old/files.json', 'new/files.json'], { 'files.json': '' }],
+        // Another version's list, and not all of its files.
+        [[], { 'files.json': withList('1.16.0', { 'plugin.json': 'p16', 'server.cjs': 's16' })['files.json']! }],
+      ]
+      for (const text of torn) {
+        for (const [lost, change] of cases) {
+          const one = tornAt('mid', text, change, lost)
+          try {
+            const before = treeOf(one.plugins)
+            for (let n = 0; n < 2; n++) assert.deepEqual(await recoverUpdate(one.root), { broken: true }, `${JSON.stringify(text)} ${lost.join()}`)
+            assert.deepEqual(treeOf(one.plugins), before)
+          } finally {
+            one.done()
+          }
+        }
+      }
+    })
+
+    test('a plan that is empty or damaged, and a file the person changed: it is kept beside a whole version', async () => {
+      for (const stage of ['before', 'mid', 'after'] as const) {
+        const one = tornAt(stage, '', { 'server.cjs': 'my own' })
+        try {
+          assert.equal(await recoverUpdate(one.root), undefined, stage)
+          const { 'server.cjs.yours': kept, ...now } = treeOf(one.root)
+          assert.equal(kept, 'my own', stage)
+          assert.deepEqual(now, sorted({ ...(now['server.cjs'] === 's15' ? NEW : OLD), ...MINE }), stage)
+          assert.deepEqual(readdirSync(one.plugins), ['project-pm'], stage)
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('a plan that is empty or damaged: a copy in old/ that is no version\'s is kept, and nothing acts on it', async () => {
+      for (const stage of ['before', 'mid', 'after'] as const) {
+        const one = tornAt(stage, '')
+        try {
+          put(join(one.work, 'old'), { 'server.cjs': 'my own' })
+          assert.equal(await recoverUpdate(one.root), undefined, stage)
+          assert.deepEqual(treeOf(one.root), sorted({ ...NEW, ...MINE }), stage)
+          assert.equal(treeOf(one.work)['old/server.cjs'], 'my own', stage)
+          assert.deepEqual(readdirSync(one.work), ['old'], stage)
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('a plan that is empty or damaged, and putting it right ends at any step: the next start does it', async () => {
+      for (const [stage, lost] of [['before', []], ['mid', []], ['mid', ['new/server.cjs']], ['after', []]] as [Stage, string[]][]) {
+        for (let at = 1; ; at++) {
+          const one = tornAt(stage, '', {}, lost)
+          try {
+            const wasKilled = killedAt('recover', one.root, at)
+            canStart(one.root, `${stage}/${at}`)
+            assert.equal(await recoverUpdate(one.root), undefined, `${stage}/${at}`)
+            isWhole(one.plugins, one.root, `${stage}/${at}`)
+            if (!wasKilled) break
+          } finally {
+            one.done()
+          }
+        }
+      }
+    })
+
+    test('a plan that is empty or damaged, and another whole version put there since: that one stays', async () => {
+      const other = withList('1.16.0', { 'plugin.json': 'p16', 'mcp_config.json': 'm', 'server.cjs': 's16', 'skills/a/SKILL.md': 'a16' })
+      const one = tornAt('mid', '', other)
+      try {
+        assert.equal(await recoverUpdate(one.root), undefined)
+        assert.deepEqual(treeOf(one.root), sorted({ ...other, ...MINE }))
+        assert.deepEqual(readdirSync(one.plugins), ['project-pm'])
+      } finally {
+        one.done()
+      }
+    })
+
     test('with no plan at all, what an update left before its first change is still cleared', async () => {
       const one = fresh()
       try {

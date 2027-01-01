@@ -103,7 +103,9 @@ export async function replaceFolder(root: string, files: Map<string, Buffer>, re
   if (!ours) throw new Stop(ct('antigravity.updateUnknown', { path: root, fix: fix(root) }))
   const shipped = new Map(Object.entries(ours.files))
   const changed = [...before].filter(([name, hash]) => shipped.has(name) && shipped.get(name) !== hash).map(([name]) => name)
-  const extra = [...before.keys()].filter(name => !shipped.has(name) && name !== LIST)
+  // Not in the list, but just what the new version has there: an update that was ended left it, or it is the same anyway.
+  const isSame = (name: string) => files.has(name) && sha(files.get(name)!) === before.get(name)
+  const extra = [...before.keys()].filter(name => !shipped.has(name) && name !== LIST && !isSame(name))
   const lower = [...files.keys()].map(name => name.toLowerCase())
   // Where one of theirs is a file and one of the new version's a folder of that name, or the other way round, too.
   const clash = extra.filter(name => lower.some(mine => mine === name.toLowerCase() || mine.startsWith(`${name.toLowerCase()}/`) || name.toLowerCase().startsWith(`${mine}/`)))
@@ -233,7 +235,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
         return say(ct('antigravity.updateLater', { version }))
       }
       if (action !== 'check' && action !== 'install') return say(ct('antigravity.updateNeedsVersion'), true)
-      const half = action === 'check' ? await unfinished(ctx.env).catch(() => '') : ''
+      const half = await unfinished(ctx.env).catch(() => '')
       if (half) return say(half, true)
       const choice = await readChoice(ctx)
       const today = new Date(ctx.now()).toISOString().slice(0, 10)

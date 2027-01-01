@@ -378,6 +378,83 @@ describe('the plugin\'s update', () => {
     assert.match(out.text, /neither .*complete/)
   })
 
+  /** As `leaveBroken`, with both copies there but for `lost`, and a plan that says nothing. */
+  const leaveTorn = (text: string, lost: string[] = []) => {
+    const work = join(plugins, '.project-pm-update-abc123')
+    put(withList('1.14.0', filesOf('1.14.0', { 'old.txt': 'old' })), join(work, 'old'))
+    put(withList('1.15.0', filesOf('1.15.0', { 'skills/pm/SKILL.md': '# pm\n' })), join(work, 'new'))
+    put({ 'plan.json': text, 'owner.json': '{"pid":0}' }, work)
+    for (const name of ['plugin.json', 'skills/pm/SKILL.md']) {
+      put({ [name]: readFileSync(join(work, 'new', name), 'utf8') })
+      rmSync(join(work, 'new', name))
+    }
+    for (const name of lost) rmSync(join(work, name))
+  }
+  const again = () => {
+    rmSync(plugins, { recursive: true })
+    put(withList('1.14.0', filesOf('1.14.0', { 'old.txt': 'old' })))
+  }
+
+  test('half of each version and a damaged plan: a check, taking the role and an install all say so, in both languages (T-202)', async () => {
+    const zh = world('zh-TW')
+    try {
+      for (const text of ['', '{bad', '{}']) {
+        for (const version of ['1.14.0', '1.15.0']) {
+          again()
+          release(version)
+          leaveTorn(text, ['old/plugin.json', 'new/server.cjs'])
+          const before = treeOf(plugins)
+          for (const [one, wanted] of [[w, /neither the old version nor the new one is complete.*installer/], [zh, /舊版和新版都湊不完整.*安裝程式/]] as const) {
+            const tool = updateTool({ root, fetch: get })
+            const ctx = () => one.ctx('antigravity-client:1')
+            await on('win32', async () => {
+              const said = [await tool.news(ctx())]
+              for (const input of [{ action: 'check' }, { action: 'check', asked: true }, { action: 'install', version }]) {
+                const out = await tool(ctx(), input)
+                assert.equal(out.isError, true, `${text} ${version} ${input.action}: ${out.text}`)
+                said.push(out.text)
+              }
+              for (const line of said) {
+                assert.match(line, wanted, `${text} ${version}`)
+                assert.doesNotMatch(line, /latest version|were changed|最新版 v|被改過/)
+              }
+            })
+          }
+          assert.deepEqual(treeOf(plugins), before)
+        }
+      }
+    } finally {
+      zh.done()
+    }
+  })
+
+  test('a damaged plan with one version all there: it is back whole, and the update then goes on as ever (T-202)', async () => {
+    for (const lost of [[], ['old/plugin.json'], ['new/server.cjs'], ['new/files.json']]) {
+      again()
+      release('1.15.0', withList('1.15.0', filesOf('1.15.0', { 'skills/pm/SKILL.md': '# pm\n' })))
+      leaveTorn('', lost)
+      const out = await update({ action: 'install', version: '1.15.0' })
+      assert.equal(out.isError, false, `${lost.join()}: ${out.text}`)
+      // Without the new version's list, what it put in place cannot be known to be ours: kept beside.
+      const beside: Files = lost.includes('new/files.json') ? { 'plugin.json.yours': filesOf('1.15.0')['plugin.json']! } : {}
+      assert.deepEqual(treeOf(root), Object.fromEntries(Object.entries({ ...withList('1.15.0', filesOf('1.15.0', { 'skills/pm/SKILL.md': '# pm\n' })), ...beside }).sort()), lost.join())
+      assert.deepEqual(readdirSync(plugins), ['project-pm'], lost.join())
+    }
+  })
+
+  test('a whole version and a damaged plan beside it: nothing of it is said (T-202)', async () => {
+    for (const text of ['', '{bad', '{}']) {
+      again()
+      const work = join(plugins, '.project-pm-update-abc123')
+      put({ 'plan.json': text, 'owner.json': '{"pid":0}', 'new/server.cjs': '// 1.15', 'old/server.cjs': '// 1.14.0\n' }, work)
+      release('1.14.0')
+      const out = await update({ action: 'check', asked: true })
+      assert.equal(out.isError, false, out.text)
+      assert.match(out.text, /latest version, v1\.14\.0/)
+      isUntouched()
+    }
+  })
+
   test('with automatic updates, a yes to a version that is no longer the latest leaves nothing noted (T-208)', async () => {
     const tool = updateTool({ root, fetch: get })
     await update({ action: 'auto_on' })
