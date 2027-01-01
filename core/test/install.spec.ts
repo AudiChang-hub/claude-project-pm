@@ -732,15 +732,16 @@ for (const lang of LANGS) {
      * init while another program is at the hooks too: `at` runs once, right before init gives the file `from` (null: any)
      * the name `to`, by whichever call. `hasLinks`: whether a file may have two names there, as it may not on FAT.
      */
-    const withAnother = async (from: string | null, to: string, at: () => void, { hasLinks = true, before = async () => {} }: { hasLinks?: boolean; before?: () => Promise<void> } = {}) => {
+    const withAnother = async (from: string | null, to: string, at: () => void, { hasLinks = true, before = async () => {}, nth = 1 }: { hasLinks?: boolean; before?: () => Promise<void>; nth?: number } = {}) => {
       let isDone = false
+      let times = 0
       const restore = patchFs(fsp => {
         for (const name of ['rename', 'link', 'copyFile', 'symlink'] as const) {
           const real = fsp[name] as unknown as (...args: unknown[]) => Promise<unknown>
           Object.assign(fsp, {
             [name]: async (...args: unknown[]) => {
               if (name === 'link' && !hasLinks) throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' })
-              if (!isDone && args[1] === to && (from === null || args[0] === from)) {
+              if (!isDone && args[1] === to && args[0] !== to && (from === null || args[0] === from) && ++times === nth) {
                 isDone = true
                 at()
               }
@@ -913,21 +914,26 @@ for (const lang of LANGS) {
       }
     }
 
-    for (const how of ['written', 'renamed'] as const) {
-      test(`an update does not write over a hook that takes the place of init's while it works (${how}, T-127)`, async () => {
-        await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
-        // Read for the list, for the way back, and right before it is changed.
-        const out = await afterRead(3, takesPlace(how), () => init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say))
-        assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
-        assert.ok(out.failed[0]!.includes(ct('init.hookAppeared', { file: hookFile() })), out.failed.join('\n'))
-        // This run changed nothing there, so there is nothing of it to put back.
-        assert.equal(out.failed.at(-1), ct('init.rolledBack'))
-        assert.deepEqual(hookNames(), ['pre-push'])
-        // Done as said: both run.
-        assert.deepEqual((await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)).failed, [])
-        assert.equal(readFileSync(localHook(), 'utf8'), secondHook)
-      })
+    // On Windows an update first puts the text the hook has in its place, to learn whether it can be replaced (T-257): each
+    // of these is tried in the middle of that, and in the middle of the update proper.
+    const turns = process.platform === 'win32' ? [1, 2] : [1]
+    for (const turn of turns)
+      for (const how of ['written', 'renamed'] as const)
+        test(`an update does not write over a hook that takes the place of init's while it works (${how}, ${turn}, T-127)`, async () => {
+          await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+          // Read for the list, for the way back, and right before it is changed; on Windows twice more, before the way back.
+          const out = await afterRead(turns.length === 1 ? 3 : turn === 1 ? 2 : 5, takesPlace(how), () => init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say))
+          assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
+          assert.ok(out.failed[0]!.includes(ct('init.hookAppeared', { file: hookFile() })), out.failed.join('\n'))
+          // This run changed nothing there, so there is nothing of it to put back.
+          assert.equal(out.failed.at(-1), ct('init.rolledBack'))
+          assert.deepEqual(hookNames(), ['pre-push'])
+          // Done as said: both run.
+          assert.deepEqual((await init(ref, ie({ self: [newer()] }), { yes: true, ci: false }, say)).failed, [])
+          assert.equal(readFileSync(localHook(), 'utf8'), secondHook)
+        })
 
+    for (const how of ['written', 'renamed'] as const) {
       test(`nor does the way back from an update that failed (${how}, T-127)`, async () => {
         await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
         const was = readFileSync(hookFile(), 'utf8')
@@ -944,15 +950,15 @@ for (const lang of LANGS) {
       })
     }
 
-    for (const hasLinks of [true, false]) {
-      test(`nor over one that comes right as init's new one is to take its name (T-127${hasLinks ? '' : ', where a file has one name only'})`, async () => {
-        await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
-        const out = await withAnother(null, hookFile(), () => write(hookFile(), secondHook), { hasLinks })
-        assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
-        assert.ok(out.failed[0]!.includes(ct('init.hookAppeared', { file: hookFile() })), out.failed.join('\n'))
-        assert.deepEqual(hookNames(), ['pre-push'])
-      })
-    }
+    for (const nth of turns)
+      for (const hasLinks of [true, false])
+        test(`nor over one that comes right as init's new one is to take its name (${nth}, T-127${hasLinks ? '' : ', where a file has one name only'})`, async () => {
+          await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
+          const out = await withAnother(null, hookFile(), () => write(hookFile(), secondHook), { hasLinks, nth })
+          assert.equal(readFileSync(hookFile(), 'utf8'), secondHook)
+          assert.ok(out.failed[0]!.includes(ct('init.hookAppeared', { file: hookFile() })), out.failed.join('\n'))
+          assert.deepEqual(hookNames(), ['pre-push'])
+        })
 
     test('an update has its new hook written before it takes the older one\'s place in one step, so that a push never finds none (T-125, T-257)', async () => {
       await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
@@ -968,8 +974,8 @@ for (const lang of LANGS) {
             return remove(file)
           },
           rename: async (from: string, to: string) => {
-            if (from === hookFile()) gone.push(from)
-            if (to === hookFile()) ready.push(hookNames().some(name => readFileSync(join(w.repo, '.git', 'hooks', name), 'utf8').includes(shCommand([newer()]))))
+            if (from === hookFile() && to !== from) gone.push(from)
+            if (to === hookFile() && to !== from) ready.push(hookNames().some(name => readFileSync(join(w.repo, '.git', 'hooks', name), 'utf8').includes(shCommand([newer()]))))
 
             return rename(from, to)
           },
@@ -980,7 +986,7 @@ for (const lang of LANGS) {
       } finally {
         restore()
       }
-      assert.deepEqual([ready, gone], [[true], []])
+      assert.deepEqual([ready, gone], [turns.length === 1 ? [true] : [false, true], []])
       assert.deepEqual(hookNames(), ['pre-push'])
     })
 

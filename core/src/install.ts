@@ -573,7 +573,8 @@ async function rewriteHook(file: string, was: string, text: string, run: Install
 
 /**
  * Why init's hook cannot be replaced now, or null (T-257): found out before anything else is changed, by putting the text
- * it has in its place. One that is not init's, or changes meanwhile, is for the run itself to tell.
+ * it has in its place. One that is not init's is for the run itself to tell. On Windows alone: nowhere else is a file that is
+ * in use in the way.
  */
 async function hookInTheWay(changes: Change[], ie: InstallEnv): Promise<Error | null> {
   for (const change of changes) {
@@ -584,7 +585,8 @@ async function hookInTheWay(changes: Change[], ie: InstallEnv): Promise<Error | 
     try {
       await rewriteHook(change.file, text, text, ie.run)
     } catch (err) {
-      if (!(err instanceof OtherHookError || err instanceof HookGoneError)) return err as Error
+      // Deleted this very moment: the run puts one in.
+      if (!(err instanceof HookGoneError)) return err instanceof OtherHookError ? new Error(ct('init.hookAppeared', { file: change.file })) : (err as Error)
     }
   }
 
@@ -1889,7 +1891,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
   const isReinstall = log.entries.some(e => e.project === ref.key)
-  const inTheWay = isReinstall ? await hookInTheWay(changes, ie) : null
+  const inTheWay = isReinstall && process.platform === 'win32' ? await hookInTheWay(changes, ie) : null
   if (inTheWay) {
     say(inTheWay.message)
 

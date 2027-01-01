@@ -336,7 +336,7 @@ for (const lang of LANGS) {
         Object.assign(fsp, {
           rename: async (from: string, to: string) => {
             // The first puts the text it has in its place, before anything is changed.
-            if (to === hook() && from !== to && ++times === 2) {
+            if (to === hook() && from !== to && ++times === (process.platform === 'win32' ? 2 : 1)) {
               unlinkSync(hook())
               throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
             }
