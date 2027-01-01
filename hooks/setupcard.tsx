@@ -83,7 +83,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
     if (!own) return [{ text: t('auto.soon') }]
     const more = (before.length ? notesOf(own.lines.filter(line => !isFailed || !setupNow.failed.includes(line)), before) : own.lines).map(text => ({ text }))
     if (own.state === 'downloading') return [{ text: t('setup.downloading', { version: own.to, mb: megabytes(own.bytes) }) }, ...more]
-    if (own.state === 'waiting') return [{ text: t(own.isHeld ? 'auto.held' : 'auto.waiting') }, ...more]
+    if (own.state === 'waiting') return [{ text: t(own.isPassing ? 'auto.passing' : own.isHeld ? 'auto.held' : 'auto.waiting') }, ...more]
     if (isApplying) return [{ text: t('setup.upgrading') }, ...more]
     if (own.state === 'ask') return [{ text: t('auto.askFirst'), isBad: true }, ...more]
     // It ran, and the project is older all the same (autoupdate.ts isStillOlder).

@@ -1360,7 +1360,8 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
     }
     // A record that cannot be read holds an automatic update up, not the person's own; the core says so only once there is
     // nothing to ask about. Another window at the settings is no such thing: nothing was looked at yet.
-    if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', lines)
+    // Nor is a push that runs (T-257): what to do about that is in the notes.
+    if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', isLocked ? [...lines, ...texts(first.out?.notes)] : lines)
     if (isUpdated) news = texts(first.out?.notes)
   } else {
     // A first setup writes over what the person changed of what every project shares (T-141): looked at once more, as the

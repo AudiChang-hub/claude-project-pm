@@ -8,6 +8,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { isAutoUpdateOn, setAutoUpdate } from '../hooks/autoupdate'
 import { keyFile, projectKey } from '../hooks/sessions'
 import { sumsByHost } from '../hooks/setup'
+import { t } from '../hooks/messages'
 import { Sha256 } from '../hooks/sha256'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -63,6 +64,8 @@ type World = {
   curl?: (url: string) => Promise<string>
   /** The `autoUpdate` row of `/config` as another window left it; undefined: the engine does not list it. */
   option?: boolean
+  /** Done each time the list of chats is asked for. */
+  onList?: () => void
   /** How many times a program was read, to be checked (T-138): in the tests it is one piece. */
   reads: number
   /** The hooks folder git says it uses (T-143); null or left out: git gives no answer. What it was asked is in `gits`. */
@@ -229,6 +232,7 @@ function world(on: On, given: Partial<World> = {}): World {
     const text = (said: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: said }], isError } })
     if (e.server === 'project-pm') return text('not connected', true)
     if (e.tool === 'get_session') return text(JSON.stringify({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT }))
+    if (e.tool === 'list_sessions') w.onList?.()
     if (e.tool === 'list_sessions') return w.isAppAway ? text('not connected', true) : text(JSON.stringify(w.sessions))
     if (e.tool === 'list_events') return text('[assistant] Done.\n[result] done (success), 1 turns')
 
@@ -754,6 +758,73 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // ── What the acceptance of T-257 found ──
+
+  for (const how of ['in another window', 'here']) {
+    test(`T-257: off ${how} and on again in a later turn, it waits for that turn to end, as its card says`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { option: true, sessions: inTurn() })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      const turn = async (isOn: boolean) => (how === 'here' ? void (await $.command.run({ command: 'pm', args: `auto-update ${isOn ? 'on' : 'off'}` } as never)) : void (w.option = isOn))
+      await pass(clock, MINUTE)
+      await turn(false)
+      await $.turn.complete(ended)
+      await pass(clock, MINUTE)
+      await turn(true)
+      await pass(clock, 12 * MINUTE)
+      expect([updates(w), await isShown(ui, words.waiting)]).toEqual([0, true])
+      w.sessions = [row('local_a')]
+      await $.turn.complete(ended)
+      await pass(clock, MINUTE)
+      expect(updates(w)).toBe(1)
+      await ui.unmount()
+    })
+  }
+
+  test('T-257: a push that holds the core up is no try and no news: every few minutes for an hour, then once an hour', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: a push is running'], notes: ['Acme: wait for it'], isLocked: true }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 4 * MINUTE)
+    expect(updates(w)).toBe(2)
+    expect([await isShown(ui, t('auto.passing')), await isShown(ui, 'Acme: a push is running'), await isShown(ui, 'Acme: wait for it'), await isShown(ui, t('auto.held')), w.toasts]).toEqual([true, true, true, false, []])
+    await pass(clock, HOUR)
+    const inFirstHour = updates(w)
+    await pass(clock, 6 * HOUR)
+    const later = updates(w) - inFirstHour
+    expect([inFirstHour >= 10 && inFirstHour <= 15, later >= 4 && later <= 6, w.toasts]).toEqual([true, true, []])
+    w.core = undefined
+    await pass(clock, HOUR + 6 * MINUTE)
+    expect([updates(w) - inFirstHour - later, w.toasts.length]).toEqual([1, 1])
+    await ui.unmount()
+  })
+
+  test('T-257: another window at the setup is waited for, and nobody is told to press or to see to it', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: wait, then try again'], notes: [], isLocked: true }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect([await isShown(ui, t('auto.passing')), await isShown(ui, t('auto.otherWindow')), await isShown(ui, 'Acme: wait, then try again'), await isShown(ui, t('auto.held'))]).toEqual([true, true, false, false])
+    await ui.unmount()
+  })
+
+  test('T-257: a program changed while the last look before it runs goes on is not run', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, sessions: inTurn() })
+    await $.session.start(START)
+    await pass(clock, MINUTE)
+    expect(w.files.get(OWN)).toBe(PROGRAM)
+    // Changed as the list of chats is asked for, which is after the program was looked for and before it is run.
+    w.onList = () => void w.files.set(OWN, `X${PROGRAM.slice(1)}`)
+    w.sessions = [row('local_a')]
+    await $.turn.complete(ended)
+    await pass(clock, MINUTE)
+    expect([updates(w), w.files.get(OWN) === PROGRAM]).toEqual([0, false])
+  })
 
   test('T-174: turned off in another window as the download begins: it is not gone on with', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })

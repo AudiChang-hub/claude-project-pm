@@ -66,6 +66,8 @@ export function setAutoUpdate(value: unknown) {
   isByStore = false
   isCleared = false
   isStoreShut = false
+  // On again, it waits for the turn that goes on then, as the card says (T-257).
+  if (!isOn) readyAt = null
   forgetUnsaved()
 }
 
@@ -413,8 +415,8 @@ async function follow($: EngineInterface, project: string, version: string, held
   await show($, null)
 }
 
-/** Which records the core could not read, and until when it is not asked again: it is the same each time. */
-let stuck: { project: string; to: string; lines: string[]; until: number } | null = null
+/** What holds the core up that it says what to do about, since when, and until when it is not asked again: it is the same each time. */
+let stuck: { project: string; to: string; lines: string[]; isPassing: boolean; since: number; until: number } | null = null
 /** The update the core last said it could not do now, as another one is under way: once may be chance, then it is asked less often (T-138). */
 let heldUp: string | null = null
 
@@ -509,6 +511,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (busyPhases.has(card.phase)) return 0
   /** Turned off meanwhile, in another window: nothing more is begun, and nothing is said of it. */
   const turnedOff = async () => {
+    readyAt = null
     await show($, null)
 
     return LOOK_MS
@@ -561,8 +564,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
   // ── Once this chat's turn has ended ──
   /** `lines`: what holds it up, where that is not the turn. */
-  const waits = async (lines: string[] = []) => {
-    await show($, { ...base, state: 'waiting', at: 0, lines: [...lines, ...base.lines], ...(lines.length ? { isHeld: true as const } : {}) })
+  const waits = async (lines: string[] = [], isPassing = false) => {
+    await show($, { ...base, state: 'waiting', at: 0, lines: [...lines, ...base.lines], ...(lines.length ? { isHeld: true as const } : {}), ...(isPassing ? { isPassing: true as const } : {}) })
 
     return 0
   }
@@ -573,7 +576,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (turnsEnded === readyAt && (await isInTurn($, self, now))) return waits()
   // The same answer would cost reading 100 MB, and a start of the core, each time.
   if (stuck?.project === project && stuck.to === to && now < stuck.until && stuck.until - now <= STUCK_MS) {
-    await waits(stuck.lines)
+    await waits(stuck.lines, stuck.isPassing)
 
     return LOOK_MS
   }
@@ -636,10 +639,14 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
     if (goesOn) await $.store.set(recordKey(project), goesOn)
     else await $.store.delete(recordKey(project))
     // With what to do about it: a record that cannot be read stays so until someone sees to it. Once may be chance.
-    const all = [...lines, ...notes]
+    // What ends by itself: another window at the setup, which has nothing to do said of it, or a push that runs (T-257).
+    const isPassing = out.isLocked === true
+    const all = isPassing && !notes.length ? [t('auto.otherWindow')] : [...lines, ...notes]
     const isSame = notes.length > 0 && stuck?.project === project && stuck.to === to && JSON.stringify(stuck.lines) === JSON.stringify(all)
-    stuck = notes.length ? { project, to, lines: all, until: isSame ? now + STUCK_MS : 0 } : null
-    await waits(all)
+    const since = isSame ? stuck!.since : now
+    // A push is over in minutes: looked at every LOOK_MS for an hour, and then as seldom as the rest.
+    stuck = notes.length ? { project, to, lines: all, isPassing, since, until: isSame && (!isPassing || now - since >= STUCK_MS) ? now + STUCK_MS : 0 } : null
+    await waits(all, isPassing)
 
     return isHeldUpAgain ? LOOK_MS : SOON_MS
   }
@@ -711,6 +718,7 @@ export async function autoUpdateRound($: EngineInterface): Promise<void> {
     if (!(await isStillOn($))) {
       // Not known, for now: nothing is begun, and nothing put away.
       if (isStoreUnread) return void (nextLook = now + SOON_MS)
+      readyAt = null
       await show($, null)
       await clearAll($)
 

@@ -402,8 +402,8 @@ export type Setup = {
 }
 
 /**
- * An automatic update of this session's project (T-125, hooks/autoupdate.ts): downloading; waiting (checked, until the
- * project is idle: `lines` say who is at work); applying; ask (the person has to agree to `lines` first); failed.
+ * An automatic update of this session's project (T-125, hooks/autoupdate.ts): downloading; waiting (checked, until this
+ * chat's turn has ended, or what `lines` say is over); applying; ask (the person has to agree to `lines` first); failed.
  * applying, ask and failed are kept in the mod's store, for every window.
  */
 export type AutoUpdate = {
@@ -413,6 +413,8 @@ export type AutoUpdate = {
   state: 'downloading' | 'waiting' | 'applying' | 'ask' | 'failed'
   /** `waiting` for what `lines` say (a record that cannot be read, say), and not for this chat's turn to end. */
   isHeld?: true
+  /** `isHeld` by what ends by itself (another window at the setup, a push that runs): nobody has to see to it. */
+  isPassing?: true
   /** When it began, ms. */
   at: number
   /** Why it failed; null for one that ran while the project is older by the log all the same: it is not run again for this version. */
