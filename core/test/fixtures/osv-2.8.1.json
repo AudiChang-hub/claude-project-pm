@@ -1211,5 +1211,133 @@
    ]
   },
   "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ ::error::x/requirements.txt file and found 1 package\nScanned /@DIR@/::stop-commands::x/package-lock.json file and found 1 package\nScanned /@DIR@/\r::error::y/package-lock.json file and found 1 package\nEnd status: 23 dirs visited, 55 inodes visited, 3 Extract calls, 3.935181ms elapsed, 3.935677ms wall time\n"
+ },
+ "a comment that ends in a backslash, before a package": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 1.635357ms elapsed, 1.635859ms wall time\n"
+ },
+ "lines that end in a carriage return alone": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nScanned /@DIR@/api/requirements.txt file and found 0 packages\nEnd status: 19 dirs visited, 49 inodes visited, 2 Extract calls, 7.071011ms elapsed, 7.071255ms wall time\n"
+ },
+ "a comment in the middle of a continued line": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 1.656635ms elapsed, 1.656816ms wall time\n"
+ },
+ "a continued line with its hashes": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 1.280447ms elapsed, 1.280822ms wall time\n"
+ },
+ "two npm names that differ in a sign only": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "object-assign",
+        "version": "4.1.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/object-assign@4.1.0?source=PUBLIC_REGISTRY"
+       }
+      },
+      {
+       "package": {
+        "name": "object.assign",
+        "version": "4.1.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/object.assign@4.1.0?source=PUBLIC_REGISTRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 1.691398ms elapsed, 1.691694ms wall time\n"
  }
 }

@@ -157,6 +157,25 @@ export const cases = (): Record<string, Case> => ({
     state: 'fail',
     says: ['q"u\'o', '%0A::error::x', '$(touch PWNED)', '`touch PWNED`', 'a|b', 'c: d, e', '<b>%s', ' ::stop-commands::x'].flatMap(name => [unread(`${name}/package-lock.json`), empty(`${name}/requirements.txt`)]).concat(empty('n Error running x extractor: y/package-lock.json')),
   },
+  // Read as pip reads it (pip/_internal/req/req_file.py): no package goes without a word.
+  'a comment that ends in a backslash, before a package': {
+    files: { 'requirements.txt': `${SIX}# tools live in C:\\acme\\\nacme-kit @ git+https://github.com/acme/kit.git\n` },
+    state: 'partly',
+    says: [passed(1), `\n- requirements.txt: ${count(1)} ${loose('acme-kit @ git+https://github.com/acme/kit.git')}\n`],
+  },
+  'lines that end in a carriage return alone': {
+    files: { 'requirements.txt': SIX, 'api/requirements.txt': '# Acme\rsix==1.17.0\racme-kit @ git+https://github.com/acme/kit.git\r' },
+    state: 'partly',
+    says: [passed(1), `\n- api/requirements.txt: ${count(1)} ${loose('acme-kit @ git+https://github.com/acme/kit.git')}\n`, `\n- requirements.txt: ${count(1)}\n`],
+  },
+  'a comment in the middle of a continued line': {
+    files: { 'requirements.txt': 'six==1.17.0 \\\n# pinned \\\nacme-kit @ git+https://github.com/acme/kit.git\n' },
+    state: 'partly',
+    says: [passed(1), `\n- requirements.txt: ${count(1)} ${loose('acme-kit @ git+https://github.com/acme/kit.git')}\n`],
+  },
+  'a continued line with its hashes': { files: { 'requirements.txt': 'six==1.17.0 \\\n    --hash=sha256:aaaa \\\n    --hash=sha256:bbbb\n' }, state: 'pass', says: [passed(1), `\n- requirements.txt: ${count(1)}\n`] },
+  // Only PyPI takes -, _ and . for the same in a name.
+  'two npm names that differ in a sign only': { files: { 'package-lock.json': npm({ 'object-assign': '4.1.0', 'object.assign': '4.1.0' }) }, state: 'pass', says: [passed(2), `\n- package-lock.json: ${count(2)}\n`] },
 })
 
 /** The summary as a reader sees it. */

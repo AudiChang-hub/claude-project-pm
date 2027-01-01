@@ -291,7 +291,7 @@ jobs:
 
           // 3. What was checked in each: the packages the report gives with a whole name and an exact version (or a commit).
           // A line of requirements.txt counts when the report has it, in whichever file; any other is named.
-          const plain = (kind, name, version = "") => kind + name.toLowerCase().replace(/[-_.]+/g, "-") + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
+          const plain = (kind, name, version = "") => kind + (kind === "PyPI" ? name.toLowerCase().replace(/[-_.]+/g, "-") : name.toLowerCase()) + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
           const key = found => plain(found.ecosystem, found.name, found.version || found.commit)
           const sure = found => (found.commit || /^[\w.+-]*\d/.test(found.version)) && !garbled.test(found.name + found.version)
           const have = new Set([...lists.values()].flatMap(one => one.packages).filter(sure).map(key))
@@ -299,7 +299,10 @@ jobs:
           const match = (one, file, seen = new Set()) => {
             if (seen.has(real(file))) return
             seen.add(real(file))
-            for (const line of (text(file) ?? "").replace(/\\\r?\n/g, " ").split(/\r?\n/).map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
+            // As pip reads it (req_file.py): lines end where Python splitlines ends them, a line that is only a comment ends a
+            // continued one, continued lines are joined with nothing between, and comments go after that.
+            const written = (text(file) ?? "").split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map(line => /^\s*#/.test(line) ? "" : line).join("\n").replace(/\\+(\n|$)/g, "")
+            for (const line of written.split("\n").map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
               const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
               const next = other && path.join(path.dirname(file), other[1])
               const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
