@@ -1666,19 +1666,21 @@ const WAITS_ON_PERSON = /(?<!不|無|不用|不必|不需要|無需)(?:等|待|�
  * way to say that it waits. Where one of WAITS_ON_PERSON does, that part is quoted; else how the note starts.
  */
 function briefNote(item: LedgerItem): string {
-  if (item.status !== 'open' || !item.note.trim()) return ''
-  const at = item.note.search(WAITS_ON_PERSON)
-  if (at < 0) return t('board.itemNote', { note: clip(item.note, NOTE_START) })
-  const from = item.note.length > ITEM_NOTE ? Math.max(0, at - 10) : 0
+  // A damaged or hand-edited file may have no note field at all.
+  const noted = item.note ?? ''
+  if (item.status !== 'open' || !noted.trim()) return ''
+  const at = noted.search(WAITS_ON_PERSON)
+  if (at < 0) return t('board.itemNote', { note: clip(noted, NOTE_START) })
+  const from = noted.length > ITEM_NOTE ? Math.max(0, at - 10) : 0
 
-  return t('board.itemNote', { note: clip(`${from ? '…' : ''}${item.note.slice(from)}`, ITEM_NOTE) })
+  return t('board.itemNote', { note: clip(`${from ? '…' : ''}${noted.slice(from)}`, ITEM_NOTE) })
 }
 
 /**
  * Whether nothing is known of an open item but that nobody has it, and perhaps a note that quotes nothing: a summary
  * names it by its code, short title and the start of that note.
  */
-const isUntouched = (item: LedgerItem) => item.status === 'open' && !item.owner?.trim() && !item.qa && !WAITS_ON_PERSON.test(item.note)
+const isUntouched = (item: LedgerItem) => item.status === 'open' && !item.owner?.trim() && !item.qa && !WAITS_ON_PERSON.test(item.note ?? '')
 
 /**
  * A work item as one line of the ledger: its text and note clipped, or whole for the one item asked for. `isBrief`:

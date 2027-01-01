@@ -186,6 +186,16 @@ for (const lang of LANGS) {
     }))
 }
 
+test('T-238: an item with no note field, as in a damaged or hand-edited file, is still told', () => {
+  const bare = (id: number, owner: string | null) => {
+    const { note: _, ...item } = plain(id, owner, '')
+    return item as BoardInput['ledger'][number]
+  }
+  for (const ledger of [[bare(1, null)], [bare(1, null), bare(2, null)], [bare(1, 'local_x')]]) {
+    for (const text of [brief(holding(ledger)), ledgerText(ledger, false, true)]) expect(text).toContain('尺寸表 1')
+  }
+})
+
 test('T-238: the whole list gives the title of an item that nobody has at its full length', () => {
   const item = longItem(1, null, { text: `尺寸表${'欄'.repeat(80)}末`, note: '', criteria: '' })
   expect(ledgerText([item])).toContain(item.text)
