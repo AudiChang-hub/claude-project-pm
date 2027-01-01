@@ -375,7 +375,7 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
   const ownerKey = (owner: string) => owner.trim().toLowerCase()
   const decide = (one: CoreItem, pm: string | null): Decided => {
     // Any other session's call with a verdict changes nothing, its other fields included.
-    if (input.qa !== undefined && pm && !isSameId(pm, ctx.actor)) return { answer: { text: `${t('ledger.qaNotPm')}\n${ledgerRow(one)}`, structured: { error: 'not_pm', item: itemJson(one) } } }
+    if (input.qa !== undefined && pm && !isSameId(pm, ctx.actor)) return { answer: { text: `${ctx.app ? ct('antigravity.qaNotPm') : t('ledger.qaNotPm')}\n${ledgerRow(one)}`, structured: { error: 'not_pm', item: itemJson(one) } } }
     const owner = input.owner === undefined ? one.owner : str(input.owner)?.trim() || null
     const isClosing = status === 'done' && one.status !== 'done' && !(input.force === true && str(input.note)?.trim())
     // The QA core (hooks/qa.ts) decides first: a verdict it cannot record changes nothing.

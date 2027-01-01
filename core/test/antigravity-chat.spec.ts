@@ -71,8 +71,9 @@ for (const lang of LANGS)
       await call(chat(A), 'ledger', { action: 'add', text: 'Add the Acme coupon field' })
       const { [`${KEY}conversation_id`]: _, ...nameless } = subagent(SUB, A)
       for (const meta of [chat(B), subagent(SUB, A), nameless, subagent(A, A)]) {
-        await call(meta, 'ledger', QA)
+        const said = (await call(meta, 'ledger', QA)).content[0]!.text!
         assert.equal((await kept()).ledger[0]!.qa, undefined, JSON.stringify(meta))
+        assert.ok(!/\/pm|Session|action: claim/i.test(said), `words for Claude Code: ${said}`)
         await call(meta, 'pm', { action: 'release' })
         assert.equal((await kept()).pmId, `antigravity-client:${A}`, JSON.stringify(meta))
       }
