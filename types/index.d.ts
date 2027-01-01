@@ -351,7 +351,7 @@ export type Scope = 'project' | 'all'
  * uninstall did not finish. T-164: no git that works here, git did not say whether this is a git project, this computer
  * would not let the checked program run.
  */
-export type SetupError = 'offline' | 'blocked' | 'download' | 'checksum' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
+export type SetupError = 'offline' | 'blocked' | 'notReady' | 'notReadyRemove' | 'download' | 'checksum' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
 
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's
@@ -367,6 +367,8 @@ export type Setup = {
   changes: string[]
   notes: string[]
   error: SetupError | null
+  /** With error 'notReady' (T-206): the version whose files GitHub does not have yet, and whether it is no longer asked for by itself. */
+  notReady?: { version: string; isGivenUp: boolean }
   /** What init or uninstall could not do, as it says it. */
   failed: string[]
   /** The person hid the card for this session. */

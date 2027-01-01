@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isHeldBack, notReadyOf, showNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -490,9 +490,17 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const isMade = (card.phase === 'done' && card.project === project && card.upgrade?.to === to) || (await isApplied($, project, to))
   if (isMade && !(before?.state === 'failed' && before.error === null)) return isStillOlder()
   await offer($, project, { from, to })
+  // A release GitHub does not have yet (T-206) is no try, and is asked for when it is due, not by this record's time.
+  const isWaiting = (await read($, setup)).error === 'notReady'
+  if (isHeldBack(await notReadyOf($, to), now)) {
+    await showNotReady($, project, { from, to })
+    await show($, before)
+
+    return LOOK_MS
+  }
   // What an earlier version's says of that is said from now on, whatever holds this one up; its own says it itself.
   if (!before) await keepOnCard($, project, left)
-  if (before && (now < before.nextAt || tries >= MAX_TRIES)) {
+  if (before && ((now < before.nextAt && !isWaiting) || tries >= MAX_TRIES)) {
     await show($, before)
 
     return LOOK_MS
@@ -507,6 +515,12 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   /** The program's own download began: before that, a release that is not there yet (this mod may be newer) costs nothing. */
   let hasBegun = false
   const failed = async (error: SetupError, lines: string[] = []) => {
+    if (error === 'notReady') {
+      await showNotReady($, project, { from, to })
+      await show($, before)
+
+      return LOOK_MS
+    }
     if (error !== 'offline' && (error !== 'download' || hasBegun)) return stop({ state: 'failed', error, lines, tries: error === 'platform' ? MAX_TRIES : tries + 1, nextAt: now + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
     if (!before || (before.state === 'failed' && !tries)) return stop({ state: 'failed', error, lines, nextAt: now + OFFLINE_MS }, null)
     // What was asked, or did not work, before still stands: once this is over it is no news either.
@@ -540,6 +554,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (!isHere) await $.store.delete('autoUpdateLease').catch(() => undefined)
   if (!isHere && !(await isStillOn($))) return turnedOff()
   if (program !== places.installed && program !== places.downloaded) return failed(program as SetupError)
+  await endNotReady($, project)
 
   // ── Only while the project is idle ──
   const waits = async (lines: string[]) => {
@@ -634,6 +649,15 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 /** A look under way, set before the first await, and when the next one is due. */
 let isLooking = false
 let nextLook = 0
+
+/** Whether a card that waits for a release may leave the asking to this: on, and this version not given up on (T-206). */
+export async function isGotByItself($: EngineInterface): Promise<boolean> {
+  if (!(await isStillOn($))) return false
+  const self = await read($, me)
+  const record = self ? await recordOf($, self.projectKey) : null
+
+  return !(record && record.to === (await modVersion($)) && record.tries >= MAX_TRIES)
+}
 
 /**
  * The poll's part of it, one look at a time. Off, it only puts away what is kept of it and empties what downloads there
