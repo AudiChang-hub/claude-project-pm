@@ -9,6 +9,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Added
 - **In Claude Code too, "Be the PM" is all you say.** In the desktop app the chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A chat you named yourself keeps its name. In a terminal with only the program of Project PM, the chat becomes the PM and nothing opens or is renamed (T-252)
+- Unfinished work can go to GitHub for testing: a push to a branch whose name starts with `try/` is not held for QA. Everything else still is, also work that is on such a branch already. In a public project, others can see what is on it (T-267)
 
 ### Changed
 - When another chat is the PM already, this one takes over only after you agree. In the desktop app, Project PM names that chat and asks you once. In a terminal with only the program, the program refuses, says which tool the PM is in, and tells Claude to ask you first. It used to take over without asking (T-252)

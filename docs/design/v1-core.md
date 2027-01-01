@@ -549,6 +549,8 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 5. `git push --no-verify` 會跳過所有 hook，沒辦法禁止。核心在下次看板更新時用 git 事實（第 1 層）發現「遠端有沒驗收的 commit」，列在需要處理，註明「push 時跳過了檢查」。
 6. git 後來改用別的 hook 資料夾，或那裡的 `pre-push` 看不出會不會執行檢查時，看板會提醒（T-107）。桌面版的面板和 mod 自己的 `board` 工具也會（T-150）：判斷規則和核心共用（`hooks/pushhook.ts`），由 mod 自己讀檔、問 git，不為此啟動約 100 MB 的核心；每 5 分鐘看一次，設定紀錄一有改動就在下一輪看。不在這台電腦磁碟上的路徑不去查，和核心一樣當作「看不出來」。在 Windows 上，專案資料夾裡的連結也不跟過去；因為沒有去看，就不提醒，免得 hook 明明正常卻一直警告。核心自己的看板會逐層檢查連結，指到這台電腦的磁碟上才讀，所以照常判斷。
 
+7. 只用來測試的分支（T-267）：遠端的 ref 是 `refs/heads/try/<名稱>` 的那一行不用驗收，同一次 push 的其他行照樣各自檢查。只在 `try/` 上的 commit 到處都不算已經 push（上面的範圍、`skip` 找的工作項目、看板的「已 push」和「push 時跳過了檢查」、裝 hook 時的基準），判斷在 `hooks/trybranch.ts`，看每個遠端的 fetch 設定，不看遠端叫什麼名字；pull request 的 ref（例如 `refs/pull/*`）也不算，因為它可能來自 `try/`。`.github/workflows/try.yml` 可以手動在任何分支上跑指定的測試。
+
 用指令而不是環境變數，因為 Windows PowerShell 和 bash 設環境變數的寫法不同，Vibe Coder 照抄容易錯；一個指令在哪個終端機都一樣。
 
 為什麼是 `git pm skip`：D3 之後使用者沒有 Node，`npx project-pm` 不能用；`init` 又不改 PATH（5.4 節），直接打 `project-pm` 找不到。所以 `init` 在專案的 `.git/config` 加一個 alias `pm`，指向執行檔的絕對路徑（`git config alias.pm "!<路徑>"`）。git 一定在 PATH 上，`git pm skip "…"` 在 PowerShell、cmd、bash 都一樣。專案已經有別的 alias `pm` 時不覆蓋，訊息改印執行檔的完整路徑。`uninstall` 只在值仍是 `init` 寫的那個時才刪。用 npm 的開發者照樣可以打 `npx project-pm skip`。
@@ -556,19 +558,20 @@ add、update 同時寫 10.1 節的欄位（`uid`、`createdBy`、`updatedBy`、`
 訊息範例（中文；英文版同樣結構）：
 
 ```
-✋ 這次 push 先擋下來了（Project PM）
+✋ push 先擋下來了（Project PM）
 
 還沒驗收的改動：
   • T-03「加入登入頁」：3 個 commit，最新的是 a1b2c3d
 
-為什麼要擋：沒有檢查過就上傳，壞掉的程式可能直接影響使用的人。
+為什麼要擋：壞掉的程式可能影響使用的人。
 
 接下來可以：
-  1. 請 AI 驗收：對 PM 說「驗收 T-03」，通過後再 push 一次。
-  2. 這次確定不用驗收（例如只改說明文字），在你自己的終端機執行：
+  1. 請 AI 驗收：對 PM 說「驗收 T-03」，通過後再 push。
+  2. 只想測試：push 到 try/… 分支。
+  3. 確定不用驗收（例如只改說明），在你自己的終端機執行：
        git pm skip "只改說明文字"
-     然後再 push。理由會記在看板上。
-     Claude Code 的 Session 不能執行這個指令：請使用者執行，或請 PM 記錄略過。
+     再 push。看板會記下理由。
+     Claude Code 的 Session 不能執行：請使用者執行，或請 PM 記錄略過。
 ```
 
 ### 6.3 CI 範本
