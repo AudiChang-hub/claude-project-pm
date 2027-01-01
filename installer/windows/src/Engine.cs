@@ -420,7 +420,8 @@ namespace ProjectPm.Setup
                 foreach (var folder in new[] { Path.GetDirectoryName(config), config, plugins })
                     if (Disk.Attributes(folder) == null) { Directory.CreateDirectory(folder); made.Add(folder); }
                 // Over whatever is there, if only the files a removal left.
-                try { return Put(package, Disk.IsFolder(target) && Directory.GetFileSystemEntries(target).Length > 0); }
+                Outcome outcome;
+                try { outcome = Put(package, Disk.IsFolder(target) && Directory.GetFileSystemEntries(target).Length > 0); }
                 catch
                 {
                     made.Reverse();
@@ -429,6 +430,10 @@ namespace ProjectPm.Setup
                         catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; }
                     throw;
                 }
+                // What is held open now, the next start cleans: the version in place is whole.
+                try { ClearUpdates(); }
+                catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; }
+                return outcome;
             });
         }
 
