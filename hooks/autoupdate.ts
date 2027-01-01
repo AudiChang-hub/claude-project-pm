@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, whyNotRun, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isWithin, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, unreadHow, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -203,7 +203,8 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
   } catch (err) {
     return [t('auto.unsure', { reason: reason(err) })]
   }
-  const names = mine.filter(one => one.isRunning || !(now - Date.parse(one.lastActivityAt) >= QUIET_MS)).map(one => one.title)
+  const isQuiet = (at: number) => !Number.isNaN(at) && !isWithin(now, at, QUIET_MS)
+  const names = mine.filter(one => one.isRunning || !isQuiet(Date.parse(one.lastActivityAt))).map(one => one.title)
   if (names.length) return names.map(title => t('auto.atWork', { title }))
   const lines: string[] = []
   let isUnread = false
@@ -218,10 +219,11 @@ export async function workIn($: EngineInterface, self: Me, now: number): Promise
       continue
     }
     const track = copy.file as Track
+    // Not by isWithin: a turn that goes on is not over as the clock is put back, and the next one is counted anew.
     const isLive = (at: number) => now - at < GONE_MS
     const hasAgents = Array.isArray(track.agents) && track.agents.some(a => a.state === 'running' && isLive(Math.max(a.startedAt, a.resumedAt ?? 0)))
     // The list says whether another session runs; of this one, only its own record does.
-    const isInTurn = one.id === self.id && ((track.turnStartedAt !== undefined && isLive(track.turnStartedAt)) || now - (track.turnAt ?? 0) < QUIET_MS)
+    const isInTurn = one.id === self.id && ((track.turnStartedAt !== undefined && isLive(track.turnStartedAt)) || !isQuiet(track.turnAt ?? 0))
     if (isInTurn || hasAgents || backgroundOf(track, now).length) lines.push(one.id === self.id ? t('auto.selfAtWork') : t('auto.atWork', { title: one.title }))
   }
   // It may stay so for good: what to do about it, as the core says it of its own records.
@@ -260,13 +262,18 @@ async function terminalWork($: EngineInterface, project: string, now: number): P
   return names.length ? [...names, ...unread, ...(unread.length ? [t('auto.unsureHow')] : [])] : []
 }
 
+/** Whether a window is at a download, by what it said as it began. */
+function isLeased(lease: { until?: unknown } | null | undefined, now: number): boolean {
+  return typeof lease?.until === 'number' && isWithin(now, lease.until - LEASE_MS, LEASE_MS)
+}
+
 /**
  * Whether this window is the one to download now. Only so that several do not each fetch 100 MB: each downloads to a file
  * of its own, and the core applies an update once, so two that both pass here do no harm.
  */
 async function takesLease($: EngineInterface, self: Me, now: number): Promise<boolean> {
   const held = (await $.store.get('autoUpdateLease').catch(() => null)) as { until?: unknown } | null | undefined
-  if (typeof held?.until === 'number' && held.until > now && held.until <= now + LEASE_MS) return false
+  if (isLeased(held, now)) return false
   await $.store.set('autoUpdateLease', { by: self.id, until: now + LEASE_MS })
   const after = (await $.store.get('autoUpdateLease').catch(() => null)) as { by?: unknown } | null | undefined
 
@@ -318,14 +325,14 @@ async function isInUse($: EngineInterface): Promise<boolean> {
   const sign = await $.fs.stat(`${await coreHome($)}/install-log.json.lock`).catch(() => null)
   if (!sign) lockSeen = null
   else if (lockSeen?.mtimeMs !== sign.mtimeMs) lockSeen = { mtimeMs: sign.mtimeMs, at: now }
-  if (lockSeen && now - lockSeen.at < SIGN_MS) return true
+  if (lockSeen && isWithin(now, lockSeen.at, SIGN_MS)) return true
   const lease = (await $.store.get('autoUpdateLease').catch(() => null)) as { until?: unknown } | null | undefined
-  if (typeof lease?.until === 'number' && lease.until > now && lease.until <= now + LEASE_MS) return true
+  if (isLeased(lease, now)) return true
   for (const key of await $.store.keys().catch(() => [] as string[])) {
     if (!key.startsWith(recordKey(''))) continue
     const one = (await $.store.get(key).catch(() => null)) as Partial<AutoUpdate> | null | undefined
     // Written right before the core is started, which takes its lock a moment later.
-    if (one?.state === 'applying' && typeof one.at === 'number' && now - one.at < INSTALL_MS) return true
+    if (one?.state === 'applying' && typeof one.at === 'number' && isWithin(now, one.at, INSTALL_MS)) return true
   }
 
   return false
@@ -349,7 +356,7 @@ let sweptAt = 0
  * the same file for another project at that moment.
  */
 async function sweep($: EngineInterface, self: Me, now: number, to: string, isUpToDate: boolean) {
-  if (now - sweptAt < LEFT_MS) return
+  if (isWithin(now, sweptAt, LEFT_MS)) return
   sweptAt = now
   const own = downloadOf(self.id!, '')
   await clearDownloads($, one => (isUpToDate || one.version !== to) && (one.name.startsWith(own) || now - one.mtimeMs >= LEFT_MS))
@@ -510,7 +517,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (!before) await keepOnCard($, project, left)
   // A time further off than any that is set here was set before the clock was put back: it is due (T-251).
   const spacing = before?.error === 'offline' || (before?.error === 'download' && !tries) ? OFFLINE_MS : AGAIN_MS
-  const isEarly = !!before && now < before.nextAt && before.nextAt - now <= spacing
+  // One that is being applied is not begun beside, also where the clock was put back a little since.
+  const isEarly = !!before && ((now < before.nextAt && before.nextAt - now <= spacing) || (before.state === 'applying' && isWithin(now, before.at, INSTALL_MS)))
   if (before && ((isEarly && !isWaiting) || tries >= MAX_TRIES)) {
     await show($, before)
 
@@ -566,7 +574,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   })
   if (!isHere) await $.store.delete('autoUpdateLease').catch(() => undefined)
   if (!isHere && !(await isStillOn($))) return turnedOff()
-  if (program !== places.installed && program !== places.downloaded) return failed(program as SetupError)
+  if (program !== places.installed && program !== places.downloaded) return failed(program as SetupError, unreadHow(places))
   await endNotReady($, project, to)
 
   // ── Only while the project is idle ──
@@ -578,7 +586,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   const working = await workIn($, self, now)
   if (working.length) return waits(working)
   // The same answer would cost reading 100 MB, and a start of the core, each time.
-  if (stuck?.project === project && stuck.to === to && now < stuck.until) {
+  if (stuck?.project === project && stuck.to === to && now < stuck.until && stuck.until - now <= STUCK_MS) {
     await waits(stuck.lines)
 
     return LOOK_MS
@@ -586,7 +594,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   // Checked once more right before it changes anything, as 更新 does; that takes seconds, so who is at work is asked again.
   // One that cannot be read counts as a try, as one that is another file does: neither goes on for ever.
   const why = await whyNotRun($, program, places)
-  if (why) return failed(why)
+  if (why) return failed(why, unreadHow(places))
   const still = await workIn($, self, await $.clock.now())
   if (still.length) return waits(still)
   if (!(await isStillOn($))) return turnedOff()

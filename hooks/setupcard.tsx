@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AutoUpdate, Me, Setup } from '../types'
 import { t } from './messages'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, saidIn, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, isWithin, notesOf, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateAtWork } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import type { PaneInput } from './paneparts'
@@ -69,7 +69,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   // Where its automatic update stands. One cut off while it was applied is said as such once it can no longer be at it.
   // Where a press did not work, what it said stays, and this is below it.
   const own = isAuto && autoNow?.project === key && (isFailed || (upgrade && autoNow.to === upgrade.to)) ? autoNow : null
-  const isApplying = own?.state === 'applying' && now - own.at < INSTALL_MS
+  const isApplying = own?.state === 'applying' && isWithin(now, own.at, INSTALL_MS)
   const hasNews = isFailed && !!own && !isApplying && (own.state === 'ask' || own.state === 'failed' || own.state === 'applying')
   // Where something of the person's is kept, as the card said it before (T-137), but for what it says as a failure now:
   // written once (T-144), so where the automatic update's words are drawn, among those.
