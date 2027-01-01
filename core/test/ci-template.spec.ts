@@ -200,7 +200,7 @@ for (const lang of LANGS) {
       const scanner = put('scanner.sh', `#!/bin/bash\ncat '${put('report', at(typeof said.report === 'string' ? said.report : JSON.stringify(said.report)))}'\ncat '${put('log', at(said.log))}' >&2\nexit ${said.code}\n`)
       const job = (parse(ciTemplate()) as Workflow).jobs.qa!
       // Functions, not programs on the PATH: git's bash on Windows puts its own curl first.
-      const env = { BASH_ENV: put('stand-ins.sh', `curl() { while [ "$1" != -o ]; do shift; done; cp '${scanner}' "$2"; }\nsha256sum() { :; }\n${extra}\n`) }
+      const env = { BASH_ENV: put('stand-ins.sh', `curl() { while [ "$1" != -o ]; do shift; done; cp '${scanner}' "$2"; }\nsha256sum() { cat > /dev/null; }\n${extra}\n`) }
 
       return runPackages(bashPath(), job.steps.find(s => s.name === ct('ci.deps.step'))!, job.env!, root, dir, env)
     }
