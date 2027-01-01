@@ -48,7 +48,7 @@ function computer(net: Net = 'notOut') {
     Object.assign(state, { sessions: { list: list.filter(one => one.id === 'local_pm'), fetchedAt: now, error: null }, tracks: {}, agents: [], setup: NO_SETUP })
     ;(state.projects as Record<string, { ledger: unknown[] }>)[KEY]!.ledger = []
     const p = pretend(state)
-    const w = { version, updates: 0, runs: [] as string[] }
+    const w = { version, updates: 0, downloads: 0, runs: [] as string[] }
     const norm = (file: string) => file.replace(/\\/g, '/')
     const textAt = (file: string) => {
       const text = files.get(norm(file))
@@ -100,6 +100,7 @@ function computer(net: Net = 'notOut') {
           if (argv[0] === 'git') return said('.git')
           if (argv[0]!.endsWith('curl.exe')) {
             if (argv.includes('--head')) return said(c.net === 'noAsset' ? '404' : '302')
+            w.downloads++
             files.set(norm(argv[argv.indexOf('--output') + 1]!), c.net === 'tampered' ? `${PROGRAM}!` : PROGRAM)
 
             return said('200 ')
@@ -541,4 +542,166 @@ test('off, seven versions waited for at once ask 18 times each in a day, and no 
   for (const one of windows) one.put('setup', cardOf({ upgrade: { from: OLD, to: one.w.version }, notReady: { version: one.w.version, isGivenUp: false } }))
   await pass(DAY, windows)
   expect(c.asks).toBe(7 * 18)
+})
+
+// ── A store that takes nothing, at a press ──
+
+const CHECKS = 'coreChecked'
+const DOWNLOADED = `C:/data/core/project-pm-${NEW}.exe`
+const INSTALLED = `C:/home/.project-pm/bin/project-pm-${NEW}.exe`
+/** As long as the program, and of the same time: only its SHA-256 tells. */
+const SWAPPED = PROGRAM.replace('demo', 'evil')
+const RUNS = { older: ['update'], none: ['init --json', 'init --json', 'init --yes --json'] }
+const press = async (one: Window, key: string) => (await one.surfaces()).settings.press(key)
+const named = (is: 'older' | 'none') => (is === 'none' ? 'a first setup' : 'an update')
+
+for (const is of ['older', 'none'] as const)
+  for (const has of ['nothing', 'an older check of that file', 'nothing that can be read'] as const)
+    test(`${named(is)} is made all the same with a store that takes nothing and has ${has}, by one download`, async () => {
+      const { c, open } = computer('fine')
+      const a = open(is)
+      if (has === 'an older check of that file') c.store.set(CHECKS, { [DOWNLOADED]: { size: 7, mtimeMs: 7, sha: 'acme' } })
+      if (has === 'nothing that can be read') Object.assign(a.$.store, { get: async () => Promise.reject(new Error('EBUSY')) })
+      c.isStoreShut = true
+      await a.look()
+      expect((await a.surfaces()).buttons).toEqual(['setup:apply', 'setup:hide'])
+      await press(a, 'setup:apply')
+      expect([a.setup().phase, a.w.runs, a.w.downloads]).toEqual(['done', RUNS[is], 1])
+    })
+
+for (const is of ['older', 'none'] as const)
+  test(`${named(is)} with a store that takes nothing never runs a file that was swapped after its check, and forgets it`, async () => {
+    const { c, open } = computer('fine')
+    const a = open(is)
+    c.isStoreShut = true
+    // The update's own file is swapped the moment it is marked as checked; a first setup's, between its list and the press.
+    let isSwapped = false
+    const swap = () => {
+      if (!isSwapped) a.files.set(DOWNLOADED, SWAPPED)
+      isSwapped = true
+    }
+    const { set } = a.$.store
+    if (is === 'older')
+      Object.assign(a.$.store, {
+        set: async (key: string, value: never) => {
+          if (key === CHECKS) swap()
+
+          return set(key, value)
+        },
+      })
+    await a.look()
+    if (is === 'none') swap()
+    const before = [...a.w.runs]
+    await press(a, 'setup:apply')
+    const said = await a.surfaces()
+    expect([isSwapped, a.w.runs, said.card.includes(t('setup.error.checksum')), said.buttons]).toEqual([true, before, true, ['setup:retry']])
+    // The same file again: it is not taken for checked any more, but got anew.
+    a.files.set(DOWNLOADED, SWAPPED)
+    await press(a, 'setup:retry')
+    await press(a, 'setup:apply')
+    expect([a.setup().phase, a.w.downloads]).toEqual(['done', 2])
+  })
+
+test('a check the store will not let go of is not trusted again: the next press gets the program anew', async () => {
+  const { c, open } = computer('fine')
+  const a = open()
+  c.store.set(CHECKS, { [INSTALLED]: { size: PROGRAM.length, mtimeMs: 1, sha: SHA } })
+  a.files.set(INSTALLED, SWAPPED)
+  c.isStoreShut = true
+  await a.look()
+  await press(a, 'setup:apply')
+  expect([(await a.surfaces()).card.includes(t('setup.error.checksum')), a.w.runs, a.w.downloads]).toEqual([true, [], 0])
+  await press(a, 'setup:retry')
+  await press(a, 'setup:apply')
+  expect([a.setup().phase, a.w.runs, a.w.downloads]).toEqual(['done', RUNS.older, 1])
+})
+
+for (const what of ['update', 'first', 'remove'] as const)
+  test(`${what}: a disk that fails in a way no step foresees is told as a download that did not finish, with a button`, async () => {
+    const { open } = computer('fine')
+    const a = open(what === 'first' ? 'none' : what === 'remove' ? 'current' : 'older')
+    const { exists } = a.$.fs
+    let isBroken = true
+    Object.assign(a.$.fs, {
+      exists: async (file: string) => {
+        if (isBroken && file === INSTALLED) throw new Error('EIO: the disk does not answer')
+
+        return exists(file)
+      },
+    })
+    if (what === 'remove') a.put('setup', cardOf({ error: 'notReadyRemove', notReady: { version: NEW, isGivenUp: false } }))
+    await a.look().catch(() => undefined)
+    if (what !== 'first') await press(a, what === 'remove' ? 'setup:retry' : 'setup:apply').catch(() => undefined)
+    const said = await a.surfaces()
+    expect([a.setup().phase, said.card.includes(t('setup.error.download')), said.buttons, a.w.runs]).toEqual(['failed', true, ['setup:retry'], []])
+    isBroken = false
+    await press(a, 'setup:retry')
+    expect(a.setup().phase).toBe(what === 'remove' ? 'set' : 'ready')
+  })
+
+// ── The automatic update, with something else in the way ──
+
+for (const net of ['tampered', 'blocked'] as const)
+  for (const from of ['offered', 'waited for'] as const)
+    test(`on, an update that was put off while it was ${from} comes back once as it is ${net}, and not again for the same`, async () => {
+      const { c, open } = computer(net)
+      const a = open()
+      const toasts: string[] = []
+      Object.assign(a.$.ui, { toast: (text: string) => void toasts.push(text) })
+      setAutoUpdate(true)
+      if (from === 'waited for') c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+      a.put('setup', from === 'offered' ? { ...NO_SETUP, phase: 'ready', project: KEY, upgrade, isHidden: true } : cardOf({ upgrade, notReady: { version: NEW, isGivenUp: false }, isHidden: true }))
+      const tries = () => (c.store.get(`autoUpdate:${KEY}`) as AutoUpdate | undefined)?.tries
+      await pass(12 * MINUTE, [a])
+      const said = await a.surfaces()
+      const why = t(net === 'tampered' ? 'setup.error.checksum' : 'setup.error.blocked')
+      expect([tries(), said.card.includes(why), said.buttons, toasts.length]).toEqual([1, true, ['setup:apply', 'setup:hide'], 1])
+      await said.settings.press('setup:hide')
+      for (const tried of [2, 3, 3]) {
+        // Looked at on the way too: it would be back at any time.
+        for (let hours = 0; hours < 25; hours++) {
+          await pass(HOUR, [a], 5 * MINUTE)
+          expect((await a.surfaces()).card).toBe('')
+        }
+        expect([tries(), (await a.surfaces()).settings.has('setup:show'), toasts.length]).toEqual([tried, true, 1])
+      }
+    })
+
+test('on, a store that takes what is written again: the card promises the update by itself again while its files are not there', async () => {
+  const { c, open } = computer()
+  const a = open()
+  setAutoUpdate(true)
+  c.store.set(KEPT, waiting(3, now + 5 * MINUTE))
+  await a.look()
+  const promises = async () => {
+    const { card } = await a.surfaces()
+
+    return [card.includes(t('setup.notReady.auto', { version: NEW })), card.includes(t('setup.notReady.press', { version: NEW })), await isGotByItself(a.$)]
+  }
+  c.isStoreShut = true
+  await pass(12 * MINUTE, [a])
+  expect(await promises()).toEqual([false, true, false])
+  c.isStoreShut = false
+  await pass(12 * MINUTE, [a])
+  expect([a.setup().error, await promises()]).toEqual(['notReady', [true, false, true]])
+})
+
+test('on, a store that stops taking anything as the download ends: the card is not stuck, and Update works', async () => {
+  const { c, open } = computer('fine')
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  const { run } = a.$.process
+  Object.assign(a.$.process, {
+    run: async (argv: string[], more: never) => {
+      const ran = await run(argv, more)
+      if (argv.includes('--output')) c.isStoreShut = true
+
+      return ran
+    },
+  })
+  await pass(12 * MINUTE, [a])
+  expect([a.w.updates, a.w.downloads, (await a.surfaces()).buttons]).toEqual([0, 1, ['setup:apply', 'setup:hide']])
+  await press(a, 'setup:apply')
+  expect([a.w.updates, a.setup().phase]).toEqual([1, 'done'])
 })

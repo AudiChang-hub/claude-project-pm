@@ -373,12 +373,49 @@ export async function sha256Of($: EngineInterface, file: string): Promise<string
 }
 
 /** A program checked against SHA256SUMS, kept in the store by its path, size and time, so it is not read again. */
-type Checked = Record<string, { size: number; mtimeMs: number; sha: string }>
+type CheckedFile = { size: number; mtimeMs: number; sha: string }
+type Checked = Record<string, CheckedFile>
 const CHECKED_KEY = 'coreChecked'
 
+/**
+ * What the store did not take of that, by path (T-206): `one` holds for this window for as long as the store still has
+ * what it had then (`over`), so that an update goes on without it, and null for a file that is not to be trusted any
+ * more, whatever the store goes on saying. `over` is null where a file is no longer trusted and the store could not be
+ * read: that holds until the file is checked anew. Not let go of as forgetUnsaved does: a press may be between its check
+ * and its start then.
+ */
+const unsavedChecks = new Map<string, { one: CheckedFile | null; over: string | null }>()
+
+/** What the store has of it; null where it cannot be read. */
+async function keptChecks($: EngineInterface): Promise<Checked | null> {
+  try {
+    return ((await $.store.get(CHECKED_KEY)) ?? {}) as Checked
+  } catch {
+    return null
+  }
+}
+
+async function checkedOf($: EngineInterface, file: string): Promise<CheckedFile | null> {
+  const one = (await keptChecks($))?.[file] ?? null
+  const own = unsavedChecks.get(file)
+
+  return own && (own.over === null || own.over === JSON.stringify(one)) ? own.one : one
+}
+
+/** Keeps `one` of `file`, or (null) that it is not checked any more: in the store, else in this window. */
+async function keepChecked($: EngineInterface, file: string, one: CheckedFile | null) {
+  const before = await keptChecks($)
+  const { [file]: _, ...others } = before ?? {}
+  // Where it cannot be read, what it has of other files is not written over, but to let go of one.
+  if (before || !one) await $.store.set(CHECKED_KEY, one ? { ...others, [file]: one } : others).catch(() => undefined)
+  const after = await keptChecks($)
+  const now = JSON.stringify(after?.[file] ?? null)
+  if (after && now === JSON.stringify(one)) unsavedChecks.delete(file)
+  else unsavedChecks.set(file, { one, over: after || one ? now : null })
+}
+
 export async function isStillChecked($: EngineInterface, file: string): Promise<boolean> {
-  const checked = ((await $.store.get(CHECKED_KEY).catch(() => undefined)) ?? {}) as Checked
-  const one = checked[file]
+  const one = await checkedOf($, file)
   if (!one) return false
   const now = await $.fs.stat(file).catch(() => null)
 
@@ -390,20 +427,17 @@ export async function isStillChecked($: EngineInterface, file: string): Promise<
  * changes anything. When it does not, it is never run, is forgotten as checked, and (the mod's own download) is emptied.
  */
 export async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
-  const checked = ((await $.store.get(CHECKED_KEY).catch(() => undefined)) ?? {}) as Checked
-  const sha = checked[file]?.sha
+  const sha = (await checkedOf($, file))?.sha
   if (sha && (await sha256Of($, file).catch(() => '')) === sha) return true
-  const { [file]: _, ...rest } = checked
-  await $.store.set(CHECKED_KEY, rest).catch(() => undefined)
+  await keepChecked($, file, null)
   if (file === places.downloaded) await $.fs.write(file, '').catch(() => undefined)
 
   return false
 }
 
 async function markChecked($: EngineInterface, file: string, sha: string) {
-  const now = await $.fs.stat(file)
-  const checked = ((await $.store.get(CHECKED_KEY)) ?? {}) as Checked
-  await $.store.set(CHECKED_KEY, { ...checked, [file]: { size: now.size, mtimeMs: now.mtimeMs, sha } })
+  const { size, mtimeMs } = await $.fs.stat(file)
+  await keepChecked($, file, { size, mtimeMs, sha })
 }
 
 /** Where things are: the core's installed program (init's ~/.project-pm/bin), and where the mod downloads its own. */
@@ -733,6 +767,17 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   return places.downloaded
 }
 
+/** programOf for a card that says it is under way: what was not foreseen (the disk takes nothing, say) is told as a download that did not finish, so that the card does not stay so (T-206). */
+async function programFor($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<boolean | void>): Promise<string | SetupError> {
+  try {
+    return await programOf($, places, onDownload)
+  } catch (error) {
+    $.ui.log(`project-pm: setup: ${error instanceof Error ? error.message : String(error)}`)
+
+    return 'download'
+  }
+}
+
 /** Why a command did not start, by the code in the engine's own words (`… failed to start: EPERM: …`); null where it did start (its time was up, say). */
 const startFailure = (error: unknown): string | null => /\bfailed to start: (E[A-Z]+|UNKNOWN)\b/.exec(error instanceof Error ? error.message : String(error))?.[1] ?? null
 
@@ -1030,7 +1075,7 @@ async function preview($: EngineInterface, projectPath: string, projectKey: stri
   if (trouble) return stop(trouble)
   if (!(await step())) return
   // While curl downloads, the card says so: from where, about how big, and with what.
-  const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
+  const program = await programFor($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   if (!(await step())) return
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
@@ -1086,7 +1131,7 @@ async function applyRun($: EngineInterface, projectPath: string, projectKey: str
   const agreed = listed.to === places.version ? listed.lines : []
   const isAgreed = (lines: string[]) => lines.every(line => agreed.includes(line))
   // An update (T-74) gets the program only now: the card says so while curl downloads.
-  const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
+  const program = await programFor($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   /** Runs the core; null where it is not to be run (the card says why, or is another copy's). */
   const run = async (args: string[]) => {
@@ -1182,7 +1227,7 @@ async function removeRun($: EngineInterface, projectPath: string, projectKey: st
   const places = await placesOf($)
   if (typeof places === 'string') return stop(places)
   // The downloaded copy when it is checked (Windows does not let a running program delete itself), else as setup gets one.
-  const program = (await isStillChecked($, places.downloaded)) ? places.downloaded : await programOf($, places, () => step())
+  const program = (await isStillChecked($, places.downloaded)) ? places.downloaded : await programFor($, places, () => step())
   // Nothing waits to remove it later: it says so, and the press is the person's to make again.
   if (program !== places.installed && program !== places.downloaded) return stop(program === 'notReady' ? 'notReadyRemove' : (program as SetupError))
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
