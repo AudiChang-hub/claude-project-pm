@@ -416,6 +416,18 @@ for (const lang of LANGS) {
       }
     })
 
+    test('a read-only hook whose mark this account may not take away is a failure in plain words, and as it was', { skip: process.platform !== 'win32' }, async () => {
+      await setUpOlder()
+      chmodSync(hook(), 0o555)
+      spawnSync('icacls', [hook(), '/deny', `${process.env.USERNAME}:(WA)`], { stdio: 'ignore' })
+      try {
+        assert.deepEqual(await holds('failed'), [ct('init.hookRights', { file: hook() }), ct('init.rolledBack')])
+        assert.deepEqual([names(), isMarked(hook())], [['pre-push'], true])
+      } finally {
+        spawnSync('icacls', [hook(), '/reset'], { stdio: 'ignore' })
+      }
+    })
+
     test('a read-only hook that is held shut as it is to be replaced is read-only after it', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
       await setUpOlder()
       chmodSync(hook(), 0o555)

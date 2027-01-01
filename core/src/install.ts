@@ -568,7 +568,10 @@ async function replaceHook(file: string, was: string, text: string, run: Install
     if (process.platform !== 'win32') await chmod(temp, mode ?? 0o755)
     // In one step, so that a push finds the one or the other at every moment (T-257): without a hook, or with an empty
     // one, git would push what nobody checked. The limit is nameHook's: one renamed into place since this last look is lost.
-    if (isMarked) await chmod(hook, had | 0o200)
+    if (isMarked)
+      await chmod(hook, had | 0o200).catch((err: NodeJS.ErrnoException) => {
+        throw ['EPERM', 'EACCES'].includes(err.code ?? '') ? new StoreError(ct('init.hookRights', { file: hook }), { cause: err }) : err
+      })
     await put(process.platform === 'win32' ? 5 : undefined)
       .catch(async (err: NodeJS.ErrnoException) => {
         if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code ?? '')) throw err
