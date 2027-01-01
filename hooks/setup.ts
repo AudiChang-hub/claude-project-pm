@@ -233,10 +233,25 @@ export function jsonOf(stdout: string): Record<string, unknown> | null {
   try {
     const value = JSON.parse(line) as unknown
 
-    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
   } catch {
     return null
   }
+}
+
+/** What the core lists in its answers, each a list of texts where it is there. */
+const LISTS = ['changes', 'notes', 'asks', 'failed', 'lines'] as const
+const isTexts = (value: unknown) => Array.isArray(value) && value.every(one => typeof one === 'string')
+
+/**
+ * The core's answer, where it makes sense: it has `tells`, which says how it went, and each of its lists is one. Null for
+ * any other, which says nothing of how it went, whatever the exit code (T-251).
+ */
+export function answerOf(stdout: string, tells: 'changes' | 'failed' | 'state'): Record<string, unknown> | null {
+  const out = jsonOf(stdout)
+  if (!out || (tells === 'state' ? typeof out.state !== 'string' : !isTexts(out[tells]))) return null
+
+  return LISTS.every(list => out[list] === undefined || isTexts(out[list])) ? out : null
 }
 
 export const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [])
@@ -1153,10 +1168,10 @@ async function previewSteps($: EngineInterface, projectPath: string, projectKey:
   if (!(await step())) return
   at.error = 'init'
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
-  if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   // Git was asked before the download, and did not say that: the core only got no answer from it.
-  if (out.error === 'notGit') return stop('gitUnclear')
+  if (ran && jsonOf(ran.stdout)?.error === 'notGit') return stop('gitUnclear')
+  const out = ran ? answerOf(ran.stdout, 'changes') : null
+  if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
   await mine(() => ({ phase: 'ready', project: projectKey, changes: texts(out.changes), notes: texts(out.notes), error: null, failed: [], checked, ...asksOf(texts(out.asks)) }))
@@ -1232,7 +1247,7 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
       return null
     }
 
-    return { out: ran ? jsonOf(ran.stdout) : null, exitCode: ran?.exitCode }
+    return { out: ran ? answerOf(ran.stdout, args[0] === 'update' ? 'state' : args.includes('--yes') ? 'failed' : 'changes') : null, exitCode: ran?.exitCode }
   }
   let isUpdated = false
   /** What the core has to say of an update that worked: something it left alone, say. */
@@ -1323,7 +1338,7 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
   if (!(await step({}, true))) return
   at.error = 'remove'
   const { ran, isRefused } = await startCore($, program, ['uninstall', '--yes', '--json'], projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
+  const out = ran ? answerOf(ran.stdout, 'failed') : null
   forgetCore()
   if (isRefused) return stop('cannotRun')
   const left = texts(out?.failed)

@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, whyNotRun, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -601,7 +601,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   hasRun = true
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
-  const out = ran ? jsonOf(ran.stdout) : null
+  const out = ran ? answerOf(ran.stdout, 'state') : null
   const isHeldUpAgain = heldUp === `${project} ${to}`
   heldUp = out?.state === 'busy' ? `${project} ${to}` : null
   forgetCore()

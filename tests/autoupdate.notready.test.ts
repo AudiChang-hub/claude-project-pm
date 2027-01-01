@@ -1376,3 +1376,47 @@ for (const flow of ALL)
       expect([at, (c.store.get(CHECKS) as Record<string, { sha: string }>)[DOWNLOADED]?.sha]).toEqual([at, SHA])
     }
   })
+
+/** What the core may answer that is none, though its exit code is 0: to any of its commands, and to one that says how it went. */
+const ODD = [[], ['acme'], 5, 'acme', null, {}, { changes: 'acme', notes: [], failed: 'acme', state: 5 }, { changes: [5], notes: [], failed: [5], state: ['updated'] }, { changes: [], notes: 'acme', failed: [], state: 'updated', lines: [] }, { changes: [], notes: [], failed: null, state: 'updated', lines: 'acme' }]
+/** The core answers `verb` with `said`, and does nothing. */
+function answering(a: Window, verb: (args: string) => boolean, said: unknown) {
+  const held = { isOn: true }
+  tap(a, async (name, call, [argv]) => (held.isOn && name === 'process.run' && /project-pm-[\d.]+\.exe$/.test((argv as string[])[0]!) && verb((argv as string[]).slice(1).join(' ')) ? { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } : call()))
+
+  return held
+}
+
+for (const [flow, verb] of [['the list of a first setup', 'init --json'], ['a first setup', 'init --json'], ['a first setup', 'init --yes --json'], ['an update', 'update'], ['a removal', 'uninstall --yes --json']] as const)
+  test(`${flow}: an answer to ${verb} that makes no sense is none, and is never taken for done`, async () => {
+    for (const said of ODD) {
+      const { is, before, act, ends } = FLOWS[flow]
+      const { open } = computer('fine')
+      const a = open(is)
+      await before(a)
+      const held = answering(a, args => args === verb, said)
+      await act(a)
+      const at = JSON.stringify(said)
+      const { card, buttons } = await a.surfaces()
+      expect([at, a.setup().phase, a.setup().error, buttons]).toEqual([at, 'failed', flow === 'a removal' ? 'remove' : 'init', ['setup:retry']])
+      if (flow === 'an update') expect([at, card.includes(t('auto.noAnswer'))]).toEqual([at, true])
+      held.isOn = false
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect([at, a.setup().phase]).toEqual([at, ends])
+    }
+  })
+
+test('on, an answer to the update that makes no sense is none, and is never taken for done', async () => {
+  for (const said of ODD) {
+    const { c, open } = computer('fine')
+    const a = open()
+    setAutoUpdate(true)
+    await a.look()
+    answering(a, args => args === 'update', said)
+    await pass(12 * MINUTE, [a])
+    const at = JSON.stringify(said)
+    const { error, tries } = (c.store.get(`autoUpdate:${KEY}`) ?? {}) as Partial<AutoUpdate>
+    expect([at, error, tries, a.setup().phase, (await a.surfaces()).card.includes(t('auto.noAnswer'))]).toEqual([at, 'init', 1, 'ready', true])
+  }
+})
