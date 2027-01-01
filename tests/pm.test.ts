@@ -2174,15 +2174,19 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
   test(`T-111: the band's buttons take the role from no PM: one that came since is left in place, and said (${lang})`, opts, async ($, on) => {
     const { toasts, counts, claimBy, pmOf } = await lateWorld($, on)
     await $.session.start(START)
-    const taken = lang === 'zh' ? '「Acme 商店後台」已有 PM，沒有變更。要改由此 Session 擔任，請輸入 /pm。' : '"Acme 商店後台" already has a PM; nothing changed. To make this session the PM instead, type /pm.'
-    for (const key of ['pm:here', 'pm:start']) {
+    // The one that takes the role asks first, and nobody answers here; the one that starts a new chat only says so (T-230).
+    const taken = {
+      'pm:here': lang === 'zh' ? '什麼都沒有改：「Acme 商店後台」的 PM 還是另一個 Claude Code 對話。之後想換成這個對話，再說一次「當 PM」。' : 'Nothing was changed: the PM of "Acme 商店後台" is still another Claude Code chat. To make it this chat later, say "Be the PM" again.',
+      'pm:start': lang === 'zh' ? '「Acme 商店後台」已有 PM，沒有變更。要換成這個對話，請說「當 PM」。' : '"Acme 商店後台" already has a PM; nothing changed. To make this chat the PM instead, say "Be the PM".',
+    }
+    for (const key of ['pm:here', 'pm:start'] as const) {
       const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS } as never)
       expect(await ui.find({ key })).toBeDefined()
       claimBy('local_pm')
       await ui.press({ key })
       expect(pmOf()).toBe('local_pm')
       expect(counts.calls).not.toContain('start_session')
-      expect(toasts.splice(0)).toEqual([taken])
+      expect(toasts.splice(0)).toEqual([taken[key]])
       // The offer is gone with it.
       expect(await ui.find({ key })).toBeUndefined()
       await ui.unmount()
@@ -2210,12 +2214,15 @@ test('T-111: the band stops offering the role within a poll of another session t
   await ui.unmount()
 })
 
-test('T-111: /pm still takes the role over from another PM', ZH, async ($, on) => {
+test('T-111: /pm still takes the role over from another PM, once the person agreed (T-230)', ZH, async ($, on) => {
   const { claimBy, pmOf } = await lateWorld($, on)
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => ({ result: { questions: [], answers: { [(e as unknown as { questions: { question: string }[] }).questions[0]!.question]: '由這個對話接手' } } }) as never)
   await $.session.start(START)
   claimBy('local_pm')
   const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
-  expect(said).toContain('原 PM：local_pm')
+  expect(said).toContain('這個對話接手當「Acme 商店後台」的 PM 了')
+  // Whom it was taken from is said in words, never by its id.
+  expect(said).not.toContain('local_pm')
   expect(pmOf()).toBe('local_open')
 })
 
