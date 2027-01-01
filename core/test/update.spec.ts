@@ -320,7 +320,9 @@ for (const lang of LANGS) {
       } else chmodSync(dir, 0o555)
       try {
         const lines = await holds('failed')
-        assert.deepEqual(lines, [ct('init.hookRights', { file: hook() }), ct('init.rolledBack')])
+        // Found out at the change itself, where it is not looked ahead (macOS, Linux), its name stands before the reason.
+        assert.ok(process.platform === 'win32' ? lines[0] === ct('init.hookRights', { file: hook() }) : lines[0]!.endsWith(`: ${ct('init.hookRights', { file: hook() })}`), lines[0])
+        assert.deepEqual(lines.slice(1), [ct('init.rolledBack')])
       } finally {
         if (process.platform === 'win32') deny([dir, '/reset', '/t'])
         else chmodSync(dir, 0o755)
