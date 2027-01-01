@@ -96,6 +96,7 @@ import type { CiRun, GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import { getThresholds } from './context'
+import { gitMissing, mayTakeOver, namePm, pmName, unnameIfReplaced, unnamePm } from './pmrole'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -1269,6 +1270,8 @@ async function takeProject($: EngineInterface, self: Me, kept?: ProjectTrouble['
   if (!sameJson((await read($, projects))[self.projectKey], project)) await update($, projects, all => ({ ...all, [self.projectKey]: project }))
   const isPm = !!self.id && isSelf(project.pmId, self)
   if (isPm !== self.isPm) await update($, me, m => (m ? { ...m, isPm } : m))
+  // Another chat is the PM by now: the name this one got for it goes (T-230). Not waited for.
+  if (self.isPm && !isPm) void unnameIfReplaced($).catch(() => undefined)
 
   return { project, blocked }
 }
@@ -2149,43 +2152,88 @@ async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 're
   return { project }
 }
 
+/** What came of a claim: `text` says whether this chat is the PM, or why not; `more` what else the person should hear. */
+export type Claimed = { text: string; isDone: boolean; isAlready?: boolean; more: string[] }
+
 /**
- * Makes this session the project's PM; `handoverFrom`: the old PM it takes over from (its own hand-over, T-48).
- * `isDone`: whether it is; `text` says so, or why not.
+ * Makes this session the project's PM; `handoverFrom`: the old PM it takes over from (its own hand-over, T-48), which
+ * asks nobody. Else, where another chat has the role, the person is asked first, and nothing is written before a yes
+ * (T-230). `isDone`: whether it is the PM now. `onWait` is called where the person, or the app, may take a while.
  */
-export async function claim($: EngineInterface, handoverFrom?: string): Promise<{ text: string; isDone: boolean }> {
-  const refused = (text: string) => ({ text, isDone: false })
+export async function claim($: EngineInterface, handoverFrom?: string, onWait?: () => void): Promise<Claimed> {
+  const refused = (text: string): Claimed => ({ text, isDone: false, more: [] })
   const self = await identify($)
-  if (!self?.id) return refused(t('claim.noId'))
+  // In a terminal there is no id of the app's: the core names the chat, and keeps the PM.
+  if (!self || (!self.id && !(await usesCore($)))) return refused(t('claim.noId'))
   if (self.isScratch) return refused(t('claim.scratch'))
-  const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+  const look = () => (handoverFrom ? openProject($, self.projectKey, self.projectName, self.projectPath) : takeProject($, self))
+  let { project, blocked } = await look()
   if (blocked) return refused(blocked)
-  const before = project.pmId
+  if (!handoverFrom) {
+    if (isSelf(project.pmId, self) && !project.isDismissed) {
+      await showPmBoard($, self)
+
+      return { text: t('claim.already', { project: self.projectName }), isDone: true, isAlready: true, more: [] }
+    }
+    const noGit = await gitMissing($, self.projectPath)
+    if (noGit) return refused(noGit)
+    const asked = project.pmId
+    if (asked && !isSelf(asked, self) && !project.isDismissed) {
+      const pm = await pmName($, asked)
+      onWait?.()
+      if (!(await mayTakeOver($, self.projectName, pm))) return refused(t('claim.kept', { project: self.projectName, pm }))
+      ;({ project, blocked } = await look())
+      if (blocked) return refused(blocked)
+      // The yes was to taking it from that chat, not from one that came meanwhile.
+      if (project.pmId && project.pmId !== asked && !isSelf(project.pmId, self)) return refused(t('claim.kept', { project: self.projectName, pm: await pmName($, project.pmId) }))
+    }
+  }
+  const before = project.pmId && !isSelf(project.pmId, self) && !project.isDismissed ? project.pmId : null
   const viaCore = await pmThroughCore($, self, 'claim', handoverFrom)
   if (viaCore && 'refused' in viaCore) return refused(viaCore.refused)
+  if (!viaCore && !self.id) return refused(t('claim.noId'))
   // Without the core, or a core that named this session otherwise (it saw no desktop id): the mod's copy, written last,
   // names the PM for both (mergeLegacy).
-  if (!viaCore || !isSelf(viaCore.project.pmId, self)) {
+  if (self.id && (!viaCore || !isSelf(viaCore.project.pmId, self))) {
     const why = await saveProject($, { ...(viaCore?.project ?? project), pmId: self.id, isDismissed: false })
     if (why) return refused(why)
   }
-  await update($, me, m => (m ? { ...m, isPm: true } : m))
+  if (self.id) await update($, me, m => (m ? { ...m, isPm: true } : m))
   if (!viaCore) await registerTools($)
   statusesBefore = null
+  await showPmBoard($, self)
+  // A PM that could not be started before is no longer missing (T-178).
+  await unsay($, 'pm')
+  const more = [t('claim.board')]
+  onWait?.()
+  const names = async () => [await namePm($, self), before ? await unnamePm($, before, self.projectName, false) : ''].filter(Boolean)
+  // A hand-over goes on by itself: the app may ask about a name, and nobody may be there.
+  if (handoverFrom) void names().catch(() => undefined)
+  else more.unshift(...(await names()))
+
+  return { text: before ? t('claim.tookOver', { project: self.projectName, before: await pmName($, before) }) : t('claim.done', { project: self.projectName }), isDone: true, more }
+}
+
+/** Opens the PM's board, as the person just asked; once they close it, it stays closed. */
+async function showPmBoard($: EngineInterface, self: Me) {
   await rememberBoard($, true)
   await openBoard($, { ...self, isPm: true })
   refreshSoon($)
-  const isTakeover = before && !isSelf(before, self)
-  // A PM that could not be started before is no longer missing (T-178).
-  await unsay($, 'pm')
+}
 
-  return { text: isTakeover ? t('claim.tookOver', { project: self.projectName, before }) : t('claim.done', { project: self.projectName }), isDone: true }
+/** What the model reads of a claim: what to pass on, and, for a PM, its rules. `isAsked`: it asked for them by its tool. */
+export async function claimWords($: EngineInterface, made: Claimed, isAsked = false): Promise<string> {
+  const self = await read($, me)
+  const said = t('claim.tell', { said: [made.text, ...made.more].join(' ') })
+  if (!self || !made.isDone || (made.isAlready && !isAsked)) return said
+
+  return [said, ROLE(self), ...(made.isAlready ? [] : [t('role.justClaimed', { board: BOARD_TOOL })])].join('\n\n')
 }
 
 /**
- * Whether the role is not on offer, said to the person: another session is the project's PM by now (the band and the
- * pane offer the role only where there is no PM, as this session last read it, and one may have come since, T-111; /pm
- * takes over all the same), or the project cannot be read (T-113).
+ * Whether a new PM chat is not to be started, said to the person: another session is the project's PM by now (the band
+ * and the pane offer the role only where there is no PM, as this session last read it, and one may have come since,
+ * T-111), or the project cannot be read (T-113).
  */
 async function isTaken($: EngineInterface, self: Me): Promise<boolean> {
   const { project, blocked } = await takeProject($, self)
@@ -2195,12 +2243,35 @@ async function isTaken($: EngineInterface, self: Me): Promise<boolean> {
   return true
 }
 
-/** The band's and the pane's button: makes this session the PM of a project that still has none. */
+/** The band's and the pane's button: makes this session the PM, as /pm and the person's own words do. */
 export async function claimOffered($: EngineInterface) {
-  const self = await identify($)
-  if (self && !self.isScratch && (await isTaken($, self))) return
-  const { text, isDone } = await claim($)
-  if (!isDone) $.ui.toast(text)
+  // Pressed again while the question is open: one question is enough.
+  if (isOffering) return
+  isOffering = true
+  // The press ends where an answer is waited for: one that lasts longer than ten seconds is reported as stuck.
+  await new Promise<void>(resolve => void claimAndSay($, resolve).finally(resolve))
+}
+
+async function claimAndSay($: EngineInterface, onWait: () => void) {
+  try {
+    const { text, more } = await claim($, undefined, onWait)
+    $.ui.toast([text, ...more].join(' '))
+  } catch (err) {
+    $.ui.log(`project-pm: ${reason(err)}`)
+  } finally {
+    isOffering = false
+  }
+}
+let isOffering = false
+
+/** Whether the person lets this chat have another project's PM (the core's pm tool, given a path): null, or what to say. */
+export async function keptElsewhere($: EngineInterface, self: Me, path: string): Promise<string | null> {
+  const name = projectName(path)
+  const { project } = await openProject($, projectKey(path), name, projectPath(path))
+  if (!project.pmId || project.isDismissed || isSelf(project.pmId, self)) return null
+  const pm = await pmName($, project.pmId)
+
+  return (await mayTakeOver($, name, pm)) ? null : t('claim.kept', { project: name, pm })
 }
 
 export async function release($: EngineInterface): Promise<string> {
@@ -2215,8 +2286,9 @@ export async function release($: EngineInterface): Promise<string> {
     if (why) return why
   }
   await update($, me, m => (m ? { ...m, isPm: false } : m))
+  const kept = await unnamePm($, self.id, self.projectName, true)
 
-  return t('release.done', { project: self.projectName })
+  return [t('release.done', { project: self.projectName }), kept].filter(Boolean).join(' ')
 }
 
 export async function startPmSession($: EngineInterface) {

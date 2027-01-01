@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, reportOf } from './sessions'
+import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, reportOf } from './sessions'
 import {
   BOARD_TOOL,
   CLAIM,
@@ -20,6 +20,7 @@ import {
   changeMine,
   checkAgents,
   claim,
+  claimWords,
   closesBoard,
   deliveryAsk,
   ensureBoard,
@@ -28,6 +29,7 @@ import {
   identify,
   isPmCall,
   isReporter,
+  keptElsewhere,
   ledger,
   loadRound,
   noteKeyState,
@@ -52,6 +54,8 @@ import {
   usesCore,
 } from './actions'
 import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
+import { CORE_PM_TOOL } from './core'
+import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
@@ -277,6 +281,7 @@ async function start($: EngineInterface) {
     const self = await identify($)
     // The PM's board and ledger, or a reporting session's report tool.
     await ensureTools($)
+    await unnameIfReplaced($)
     // The PM's agents: one the engine no longer runs ended with the process before this one.
     if (self?.isPm) await checkAgents($)
     // A new process draws the board from the last round at once; its own first round follows.
@@ -310,6 +315,17 @@ async function start($: EngineInterface) {
   $.clock.after(1_000, () => void reloadIfUpdated($).catch(() => undefined))
   // The quota's first round (quota.ts) once the first round has the sessions; the poll's after that.
   $.clock.after(1_000, () => void quotaRound($).catch(() => undefined))
+}
+
+/**
+ * The person asks this chat to be the PM in words of their own (T-230): done here, with no tool for the model to call;
+ * what it is to pass on, or null for any other message. "PM" alone counts only where nothing was said before.
+ */
+async function claimAsked($: EngineInterface, e: Parameters<typeof promptAfter>[1]): Promise<string | null> {
+  const words = e.origin?.kind === 'plugin' ? '' : promptAfter('', e)
+  if (!asksToBePm(words) && !(isPmAlone(words) && (await isFirstWord($)))) return null
+
+  return claimWords($, await claim($))
 }
 
 // ── Hooks ──
@@ -349,6 +365,7 @@ export const register: Register = (on, options) => {
         $.ui.log(`project-pm: ${reason(err)}`)
       }
     }
+    const claimed = await claimAsked($, e).catch(err => void $.ui.log(`project-pm: ${reason(err)}`))
     lastOwnPrompt = promptAfter(lastOwnPrompt, e)
     noteSubmit(e as unknown as Parameters<typeof noteSubmit>[0])
     // The brief of a PM's own hand-over: this session takes the project over, when that PM started it (quota.ts).
@@ -365,9 +382,10 @@ export const register: Register = (on, options) => {
     const input = text === e.text ? e : { ...e, text }
     // The charge falls: said once, beside the prompt (meter.ts). What the engine writes itself, or a command, takes none.
     const reminder = e.isMeta || e.command ? null : await takeReminder($).catch(() => null)
-    if (!reminder) return next(input)
-    const result = await next({ ...input, context: [...(e.context ?? []), reminder] })
-    if (result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
+    const added = [claimed, reminder].filter(one => typeof one === 'string')
+    if (!added.length) return next(input)
+    const result = await next({ ...input, context: [...(e.context ?? []), ...added] })
+    if (reminder && result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
 
     return result
   }).catch(($, e, next) => next(e))
@@ -672,6 +690,26 @@ export const register: Register = (on, options) => {
   }).catch(() => ({
     deny: t('command.denyBoard'),
   }))
+  // The model takes the role for the person (they asked in other words): the same steps as /pm, the question among them.
+  // A hand-over is the core's own, and another project's PM too, once the person agreed to take it from a chat that has it.
+  on('tool.call', { tool: CORE_PM_TOOL }, async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    const isRelease = input.action === 'release'
+    if ((input.action !== 'claim' && !isRelease) || str(input.handover_from)) return next(e)
+    if (e.agentId !== undefined) return { deny: t('claim.agent') }
+    const self = await identify($)
+    const path = str(input.project)?.trim()
+    const isElsewhere = !!path && projectKey(path) !== self?.projectKey
+    if (isRelease) return self?.isPm && !isElsewhere ? { result: await release($) } : next(e)
+    if (!self) return next(e)
+    if (path && isElsewhere) {
+      const kept = await keptElsewhere($, self, path)
+
+      return kept ? { result: kept } : next(e)
+    }
+
+    return { result: await claimWords($, await claim($), true) }
+  }).catch(($, e, next) => next(e))
   on('tool.call', { tool: LEDGER_TOOL }, async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     // The PM's agents read the ledger; changing it is the PM's.
@@ -756,16 +794,10 @@ export const register: Register = (on, options) => {
     if (power) return { text: await changePower($, power[1] ?? '') }
     const version = /^\s*(?:new-?version|新版提醒)(?:\s+(\S+))?\s*$/i.exec(e.args)
     if (version) return { text: await changeNewVersionNotice($, version[1] ?? '') }
-    const { text, isDone } = await claim($)
-    const self = await read($, me)
-    if (!isDone || !self?.isPm) return { text }
+    const made = await claim($)
+    if (!made.isDone || made.isAlready) return { text: made.text }
 
-    return {
-      text,
-      context: [
-        `${ROLE(self)}\n\n${t('role.justClaimed', { board: BOARD_TOOL })}`,
-      ],
-    }
+    return { text: made.text, context: [await claimWords($, made)] }
   })
 
   // /board turns the board on and off, and the board stays as the person leaves it. A board left undrawn (opened

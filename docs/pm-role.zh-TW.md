@@ -2,7 +2,7 @@
 
 [README](../README.zh-TW.md) · [English](pm-role.md) | **繁體中文**
 
-每個專案指定一個 Session 當 PM（輸入 `/pm`）。你只跟 PM 說話，其他工作由它安排。
+每個專案有一個對話當 PM：開一個新對話，說「當 PM」。你只跟 PM 說話，其他工作由它安排。
 這份文件定義 PM 的角色；各專案的做法寫在自己的開發準則，用 `/pm guidelines` 指定。
 
 ## 負責
