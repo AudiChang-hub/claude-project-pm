@@ -78,13 +78,19 @@ export async function pmName($: EngineInterface, id: string): Promise<string> {
   return name === shortId(id) ? t('claim.inClaude') : t('claim.chat', { title: name })
 }
 
-/** Asks the person, once, whether this chat takes over from `pm`. No, a closed dialog and nobody to ask are all no. */
-export async function mayTakeOver($: EngineInterface, project: string, pm: string): Promise<boolean> {
-  const yes = t('claim.yes')
+/**
+ * Asks the person, once, whether this chat takes over from `pm`. Only the button is a yes. No, a closed dialog and
+ * nobody to ask are all no; words of their own are no too, whatever they say, but the person is told so (T-252).
+ */
+export async function mayTakeOver($: EngineInterface, project: string, pm: string): Promise<'yes' | 'no' | 'typed'> {
+  const [yes, no] = [t('claim.yes'), t('claim.no')]
   try {
-    return (await $.ui.ask(t('claim.ask', { project, pm }), { header: 'PM', options: [yes, t('claim.no')] })) === yes
+    const said: unknown = await $.ui.ask(t('claim.ask', { project, pm }), { header: 'PM', options: [yes, no] })
+    if (said === yes) return 'yes'
+
+    return said === no || typeof said !== 'string' || !said.trim() ? 'no' : 'typed'
   } catch {
-    return false
+    return 'no'
   }
 }
 

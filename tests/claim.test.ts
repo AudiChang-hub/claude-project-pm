@@ -1039,6 +1039,30 @@ test('what the model brings along as if it were the mod is never passed on', ZH,
 })
 
 for (const lang of LANGS)
+  for (const [way, take] of Object.entries(WAYS))
+    test(`an answer typed into the question takes nothing over, and says what to press (${way}, ${lang})`, { options: { language: lang } }, async ($, on) => {
+      const w = world($, on, { core: true, isCoreNew: true, pm: null })
+      await w.start()
+      w.files.set(FILE, w.project('local_old') + '  ')
+      const typed = lang === 'en' ? ['yes', 'take over', 'Take over please', 'no', '好，接手'] : ['好，接手', '好', '由這個對話接手吧', '不要', 'yes']
+      for (const answer of way === 'button' ? typed.slice(0, 1) : typed) {
+        w.state.answer = answer
+        const said = (await take(w, lang))!
+        expect(said).toContain(lang === 'en' ? 'Nothing was changed: the PM of "Acme Storefront" is still the chat "規劃週會".' : STILL)
+        expect(said).toContain(lang === 'en' ? 'A typed answer does not take over.' : '打字回答不會接手。')
+        expect(said).toContain(lang === 'en' ? 'say "Be the PM" again and press "Take over"' : '再說一次「當 PM」，然後按「由這個對話接手」')
+        expect(said).not.toMatch(CODES)
+        expect([w.pmOf(), w.writes, w.coreCalls]).toEqual(['local_old', [], []])
+      }
+      // The button that says no, and a closed question, hear nothing of typing.
+      for (const answer of [lang === 'en' ? 'Not now' : '先不要', null]) {
+        if (way === 'button') break
+        w.state.answer = answer
+        expect(await take(w, lang)).not.toMatch(/typed|打字/)
+      }
+    })
+
+for (const lang of LANGS)
   test(`what a folder kept of its own before is said, with where it is, and left as it is (${lang})`, { lang } as never, async ($, on) => {
     const w = world($, on, { core: true, pm: null, cwd: WEB, mains: MAINS })
     const left = w.fileOf(DIR, WEB)

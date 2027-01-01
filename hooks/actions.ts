@@ -2236,7 +2236,8 @@ async function askForRole($: EngineInterface, self: Me, name: string, first: str
   if (!first || isSelf(first, self)) return { from: first }
   const pm = await pmName($, first)
   onWait?.()
-  if (!(await mayTakeOver($, name, pm))) return { why: t('claim.kept', { project: name, pm }) }
+  const answer = await mayTakeOver($, name, pm)
+  if (answer !== 'yes') return { why: answer === 'typed' ? t('claim.typed', { project: name, pm, yes: t('claim.yes') }) : t('claim.kept', { project: name, pm }) }
   const now = await look()
   if ('why' in now) return now
   if (now.pmId && now.pmId !== first && !isSelf(now.pmId, self)) return { why: t('claim.kept', { project: name, pm: await pmName($, now.pmId) }) }
