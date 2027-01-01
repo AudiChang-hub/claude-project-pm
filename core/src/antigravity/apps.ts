@@ -83,7 +83,7 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     if (!path && !isAll) return { ...words(ct('antigravity.needsProject')), ...(isPm ? NO_BOARD : {}) }
     const isClaim = isPm && input.action === 'claim'
     // The role stays with the chat the person talks to: a subagent of it has an id of its own (T-224).
-    if (isClaim && ctx.isSubagent) return words(ct('antigravity.subagentClaim'), true)
+    if (isClaim && ctx.isSubagent) return { ...words(ct('antigravity.subagentClaim'), true), _meta: { [PROJECT_META]: await keptKey(ctx, path) } }
     // The PM already: who it is and its rules once more, and nothing is written (T-230).
     const mine = isClaim ? await ownProject(ctx, path) : null
     // One claim is enough (T-230): another chat keeps the role until the claim says the user agreed.
@@ -92,8 +92,8 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const out = await run(ctx, mine ? { action: 'status', project: path } : input)
     if (out.structured.error === 'not_git') return { ...words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), !(await isFolder(ctx, path))), ...(isPm ? NO_BOARD : {}) }
     const found = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
-    // The pm tool's page is told of a project with a record only: any other it cannot show (T-250).
-    const key = isPm && found && !(await allProjects(ctx.env)).kept.some(p => p.key === found) ? '' : found
+    // The pm tool's page is told of its project whether the call worked or not: else it may go on showing another (T-250).
+    const key = isPm && !isAll ? await keptKey(ctx, path) : found
     current = key || current
     // For the page alone: some clients give the model structuredContent instead of the words, and the PM's rules are words.
     const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key !== null ? { _meta: { [PROJECT_META]: key } } : {}) })
@@ -200,6 +200,13 @@ function plainText(ctx: Ctx, out: ToolResult, action: unknown, from: string): st
   for (const id of [ctx.actor, pmId, from]) if (id && id.length >= 8) text = text.replaceAll(id, () => chatName(ctx, id))
 
   return text
+}
+
+/** The project in `path` for the page where it has a record, else '': the page can show no other (T-250). */
+async function keptKey(ctx: Ctx, path: string): Promise<string> {
+  const key = (await projectOf(ctx, { project: path }))?.key
+
+  return key && (await allProjects(ctx.env)).kept.some(p => p.key === key) ? key : ''
 }
 
 /** Whether `path` names a folder that is there: only then is "no Git yet" a question rather than a failure. */
