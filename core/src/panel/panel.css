@@ -97,7 +97,7 @@
   }
 }
 /* The three figures in smaller cells, so that they do not push the page sideways. */
-@media (max-width: 319.98px) {
+@media (max-width: 335.98px) {
   .hero__deck {
     padding-inline: 6px;
   }
