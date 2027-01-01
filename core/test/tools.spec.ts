@@ -554,6 +554,17 @@ for (const lang of LANGS) {
       })
     })
 
+    test('the pm tool is described no longer than in 1.16.0, with every rule in it (T-252)', () => {
+      const tool = toolDefinitions({}).find(one => one.name === 'pm')!
+      assert.ok(JSON.stringify(tool).length <= (lang === 'en' ? 813 : 552), String(JSON.stringify(tool).length))
+      const said = (name?: string) => (name ? (tool.inputSchema.properties as unknown as Record<string, { description: string }>)[name]!.description : tool.description)
+      for (const [name, rules] of Object.entries({
+        '': lang === 'en' ? [/become.*claim/i, /step down.*release/, /board address.*status/, /work item/, /instructions/, /ask the user/i] : [/擔任.*claim/, /卸任.*release/, /看板網址.*status/, /工作項目/, /工作指示/, /先問使用者/],
+        handover_from: lang === 'en' ? [/claim/, /old PM/, /session id/, /started/] : [/claim/, /舊 PM/, /Session id/, /開/],
+        take_over_from: lang === 'en' ? [/claim/, /agreed/, /answer/] : [/claim/, /同意/, /回覆/],
+      })) for (const rule of rules) assert.match(said(name)!, rule)
+    })
+
     test('no caller replaces or lets go a PM it does not name: the store itself keeps it (T-252)', async () => {
       const ref = (await resolveProject(w.repo))!
       await pmTool(w.ctx('local_old'), { action: 'claim' })
