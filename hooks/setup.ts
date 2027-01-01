@@ -244,12 +244,13 @@ const LISTS = ['changes', 'notes', 'asks', 'failed', 'lines'] as const
 const isTexts = (value: unknown) => Array.isArray(value) && value.every(one => typeof one === 'string')
 
 /**
- * The core's answer, where it makes sense: it has `tells`, which says how it went, and each of its lists is one. Null for
- * any other, which says nothing of how it went, whatever the exit code (T-251).
+ * The core's answer, where it makes sense: each of its lists is one, and where it is to say how something went, it has
+ * `tells`, which does. Null for any other, whatever the exit code (T-251).
  */
-export function answerOf(stdout: string, tells: 'changes' | 'failed' | 'state'): Record<string, unknown> | null {
+export function answerOf(stdout: string, tells?: 'failed' | 'state'): Record<string, unknown> | null {
   const out = jsonOf(stdout)
-  if (!out || (tells === 'state' ? typeof out.state !== 'string' : !isTexts(out[tells]))) return null
+  if (!out || Array.isArray(out)) return null
+  if (tells && (tells === 'state' ? typeof out.state !== 'string' : !isTexts(out[tells]))) return null
 
   return LISTS.every(list => out[list] === undefined || isTexts(out[list])) ? out : null
 }
@@ -1170,7 +1171,7 @@ async function previewSteps($: EngineInterface, projectPath: string, projectKey:
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
   // Git was asked before the download, and did not say that: the core only got no answer from it.
   if (ran && jsonOf(ran.stdout)?.error === 'notGit') return stop('gitUnclear')
-  const out = ran ? answerOf(ran.stdout, 'changes') : null
+  const out = ran ? answerOf(ran.stdout) : null
   if (!out) return stop(isRefused ? 'cannotRun' : 'init')
   const bytes = (await $.fs.stat(program).catch(() => null))?.size ?? null
   const checked = { version: places.version, bytes }
@@ -1247,7 +1248,7 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
       return null
     }
 
-    return { out: ran ? answerOf(ran.stdout, args[0] === 'update' ? 'state' : args.includes('--yes') ? 'failed' : 'changes') : null, exitCode: ran?.exitCode }
+    return { out: ran ? answerOf(ran.stdout, args[0] === 'update' ? 'state' : args.includes('--yes') ? 'failed' : undefined) : null, exitCode: ran?.exitCode }
   }
   let isUpdated = false
   /** What the core has to say of an update that worked: something it left alone, say. */

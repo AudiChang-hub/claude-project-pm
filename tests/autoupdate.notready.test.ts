@@ -1384,7 +1384,7 @@ for (const flow of ALL)
     }
   })
 
-/** What the core may answer that is none, though its exit code is 0: to any of its commands, and to one that says how it went. */
+/** What the core may answer that is none, though its exit code is 0. `{}` is one only where it is to say how something went: a list of changes may have none. */
 const ODD = [[], ['acme'], 5, 'acme', null, {}, { changes: 'acme', notes: [], failed: 'acme', state: 5 }, { changes: [5], notes: [], failed: [5], state: ['updated'] }, { changes: [], notes: 'acme', failed: [], state: 'updated', lines: [] }, { changes: [], notes: [], failed: null, state: 'updated', lines: 'acme' }]
 /** The core answers `verb` with `said`, and does nothing. */
 function answering(a: Window, verb: (args: string) => boolean, said: unknown) {
@@ -1396,7 +1396,7 @@ function answering(a: Window, verb: (args: string) => boolean, said: unknown) {
 
 for (const [flow, verb] of [['the list of a first setup', 'init --json'], ['a first setup', 'init --json'], ['a first setup', 'init --yes --json'], ['an update', 'update'], ['a removal', 'uninstall --yes --json']] as const)
   test(`${flow}: an answer to ${verb} that makes no sense is none, and is never taken for done`, async () => {
-    for (const said of ODD) {
+    for (const said of ODD.filter(one => verb !== 'init --json' || JSON.stringify(one) !== '{}')) {
       const { is, before, act, ends } = FLOWS[flow]
       const { open } = computer('fine')
       const a = open(is)
