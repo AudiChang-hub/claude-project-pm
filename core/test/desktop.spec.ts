@@ -108,7 +108,7 @@ for (const lang of LANGS) {
       assert.equal(connectionActor('claude-code', { CLAUDE_CODE_HOST_SESSION_ID: '../evil', CLAUDE_CODE_SESSION_ID: 'abc123-def' }), 'claude-code:abc123-def')
       const session = new McpSession({ cwd: w.repo, env: desktopEnv('local_new'), run: hostWith(), now: () => NOW })
       await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } } })
-      await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim' } } })
+      await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', take_over_from: 'local_pm' } } })
       assert.equal((await loadProject(ref, w.env)).pmId, 'local_new')
     })
 
