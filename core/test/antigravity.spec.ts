@@ -19,6 +19,8 @@ import { setLang, t } from '../../hooks/messages'
 import { BOARD_URI, antigravityApp } from '../src/antigravity/apps'
 import { boardPage } from '../src/antigravity/page'
 import { projectKey } from '../../hooks/sessions'
+import { projectRefOf } from '../src/project'
+import { paths } from '../src/store'
 import { McpSession, toolDefinitions } from '../src/mcp'
 import { serve } from '../src/http'
 import type { World } from './helpers'
@@ -271,6 +273,35 @@ for (const [github, lang] of [['newer', 'en'], ['newer', 'zh-TW'], ['offline', '
       await client.close()
       server.closeAllConnections()
       server.close()
+      w.done()
+    }
+  })
+
+for (const lang of LANGS)
+  test(`the role is taken but the progress cannot be read: the answer says both, and to call board again (${lang}) (T-208)`, async () => {
+    const w = world(lang)
+    setLang(lang)
+    try {
+      // The project's file turns unreadable the moment the role is in it: taking it worked, reading the progress does not.
+      const file = paths(w.env).project(projectRefOf(w.repo))
+      const host = hostWith()
+      let taken = ''
+      const run: typeof host = (...args) => {
+        if (!taken && existsSync(file) && readFileSync(file, 'utf8').includes('"pmId": "')) {
+          taken = readFileSync(file, 'utf8')
+          writeFileSync(file, '{ not json')
+        }
+
+        return host(...args)
+      }
+      const session = new McpSession({ app: 'antigravity', env: { ...w.env, PROJECT_PM_LANG: lang }, run }, antigravityApp({ tools: () => [], call: async () => null, aside: [] }))
+      const claimed = (await session.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', project: w.repo } } }))!.result as Answer
+      const text = claimed.content[0]!.text
+      assert.ok(taken, 'the role was never written')
+      assert.notEqual(claimed.isError, true, text)
+      assert.match(text, lang === 'en' ? /the PM role is yours.*progress cannot be read right now.*`board` again/is : /已經接任.*現在讀不到目前進度.*再呼叫一次 board/s)
+      assert.doesNotMatch(text, lang === 'en' ? /saved|progress is below|need not be called/i : /沒有存|沒存|附在下面|不用再呼叫/)
+    } finally {
       w.done()
     }
   })

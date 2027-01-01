@@ -74,9 +74,14 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     // Antigravity asks the person about each tool once: taking the PM role also says where things stand (T-203).
     const isClaimed = input.action === 'claim' && !out.isError && typeof out.structured.pmId === 'string'
     if (!isClaimed) return words(out.text, out.isError === true)
-    const progress = await progressOf(ctx, { project: path })
+    const progress = await progressOf(ctx, { project: path }).catch(() => null)
+    const news = await more.news?.(ctx)
+    if (progress && !progress.isError) return words([out.text, progress.text, news].filter(Boolean).join('\n\n'))
 
-    return words([out.text, progress.text, await more.news?.(ctx)].filter(Boolean).join('\n\n'))
+    // The role is taken all the same: what stopped the reading would say that nothing was saved (T-208).
+    const [taken, unread] = [ct('antigravity.justClaimed'), ct('antigravity.claimedNoProgress')]
+
+    return words([out.text.includes(taken) ? out.text.replace(taken, () => unread) : `${out.text}\n\n${unread}`, news].filter(Boolean).join('\n\n'))
   }
 
   return {
