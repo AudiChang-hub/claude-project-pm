@@ -170,7 +170,12 @@ async function isAtWork(work: string): Promise<boolean> {
   }
 }
 
-const textOf = (file: string) => readFile(file, 'utf8').catch(() => '')
+/** The file's text, or null where there certainly is none: what cannot be read for now is thrown, not taken as missing. */
+const textOf = (file: string) =>
+  readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) => {
+    if (['ENOENT', 'ENOTDIR'].includes(err.code ?? '')) return null
+    throw err
+  })
 
 /**
  * What a work folder without a plan was doing, where the folder is half changed: version 1.15.1 changed files one by
@@ -178,7 +183,7 @@ const textOf = (file: string) => readFile(file, 'utf8').catch(() => '')
  */
 async function planOfOld(root: string, work: string): Promise<Plan | null> {
   const [before, after] = await Promise.all(['old', 'new'].map(dir => textOf(join(work, dir, LIST))))
-  const [old, next, now] = [listOf(before!), listOf(after!), listOf(await textOf(join(root, LIST)))]
+  const [old, next, now] = [listOf(before ?? ''), listOf(after ?? ''), listOf((await textOf(join(root, LIST))) ?? '')]
   if (!old || !next) return null
   // Whole as its own list says: not half changed, and what differs since is the person's.
   if (now && (await Promise.all(Object.entries(now.files).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash))).every(Boolean)) return null
@@ -199,7 +204,7 @@ function planIn(text: string): Plan | null {
 
 /** The list of the version in the folder, where every file it names is as it says; else null. */
 async function wholeIn(root: string): Promise<{ list: List; hash: string } | null> {
-  const text = await textOf(join(root, LIST))
+  const text = (await textOf(join(root, LIST))) ?? ''
   const list = listOf(text)
   if (!list) return null
   for (const [name, hash] of Object.entries(list.files)) if (!(await isClearWay(root, name)) || (await hashOf(join(root, name))) !== hash) return null
@@ -255,8 +260,11 @@ async function finish(work: string, from: Hashes, hooks: Hooks) {
   await clear(work, hooks)
 }
 
-/** `stuck`: where the old version is whole, but could not be put back; `broken`: neither version is all there. */
-export type Unsettled = { stuck: string } | { broken: true }
+/**
+ * `stuck`: where the old version is whole, but could not be put back; `broken`: neither version is all there; `held`:
+ * a file cannot be read or changed for now, and the folder is not one whole version meanwhile.
+ */
+export type Unsettled = { stuck: string } | { broken: true } | { held: true }
 
 /** Finishes the change a plan speaks of, or else undoes it; with neither possible, everything stays as it is. */
 async function settle(root: string, work: string, plan: Plan, hooks: Hooks): Promise<Unsettled | void> {
@@ -312,6 +320,7 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
   const found = (await readdir(plugins).catch(() => [] as string[])).filter(name => WORK.test(name))
   if (!found.length || !(await lstat(root).then(one => one.isDirectory(), () => false))) return
   let isBusy = false
+  let isHeld = false
   let left: Unsettled | void = undefined
   for (const name of found) {
     const work = join(plugins, name)
@@ -323,17 +332,18 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
       }
       const planText = await textOf(join(work, 'plan.json'))
       const isOurs = (await hashOf(join(work, 'owner.json'))) !== null
-      const plan = planText ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
+      const plan = planText !== null ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
       if (plan) left = (await settle(root, work, plan, hooks)) ?? left
       // Ended before the first file of the folder was to change.
-      else if (!planText && isOurs) await clear(work, hooks)
+      else if (planText === null && isOurs) await clear(work, hooks)
       else await rmdir(work).catch(() => {})
     } catch {
-      // Left as it is, for the next time.
+      // Left as it is, for the next time; said where the folder is not one whole version meanwhile.
+      if (!(await wholeIn(root).catch(() => null))) isHeld = true
     }
   }
 
-  return isBusy ? 'busy' : left
+  return isBusy ? 'busy' : (left ?? (isHeld ? { held: true } : undefined))
 }
 
 /** Says this process is at work in `work`. */

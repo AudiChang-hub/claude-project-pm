@@ -7,9 +7,11 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { replaceFolder } from '../src/antigravity/update'
@@ -309,6 +311,72 @@ if (process.env.PM_CHILD) {
         } finally {
           one.done()
         }
+      }
+    })
+
+    /** While `act` runs, reading `file` fails as it does when another program holds it. */
+    const held = async <T>(file: string, code: string, act: () => Promise<T>) => {
+      const real = fsp.readFile
+      mock.method(fsp, 'readFile', (async (path: string, ...rest: unknown[]) => {
+        if (String(path) === file) throw Object.assign(new Error(code), { code })
+
+        return (real as (...all: unknown[]) => Promise<unknown>)(path, ...rest)
+      }) as typeof fsp.readFile)
+      syncBuiltinESMExports()
+      try {
+        return await act()
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+    }
+
+    test('a plan that cannot be read for now is not a missing one: both copies stay, and it is done the next time', async () => {
+      for (const code of ['EACCES', 'EBUSY', 'EPERM', 'EISDIR']) {
+        const one = halfDone()
+        try {
+          const plan = join(workOf(one.plugins), 'plan.json')
+          const text = readFileSync(plan, 'utf8')
+          if (code === 'EISDIR') {
+            rmSync(plan)
+            mkdirSync(plan)
+          }
+          const before = treeOf(one.plugins)
+          const out = code === 'EISDIR' ? await recoverUpdate(one.root) : await held(plan, code, () => recoverUpdate(one.root))
+          assert.deepEqual(treeOf(one.plugins), before, code)
+          assert.deepEqual(out, { held: true }, code)
+          if (code === 'EISDIR') {
+            rmSync(plan, { recursive: true })
+            writeFileSync(plan, text)
+          }
+          await recoverUpdate(one.root)
+          isWhole(one.plugins, one.root, code)
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('with no plan at all, what an update left before its first change is still cleared', async () => {
+      const one = fresh()
+      try {
+        const work = join(one.plugins, '.project-pm-update-abc123')
+        put(work, { 'owner.json': '{"pid":0}', 'new/server.cjs': 's15', 'old/server.cjs': 's14' })
+        assert.equal(await recoverUpdate(one.root), undefined)
+        isWhole(one.plugins, one.root, 'cleared')
+      } finally {
+        one.done()
+      }
+    })
+
+    test('a file in the folder that cannot be read: the half done update is said, and finished the next time', async () => {
+      const one = halfDone()
+      try {
+        assert.deepEqual(await held(join(one.root, 'server.cjs'), 'EBUSY', () => recoverUpdate(one.root)), { held: true })
+        await recoverUpdate(one.root)
+        isWhole(one.plugins, one.root, 'the next time')
+      } finally {
+        one.done()
       }
     })
 

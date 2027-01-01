@@ -40,7 +40,7 @@ const major = (version: string) => version.split('.')[0]
 /** What the person can do about `root`: the installer is for Windows only. */
 const fix = (root: string) => (process.platform === 'win32' ? ct('antigravity.byInstaller') : ct('antigravity.byHand', { url: `https://github.com/${REPO}/releases/latest`, path: root }))
 
-const unsettled = (root: string, left: Unsettled) => ('stuck' in left ? ct('antigravity.updateStuck', { old: left.stuck, fix: fix(root) }) : ct('antigravity.updateBroken', { fix: fix(root) }))
+const unsettled = (root: string, left: Unsettled) => ('stuck' in left ? ct('antigravity.updateStuck', { old: left.stuck, fix: fix(root) }) : ct('held' in left ? 'antigravity.updateHeld' : 'antigravity.updateBroken', { fix: fix(root) }))
 
 /** Every file under `dir` by its path with /, with its hash; a link in there, or anything but files and folders, stops the update. */
 async function scan(dir: string, prefix = ''): Promise<Map<string, string>> {
@@ -194,6 +194,9 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
    */
   const news = async (ctx: Ctx): Promise<string> => {
     try {
+      // A folder that is not one whole version is said every time, before anything about a new one.
+      const half = await unfinished(ctx.env).catch(() => '')
+      if (half) return half
       const choice = await readChoice(ctx)
       const today = new Date(ctx.now()).toISOString().slice(0, 10)
       if (choice.checkedOn === today) return ''
@@ -230,6 +233,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
         return say(ct('antigravity.updateLater', { version }))
       }
       if (action !== 'check' && action !== 'install') return say(ct('antigravity.updateNeedsVersion'), true)
+      const half = action === 'check' ? await unfinished(ctx.env).catch(() => '') : ''
+      if (half) return say(half, true)
       const choice = await readChoice(ctx)
       const today = new Date(ctx.now()).toISOString().slice(0, 10)
       const isAsked = input.asked === true
@@ -286,12 +291,19 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     }
   }
 
-  /** At the program's start: what an update that was killed left half done (T-202). */
-  const recover = async (env: NodeJS.ProcessEnv = process.env) => {
-    if (!(await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) return
+  /** Puts right what an update that was killed left half done, and says what could not be, or '' (T-202). */
+  const unfinished = async (env: NodeJS.ProcessEnv | undefined) => {
+    if (!(await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) return ''
     const found = await alone(env, () => recoverUpdate(root))
+
+    return found && found !== 'busy' ? unsettled(root, found) : ''
+  }
+
+  /** At the program's start. */
+  const recover = async (env: NodeJS.ProcessEnv = process.env) => {
+    const half = await unfinished(env)
     // Standard output is the protocol's.
-    if (found && found !== 'busy') process.stderr.write(`${unsettled(root, found)}\n`)
+    if (half) process.stderr.write(`${half}\n`)
   }
 
   return Object.assign(run, { news, recover })

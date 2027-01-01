@@ -5,8 +5,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import fsp from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
 
 import type { Fetch } from '../src/antigravity/update'
@@ -342,6 +344,49 @@ describe('the plugin\'s update', () => {
         assert.match(text, /project-pm-antigravity\.zip/)
       }
     })
+  })
+
+  test('a half done update that a held file stops: it is not said that the old version works (T-202)', async () => {
+    leaveBroken()
+    const work = join(plugins, '.project-pm-update-abc123')
+    put(withList('1.14.0', filesOf('1.14.0')), join(work, 'old'))
+    put(withList('1.15.0', filesOf('1.15.0')), join(work, 'new'))
+    const real = fsp.readFile
+    mock.method(fsp, 'readFile', (async (path: string, ...rest: unknown[]) => {
+      if (String(path) === join(root, 'server.cjs')) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+
+      return (real as (...all: unknown[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof fsp.readFile)
+    syncBuiltinESMExports()
+    try {
+      const out = await on('win32', () => update({ action: 'install', version: '1.15.0' }))
+      assert.equal(out.isError, true)
+      assert.doesNotMatch(out.text, /still works/)
+      assert.match(out.text, /mix of the old and the new.*installer/)
+    } finally {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test('half of each version is said when the role is taken and at a check, not only to stderr (T-202)', async () => {
+    const tool = updateTool({ root, fetch: get })
+    leaveBroken()
+    for (let n = 0; n < 2; n++) assert.match(await tool.news(w.ctx('antigravity-client:1')), /neither .*complete/)
+    const out = await update({ action: 'check' })
+    assert.equal(out.isError, true)
+    assert.match(out.text, /neither .*complete/)
+  })
+
+  test('with automatic updates, a yes to a version that is no longer the latest leaves nothing noted (T-208)', async () => {
+    const tool = updateTool({ root, fetch: get })
+    await update({ action: 'auto_on' })
+    release('1.14.0')
+    await update({ action: 'check' })
+    release('1.16.0')
+    assert.equal(await tool.news(w.ctx('antigravity-client:1')), '', 'looked up today')
+    assert.match((await update({ action: 'install', version: '1.15.0' })).text, /latest is now v1\.16\.0/)
+    assert.match(await tool.news(w.ctx('antigravity-client:1')), /plugin_update \(action: "check"\)/)
   })
 
   test('installed, and only the note of it cannot be written: that is no failed update', async () => {
