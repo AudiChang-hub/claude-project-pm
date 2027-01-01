@@ -360,11 +360,14 @@ const zhTW = {
   'antigravity.updateNoFile': '沒有更新：v{version} 沒有附 Antigravity 外掛的檔案。原本的版本照常使用。',
   'antigravity.updateBadFile': '沒有更新：下載到的 v{version} 和發布的內容對不上，已經丟掉。原本的版本照常使用，請晚點再試。',
   'antigravity.updateLink': '沒有更新：{path} 是連結，不是一般的檔案或資料夾，所以沒有動它。',
-  'antigravity.updateUnknown': '沒有更新：{path} 裡沒有正確的檔案清單（files.json），看不出哪些是 Project PM 的檔案，所以沒有動它。請用安裝程式重新安裝。',
+  'antigravity.updateUnknown': '沒有更新：{path} 裡沒有正確的檔案清單（files.json），看不出哪些是 Project PM 的檔案，所以沒有動它。要重新安裝，請{fix}。',
   'antigravity.updateChanged': '沒有更新：外掛資料夾 {path} 裡有被改過、或會和新版撞名的檔案，為了不蓋掉它們，什麼都沒有改：{files}。請先把它們移到別的地方，再更新一次。',
   'antigravity.updateBusy': '這次什麼都沒做：另一個視窗正在更新 Project PM。請稍後再檢查一次。',
-  'antigravity.updateStuck': '更新沒有完成，舊版暫時也放不回去。舊版完整留在 {old}，不要刪它：請關掉 Antigravity 再打開，會自動處理；還是不行的話，打開安裝程式。',
-  'antigravity.updateFailed': '更新沒有成功，舊版照常能用。請重開 Antigravity 再試，或用安裝程式更新。（原因：{reason}）',
+  'antigravity.updateStuck': '更新沒有完成，舊版暫時也放不回去。舊版完整留在 {old}，不要刪它：請關掉 Antigravity 再打開，會自動處理；還是不行的話，請{fix}。',
+  'antigravity.updateFailed': '更新沒有成功，舊版照常能用。請重開 Antigravity 再試，或{fix}。（原因：{reason}）',
+  'antigravity.updateBroken': '上次更新沒有做完，外掛的檔案現在不齊，舊版和新版都湊不完整。請{fix}，換上完整的新版；你自己放的檔案不用移走。',
+  'antigravity.byInstaller': '用安裝程式重新安裝',
+  'antigravity.byHand': '到 {url} 下載 project-pm-antigravity.zip，解壓縮蓋到 {path}',
 } as const
 
 type CoreKey = keyof typeof zhTW
@@ -716,11 +719,14 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'antigravity.updateNoFile': 'Not updated: v{version} comes without the Antigravity plugin\'s file. The version in place goes on working.',
   'antigravity.updateBadFile': 'Not updated: the download of v{version} does not match what was released, and was thrown away. The version in place goes on working; try again later.',
   'antigravity.updateLink': 'Not updated: {path} is a link, not a plain file or folder, so it was left alone.',
-  'antigravity.updateUnknown': 'Not updated: {path} has no sound list of files (files.json), so which of them are Project PM\'s is not known, and it was left alone. Install it again with the installer.',
+  'antigravity.updateUnknown': 'Not updated: {path} has no sound list of files (files.json), so which of them are Project PM\'s is not known, and it was left alone. To install it again, {fix}.',
   'antigravity.updateChanged': 'Not updated: the plugin\'s folder {path} holds files that were changed, or whose names the new version needs. So as not to overwrite them, nothing was changed: {files}. Move them elsewhere, then update again.',
   'antigravity.updateBusy': 'Nothing was done: another window is updating Project PM right now. Check again in a moment.',
-  'antigravity.updateStuck': 'The update was not finished, and the version before could not be put back for now. It is whole at {old}; do not delete it. Close Antigravity and open it again, and this is put right by itself; if not, open the installer.',
-  'antigravity.updateFailed': 'Not updated. The old version still works: reopen Antigravity and try again, or use the installer. (Cause: {reason})',
+  'antigravity.updateStuck': 'The update was not finished, and the version before could not be put back for now. It is whole at {old}; do not delete it. Close Antigravity and open it again, and this is put right by itself; if not, {fix}.',
+  'antigravity.updateFailed': 'Not updated. The old version still works: reopen Antigravity and try again, or {fix}. (Cause: {reason})',
+  'antigravity.updateBroken': 'The last update was not finished: the plugin\'s files are now incomplete, and neither the old version nor the new one is complete. To put a complete new version in place, {fix}. Your own files do not need to be moved.',
+  'antigravity.byInstaller': 'use the installer to install it again',
+  'antigravity.byHand': 'download project-pm-antigravity.zip from {url} and unpack it over {path}',
 }
 
 const CORE: Record<Lang, Record<CoreKey, string>> = { 'zh-TW': zhTW, en }

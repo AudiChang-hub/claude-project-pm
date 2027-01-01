@@ -15,7 +15,7 @@ import { isOlderVersion } from '../../../hooks/coreversion'
 import type { Ctx, ToolResult } from '../context'
 import { ct } from '../messages'
 import { paths, readJsonFile, renameOver, withLock, writeAtomic } from '../store'
-import type { Hashes, Hooks, Plan } from './swap'
+import type { Hashes, Hooks, Plan, Unsettled } from './swap'
 import { LIST, WORK_PREFIX, apply, clear, listOf, own, recoverUpdate, release, restore, sha } from './swap'
 import { readZip } from './zip'
 
@@ -36,6 +36,11 @@ export type Updater = { root: string; fetch?: Fetch; rename?: typeof renameOver 
 class Stop extends Error {}
 
 const major = (version: string) => version.split('.')[0]
+
+/** What the person can do about `root`: the installer is for Windows only. */
+const fix = (root: string) => (process.platform === 'win32' ? ct('antigravity.byInstaller') : ct('antigravity.byHand', { url: `https://github.com/${REPO}/releases/latest`, path: root }))
+
+const unsettled = (root: string, left: Unsettled) => ('stuck' in left ? ct('antigravity.updateStuck', { old: left.stuck, fix: fix(root) }) : ct('antigravity.updateBroken', { fix: fix(root) }))
 
 /** Every file under `dir` by its path with /, with its hash; a link in there, or anything but files and folders, stops the update. */
 async function scan(dir: string, prefix = ''): Promise<Map<string, string>> {
@@ -95,7 +100,7 @@ export async function replaceFolder(root: string, files: Map<string, Buffer>, re
   if ((await lstat(root)).isSymbolicLink()) throw new Stop(ct('antigravity.updateLink', { path: root }))
   const before = await scan(root)
   const ours = listOf(await readFile(join(root, LIST), 'utf8').catch(() => ''))
-  if (!ours) throw new Stop(ct('antigravity.updateUnknown', { path: root }))
+  if (!ours) throw new Stop(ct('antigravity.updateUnknown', { path: root, fix: fix(root) }))
   const shipped = new Map(Object.entries(ours.files))
   const changed = [...before].filter(([name, hash]) => shipped.has(name) && shipped.get(name) !== hash).map(([name]) => name)
   const extra = [...before.keys()].filter(name => !shipped.has(name) && name !== LIST)
@@ -135,7 +140,7 @@ export async function replaceFolder(root: string, files: Map<string, Buffer>, re
       if (!(await restore(root, work, plan, { rename, moment }))) {
         isKept = true
         await unlink(join(work, 'owner.json')).catch(() => {})
-        throw new Stop(ct('antigravity.updateStuck', { old }), { cause: err })
+        throw new Stop(unsettled(root, { stuck: old }), { cause: err })
       }
       throw err
     }
@@ -166,7 +171,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
 
   const install = async (ctx: Ctx, version: string): Promise<ToolResult> => {
     const from = await versionInPlace()
-    if (!from) throw new Stop(ct('antigravity.updateUnknown', { path: root }))
+    if (!from) throw new Stop(ct('antigravity.updateUnknown', { path: root, fix: fix(root) }))
     const files = await fetchFiles(get, version)
 
     // One at a time: of two windows, the second finds it done.
@@ -174,7 +179,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       const found = await recoverUpdate(root)
       if (found === 'busy') throw new Stop(ct('antigravity.updateBusy'))
       // Half of each version: what is in the folder now was not changed by the person.
-      if (found) throw new Stop(ct('antigravity.updateStuck', { old: found.stuck }))
+      if (found) throw new Stop(unsettled(root, found))
       const now = await versionInPlace()
       if (now && !isOlderVersion(now, version)) return say(ct('antigravity.updateDone', { from, to: now }))
       const left = await replaceFolder(root, files, rename)
@@ -255,7 +260,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
           throw err
         }
       }
-      if (!now) throw new Stop(ct('antigravity.updateUnknown', { path: root }))
+      if (!now) throw new Stop(ct('antigravity.updateUnknown', { path: root, fix: fix(root) }))
       if (!isOlderVersion(now, latest)) return say(ct('antigravity.updateCurrent', { version: now }))
       const isMajor = major(now) !== major(latest)
       const notes = `https://github.com/${REPO}/releases/tag/v${latest}`
@@ -270,7 +275,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
 
       return say(ct(isMajor ? 'antigravity.updateAskMajor' : 'antigravity.updateAsk', { from: now, to: latest, notes }))
     } catch (err) {
-      return say(err instanceof Stop ? err.message : ct('antigravity.updateFailed', { reason: err instanceof Error ? err.message : String(err) }), true)
+      return say(err instanceof Stop ? err.message : ct('antigravity.updateFailed', { reason: err instanceof Error ? err.message : String(err), fix: fix(root) }), true)
     }
   }
 
@@ -279,7 +284,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     if (!(await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) return
     const found = await alone(env, () => recoverUpdate(root))
     // Standard output is the protocol's.
-    if (found && found !== 'busy') process.stderr.write(`${ct('antigravity.updateStuck', { old: found.stuck })}\n`)
+    if (found && found !== 'busy') process.stderr.write(`${unsettled(root, found)}\n`)
   }
 
   return Object.assign(run, { news, recover })

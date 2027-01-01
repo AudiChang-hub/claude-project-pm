@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { replaceFolder } from '../src/antigravity/update'
@@ -179,16 +179,24 @@ if (process.env.PM_CHILD) {
       assert.equal(seen.size, 2)
     })
 
-    /** Killed with plugin.json of the new version in place and the program still the old one. */
+    /** Killed with plugin.json of the new version in place and the program still the old one: made once, then copied. */
+    const halves = new Map<boolean, ReturnType<typeof fresh>>()
+    after(() => halves.forEach(one => one.done()))
     const halfDone = (locked = false) => {
-      for (let at = 1; ; at++) {
+      for (let at = 1; !halves.has(locked); at++) {
         const one = fresh()
         if (locked) lock(one.root)
         assert.ok(killedAt('update', one.root, at), 'no step left the folder half done')
-        if (readFileSync(join(one.root, 'plugin.json'), 'utf8') === 'p15') return one
-        one.done()
+        if (readFileSync(join(one.root, 'plugin.json'), 'utf8') === 'p15') halves.set(locked, one)
+        else one.done()
       }
+      const one = fresh()
+      rmSync(one.plugins, { recursive: true, force: true })
+      cpSync(halves.get(locked)!.plugins, one.plugins, { recursive: true })
+
+      return one
     }
+    const workOf = (plugins: string) => join(plugins, readdirSync(plugins).find(name => name !== 'project-pm')!)
     const refusing = (refuse: (from: string, to: string) => boolean): typeof renameOver => async (from, to) => {
       if (refuse(from, to)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
       await renameOver(from, to)
@@ -215,6 +223,73 @@ if (process.env.PM_CHILD) {
         isWhole(one.plugins, one.root, 'the next time')
       } finally {
         one.done()
+      }
+    })
+
+    test('neither version complete: it is said, and again the next time', async () => {
+      // Gone before it is looked at (new/ of one file, old/ of another), or found out only when finishing fails.
+      for (const lost of [['new/server.cjs', 'old/plugin.json'], ['old/plugin.json']]) {
+        const one = halfDone()
+        try {
+          for (const name of lost) rmSync(join(workOf(one.plugins), name))
+          const hooks = { rename: refusing((from, to) => from.includes('new') && to.endsWith('server.cjs')) }
+          const before = treeOf(one.plugins)
+          assert.deepEqual(await recoverUpdate(one.root, hooks), { broken: true }, lost.join())
+          assert.deepEqual(await recoverUpdate(one.root, hooks), { broken: true }, lost.join())
+          if (lost.length > 1) assert.deepEqual(treeOf(one.plugins), before)
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('a file of the new version that cannot be taken away: the old one is not back, and it is done the next time', async () => {
+      const one = halfDone()
+      try {
+        const out = await recoverUpdate(one.root, {
+          rename: refusing((from, to) => from.includes('new') && to.endsWith('server.cjs')),
+          remove: async path => {
+            if (String(path).endsWith('new.txt')) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+            rmSync(path)
+          },
+        })
+        assert.deepEqual(out, { stuck: join(workOf(one.plugins), 'old') })
+        await recoverUpdate(one.root)
+        isWhole(one.plugins, one.root, 'the next time')
+      } finally {
+        one.done()
+      }
+    })
+
+    test('what only old/ or new/ holds of the person is put back before they go, killed at any step', async () => {
+      // 1.15.1 moved the whole folder to old/ and was ended; the person then put a version there and changed a file of it.
+      const other = withList('1.16.0', { 'plugin.json': 'p16', 'server.cjs': 's16' })
+      for (let at = 1; ; at++) {
+        const one = fresh()
+        try {
+          const work = join(one.plugins, '.project-pm-update-abc123')
+          put(join(work, 'old'), { ...OLD, 'mine.txt': 'mine', 'notes/mine.md': 'of before' })
+          put(join(work, 'new'), { ...NEW, 'mine.txt': 'mine' })
+          rmSync(one.root, { recursive: true })
+          put(one.root, { ...other, 'server.cjs': 'changed', 'notes/mine.md': 'since' })
+          let n = 0
+          let wasKilled = false
+          await recoverUpdate(one.root, {
+            moment: async () => {
+              if (++n < at) return
+              wasKilled = true
+              throw new Error('killed')
+            },
+          })
+          const all = () => Object.values(treeOf(one.plugins))
+          for (const text of ['mine', 'of before', 'since', 'changed']) assert.ok(all().includes(text), `step ${at}: ${text} is gone`)
+          await recoverUpdate(one.root)
+          const now = treeOf(one.root)
+          assert.deepEqual([now['mine.txt'], now['notes/mine.md'], now['notes/mine.md.yours'], now['server.cjs.yours']], ['mine', 'since', 'of before', 'changed'], `step ${at}`)
+          if (!wasKilled) break
+        } finally {
+          one.done()
+        }
       }
     })
 

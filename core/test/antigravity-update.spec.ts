@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
@@ -288,15 +288,63 @@ describe('the plugin\'s update', () => {
     assert.deepEqual(readdirSync(plugins), ['project-pm'])
   })
 
+  /** As on another system than Windows, which has no installer. */
+  const on = async <T>(platform: NodeJS.Platform, act: () => Promise<T>): Promise<T> => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...real, value: platform })
+    try {
+      return await act()
+    } finally {
+      Object.defineProperty(process, 'platform', real)
+    }
+  }
+  /** An update that was killed with plugin.json replaced, and what it took from is gone. */
+  const leaveBroken = () => {
+    const work = join(plugins, '.project-pm-update-abc123')
+    const hashes = (version: string) => Object.fromEntries(Object.entries(withList(version, filesOf(version))).map(([name, text]) => [name, sha(text)]))
+    put({ 'plugin.json': filesOf('1.15.0')['plugin.json']! })
+    put({ 'plan.json': JSON.stringify({ from: hashes('1.14.0'), to: hashes('1.15.0') }), 'owner.json': '{"pid":0}' }, work)
+  }
+
+  test('half of each version: said as it is, not as files the person changed', async () => {
+    leaveBroken()
+    const out = await on('win32', () => update({ action: 'install', version: '1.15.0' }))
+    assert.equal(out.isError, true)
+    assert.match(out.text, /neither .*complete.*installer/i)
+    assert.doesNotMatch(out.text, /were changed|whole at/)
+  })
+
+  test('where there is no installer, none is spoken of', async () => {
+    const fail: typeof renameOver = async () => {
+      throw Object.assign(new Error('EIO'), { code: 'EIO' })
+    }
+    await on('linux', async () => {
+      const said = [(await update({ action: 'install', version: '1.15.0' }, async (from, to) => (to.endsWith('server.cjs') ? fail(from, to) : renameOver(from, to)))).text]
+      let n = 0
+      said.push((await update({ action: 'install', version: '1.15.0' }, async (from, to) => (++n > 1 ? fail(from, to) : renameOver(from, to)))).text)
+      rmSync(plugins, { recursive: true })
+      put(withList('1.14.0', filesOf('1.14.0')))
+      leaveBroken()
+      said.push((await update({ action: 'install', version: '1.15.0' })).text)
+      rmSync(plugins, { recursive: true })
+      put({ 'plugin.json': '{}' })
+      said.push((await update({ action: 'install', version: '1.15.0' })).text)
+      for (const text of said) {
+        assert.doesNotMatch(text, /installer/i)
+        assert.match(text, /project-pm-antigravity\.zip/)
+      }
+    })
+  })
+
   test('a failed update is told in plain words, with the technical cause last, in both languages', async () => {
     const fail = async () => {
       throw Object.assign(new Error('EIO: a cause'), { code: 'EIO' })
     }
-    const first = await update({ action: 'install', version: '1.15.0' }, async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to)))
+    const first = await on('win32', () => update({ action: 'install', version: '1.15.0' }, async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to))))
     assert.match(first.text, /^Not updated\. .*still works.*installer.*\(Cause: EIO: a cause\)$/)
     const zh = world('zh-TW')
     try {
-      const out = await updateTool({ root, fetch: get, rename: async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to)) })(zh.ctx('antigravity-client:1'), { action: 'install', version: '1.15.0' })
+      const out = await on('win32', () => updateTool({ root, fetch: get, rename: async (from, to) => (to.endsWith('server.cjs') ? fail() : renameOver(from, to)) })(zh.ctx('antigravity-client:1'), { action: 'install', version: '1.15.0' }))
       assert.match(out.text, /^更新沒有成功.*舊版.*安裝程式.*（原因：EIO: a cause）$/)
     } finally {
       zh.done()

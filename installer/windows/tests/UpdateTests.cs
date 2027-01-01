@@ -256,6 +256,28 @@ namespace ProjectPm.Setup.Tests
             }
         }
 
+        [Test] static void WithNeitherVersionCompleteInstallingPutsAWholeOneAndKeepsThePersonsFiles()
+        {
+            using (var home = Installed())
+            {
+                Mid(home, Dead());
+                File.Delete(In(home.Plugins + "\\" + Work + @"\new", "server/main.cjs"));
+                File.Delete(In(home.Plugins + "\\" + Work + @"\old", "plugin.json"));
+                home.Engine.Recover();
+                Test.Same(ProjectPm.Setup.Installed.Older, home.Engine.Look("1.14.0").State);
+                home.Engine.Install(Test.New);
+                home.Engine.Recover();
+                foreach (var one in Test.Plugin("1.14.0")) Test.Same(Package.Hash(Test.Bytes(one.Value)), Disk.HashOf(In(home.Target, one.Key)), one.Key);
+                Test.Same("mine", File.ReadAllText(home.Target + @"\mine.txt"));
+                // The update's work folder is gone. The installer may keep one of its own: only copies of what is in place.
+                var left = home.InPlugins().Where(name => !Clean.Contains(name)).ToList();
+                Test.True(left.All(name => name.StartsWith(".project-pm-setup-")), string.Join(", ", left));
+                foreach (var folder in left.Select(name => home.Plugins + "\\" + name + @"\old"))
+                    foreach (var item in Disk.Walk(folder).Where(one => !one.Folder))
+                        Test.Same(Disk.HashOf(In(home.Target, item.Path)), Disk.HashOf(In(folder, item.Path)), item.Path);
+            }
+        }
+
         [Test] static void AnotherWholeVersionPutThereAfterTheKillStays()
         {
             using (var home = Installed())
