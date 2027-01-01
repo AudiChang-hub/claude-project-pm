@@ -1358,8 +1358,8 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
 
       return preview($, projectPath, projectKey)
     }
-    // Someone at work holds an automatic update up, not the person's own; the core says so only once there is nothing
-    // to ask about. Another window at the settings is no such thing: nothing was looked at yet.
+    // A record that cannot be read holds an automatic update up, not the person's own; the core says so only once there is
+    // nothing to ask about. Another window at the settings is no such thing: nothing was looked at yet.
     if (!isUpdated && state !== 'ask' && !(state === 'busy' && !isLocked)) return stop('init', lines)
     if (isUpdated) news = texts(first.out?.notes)
   } else {

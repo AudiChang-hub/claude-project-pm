@@ -954,14 +954,22 @@ for (const lang of LANGS) {
       })
     }
 
-    test('an update has its new hook written before the older one goes, so that a push hardly ever finds none (T-125)', async () => {
+    test('an update has its new hook written before it takes the older one\'s place in one step, so that a push never finds none (T-125, T-257)', async () => {
       await init(ref, ie({ self: [older()] }), { yes: true, ci: false }, say)
       const ready: boolean[] = []
+      const gone: string[] = []
       const restore = patchFs(fsp => {
         const rename = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        const remove = fsp.unlink as unknown as (...args: unknown[]) => Promise<unknown>
         Object.assign(fsp, {
+          unlink: async (file: string) => {
+            if (file === hookFile()) gone.push(file)
+
+            return remove(file)
+          },
           rename: async (from: string, to: string) => {
-            if (from === hookFile()) ready.push(hookNames().some(name => readFileSync(join(w.repo, '.git', 'hooks', name), 'utf8').includes(shCommand([newer()]))))
+            if (from === hookFile()) gone.push(from)
+            if (to === hookFile()) ready.push(hookNames().some(name => readFileSync(join(w.repo, '.git', 'hooks', name), 'utf8').includes(shCommand([newer()]))))
 
             return rename(from, to)
           },
@@ -972,7 +980,7 @@ for (const lang of LANGS) {
       } finally {
         restore()
       }
-      assert.deepEqual(ready, [true])
+      assert.deepEqual([ready, gone], [[true], []])
       assert.deepEqual(hookNames(), ['pre-push'])
     })
 

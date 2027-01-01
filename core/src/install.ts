@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, statfs, symlink, unlink, utimes } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, statfs, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -448,12 +448,11 @@ async function nameHook(from: string, hook: string) {
 }
 
 /** Puts init's hook where there is none now, whole at once as writeAtomic does, with its `mode` from the start: git passes over one it may not execute (T-125). */
-async function putHook(hook: string, text: string, mode = 0o755, onWritten: () => Promise<void> = async () => {}) {
+async function putHook(hook: string, text: string, mode = 0o755) {
   const temp = besideOf(hook)
   try {
     await writeAtomic(temp, text, { isPrivate: false })
     if (process.platform !== 'win32') await chmod(temp, mode)
-    await onWritten()
     await nameHook(temp, hook).catch((err: Error) => {
       throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
     })
@@ -474,26 +473,41 @@ async function replaceHook(file: string, was: string, text: string, mode?: numbe
   await alsoNamed(hook, own).catch((err: NodeJS.ErrnoException) => {
     throw new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
   })
-  let isLeft = false
-  let isAway = false
+  const temp = besideOf(hook)
+  // Where a file has one name only, the second one is a copy, which does not show what is written into the hook: the open file does.
+  let opened = (await isOneFile(hook, own)) ? null : await open(hook, 'r')
+  let tries = 0
   try {
-    try {
-      // The new one is written, and on the disk, before init's older one goes: a push finds no hook for as short as can be.
-      await putHook(hook, text, mode, async () => {
-        if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
-        isAway = true
-      })
-    } catch (err) {
-      // As it was, unless another has the name by now: without either, git would run none.
-      if (isAway) await alsoNamed(own, hook).catch((stuck: NodeJS.ErrnoException) => (isLeft = stuck.code !== 'EEXIST'))
-      throw err
-    }
+    await writeAtomic(temp, text, { isPrivate: false })
+    if (process.platform !== 'win32') await chmod(temp, mode ?? 0o755)
+    // In one step, so that a push finds the one or the other at every moment (T-257): without a hook, or with an empty
+    // one, git would push what nobody checked. The limit is nameHook's: one renamed into place since this last look is lost.
+    await renameOver(temp, hook, async () => {
+      if (!(await isOwn(hook).catch(() => false))) throw new OtherHookError()
+      // Windows may not rename over a file that is open, this one included: then without that last look.
+      if (opened && ++tries > 5) {
+        await opened.close()
+        opened = null
+      }
+    }).catch((err: Error) => {
+      throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+    })
+    const late = await opened?.readFile()
+    if (late && !late.equals(await readFile(own))) await writeFile(own, late)
     if (await isOwn(own)) return
     await renameOver(own, hook)
     throw new OtherHookError()
   } finally {
-    if (!isLeft) await unlink(own).catch(() => {})
+    await opened?.close()
+    for (const one of [temp, own]) await unlink(one).catch(() => {})
   }
+}
+
+/** Whether two names are of one file, and not of a copy. */
+async function isOneFile(a: string, b: string): Promise<boolean> {
+  const [one, other] = [await stat(a, { bigint: true }), await stat(b, { bigint: true })]
+
+  return one.ino === other.ino && one.dev === other.dev
 }
 
 /** Gives a person's hook init moved aside its name again, over init's own at most: never over another one there now (T-126). */

@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Changed
+- With automatic updates on, a new version no longer waits until nobody is at work in the project, which never comes for somebody who hands out work all day. It is applied as soon as the chat with the board ends its turn; the card says so (T-257)
+
+### Fixed
+- A `git push` at the very moment an update replaced its check could find no check, and go through unchecked. The check is now there at every moment (T-257)
+- Sentences of the setup card that Claude's desktop app cut off in a narrow panel, in Chinese, now wrap (T-257)
+
 ## [1.17.0] - 2027-01-02
 
 ### Added

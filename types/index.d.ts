@@ -411,6 +411,8 @@ export type AutoUpdate = {
   from: string
   to: string
   state: 'downloading' | 'waiting' | 'applying' | 'ask' | 'failed'
+  /** `waiting` for what `lines` say (a record that cannot be read, say), and not for this chat's turn to end. */
+  isHeld?: true
   /** When it began, ms. */
   at: number
   /** Why it failed; null for one that ran while the project is older by the log all the same: it is not run again for this version. */

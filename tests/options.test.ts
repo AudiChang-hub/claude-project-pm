@@ -5,6 +5,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+import { MESSAGES } from '../hooks/messages'
 import { menuSaves, saveOption, savedSwitch } from '../hooks/options'
 import { keyFile, projectKey } from '../hooks/sessions'
 
@@ -1130,3 +1131,12 @@ for (const one of SWITCHES)
           await ui.unmount()
         })
       }
+
+// Claude's desktop app takes a text of 24 characters or fewer without a blank for one word, and never breaks it, whatever
+// `wrap` says (as read in its own code, 20.10192): in a narrow panel the end of a Chinese sentence is cut off. So what the
+// setup card says is short enough for any panel, longer than that, or has a blank in it.
+kitTest('T-257: no sentence of the setup card is one the desktop app would not wrap', async () => {
+  const isOneWord = (text: string) => text.length > 14 && text.length <= 24 && !/\s/.test(text)
+  const cut = Object.values(MESSAGES).flatMap(said => Object.entries(said).filter(([key, text]) => /^(?:auto|setup)\./.test(key) && !['auto.notSaved', 'setup.removedBut'].includes(key) && isOneWord(text)))
+  expect(cut).toEqual([])
+})

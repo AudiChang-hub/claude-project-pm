@@ -242,7 +242,6 @@ const zhTW = {
   'install.busy': '另一個視窗正在設定、更新或移除 Project PM，這次先不動任何東西。請等它完成後再試一次。',
   // ── update (T-125) ──
   'update.unsure': '有一份 Session 紀錄讀不到（{reason}），看不出有沒有人在工作',
-  'update.atWork': '「{title}」還在工作，或剛剛才結束',
   'update.unsureHow': '怎麼處理：那個 Session 如果還在用，它下次工作時通常會自己重建這份紀錄；如果已經不用了，請把這個檔案移到別的資料夾。處理好之後大約一小時內會自動再試，也可以現在按「更新」。',
   'update.checkLine': '執行檢查的那一行',
   'update.ask': '{what}（{why}）',
@@ -617,7 +616,6 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'install.busy': 'Another window is setting up, updating or removing Project PM right now, so nothing was touched. Wait for it to finish, then try again.',
   // ── update (T-125) ──
   'update.unsure': 'A session\'s record cannot be read ({reason}), so there is no telling whether anyone is at work',
-  'update.atWork': '"{title}" is still at work, or has only just finished',
   'update.unsureHow': 'What to do: if that session is still in use, it usually begins the record anew when it next works; if it is not, move the file to another folder. Once that is done it is tried again within about an hour, or press Update now.',
   'update.checkLine': 'the line that runs the check',
   'update.ask': '{what} ({why})',

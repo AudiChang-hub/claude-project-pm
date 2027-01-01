@@ -3,15 +3,13 @@
 //
 // On, a session that keeps a board (the PM, or one with the pane open) does what a press of 更新 does, for a project that
 // is set up already and by an older core than this mod: it gets the program of the mod's version in the background,
-// checked against SHA256SUMS (setup.ts), waits until the project is idle, and has it run `project-pm update`
+// checked against SHA256SUMS (setup.ts), waits for this chat's own turn to end, and has it run `project-pm update`
 // (core/src/update.ts). That applies it once however many windows ask, puts a failed one back, and changes nothing where
 // a setting was not agreed to before: the person is asked on the card instead.
 //
-// Idle (workIn): no session of the project runs or did anything in the last two minutes, this one included, and none
-// has an agent or a background command going. The core looks at the terminal's sessions itself, and has the last word;
-// but it is not started, nor its program of 100 MB read to be checked, while its records say here already that one of
-// them is at work (terminalWork, T-138). What cannot be told (the app does not answer, a record cannot be read) counts
-// as at work.
+// Nobody else at work holds it up (T-257, the user's decision of 2027-01-01): not other chats, agents, background
+// commands nor a terminal, as at a press of 更新. Who hands out work all day would never get one else. A session's record that
+// cannot be read does (unreadRecords), here as in the core.
 //
 // A download is kept only while it may be of use: after a question or a failure that is tried again, for whichever
 // window tries next (keptProgram); else it is emptied (clearDownloads).
@@ -26,7 +24,7 @@ import { coreHome, forgetCore, markSetUpHere } from './core'
 import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
-import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
+import { GONE_MS, parseSessions, projectKey } from './sessions'
 import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isWithin, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, unreadHow, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
@@ -192,74 +190,58 @@ async function show($: EngineInterface, now: AutoUpdate | null) {
   await update($, auto, held => (JSON.stringify(held) === JSON.stringify(now) ? held : now))
 }
 
-/** Who is at work in this session's project, in words, or that it cannot be told; none when it is idle. */
-export async function workIn($: EngineInterface, self: Me, now: number): Promise<string[]> {
-  let mine
-  try {
-    const result = await $.mcp.call(MGMT, 'list_sessions', { limit: 100 })
-    if (result.isError) throw new Error(textOf(result) || t('error.listFailed'))
-    // The newest hundred: one that runs is among them. This session is not in the list.
-    mine = parseSessions(textOf(result)).filter(one => one.id !== self.id && projectKey(one.cwd) === self.projectKey)
-  } catch (err) {
-    return [t('auto.unsure', { reason: reason(err) })]
-  }
-  const isQuiet = (at: number) => !Number.isNaN(at) && !isWithin(now, at, QUIET_MS)
-  const names = mine.filter(one => one.isRunning || !isQuiet(Date.parse(one.lastActivityAt))).map(one => one.title)
-  if (names.length) return names.map(title => t('auto.atWork', { title }))
-  const lines: string[] = []
-  let isUnread = false
-  for (const one of [{ id: self.id!, title: '' }, ...mine]) {
-    const file = `${await dataDir($)}/sessions/${one.id}.json`
-    // One that names no session, or has no list of steps, may have held an agent: it is as good as damaged (T-127, T-135).
-    const copy = await readCopy($, file, isTrack)
-    if (copy.state === 'none') continue
-    if (copy.state !== 'sound') {
-      lines.push(t('auto.unsure', { reason: copy.state === 'closed' ? `${file}: ${copy.reason}` : file }))
-      isUnread = true
-      continue
-    }
-    const track = copy.file as Track
-    // Not by isWithin: a turn that goes on is not over as the clock is put back, and the next one is counted anew.
-    const isLive = (at: number) => now - at < GONE_MS
-    const hasAgents = Array.isArray(track.agents) && track.agents.some(a => a.state === 'running' && isLive(Math.max(a.startedAt, a.resumedAt ?? 0)))
-    // The list says whether another session runs; of this one, only its own record does.
-    const isInTurn = one.id === self.id && ((track.turnStartedAt !== undefined && isLive(track.turnStartedAt)) || !isQuiet(track.turnAt ?? 0))
-    if (isInTurn || hasAgents || backgroundOf(track, now).length) lines.push(one.id === self.id ? t('auto.selfAtWork') : t('auto.atWork', { title: one.title }))
-  }
-  // It may stay so for good: what to do about it, as the core says it of its own records.
-  if (isUnread) lines.push(t('auto.unsureHow'))
+/** How many of this chat's turns have ended since this copy was loaded, and how many had as the program was there to be applied; null while none is. */
+let turnsEnded = 0
+let readyAt: number | null = null
 
-  return lines.length ? lines : terminalWork($, self.projectKey, now).catch(() => [])
+/** A turn of this chat ended: an update that waited for it is applied now, also where the next turn begins at once (T-257). */
+export async function turnEnded($: EngineInterface): Promise<void> {
+  turnsEnded++
+  if (readyAt === null) return
+  nextLook = 0
+  await autoUpdateRound($)
 }
 
-/** The core's records of sessions as they were last read, by file: `actor` is null for one of another project, or one that cannot be read. */
-const actorSeen = new Map<string, { mtimeMs: number; actor: Actor | null; isUnread: boolean }>()
+/** Whether a turn of this chat goes on, by its own record. One without an end for a day ended with its process. */
+async function isInTurn($: EngineInterface, self: Me, now: number): Promise<boolean> {
+  const copy = await readCopy($, `${await dataDir($)}/sessions/${self.id}.json`, isTrack)
+  const at = copy.state === 'sound' ? (copy.file as Track).turnStartedAt : undefined
+
+  return at !== undefined && now - at < GONE_MS
+}
+
+/** The core's records of sessions that were looked at, by file: one is read again only once it is written anew (T-138). */
+const actorSeen = new Map<string, { mtimeMs: number; isUnread: boolean }>()
 
 /**
- * Who is at work by the core's own records, as the core itself tells it (core/src/update.ts atWork): each time it is
- * started only to say so costs reading its program of 100 MB (T-138). A record is read again only once it is written
- * anew. Where one cannot be read and nobody is seen at work, that is left for the core to say, as is anything else.
+ * The records of this project's sessions, and the core's of any, that cannot be read, in words, and what to do; none
+ * where all can. The core stops at its own too (core/src/update.ts), but to hear it costs reading its program of 100 MB.
  */
-async function terminalWork($: EngineInterface, project: string, now: number): Promise<string[]> {
-  const dir = `${await coreHome($)}/actors`
-  const names: string[] = []
+async function unreadRecords($: EngineInterface, self: Me): Promise<string[]> {
   const unread: string[] = []
+  // An app that does not answer holds nothing up: whom it would name is not waited for.
+  const listed = await $.mcp.call(MGMT, 'list_sessions', { limit: 100 }).then(result => (result.isError ? [] : parseSessions(textOf(result))), () => [])
+  for (const id of [self.id!, ...listed.filter(one => one.id !== self.id && projectKey(one.cwd) === self.projectKey).map(one => one.id)]) {
+    const file = `${await dataDir($)}/sessions/${id}.json`
+    // One that names no session, or has no list of steps, is as good as damaged (T-127, T-135).
+    const copy = await readCopy($, file, isTrack)
+    if (copy.state === 'closed') unread.push(`${file}: ${copy.reason}`)
+    else if (copy.state === 'damaged') unread.push(file)
+  }
+  const dir = `${await coreHome($)}/actors`
   for (const { name, mtimeMs } of await $.fs.list(dir).catch(() => [])) {
     if (!name.endsWith('.json')) continue
     const file = `${dir}/${name}`
     let seen = actorSeen.get(file)
     if (seen?.mtimeMs !== mtimeMs) {
-      const copy = await readCopy($, file, one => typeof (one as Partial<Actor>).id === 'string')
-      const actor = copy.state === 'sound' ? (copy.file as Actor) : null
-      const isIts = !!actor && (actor.projectKey ?? projectKey(projectPath(actor.cwd))) === project
-      seen = { mtimeMs, actor: isIts ? actor : null, isUnread: copy.state === 'damaged' || copy.state === 'closed' }
-      if (copy.state !== 'closed') actorSeen.set(file, seen)
+      const { state } = await readCopy($, file, one => typeof (one as Partial<Actor>).id === 'string')
+      seen = { mtimeMs, isUnread: state === 'damaged' || state === 'closed' }
+      if (state !== 'closed') actorSeen.set(file, seen)
     }
-    if (seen.isUnread) unread.push(t('auto.unsure', { reason: file }))
-    if (seen.actor && isActorAtWork(seen.actor, now)) names.push(t('auto.atWork', { title: seen.actor.title || seen.actor.id }))
+    if (seen.isUnread) unread.push(file)
   }
 
-  return names.length ? [...names, ...unread, ...(unread.length ? [t('auto.unsureHow')] : [])] : []
+  return unread.length ? [...unread.map(reason => t('auto.unsure', { reason })), t('auto.unsureHow')] : []
 }
 
 /** Whether a window is at a download, by what it said as it began. */
@@ -431,9 +413,9 @@ async function follow($: EngineInterface, project: string, version: string, held
   await show($, null)
 }
 
-/** Why the core could not tell whether anyone is at work, and until when it is not asked again: it is the same each time. */
+/** Which records the core could not read, and until when it is not asked again: it is the same each time. */
 let stuck: { project: string; to: string; lines: string[]; until: number } | null = null
-/** The update the core last said it could not do now, though nobody was seen at work here: once may be chance, then it is asked less often (T-138). */
+/** The update the core last said it could not do now, as another one is under way: once may be chance, then it is asked less often (T-138). */
 let heldUp: string | null = null
 
 /** One look: updates the project where there is something to update and nothing stands in the way. When to look again, ms. */
@@ -577,26 +559,28 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (program !== places.installed && program !== places.downloaded) return failed(program as SetupError, unreadHow(places))
   await endNotReady($, project, to)
 
-  // ── Only while the project is idle ──
-  const waits = async (lines: string[]) => {
-    await show($, { ...base, state: 'waiting', at: 0, lines: [...lines, ...base.lines] })
+  // ── Once this chat's turn has ended ──
+  /** `lines`: what holds it up, where that is not the turn. */
+  const waits = async (lines: string[] = []) => {
+    await show($, { ...base, state: 'waiting', at: 0, lines: [...lines, ...base.lines], ...(lines.length ? { isHeld: true as const } : {}) })
 
     return 0
   }
-  const working = await workIn($, self, now)
-  if (working.length) return waits(working)
+  readyAt ??= turnsEnded
+  const unread = await unreadRecords($, self)
+  if (unread.length) return waits(unread)
+  // One that ended since it was there counts, whatever began after it: there may only ever be seconds between two.
+  if (turnsEnded === readyAt && (await isInTurn($, self, now))) return waits()
   // The same answer would cost reading 100 MB, and a start of the core, each time.
   if (stuck?.project === project && stuck.to === to && now < stuck.until && stuck.until - now <= STUCK_MS) {
     await waits(stuck.lines)
 
     return LOOK_MS
   }
-  // Checked once more right before it changes anything, as 更新 does; that takes seconds, so who is at work is asked again.
+  // Checked once more right before it changes anything, as 更新 does.
   // One that cannot be read counts as a try, as one that is another file does: neither goes on for ever.
   const why = await whyNotRun($, program, places)
   if (why) return failed(why, unreadHow(places))
-  const still = await workIn($, self, await $.clock.now())
-  if (still.length) return waits(still)
   if (!(await isStillOn($))) return turnedOff()
   // A press here, or another window, may have got to it meanwhile: how it stands now is looked at anew.
   if (busyPhases.has((await read($, setup)).phase) || JSON.stringify(await recordOf($, project)) !== JSON.stringify(record)) return 0
@@ -607,6 +591,7 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   await $.store.set(recordKey(project), applying)
   await show($, applying)
   hasRun = true
+  readyAt = null
   markSetUpHere()
   const ran = await runCore($, program, ['update'], self.projectPath)
   const out = ran ? answerOf(ran.stdout, 'state') : null

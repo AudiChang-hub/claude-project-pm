@@ -20,7 +20,7 @@ import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { STALE_LOCK_MS, paths } from '../src/store'
 import type { Actor } from '../src/types'
-import { GONE_MS, QUIET_MS, update } from '../src/update'
+import { update } from '../src/update'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, fakeClaude, git, hostWith, world } from './helpers'
@@ -133,31 +133,83 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w), before)
     })
 
-    // ── Idle ──
+    // ── Who is at work holds nothing up (T-257) ──
 
-    test('it waits while a terminal session is at work, has only just finished, or left an agent or a command running', async () => {
-      await setUpOlder()
+    test('whoever is at work in a terminal, with an agent or a command running, it is updated all the same', async () => {
       const now = Date.now()
-      const working = [ct('update.atWork', { title: 'Checkout page' })]
       for (const extra of [
         { state: 'running', promptAt: now - 60_000 },
-        { state: 'idle', turnAt: now - QUIET_MS / 2 },
-        { state: 'idle', turnAt: now - QUIET_MS * 2, background: [{ id: 'b1', label: 'Acme tests', at: now - 60_000 }] },
-        { state: 'idle', turnAt: now - QUIET_MS * 2, agents: [{ id: 'a1', state: 'running', startedAt: now - 60_000 }] },
+        { state: 'idle', turnAt: now - 1_000 },
+        { state: 'idle', turnAt: now - 3_600_000, background: [{ id: 'b1', label: 'Acme tests', at: now - 60_000 }] },
+        { state: 'idle', turnAt: now - 3_600_000, agents: [{ id: 'a1', state: 'running', startedAt: now - 60_000 }] },
+        // Of another project, and one whose terminal is gone.
+        { state: 'running', promptAt: now, projectKey: 'c:/projects/acme-blog' },
+        { state: 'running', promptAt: now - 25 * 3_600_000, lastSeenAt: now - 25 * 3_600_000 },
       ]) {
+        await setUpOlder()
         actor(extra as Partial<Actor>)
-        assert.deepEqual(await holds('busy'), working, JSON.stringify(extra))
+        assert.equal((await update(ref, ie())).state, 'updated', JSON.stringify(extra))
+        assert.equal(await versionNow(), VERSION)
       }
-      // Of another project: not this one's.
-      actor({ state: 'running', promptAt: now, projectKey: 'c:/projects/acme-blog' })
-      assert.equal((await update(ref, ie())).state, 'updated')
     })
 
-    test('a turn without a sign for a day ended with its terminal: it holds nothing up', async () => {
+    test('a push in the middle of an update, or of one that is put back, is checked by the one program or the other, and never by none', { timeout: 300_000 }, async () => {
       await setUpOlder()
-      const long = Date.now() - GONE_MS - 60_000
-      actor({ state: 'running', promptAt: long, lastSeenAt: long })
-      assert.equal((await update(ref, ie())).state, 'updated')
+      const remote = join(w.root, 'acme-remote.git')
+      git(w.repo, 'init', '-q', '--bare', remote)
+      // Another process reads the hook all the while, as git does: it is there, whole, at every moment.
+      const watcher = `
+        const { readFileSync } = require('node:fs')
+        const seen = {}
+        let isOver = false
+        process.stdin.on('data', () => (isOver = true))
+        const look = () => {
+          for (let i = 0; i < 200; i++) {
+            let what
+            try { what = (/project-pm-[0-9.]+(?=\\.exe)/.exec(readFileSync(process.argv[1], 'utf8')) ?? ['no check in it'])[0] } catch (err) { what = err.code }
+            seen[what] = (seen[what] ?? 0) + 1
+          }
+          if (isOver) { console.log(JSON.stringify(seen)); process.exit(0) }
+          setImmediate(look)
+        }
+        console.log('ready')
+        look()`
+      const child = spawn(process.execPath, ['-e', watcher, hook()], { stdio: ['pipe', 'pipe', 'inherit'] })
+      let printed = ''
+      child.stdout.on('data', data => (printed += data))
+      while (!printed.includes('ready')) await new Promise(next => setTimeout(next, 20))
+      const pushes: { code: number | null; said: string }[] = []
+      let isOver = false
+      const pushing = (async () => {
+        while (!isOver)
+          pushes.push(
+            await new Promise(done => {
+              const one = spawn('git', ['push', remote, 'HEAD:refs/heads/main'], { cwd: w.repo, env: w.env })
+              let said = ''
+              for (const stream of [one.stdout, one.stderr]) stream.on('data', data => (said += data))
+              one.on('close', code => done({ code, said }))
+            }),
+          )
+      })()
+      const unseen: InstallEnv['run'] = async (argv, ...rest) => (argv.includes('list') ? '' : ie().run(argv, ...rest))
+      for (let round = 0; round < 8; round++) {
+        assert.equal((await update(ref, ie({ run: unseen }))).state, 'failed')
+        assert.equal(await versionNow(), OLD)
+        assert.equal((await update(ref, ie())).state, 'updated')
+        await setUpOlder()
+      }
+      isOver = true
+      await pushing
+      const closed = new Promise(done => child.on('close', done))
+      child.stdin.write('over')
+      await closed
+      const seen = JSON.parse(printed.split('\n')[1]!) as Record<string, number>
+      if (process.env.ACME_SHOW) console.log(lang, seen, pushes.length, [...new Set(pushes.map(one => `${one.code}: ${one.said.trim().split('\n')[0]}`))])
+      assert.deepEqual(Object.keys(seen).sort(), [`project-pm-${OLD}`, `project-pm-${VERSION}`].sort(), JSON.stringify(seen))
+      // The made-up program is not there to let one through: each was stopped at the check, and none reached the remote.
+      assert.ok(pushes.length > 3)
+      for (const { code, said } of pushes) assert.ok(code !== 0 && new RegExp(`project-pm-(${OLD}|${VERSION})\\.exe`).test(said), said)
+      assert.equal(git(remote, 'for-each-ref').trim(), '')
     })
 
     test('a session record that cannot be read is not taken for an idle project', async () => {
@@ -521,11 +573,9 @@ for (const lang of LANGS) {
       assert.ok(last.includes(ct('init.howMcpUnset', { command })) && !last.includes(ct('init.howMcpUnread', { command })), last)
     })
 
-    test('a session record that cannot be read is said with what to do about it; a session at work is not', async () => {
+    test('a session record that cannot be read is said with what to do about it', async () => {
       await setUpOlder()
       actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
-      const at = await update(ref, ie())
-      assert.deepEqual([at.state, at.notes], ['busy', []])
       for (const text of ['{ cut off', '{}']) {
         writeFileSync(paths(w.env).actor('claude-code:acme1'), text)
         const out = await update(ref, ie())
@@ -680,17 +730,12 @@ for (const lang of LANGS) {
       assert.equal(await versionNow(), VERSION)
     })
 
-    test('someone at work beside a record that cannot be read: it is no answer that stays the same, and what to do is said all the same', async () => {
+    test('beside a record that cannot be read, someone at work is not what it waits for: the record alone is said, and what to do', async () => {
       await setUpOlder()
       actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
       writeFileSync(paths(w.env).actor('claude-code:acme2'), '{ cut off')
-      const both = await update(ref, ie())
-      assert.deepEqual([both.state, both.lines.length, both.notes], ['busy', 3, []], JSON.stringify(both))
-      assert.deepEqual(both.lines.slice(1), [ct('update.atWork', { title: 'Checkout page' }), ct('update.unsureHow')])
-      // It ends: the record alone is left, which stays so until someone sees to it.
-      actor({ state: 'idle', turnAt: Date.now() - QUIET_MS * 2 })
-      const alone = await update(ref, ie())
-      assert.deepEqual([alone.lines.length, alone.notes], [1, [ct('update.unsureHow')]])
+      const out = await update(ref, ie())
+      assert.deepEqual([out.state, out.lines.length, out.notes], ['busy', 1, [ct('update.unsureHow')]], JSON.stringify(out))
     })
 
     test('whether a failed update put all back is told by what init says last, as the card reads it', () => {
@@ -987,7 +1032,7 @@ for (const lang of LANGS) {
       assert.deepEqual([wrote, snapshot(w)], [[], { ...before, [claudeJson()]: DAMAGED }])
     })
 
-    test('busy because another window is at the settings is told apart from someone at work: only the first says so', { timeout: 60_000 }, async () => {
+    test('busy because another window is at the settings is told apart from a record that cannot be read: only the first says so', { timeout: 60_000 }, async () => {
       await setUpOlder()
       setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
       let free: () => void = () => undefined
@@ -999,9 +1044,10 @@ for (const lang of LANGS) {
       // What would be asked about was never looked at.
       assert.deepEqual([out.state, out.isLocked], ['busy', true])
       setEntry(({ env: _, ...entry }) => entry)
-      actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
-      const working = await update(ref, ie())
-      assert.deepEqual([working.state, 'isLocked' in working], ['busy', false])
+      actor({})
+      writeFileSync(paths(w.env).actor('claude-code:acme1'), '{ cut off')
+      const unread = await update(ref, ie())
+      assert.deepEqual([unread.state, 'isLocked' in unread], ['busy', false])
     })
 
     // ── The program itself, from an older version to this one ──
