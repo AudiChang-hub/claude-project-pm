@@ -387,17 +387,27 @@ export async function sha256Of($: EngineInterface, file: string): Promise<string
 
 /** A program checked against SHA256SUMS, kept in the store by its path, size and time, so it is not read again. */
 type CheckedFile = { size: number; mtimeMs: number; sha: string }
-type Checked = Record<string, CheckedFile>
+/** Null: a window found that the file is not to be trusted. One that is not there says less: two windows that write at once lose one's word. */
+type Checked = Record<string, CheckedFile | null>
 const CHECKED_KEY = 'coreChecked'
 
 /**
- * The same as this window last had it, by path (T-206), for when the store cannot be read, or did not take what was
- * kept: `one` holds for as long as the store has what it had then (`over`), and is null for a file that is not to be
- * trusted any more. Once the store says something else (another window has checked the file anew, or trusts it no
- * more), that goes before it. `over` is null while what the store has is not known: what it is then first found to have
- * is what `one` came after. Not let go of as forgetUnsaved does: a press may be between its check and its start then.
+ * The same as this window last had it, by path (T-206), for when the store cannot be read, or did not keep what was
+ * written: `one` holds for as long as the store says one of `over`, and is null for a file that is not to be trusted any
+ * more. Once the store says something else of the file (another window has checked it anew, or trusts it no more), that
+ * goes before it. Once it says nothing of it any more, or again what it `was` before this window wrote, another window
+ * wrote from what it had read earlier (`isLost`): the file is not taken for checked as something begins, but what has
+ * begun goes on by `one`, whose SHA-256 is read afresh all the same. `over` is null while what the store has is not
+ * known: what it is then first found to have is what `one` came after. Not let go of as forgetUnsaved does: a press may
+ * be between its check and its start then.
  */
-const ownChecks = new Map<string, { one: CheckedFile | null; over: string | null }>()
+const ownChecks = new Map<string, { one: CheckedFile | null; over: string[] | null; was?: string; isLost?: boolean }>()
+
+/** What the store says of `file`, to be compared; of one that it does not have, NO_WORD. */
+const NO_WORD = ''
+function wordOn(kept: Checked, file: string): string {
+  return file in kept ? JSON.stringify(kept[file]) : NO_WORD
+}
 
 /** What the store has of it, which this window goes by from then on; null where it cannot be read. */
 async function keptChecks($: EngineInterface): Promise<Checked | null> {
@@ -408,36 +418,34 @@ async function keptChecks($: EngineInterface): Promise<Checked | null> {
     return null
   }
   for (const [file, own] of ownChecks) {
-    const now = JSON.stringify(kept[file] ?? null)
-    own.over ??= now
-    if (own.over !== now) ownChecks.delete(file)
+    const now = wordOn(kept, file)
+    own.isLost = !!own.over && !own.over.includes(now)
+    if (!own.isLost) own.over = [now]
+    else if (now !== NO_WORD && now !== own.was) ownChecks.delete(file)
   }
-  for (const [file, one] of Object.entries(kept)) if (!ownChecks.has(file)) ownChecks.set(file, { one, over: JSON.stringify(one) })
+  for (const [file, one] of Object.entries(kept)) if (!ownChecks.has(file)) ownChecks.set(file, { one, over: [wordOn(kept, file)] })
 
   return kept
 }
 
-async function checkedOf($: EngineInterface, file: string): Promise<CheckedFile | null> {
-  await keptChecks($)
-
-  return ownChecks.get(file)?.one ?? null
-}
-
-/** Keeps `one` of `file`, or (null) that it is not checked any more: in this window, and in the store. */
+/** Keeps `one` of `file`, or (null) that it is not to be trusted any more: in this window, and in the store. */
 async function keepChecked($: EngineInterface, file: string, one: CheckedFile | null) {
   const before = await keptChecks($)
-  const own = { one, over: before && JSON.stringify(before[file] ?? null) }
-  ownChecks.set(file, own)
+  const was = before ? wordOn(before, file) : undefined
+  // What was written may not be there, though the store took it: it is as before then, or another window's write took its place.
+  ownChecks.set(file, { one, over: was === undefined ? null : [was, JSON.stringify(one), NO_WORD], was })
   // Where it cannot be read, nothing is written: that would take what it has of the other files away.
   if (!before) return
-  const { [file]: _, ...others } = before
-  const isKept = await $.store.set(CHECKED_KEY, one ? { ...others, [file]: one } : others).then(() => true, () => false)
-  if (isKept) own.over = JSON.stringify(one)
+  await $.store.set(CHECKED_KEY, { ...before, [file]: one }).catch(() => undefined)
+  // Which of them it is: from here on, anything else is another window's word.
+  await keptChecks($)
 }
 
 export async function isStillChecked($: EngineInterface, file: string): Promise<boolean> {
-  const one = await checkedOf($, file)
-  if (!one) return false
+  await keptChecks($)
+  const own = ownChecks.get(file)
+  if (!own?.one || own.isLost) return false
+  const { one } = own
   const now = await $.fs.stat(file).catch(() => null)
 
   return !!now && now.kind === 'file' && now.size === one.size && now.mtimeMs === one.mtimeMs
@@ -448,7 +456,8 @@ export async function isStillChecked($: EngineInterface, file: string): Promise<
  * changes anything. When it does not, it is never run, is forgotten as checked, and (the mod's own download) is emptied.
  */
 export async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
-  const sha = (await checkedOf($, file))?.sha
+  await keptChecks($)
+  const sha = ownChecks.get(file)?.one?.sha
   if (sha && (await sha256Of($, file).catch(() => '')) === sha) return true
   await keepChecked($, file, null)
   if (file === places.downloaded) await $.fs.write(file, '').catch(() => undefined)

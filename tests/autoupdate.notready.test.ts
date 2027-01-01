@@ -946,3 +946,142 @@ for (const flow of [...ALL, 'an update by itself'] as const)
       expect([starts.length, starts.every(n => n > 0)]).toEqual([flow === 'an update by itself' ? 1 : FLOWS[flow].runs.length, true])
       if (flow === 'the list of a first setup') expect(starts).toEqual([1])
     })
+
+// ── All that the store may do with what is kept of a check ──
+
+const READS = ['reads', 'fails to read', 'always reads as empty'] as const
+const WRITES = ['keeps it', 'fails to write', 'says it wrote and did not', 'has it written over at once', 'has it written over later', 'has it taken back later'] as const
+/** The store of `a` as `read` and `write` say. What another window does (the last three), it does once. */
+function storeThat({ c }: ReturnType<typeof computer>, a: Window, read: (typeof READS)[number], write: (typeof WRITES)[number]) {
+  let isDone = false
+  // Written from what that window had read before this one wrote.
+  const byOther = (now: object) => {
+    if (!isDone) c.store.set(CHECKS, now)
+    isDone = true
+  }
+  let hasWritten = false
+  tap(a, async (name, call, [key]) => {
+    // The wait for the release is forgotten right after the program is marked as checked.
+    if (name === 'store.delete' && key === KEPT && hasWritten) {
+      if (write === 'has it written over later') byOther(OTHER)
+      if (write === 'has it taken back later') byOther({ ...OTHER, [DOWNLOADED]: null })
+    }
+    if (key !== CHECKS) return call()
+    if (name === 'store.get' && read === 'fails to read') throw new Error('EBUSY')
+    if (name === 'store.get' && read === 'always reads as empty') return undefined
+    if (name !== 'store.set') return call()
+    hasWritten = true
+    if (write === 'fails to write') throw new Error('EROFS')
+    if (write === 'says it wrote and did not') return undefined
+    const got = await call()
+    if (write === 'has it written over at once') byOther(OTHER)
+
+    return got
+  })
+}
+
+/** How often the program is got up to the first end: once, but where the store has taken it back, or has lost it before a first setup begins. */
+const downloadsOf = (flow: Flow, read: (typeof READS)[number], write: (typeof WRITES)[number]) => (read === 'reads' && (write === 'has it taken back later' || (write === 'has it written over later' && flow === 'a first setup')) ? 2 : 1)
+
+for (const flow of ['an update', 'a first setup', 'a removal'] as const)
+  for (const read of READS)
+    for (const write of WRITES) {
+      const { is, before, act, ends } = FLOWS[flow]
+      // Taken back while an update or a removal is at it: not run, and said. A first setup finds out as it begins, and gets it anew.
+      const isRefused = read === 'reads' && write === 'has it taken back later' && flow !== 'a first setup'
+      // What has begun goes on without the record, but the next press does not go by a program that the store has no check of.
+      const isLost = read === 'reads' && write === 'has it written over later' && flow !== 'a first setup'
+      const again = async (a: Window) => {
+        await press(a, 'setup:retry')
+        if (a.setup().phase !== ends) await act(a)
+      }
+      test(`${flow}, a store that ${read} and ${write}: ${isRefused ? 'not run, and said; 重試 gets it anew' : 'done at the first press'}`, async () => {
+        const one = computer('fine')
+        const a = one.open(is)
+        storeThat(one, a, read, write)
+        await before(a)
+        const list = [...a.w.runs]
+        await act(a)
+        if (isRefused) {
+          expect([a.setup().error, a.w.runs, a.w.downloads]).toEqual(['checksum', list, 1])
+          await again(a)
+        }
+        expect([a.setup().phase, a.setup().error, a.w.downloads]).toEqual([ends, null, downloadsOf(flow, read, write)])
+      })
+
+      test(`${flow}, a store that ${read} and ${write}: 重試 after the core gave no answer ${isLost ? 'gets the program once more, and ends' : 'does not get the program again'}`, async () => {
+        const one = computer('fine')
+        const a = one.open(is)
+        storeThat(one, a, read, write)
+        await before(a)
+        let hasFailed = false
+        const starts = (args: unknown) => /project-pm-[\d.]+\.exe$/.test((args as string[])[0]!)
+        tap(a, async (name, call, [argv]) => {
+          if (hasFailed || name !== 'process.run' || !starts(argv)) return call()
+          hasFailed = true
+
+          return { exitCode: 0, stdout: '', stderr: '' }
+        })
+        await act(a)
+        if (isRefused) await again(a)
+        expect([hasFailed, a.setup().phase, a.setup().error]).toEqual([true, 'failed', flow === 'a removal' ? 'remove' : 'init'])
+        await again(a)
+        expect([a.setup().phase, a.setup().error, a.w.downloads]).toEqual([ends, null, downloadsOf(flow, read, write) + (isLost ? 1 : 0)])
+      })
+    }
+
+for (const flow of ALL)
+  test(`${flow}: an answer of the core that makes no sense is told as what did not finish, and not as a download`, async () => {
+    const { is, before, act } = FLOWS[flow]
+    const { open } = computer('fine')
+    const a = open(is)
+    await before(a)
+    tap(a, async (name, call, [argv]) => (name === 'process.run' && /project-pm-[\d.]+\.exe$/.test((argv as string[])[0]!) ? { exitCode: 0 } : call()))
+    await act(a)
+    expect([a.setup().phase, a.setup().error, (await a.surfaces()).buttons]).toEqual(['failed', flow === 'a removal' ? 'remove' : 'init', ['setup:retry']])
+  })
+
+for (const flow of ['an update', 'a removal'] as const)
+  test(`${flow}: another window’s write that brings back what the store had of the program before is not that window’s word on it`, async () => {
+    const { is, before, act, ends } = FLOWS[flow]
+    const one = computer('fine')
+    const a = one.open(is)
+    const old = { ...OTHER, [DOWNLOADED]: null }
+    one.c.store.set(CHECKS, old)
+    let isMarked = false
+    tap(a, async (name, call, [key]) => {
+      if (name === 'store.delete' && key === KEPT && isMarked) one.c.store.set(CHECKS, old)
+      if (name === 'store.set' && key === CHECKS) isMarked = true
+
+      return call()
+    })
+    await before(a)
+    await act(a)
+    expect([isMarked, a.setup().phase, a.setup().error, a.w.downloads]).toEqual([true, ends, null, 1])
+  })
+
+test('a program found to be another one stays untrusted, also where another window’s write brings its old check back', async () => {
+  const { c, open } = computer('fine')
+  const a = open('none')
+  await a.look()
+  const old = c.store.get(CHECKS)
+  const before = [...a.w.runs]
+  a.files.set(DOWNLOADED, SWAPPED)
+  await press(a, 'setup:apply')
+  expect([a.setup().error, a.w.runs]).toEqual(['checksum', before])
+  c.store.set(CHECKS, old)
+  // As large and as old as the one that was checked: only its SHA-256 tells.
+  a.files.set(DOWNLOADED, SWAPPED)
+  await press(a, 'setup:retry')
+  expect([a.setup().phase, a.setup().error, a.w.downloads]).toEqual(['ready', null, 2])
+})
+
+test('that a program is another one is written down for the other windows, and the other files’ checks stay', async () => {
+  const { c, open } = computer('fine')
+  const a = open('none')
+  await a.look()
+  c.store.set(CHECKS, { ...OTHER, ...(c.store.get(CHECKS) as object) })
+  a.files.set(DOWNLOADED, SWAPPED)
+  await press(a, 'setup:apply')
+  expect([a.setup().error, c.store.get(CHECKS)]).toEqual(['checksum', { ...OTHER, [DOWNLOADED]: null }])
+})
