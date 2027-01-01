@@ -187,6 +187,14 @@ const DOWNLOAD_MS = 9 * 60_000
  * `$.process.run` gives.
  */
 export const INSTALL_MS = 10 * 60_000
+/**
+ * Whether `at` is less than `ms` from `now`, before it or after it. A time further ahead was kept before the clock was
+ * put back, and says nothing any more (T-251); one a little ahead still counts, or a small change of the clock would
+ * begin a second of what is under way.
+ */
+export function isWithin(now: number, at: number, ms: number): boolean {
+  return Math.abs(now - at) < ms
+}
 /** How much of the program one read takes: `$.fs.read`'s most. */
 const CHUNK = 4 * 1024 * 1024
 /** The most a download may bring: the program (about 100 MB today), and SHA256SUMS (a few hundred bytes). */
@@ -336,9 +344,11 @@ export async function download($: EngineInterface, curl: string, url: string, fi
     const [code = '', next = ''] = ran.stdout.trim().split(/\s+/)
     if (code === '404') return 'notReady'
     if (code === '200') {
-      const size = (await $.fs.stat(file).catch(() => null))?.size
+      const there = await askTwice(() => $.fs.stat(file))
+      // It came, and something holds it by now (T-251).
+      if (!there && (await $.fs.exists(file).catch(() => true))) return 'unread'
 
-      return size !== undefined && size <= maxBytes ? null : 'download'
+      return there && there.size <= maxBytes ? null : 'download'
     }
     if (!/^30[12378]$/.test(code) || !next) return 'download'
     at = next
@@ -484,7 +494,11 @@ export async function whyNotRun($: EngineInterface, file: string, places: Places
   const sha = ownChecks.get(file)?.one?.sha
   if (sha) {
     const now = await sha256Of($, file).catch(() => null)
-    if (now === null) return 'unread'
+    if (now === null) {
+      await noteUnread($, places, file)
+
+      return 'unread'
+    }
     if (now === sha) return null
   }
   await keepChecked($, file, null)
@@ -499,10 +513,55 @@ async function markChecked($: EngineInterface, file: string, sha: string) {
 }
 
 /**
+ * The mod's own downloads that could not be read (T-251), each told by a small file beside it: so that the next try, of
+ * any window and after any restart, and also where the store takes nothing, reads what is there before it gets 100 MB
+ * once more. It says nothing of whether the program is the published one: that is found out each time. Kept here where
+ * the folder does not take it.
+ */
+const UNREAD_MARK = '.unread'
+const unreadHere = new Set<string>()
+/** A download, by the name of its mark: a press's own, or an automatic update's (autoupdate.ts downloadOf). */
+const MARKED = /^((?:auto-[\w-]*-)?project-pm-\d+\.\d+\.\d+(?:\.exe)?)\.unread$/
+
+/** `file` cannot be read now: the card says which one, and the mod's own is read before it is got anew. */
+async function noteUnread($: EngineInterface, places: Places, file: string) {
+  places.unread = file
+  if (file === places.installed) return
+  await $.fs.write(`${file}${UNREAD_MARK}`, 'unread').catch(() => unreadHere.add(file))
+}
+
+async function forgetUnread($: EngineInterface, file: string) {
+  unreadHere.delete(file)
+  await $.fs.write(`${file}${UNREAD_MARK}`, '').catch(() => undefined)
+}
+
+/** This version's downloads that could not be read, this window's own first. */
+async function unreadOnes($: EngineInterface, places: Places): Promise<string[]> {
+  const folder = await downloadFolder($)
+  const marks = await $.fs.list(folder).catch(() => [])
+  const marked = marks.flatMap(({ name, size }) => (size ? (MARKED.exec(name)?.[1] ?? []) : [])).map(name => `${folder}/${name}`)
+  const program = places.installed.replace(/^.*\//, '')
+  // One that came, and that cannot even be looked at now, was not marked where that is so for the first time.
+  const isShut = (await $.fs.exists(places.downloaded).catch(() => false)) && !(await askTwice(() => $.fs.stat(places.downloaded)))
+  const ones = new Set([...unreadHere, ...marked, ...(isShut ? [places.downloaded] : [])].filter(file => file.endsWith(program)))
+
+  return [...(ones.delete(places.downloaded) ? [places.downloaded] : []), ...ones]
+}
+
+/** What there is to do about a program that cannot be read, for the card, below that it cannot. */
+export function unreadHow(places: Places): string[] {
+  const { unread, installed, platform } = places
+  if (!unread) return []
+
+  return [t(unread === installed ? 'setup.unreadInstalled' : 'setup.unreadDownload', { file: platform === 'windows' ? unread.replace(/\//g, '\\') : unread })]
+}
+
+/**
  * Where things are: the core's installed program (init's ~/.project-pm/bin), and where the mod downloads its own.
  * `isJustRead`: programOf has read the whole program and found that it matches, so it need not be read again at once.
+ * `unread`: the one that could not be read (unreadHow).
  */
-export type Places = { version: string; asset: string; installed: string; downloaded: string; curl: string | null; platform: string | undefined; isJustRead?: boolean }
+export type Places = { version: string; asset: string; installed: string; downloaded: string; curl: string | null; platform: string | undefined; isJustRead?: boolean; unread?: string }
 
 /** The folder of the mod's own downloads. Told without starting a program. */
 export async function downloadFolder($: EngineInterface): Promise<string> {
@@ -774,7 +833,9 @@ export async function notReadyRound($: EngineInterface, isByItself: () => Promis
 /**
  * The program to run, checked: the installed one when it is there, else the downloaded one, downloaded now when it is
  * not there yet. Each is run only once its SHA-256 matches the release's SHA256SUMS. `onDownload` is told as each hop
- * of the download begins; once it answers false, none does, and the file is left as it is (T-135).
+ * of the download begins; once it answers false, none does, and the file is left as it is (T-135). A download that could
+ * not be read is read first (T-251), and is `places.downloaded` from then on: it is got anew only where it is gone, or
+ * another file.
  */
 export async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<boolean | void> = async () => undefined): Promise<string | SetupError> {
   for (const file of [places.installed, places.downloaded]) if (await isStillChecked($, file)) return file
@@ -804,36 +865,63 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
 
     return places.installed
   }
+  /** A download cannot be read now: never run, and the next try reads it first. */
+  const heldUp = async (file: string) => {
+    await noteUnread($, places, file)
+
+    return ended('unread')
+  }
+  /** `places.downloaded`, just read, is the published one: from here on it may be run. */
+  const take = async () => {
+    if (places.platform !== 'windows') {
+      const made = await $.process.run(['/bin/chmod', '755', places.downloaded], { timeoutMs: 10_000 }).catch(() => null)
+      if (made?.exitCode !== 0) return ended('download')
+    }
+    try {
+      await markChecked($, places.downloaded, expected)
+    } catch {
+      return heldUp(places.downloaded)
+    }
+    places.isJustRead = true
+    await forgetNotReady($, places.version)
+
+    return places.downloaded
+  }
+  let held: string | null = null
+  for (const file of await unreadOnes($, places)) {
+    const sha = (await $.fs.exists(file).catch(() => true)) ? await askTwice(() => sha256Of($, file)) : ''
+    if (sha === expected) {
+      places.downloaded = file
+
+      return take()
+    }
+    if (sha === null) held ??= file
+    else await forgetUnread($, file)
+  }
+  // Another 100 MB would fare no better: what holds the one holds the next.
+  if (held) return heldUp(held)
   // Said at once ("about 100 MB"), then with the size the release lists, once GitHub has said it.
   let isWanted = (await onDownload(null)) !== false
   const size = isWanted ? await releaseSizeOf($, places.version, places.asset) : null
   const onHop = async () => (isWanted &&= (await onDownload(size)) !== false)
   const got = await download($, places.curl, `${base}/${places.asset}`, places.downloaded, MAX_PROGRAM_BYTES, onHop)
   if (!isWanted) return 'download'
+  const sha = got ? null : await askTwice(() => sha256Of($, places.downloaded))
+  if (got === 'unread' || (!got && sha === null)) return heldUp(places.downloaded)
   if (got) {
     // Whatever part of it came is never run (it is not checked), and is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
     return got === 'notReady' ? notOut() : ended(got)
   }
-  const sha = await askTwice(() => sha256Of($, places.downloaded))
-  // Not checked, so never run: the next try gets it anew.
-  if (sha === null) return ended('unread')
   if (sha !== expected) {
     // Never run, and nothing left that could be: what came is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
     return ended('checksum')
   }
-  if (places.platform !== 'windows') {
-    const made = await $.process.run(['/bin/chmod', '755', places.downloaded], { timeoutMs: 10_000 }).catch(() => null)
-    if (made?.exitCode !== 0) return ended('download')
-  }
-  await markChecked($, places.downloaded, expected)
-  places.isJustRead = true
-  await forgetNotReady($, places.version)
 
-  return places.downloaded
+  return take()
 }
 
 /** Why a command did not start, by the code in the engine's own words (`… failed to start: EPERM: …`); null where it did start (its time was up, say). */
@@ -912,11 +1000,11 @@ async function isLeftOver($: EngineInterface, card: Setup): Promise<boolean> {
 
     return false
   }
-  if (now - card.run.at < (card.run.isInit ? SIGN_MS : INSTALL_MS)) return false
+  if (isWithin(now, card.run.at, card.run.isInit ? SIGN_MS : INSTALL_MS)) return false
   const lock = `${await coreHome($)}/install-log.json.lock`
   const sign = (await $.fs.exists(lock)) ? await $.fs.stat(lock).catch(() => null) : null
 
-  return !sign || now - sign.mtimeMs >= SIGN_MS
+  return !sign || !isWithin(now, sign.mtimeMs, SIGN_MS)
 }
 
 /**
@@ -1049,7 +1137,7 @@ async function configuredHooksFolder(git: Git, projectPath: string): Promise<str
 export async function hooksFolder($: EngineInterface, projectPath: string, maxAge = 0): Promise<string | null> {
   const now = await $.clock.now()
   const said = foldersSaid.get(projectPath)
-  if (said && now - said.at < maxAge) return said.folder
+  if (said && isWithin(now, said.at, maxAge)) return said.folder
   const git = async (...args: string[]) => {
     const asked = await $.process.run(['git', ...args], { cwd: projectPath, timeoutMs: 10_000 }).catch(() => null)
 
@@ -1162,10 +1250,10 @@ async function previewSteps($: EngineInterface, projectPath: string, projectKey:
   if (!(await step())) return
   // While curl downloads, the card says so: from where, about how big, and with what.
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
-  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
+  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError, unreadHow(places))
   // As before whatever else the core is run for: not one that changed since its check, though it only looks here.
   const why = places.isJustRead ? null : await whyNotRun($, program, places)
-  if (why) return stop(why)
+  if (why) return stop(why, unreadHow(places))
   if (!(await step())) return
   at.error = 'init'
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
@@ -1226,13 +1314,13 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
   const isAgreed = (lines: string[]) => lines.every(line => agreed.includes(line))
   // An update (T-74) gets the program only now: the card says so while curl downloads.
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
-  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
+  if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError, unreadHow(places))
   /** Runs the core; null where it is not to be run (the card says why, or is another copy's). */
   const run = async (args: string[]) => {
     // Checked once more right before it changes anything: a file changed since its check is never run.
     const why = await whyNotRun($, program, places)
     if (why) {
-      await stop(why)
+      await stop(why, unreadHow(places))
 
       return null
     }
@@ -1332,10 +1420,10 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
   // The downloaded copy when it is checked (Windows does not let a running program delete itself), else as setup gets one.
   const program = (await isStillChecked($, places.downloaded)) ? places.downloaded : await programOf($, places, () => step())
   // Nothing waits to remove it later: it says so, and the press is the person's to make again.
-  if (program !== places.installed && program !== places.downloaded) return stop(program === 'notReady' ? 'notReadyRemove' : (program as SetupError))
+  if (program !== places.installed && program !== places.downloaded) return stop(program === 'notReady' ? 'notReadyRemove' : (program as SetupError), unreadHow(places))
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
   const why = await whyNotRun($, program, places)
-  if (why) return stop(why)
+  if (why) return stop(why, unreadHow(places))
   if (!(await step({}, true))) return
   at.error = 'remove'
   const { ran, isRefused } = await startCore($, program, ['uninstall', '--yes', '--json'], projectPath)
