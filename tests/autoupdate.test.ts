@@ -279,7 +279,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
         held: /^The new version is downloaded and checked, but it cannot be applied yet, for the reason below/,
         unsure: /^A chat’s record cannot be read \(.+\), so nothing is updated yet$/,
         ask: /^This update stopped to ask you first/,
-        stopped: 'This version is not tried again by itself. Press Update to try once more.',
+        stopped: 'This version is not tried again by itself. Press Update below to try once more.',
         again: /^It is tried again in about \d+ h/,
         toastAsk: /needs your OK to update to v1\.2\.0/,
         // The switch says how it stands (T-179), no longer what a press does: off where it can be turned on.
