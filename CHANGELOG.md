@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.16.0] - 2027-01-01
+
+### Added
+- **In Antigravity, "Be the PM" is all you say.** The chat takes the role and the board opens beside it, with the progress and any new version, after one question of Antigravity's own. Close the board and it stays closed in that chat until you ask for it. `/pm` does the same (T-229, T-230)
+
+### Changed
+- When another chat is the project's PM already, Antigravity's AI asks you before it takes over. In a folder without Git, or with no project open, it asks what to do in plain words, where Antigravity used to show an error (T-224, T-230)
+- In Antigravity, a new version that could not be looked up or installed is looked for again the next time a chat becomes the PM, not only the next day (T-208)
+
+### Fixed
+- **In Antigravity, the PM stays the PM.** After Antigravity was closed, or the plugin was updated, the chat had to be made the PM again before it could record QA. Each chat is now known by its own id, so other chats are not taken for it either. Coming from 1.15.1 or older, it may ask once more (T-224)
+- **An update of the Antigravity plugin that was cut off is put right.** If the computer stopped in the middle, the next start finishes the update or goes back to the version before, and keeps files you changed yourself. Where neither can be done, it says so and how to repair it (T-202)
+- A plugin that was removed while Antigravity was open can be installed again at once (T-202)
+- **In Claude Code, an update whose files are not published yet no longer looks like a failed download.** The card says that they are still being prepared and that the current version keeps working, and looks again by itself about every 10 minutes, for about 3 hours. Being offline, or a file that does not match its checksum, is still told as what it is (T-206)
+- The board no longer cuts off its buttons in Antigravity's narrow pane (T-229)
+
 ## [1.15.1] - 2026-12-31
 
 ### Fixed

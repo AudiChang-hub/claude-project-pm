@@ -46,24 +46,24 @@ To keep it updated: Claude Code does not update a plugin like this one by itself
 
 **Claude Code CLI** (no desktop app): download the file for your computer from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases) and run it with `init` in your project's folder. It changes nothing until you add `--yes`. Or put the file in your project's folder and double-click it: it lists what will change, sets up when you press Enter, and opens the board once set up. Once it is set up, delete the file from your project's folder before you commit; setup has copied the program to `~/.project-pm/bin`. Left there, it gets into your git history, and the Mac and Linux files are over GitHub's limit of 100 MB for one file, so GitHub refuses your push. An npm version (`npx`) comes in a later release.
 
-**Google Antigravity** (Windows): download `project-pm-antigravity-setup.exe` from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases), open it and press **Install**. Then open a new chat in Antigravity and tell it: "Be the PM for this project." (the board is already there, under **Project PM** on the left). The file is not signed, so Windows may say *unknown publisher*. Other computers, updating and removing: [Project PM in Antigravity](docs/antigravity.md).
+**Google Antigravity** (Windows): download `project-pm-antigravity-setup.exe` from [Releases](https://github.com/AudiChang-hub/claude-project-pm/releases), open it and press **Install**. Then open a new chat in Antigravity and tell it: "Be the PM." The board opens beside the chat (it is also there before that, under **Project PM** on the left). The file is not signed, so Windows may say *unknown publisher*. Other computers, updating and removing: [Project PM in Antigravity](docs/antigravity.md).
 
 Step by step, and what to do when Windows or macOS warns you (those steps are not yet checked on a real download): [core/README.md](core/README.md).
 
 ## At a glance
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Project PM v1.15.1 at a glance: you talk to the PM from the Claude Code desktop app, the CLI or Antigravity, all on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history. What you see: the small creature above the prompt, beside two lines that say how much is being worked on, how much waits on you and what matters most; Open shows it large, with its growth, its mood and its body: stamina (the battery), food (the 5-hour quota) and heat (the processor Claude uses); the board has three pages: Work, with what needs you on top and each piece of work once with its percent and state; Usage, with your quota, this computer and where the tokens went; and Settings, with the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline. New Year: on December 31 and January 1 the small creature wears a party hat and says how much got done that year. Last, the measured cost of each hand-off." width="100%">
+  <img src="docs/images/overview.png" alt="Project PM v1.16.0 at a glance: you talk to the PM from the Claude Code desktop app, the CLI or Antigravity, all on one shared core; the PM hands work to sessions or agents; a QA gate before anything closes or is pushed; new in v1.6, a creature in the PM's band: the project as an alien organism you raise, the PM its beating body and each session and agent an organ; it evolves on the Kardashev scale, K = log₃(1 + X/216), from spore, colony, organism and hive-mind to Type I planetary, II stellar, III galactic and III+ without end; and every project has a genome of its own, growing traits from its history. What you see: the small creature above the prompt, beside two lines that say how much is being worked on, how much waits on you and what matters most; Open shows it large, with its growth, its mood and its body: stamina (the battery), food (the 5-hour quota) and heat (the processor Claude uses); the board has three pages: Work, with what needs you on top and each piece of work once with its percent and state; Usage, with your quota, this computer and where the tokens went; and Settings, with the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline. New Year: on December 31 and January 1 the small creature wears a party hat and says how much got done that year. Last, the measured cost of each hand-off." width="100%">
 </p>
 
 ## What's new
 
+- **v1.16: in Antigravity, say "Be the PM"** and the board opens beside the chat. The chat is still the PM after Antigravity was closed.
 - **v1.15: a New Year picture.** On December 31 and January 1 the small creature wears a party hat and says how much got done that year. A switch turns it off.
 - **v1.14: also in Google's Antigravity**, on Windows, with a setup window and the board beside the chat. [How to](docs/antigravity.md)
 - **v1.13: power saving, on by itself on a laptop.** Below 50%, on battery power or when the charge falls though it is plugged in, no new work starts until 75%. Work already running goes on.
 - **v1.12: a board of three short pages**, **Work**, **Usage** and **Settings**, and a small creature that you press **Open** to see large.
 - **v1.11: the board says when a newer Project PM is out**, and how to update.
-- **v1.10: see what the work costs**: your quota, this computer, and an estimate of where the last 7 days of tokens went.
 - **v1.7: how far along every work item is, in percent**, counted from the steps it has really passed.
 - **v1.6: a creature that grows with your project**, above the prompt, along the Kardashev scale. No two projects grow alike. [How it works](docs/how-it-works.md)
 
@@ -100,7 +100,7 @@ Every version in full: [CHANGELOG](CHANGELOG.md)
 ⁷ Of the plugin itself, under *Needs you* on the board's **Work** page. On by default, with a switch on **Settings**: it asks GitHub for the latest version number at most once a day, and downloads nothing.
 ⁸ On Windows, tested with Antigravity 2.43.1. One-click setup is the setup window. Partial: the AI looks for a new version and asks you, CI is looked up only where GitHub's `gh` is installed and signed in, and the check before a push is not set up by the plugin.
 
-As of v1.15.1. Updated with every release.
+As of v1.16.0. Updated with every release.
 
 ## What the PM guards
 

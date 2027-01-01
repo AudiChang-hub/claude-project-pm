@@ -1,6 +1,6 @@
 {
   "name": "project-pm",
-  "version": "1.15.1",
+  "version": "1.16.0",
   "description": "A project manager for Claude Code: see multiple sessions on one live board (waiting on you, stopped mid-plan, CI still running), track the work you asked for, and have it checked by an independent QA agent before it is pushed.",
   "author": { "name": "AudiChang-hub", "url": "https://github.com/AudiChang-hub" },
   "license": "MIT",
