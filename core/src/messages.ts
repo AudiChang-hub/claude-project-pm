@@ -7,7 +7,7 @@ import { MESSAGES, getLang, resolveLang, setLang, systemLocale } from '../../hoo
 import type { Lang } from '../../hooks/messages'
 
 const zhTW = {
-  'error.notGit': '在這個資料夾（{path}）找不到用 Git 記錄修改的專案，所以什麼都沒有改。請改用專案的資料夾；它還沒有用 Git 的話，先問使用者要不要打開。',
+  'error.notGit': '這個資料夾（{path}）不在 git repo 裡，沒有交辦清單。請改用專案的資料夾；它還沒有用 Git 記錄修改的話，先問使用者要不要打開。',
   'error.noGit': '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（Mac 如果跳出安裝視窗，按「安裝」就好），裝完後開一個新的終端機視窗，再執行一次。',
   'error.remotePath': '這個路徑（{path}）不是這台電腦磁碟上的一般路徑（可能是網路位置、裝置路徑、磁碟機相對路徑、資料流、保留名稱，或經由連結指到這些地方）。Project PM 不會去開這種路徑：網路位置一開，Windows 就會連到那台主機並送出使用者的登入憑證。請用專案在這台電腦上的資料夾（以磁碟代號開頭的完整路徑，例如 C:\\…）。',
   'error.cannotWrite': 'Project PM 寫不進資料檔（{reason}），這次的內容沒有存下來。',
@@ -392,7 +392,7 @@ const zhTW = {
 type CoreKey = keyof typeof zhTW
 
 const en: Record<CoreKey, string> = {
-  'error.notGit': 'No project that keeps its changes with Git was found in this folder ({path}), so nothing was changed. Use the project\'s folder; if it does not use Git yet, ask the user whether to turn it on.',
+  'error.notGit': 'This folder ({path}) is not in a git repository, so it has no ledger. Use the project\'s folder; if it does not keep its changes with Git yet, ask the user whether to turn it on.',
   'error.noGit': 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (if your Mac shows a window that offers to, just press Install), then open a new terminal window and run this again.',
   'error.remotePath': 'This path ({path}) is not a plain path on this computer\'s own disks (it may be a network location, a device path, a drive-relative path, a stream, a reserved name, or a link to one of these). Project PM does not open such a path: opening a network location makes Windows connect to that host and send the user\'s sign-in credentials. Use the project\'s folder on this computer (a full path starting with a drive letter, such as C:\\…).',
   'error.cannotWrite': 'Project PM could not write its data file ({reason}); nothing from this call was saved.',

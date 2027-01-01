@@ -1029,3 +1029,14 @@ for (const lang of LANGS)
     expect(w.toasts.filter(text => text.includes(left)).length).toBe(1)
     expect(w.files.get(left)).toBe(kept)
   })
+
+test('the offer put away while another chat became the PM: it stays the PM, and is not put away', ZH, async ($, on) => {
+  const w = world($, on, { pm: null })
+  await w.start()
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } } } as never)
+  w.files.set(FILE, w.project('local_old') + '  ')
+  await ui.press({ key: 'pm:no' })
+  const now = JSON.parse(w.files.get(FILE)!) as { pmId: string; isDismissed: boolean }
+  expect([now.pmId, now.isDismissed]).toEqual(['local_old', false])
+  await ui.unmount()
+})

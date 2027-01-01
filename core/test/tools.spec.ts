@@ -472,6 +472,11 @@ for (const lang of LANGS) {
       // Who knows where a project's file is, and the two writes of it (both copies), below the gate.
       assert.deepEqual([...new Set(where(/\.project\(|legacyProject\(/))], ['store.ts'])
       assert.deepEqual(where(/writeAtomic\((?:coreFile|p\.)/), ['store.ts', 'store.ts'])
+      // The mod's side: one write, below saveProject's gate, and each caller that sets a PM says whom it may replace.
+      const mod = readdirSync(join(src, '..', '..', 'hooks')).flatMap(f => readFileSync(join(src, '..', '..', 'hooks', f), 'utf8').split('\n'))
+      assert.equal(mod.filter(line => /fs\.write\(.*(?:mods\.path|core\.path|\/projects\/)/.test(line)).length, 1)
+      const sets = mod.filter(line => /saveProject\(.*pmId:/.test(line))
+      assert.ok(sets.length === 2 && sets.every(line => /, \{ from: [^}]+\}\)/.test(line)), sets.join('\n'))
       // Who sets a PM, and who names the one it may replace: a claim and a release. A new one belongs in the test above.
       assert.deepEqual([where(/\{ \.\.\.\w+, pmId: /), where(/\{ pmFrom: /)], [['tools.ts', 'tools.ts'], ['tools.ts', 'tools.ts']])
     })
