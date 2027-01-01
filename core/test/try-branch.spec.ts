@@ -345,7 +345,8 @@ describe('branches for testing only (T-267)', { timeout: 600_000 }, () => {
 
       return '[]'
     }))
-    await askCi(facts, w.repo, `CI for commit ${sha.slice(0, 7)} is still running.`, 0)
+    // Its whole name: one of seven letters may be digits alone, which is not read as a commit.
+    await askCi(facts, w.repo, `CI for commit ${sha} is still running.`, 0)
     assert.ok(asked.includes(sha))
     assert.ok(!asked.includes(later))
   })
