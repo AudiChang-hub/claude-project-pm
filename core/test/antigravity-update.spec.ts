@@ -162,6 +162,14 @@ describe('the plugin\'s update', () => {
     assert.match((await update({ action: 'install', version: '1.15.0' })).text, /latest version, v1\.15\.0/)
   })
 
+  test('a skill an older version did not have, in a folder of its own, is put in place (T-230)', async () => {
+    release('1.15.0', withList('1.15.0', filesOf('1.15.0', { 'skills/pm/SKILL.md': '# pm\n' })))
+    assert.match((await update({ action: 'install', version: '1.15.0' })).text, /1\.15\.0/)
+    assert.equal(readFileSync(join(root, 'skills/pm/SKILL.md'), 'utf8'), '# pm\n')
+    // The installer and the next update go by this list: the skill is in it, so it is taken away with the rest.
+    assert.ok(Object.hasOwn((JSON.parse(readFileSync(join(root, 'files.json'), 'utf8')) as { files: Files }).files, 'skills/pm/SKILL.md'))
+  })
+
   test('only after "from now on" does a check update by itself, and never to a major version', async () => {
     await update({ action: 'auto_on' })
     release('2.0.0')

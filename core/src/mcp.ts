@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { t } from '../../hooks/messages'
 import type { Ctx, ToolResult } from './context'
 import { newCtx } from './context'
-import { connectionActor, toolName } from './identity'
+import { chatOf, connectionActor, toolName } from './identity'
 import { ct } from './messages'
 import { boardTool, ledgerTool, pmTool, reportTool } from './tools'
 import { VERSION } from './version'
@@ -183,6 +183,14 @@ export class McpSession {
     return this.ctx
   }
 
+  /** The connection's context, as the chat that makes this call where the call names it (T-224); what it keeps (facts) is shared. */
+  private callContext(meta: unknown): Ctx {
+    const ctx = this.context()
+    const chat = this.base.actor ? null : chatOf(ctx.tool, ctx.app, meta)
+
+    return chat ? { ...ctx, ...chat } : ctx
+  }
+
   private newContext(name: string): Ctx {
     const tool = toolName(name)
 
@@ -233,7 +241,7 @@ export class McpSession {
       case 'tools/list':
         return { tools: this.extension ? this.extension.tools(toolDefinitions(this.context().env)) : toolDefinitions(this.context().env) }
       case 'tools/call': {
-        const ctx = this.context()
+        const ctx = this.callContext(params._meta)
         const name = typeof params.name === 'string' ? params.name : ''
         const tool = TOOLS[name]
         const input = params.arguments && typeof params.arguments === 'object' ? (params.arguments as Json) : {}

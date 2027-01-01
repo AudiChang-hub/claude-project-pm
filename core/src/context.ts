@@ -23,6 +23,8 @@ export type Ctx = {
   roots?: () => Promise<string[]>
   /** The app this program runs in as its plugin (T-199): what is said of Claude Code is said of that app's chat then. */
   app?: 'antigravity'
+  /** A subagent's call (T-224): it is never the PM. */
+  isSubagent?: boolean
   /** Only looks: what the core would keep up in the data files by itself is left for the next change (T-199). */
   isReadOnly?: boolean
 }

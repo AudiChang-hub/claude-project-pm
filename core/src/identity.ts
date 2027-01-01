@@ -57,6 +57,33 @@ export function connectionActor(tool: string, env: NodeJS.ProcessEnv = process.e
   return `${tool}:${session ?? randomBytes(4).toString('hex')}`
 }
 
+/**
+ * Where an app puts the id of the chat that calls, in a tool call's _meta (T-224), by the plugin's app (Ctx.app) or the
+ * tool's name. `id` is the calling chat's own and stays the same when the app is opened again; `parent` is there only on
+ * a subagent's call. The model cannot write either. A tool with such an id of its own is one more line here.
+ */
+const CHAT_KEYS: Record<string, { id: string; parent?: string }> = {
+  // Measured in Antigravity 2.43.1, 2027-01-01. Its root_conversation_id is the PM's on a subagent's call too: not used.
+  antigravity: { id: 'antigravity.google/conversation_id', parent: 'antigravity.google/parent_conversation_id' },
+}
+
+/**
+ * Who makes this one call: the chat its _meta names, or null where it names none that can be taken (then it is the
+ * connection's own actor, as it was before). Read for every call: one process serves all the chats of a window. A
+ * subagent without a sound id of its own is nobody known, never the connection, which may be the PM.
+ */
+export function chatOf(tool: string, app: string | undefined, meta: unknown): { actor: string; isSubagent: boolean } | null {
+  const keys = Object.hasOwn(CHAT_KEYS, app ?? tool) ? CHAT_KEYS[app ?? tool]! : null
+  if (!keys || !meta || typeof meta !== 'object') return null
+  const at = (key: string | undefined): unknown => (key && Object.hasOwn(meta, key) ? (meta as Record<string, unknown>)[key] : undefined)
+  const [id, parent] = [at(keys.id), at(keys.parent)]
+  const isSubagent = parent !== undefined && parent !== null && parent !== ''
+  const isSound = typeof id === 'string' && id.length <= 128 && /^[\w-]{6,}$/.test(id) && id !== parent
+  if (isSound) return { actor: `${tool}:${id}`, isSubagent }
+
+  return isSubagent ? { actor: `${tool}:${randomBytes(4).toString('hex')}`, isSubagent } : null
+}
+
 /** The GitHub login gh is signed in as, asked once per process; null when gh is missing or signed out. */
 let login: Promise<string | null> | null = null
 

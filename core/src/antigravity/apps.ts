@@ -12,8 +12,9 @@ import { projectOf } from '../context'
 import type { Extension, Tool } from '../mcp'
 import { RpcError } from '../mcp'
 import { ct } from '../messages'
-import { allProjects } from '../store'
-import { boardTool as progressOf } from '../tools'
+import type { ProjectRef } from '../project'
+import { allProjects, loadProject } from '../store'
+import { boardTool as progressOf, roleText } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -21,6 +22,10 @@ type Json = Record<string, unknown>
 export const BOARD_URI = 'ui://project-pm/board.html'
 const PAGE_TYPE = 'text/html;profile=mcp-app'
 const TITLE = 'Project PM'
+/** Where the pm tool's answer names the project for the page (src/panel/bridge.js). */
+const PROJECT_META = 'project-pm/project'
+/** Beside the chat, in the one tab both tools share. */
+const ASIDE = { type: 'aux_pane', title: TITLE, tabKey: 'resourceUri' }
 /** The page's questions are far shorter: anything longer is not one of them. */
 const MAX_ASKED = 4_096
 const FIELDS: Record<string, readonly string[]> = { projects: ['ask', 'project'], board: ['ask', 'project', 'done', 'tag'] }
@@ -63,37 +68,62 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
   }
 
   /** One of the core's own tools, for the project named; its answer about Git in words the person can act on. */
-  const ownTool = async (ctx: Ctx, input: Json, own: Tool): Promise<Json> => {
+  const ownTool = async (ctx: Ctx, name: string, input: Json, own: Tool): Promise<Json> => {
+    const isPm = name === 'pm'
+    // Opened by hand from the app's menu, the PM's tool comes with nothing at all: the board then, and no more (T-229).
+    if (isPm && !Object.keys(input).length) return words(ct('antigravity.shownAny'))
     const isAll = input.scope === 'all'
     const path = typeof input.project === 'string' ? input.project.trim() : ''
     if (!path && !isAll) return words(ct('antigravity.needsProject'), true)
-    const out = await own(ctx, input)
+    const isClaim = isPm && input.action === 'claim'
+    // The role stays with the chat the person talks to: a subagent of it has an id of its own (T-224).
+    if (isClaim && ctx.isSubagent) return words(ct('antigravity.subagentClaim'), true)
+    // The PM already: who it is and its rules once more, and nothing is written (T-230).
+    const mine = isClaim ? await ownProject(ctx, path) : null
+    const out = await own(ctx, mine ? { action: 'status', project: path } : input)
     if (out.structured.error === 'not_git') return words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), true)
-    if (!isAll && !out.isError) current = (await projectOf(ctx, { project: path }))?.key ?? current
+    const key = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
+    current = key ?? current
+    // For the page alone: some clients give the model structuredContent instead of the words, and the PM's rules are words.
+    const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key ? { _meta: { [PROJECT_META]: key } } : {}) })
+    if (!isPm || out.isError || out.structured.pmId !== ctx.actor) return answer([out.text])
+    if (!isClaim) return answer([out.text, ct('antigravity.youArePm')])
+    const said = mine ? `${out.text}\n\n${ct('antigravity.youArePm')}\n\n${roleText(mine, ctx.actor, ctx.app)}` : out.text
 
     // Antigravity asks the person about each tool once: taking the PM role also says where things stand (T-203).
-    const isClaimed = input.action === 'claim' && !out.isError && typeof out.structured.pmId === 'string'
-    if (!isClaimed) return words(out.text, out.isError === true)
     const progress = await progressOf(ctx, { project: path }).catch(() => null)
     const news = await more.news?.(ctx)
-    if (progress && !progress.isError) return words([out.text, progress.text, news].filter(Boolean).join('\n\n'))
+    if (progress && !progress.isError) return answer([said, progress.text, news])
 
     // The role is taken all the same: what stopped the reading would say that nothing was saved (T-208).
     const [taken, unread] = [ct('antigravity.justClaimed'), ct('antigravity.claimedNoProgress')]
 
-    return words([out.text.includes(taken) ? out.text.replace(taken, () => unread) : `${out.text}\n\n${unread}`, news].filter(Boolean).join('\n\n'))
+    return answer([said.includes(taken) ? said.replace(taken, () => unread) : `${said}\n\n${unread}`, news])
   }
 
   return {
     capabilities: { resources: {} },
     tools: own => [
-      ...own.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, project: { type: 'string', description: ct('antigravity.project') } }, required: [...((tool.inputSchema as { required?: string[] }).required ?? []), 'project'] } })),
+      ...own.map(tool => {
+        const input = tool.inputSchema as { properties: Json; required?: string[] }
+        const properties = { ...input.properties, project: { type: 'string', description: ct('antigravity.project') } }
+        const shown = { ...tool, inputSchema: { ...tool.inputSchema, properties, required: [...(input.required ?? []), 'project'] } }
+        if (tool.name !== 'pm') return shown
+
+        // The PM's tool carries the board itself, so taking the role brings it with no second question (T-229).
+        return {
+          ...shown,
+          description: ct('antigravity.pm'),
+          inputSchema: { ...shown.inputSchema, properties: { ...properties, action: { ...(properties as { action?: Json }).action, description: ct('antigravity.pmAction') } } },
+          _meta: { ui: { resourceUri: BOARD_URI }, 'com.google.antigravity/ui': { entrypoints: [ASIDE] } },
+        }
+      }),
       {
         name: 'show_board',
         description: ct('antigravity.showBoard'),
         inputSchema: { type: 'object', properties: { project: { type: 'string', description: ct('antigravity.showBoardProject') } } },
         annotations: { readOnlyHint: true, openWorldHint: false },
-        _meta: { ui: { resourceUri: BOARD_URI }, 'com.google.antigravity/ui': { entrypoints: [{ type: 'aux_pane', title: TITLE }, { type: 'global', title: TITLE }] } },
+        _meta: { ui: { resourceUri: BOARD_URI }, 'com.google.antigravity/ui': { entrypoints: [ASIDE, { type: 'global', title: TITLE }] } },
       },
       {
         name: 'board_data',
@@ -110,7 +140,7 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
       const out = await more.call(ctx, name, input)
       if (out) return words(out.text, out.isError === true)
 
-      return own ? ownTool(ctx, input, own) : null
+      return own ? ownTool(ctx, name, input, own) : null
     },
     method: (method, params) => {
       if (method === 'resources/list') return { resources: [{ uri: BOARD_URI, name: 'Project PM board', mimeType: PAGE_TYPE }] }
@@ -130,4 +160,12 @@ async function latestProject(ctx: Ctx): Promise<string | null> {
   const at = (p: (typeof kept)[number]) => Math.max(0, ...p.ledger.map(item => Number(item.updatedAt) || 0))
 
   return kept.length ? kept.reduce((last, p) => (at(p) > at(last) ? p : last)).key : null
+}
+
+/** The project in `path` when the calling chat is its PM already, or null (also where that cannot be read: the claim then says why). */
+async function ownProject(ctx: Ctx, path: string): Promise<ProjectRef | null> {
+  const ref = await projectOf(ctx, { project: path })
+  const project = ref && (await loadProject(ref, ctx.env).catch(() => null))
+
+  return ref && project?.pmId === ctx.actor && !project.isDismissed ? ref : null
 }

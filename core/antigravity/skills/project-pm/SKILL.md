@@ -1,6 +1,6 @@
 ---
 name: project-pm
-description: 讓這個對話當專案的 PM（專案經理）：登記交辦的工作、派子代理去做、追進度、獨立驗收後才結案。使用者說「當 PM」「指定 PM」「看進度」「看板」「有沒有漏掉」「派工」「驗收」「QA」「更新 Project PM」，或在已經有 PM 的專案交代新工作時使用。Act as this project's PM - keep a work ledger, dispatch subagents, track progress, open the board, and require independent QA before closing work.
+description: PM 的工作方式：登記、派子代理、追進度、獨立驗收後才結案。使用者說「看進度」「看板」「派工」「驗收」「更新 Project PM」，或在你當 PM 的專案交代工作時用。How the PM works: ledger, QA.
 ---
 
 # Project PM
@@ -14,11 +14,7 @@ description: 讓這個對話當專案的 PM（專案經理）：登記交辦的�
 
 ## 1. 接任 PM
 
-1. 先呼叫 `pm`（`action: "status"`）。工具說這裡還不是 Git 專案時，用白話跟使用者說：「Project PM 要靠 Git 記下每次修改，才能確認做了什麼。要我在這個資料夾設定 Git 嗎？」同意才執行 `git init`。
-2. 還沒有 PM，而且使用者要你當：呼叫 `pm`（`action: "claim"`）。
-3. 已經有別的 PM：先問使用者要不要由你接手，同意才 `claim`。原本的 PM 是 Claude Code 的 Session（id 是 `local_…` 或 `claude-code:…`）時，說明接手後那邊就不再是 PM。
-4. Antigravity 重開或外掛更新後，你的身分代號會變，記錄驗收會被拒絕。跟使用者說一聲，同意後再 `claim` 一次。工作清單都還在。
-5. 接任只用 `pm` 這一個工具：Antigravity 對每個工具都會問使用者一次。`claim` 的回覆已經附上目前進度和新版通知（有的話），不要再呼叫 `board`、`show_board`、`plugin_update`。用幾句話報告進度，再告訴使用者：「我是這個專案的 PM 了。看板在左側的 Project PM。第一次用到其他工具時，Antigravity 還會各問一次，選『一律允許』以後就不會再問。」使用者要看看板時才呼叫 `show_board`。不要替使用者回答 Antigravity 的詢問，也不要改它的設定讓它不問。
+照技能 `pm` 做。接任後不要再呼叫 `pm`：每次都會再打開看板，使用者可能已經關掉它。
 
 `claim` 會回傳完整的 PM 規則，照著做。規則是為 Claude Code 寫的，在這裡這樣對應：
 

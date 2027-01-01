@@ -26,21 +26,25 @@ If you used the earlier trial, also take `project-pm` out of `~/.gemini/config/m
 ## Start
 
 1. Open Antigravity and click **Project PM** on the left: the board is there.
-2. To have the AI keep track of progress, now or later: open your project and say in a chat: **Be the PM for this project.**
+2. To have the AI keep track of progress, now or later: in your project, open a new chat and say "**Be the PM**". The board opens on the right of the chat.
 3. From then on, tell that chat what you want done, and ask it "how is it going?" whenever you like.
 
-After Antigravity was closed, or the plugin updated, the PM may ask to take the role again. Say yes: your list of work is still there.
+You can also type `/pm`, or ask in your own words, such as "Be the PM for this project". If another chat is the PM already, this one asks before it takes over.
+
+Close Antigravity, open it again, and the same chat is still the PM. After an update from 1.15.1 or older, it may ask to take the role once more: say yes, your list of work is still there.
+
+A plugin has no way to rename a chat. To find the PM quickly, rename the chat yourself.
 
 ## When Antigravity asks to use a tool
 
 Antigravity asks you before the plugin's tools are used for the first time, once for each tool. These are Antigravity's own safety questions: Project PM does not answer them for you, and changes no setting to avoid them. Choose **Always allow** to stop being asked about that tool; the other answers may bring the question back. The exact wording is Antigravity's.
 
-- Taking the PM role asks once, for `pm`. Its reply brings the progress and any new-version notice with it.
+- Taking the PM role asks once, for `pm`. It brings the board, the progress and any new-version notice with it.
 - The first work item you hand over brings a question for `ledger`, and the others (`report`, `board`, `show_board`, `plugin_update`) each ask when first used.
 
 ## The board
 
-- **Beside the chat:** say "open the board".
+- **Beside the chat:** it opens when a chat becomes the PM. Close it if you like, and say "open the board" to have it back.
 - **As a full page:** click **Project PM** on the left.
 
 It first shows what waits for you, then the work, and keeps itself up to date. With more than one project, choose at the top. The board only shows: to change something, tell the PM in the chat.
