@@ -17,7 +17,7 @@ import { basename, dirname, join, relative } from 'node:path'
 
 import { isOlderVersion } from '../../hooks/coreversion'
 import type { Change, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, askLine, blockText, changedSince, hookEventsIn, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, HookHeldError, SH_START, START, askLine, blockText, changedSince, hookEventsIn, hookText, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -113,7 +113,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         // Whichever project the record of the file names (T-137, changedSince).
         if (!log.entries.some(e => e.kind === 'prepush' && isSame(e.file, change.file))) return ct('update.askNew')
 
-        return (await lookedInto(change.file))?.includes(SH_START) ? changed(change) : ct('update.askGone')
+        return (await hookText(change.file))?.includes(SH_START) ? changed(change) : ct('update.askGone')
       }
       case 'alias': {
         if (!recorded(log, ref, 'alias', e => e.repo === change.repo)) return ct('update.askNew')
@@ -144,6 +144,8 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
   let from: string | null = null
   // That the desktop mod uses the core is so on every computer that has it, which is where this runs: no news.
   const as = (state: UpdateResult['state'], lines: string[] = [], notes: string[] = []): UpdateResult => ({ state, from, version: VERSION, lines, notes: notes.filter(note => note !== ct('init.modOnCore')) })
+  // It passes by itself, and nothing was changed: no failure (T-257).
+  const held = (): UpdateResult => ({ ...as('busy', [ct('update.hookHeld')], [ct('update.hookHeldHow')]), isLocked: true })
   // Looked at before the lock too: a project nobody set up gets no file of ours, not even for a moment.
   const standing = async (): Promise<{ log: InstallLog } | UpdateResult> => {
     const log = await readLog(ie.env)
@@ -167,12 +169,12 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       if (unread.length) return as('busy', unread, [ct('update.unsureHow')])
       const out = await init(ref, ie, { yes: true, ci: false }, () => undefined)
 
-      // It passes by itself, and nothing was changed: no failure (T-257).
-      if (out.isHeld) return { ...as('busy', [ct('update.hookHeld')], [ct('update.hookHeldHow')]), isLocked: true }
+      if (out.isHeld) return held()
 
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
     })
   } catch (err) {
+    if (err instanceof HookHeldError) return held()
     const why = [err instanceof Error ? err.message : String(err)]
 
     return err instanceof BusyInstallError ? { ...as('busy', why), isLocked: true } : as('failed', why)
