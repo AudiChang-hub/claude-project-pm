@@ -425,6 +425,31 @@ for (const lang of LANGS) {
       assert.ok(!desktop.includes(terminal), desktop)
     })
 
+    test('a claim that names the one PM it may replace leaves any other alone, from whatever folder of the repository (T-252)', async () => {
+      const web = join(w.repo, 'packages', 'web')
+      mkdirSync(web, { recursive: true })
+      w.commit('a.js', 'x\n', 'One')
+      const tree = join(w.root, 'acme-feature')
+      git(w.repo, 'worktree', 'add', tree)
+      const pmNow = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).pmId
+      const claim = (id: string, project: string, only_from?: unknown) => pmTool(w.ctx(id), { action: 'claim', project, only_from })
+      assert.equal((await claim('local_old', w.repo, '')).isError, undefined)
+      assert.equal(await pmNow(), 'local_old')
+      for (const project of [w.repo, web, tree])
+        for (const only of ['', ' ', 'local_third', 'claude-code:old']) {
+          const out = await claim('local_me', project, only)
+          assert.equal(out.isError, true, out.text)
+          assert.ok(out.text.includes(lang === 'en' ? 'Nothing was changed: the PM of "acme-shop" is still another Claude Code chat' : '什麼都沒有改：「acme-shop」的 PM 還是另一個 Claude Code 對話'), out.text)
+          assert.ok(!out.text.includes('local_'), out.text)
+          assert.equal(await pmNow(), 'local_old')
+        }
+      assert.equal((await claim('local_me', tree, 'local_old')).structured.before, 'local_old')
+      assert.equal(await pmNow(), 'local_me')
+      // The PM itself needs no leave; and without the word it is as it always was.
+      assert.equal((await claim('local_me', web, '')).isError, undefined)
+      assert.equal((await claim('local_new', web)).structured.before, 'local_me')
+    })
+
     test('report with a bad status changes nothing', async () => {
       const out = await reportTool(w.ctx('claude-code:dev1'), { status: 'finished', summary: 'x' })
       assert.equal(out.text, t('report.badStatus'))

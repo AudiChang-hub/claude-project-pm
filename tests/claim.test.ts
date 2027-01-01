@@ -5,6 +5,7 @@ import type { TestBody, TestOptions } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { handoverMarker } from '../hooks/context'
+import { CLAIM } from '../hooks/actions'
 import { keyFile, projectKey } from '../hooks/sessions'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -51,6 +52,10 @@ type Want = {
   mode?: string
   said?: { role: string; text: string }[]
   self?: string
+  /** Where git says each folder's repository is: its main folder. Any other folder is one of its own. */
+  mains?: Record<string, string>
+  /** The core leaves another PM alone unless it is the one the claim names (`only_from`); else it is an older one, which takes the role from anybody. */
+  isCoreNew?: boolean
 }
 
 /** One chat (local_me) of the made-up project, and the app, disk and core around it, from memory. */
@@ -61,13 +66,17 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   const [asked, toasts, renames, writes, coreCalls, contexts, tools]: [string[], string[], string[], string[], string[], string[][], string[]] = [[], [], [], [], [], [], want.core ? ['pm'] : []]
   const sources: Record<string, string> = { ...want.sources }
   const coreTakes: string[] = []
-  const broken = { app: false, write: false, open: false, core: false }
+  const coreArgs: Record<string, unknown>[] = []
+  const passedOn: Record<string, unknown>[] = []
+  const broken = { app: false, write: false, open: false, core: false, git: false }
+  const mainOf = (folder: string) => Object.entries(want.mains ?? {}).find(([one]) => norm(one) === norm(folder))?.[1] ?? folder
+  const fileOf = (root: string, main: string) => `${root}/projects/${keyFile(projectKey(main))}.json`
   const panes: { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }[] = []
-  const project = (pmId: string | null) => JSON.stringify({ key: projectKey(PROJECT), name: 'Acme Storefront', path: PROJECT, pmId, isDismissed: false, ledger: [], nextId: 1 })
+  const project = (pmId: string | null, main = PROJECT) => JSON.stringify({ key: projectKey(main), name: main.split('\\').at(-1), path: main, pmId, isDismissed: false, ledger: [], nextId: 1 })
   if (want.pm !== undefined) files.set(FILE, project(want.pm))
   if (want.isDamaged) files.set(FILE, project('local_old').slice(0, 40))
   files.set(`${DIR}/sessions/local_old.json`, track('local_old', { title: titles.local_old }))
-  const state = { answer: want.answer ?? null, onAsk: () => {} }
+  const state = { answer: want.answer ?? null, onAsk: () => {}, onCore: () => {} }
   const clock = mock.clock(on, { now: NOW })
   /** The app's label (its own code: quotes in a name are shown single, and nothing says so where the person named it). */
   const labelOf = (id: string) => {
@@ -84,6 +93,8 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   on('process.run', ($, e) => {
     if (e.argv[0] !== 'git' || want.git === 'none') return { deny: `$.process.run(${e.argv[0]}) failed to start: ENOENT` }
     const isNo = want.git === 'no'
+    if (broken.git) return { deny: '$.process.run(git) timed out' }
+    if (want.mains && e.argv.includes('--git-common-dir')) return { value: { exitCode: 0, stdout: `${mainOf(String(e.init?.cwd)).replace(/\\/g, '/')}/.git\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
 
     return { value: { exitCode: isNo ? 128 : 0, stdout: isNo ? '' : 'true', stderr: isNo ? 'fatal: not a git repository (or any of the parent directories): .git\n' : '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -115,7 +126,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
 
     return { value: undefined } as never
   })
-  on('fs.exists', ($, e) => ({ value: norm(e.path) === norm(want.cwd ?? PROJECT) || files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  on('fs.exists', ($, e) => ({ value: norm(e.path) === norm(want.cwd ?? PROJECT) || Object.keys(want.mains ?? {}).some(one => norm(one) === norm(e.path)) || files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
   on('fs.read', ($, e) => {
     const found = files.get(norm(e.path))
     if (found === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -146,7 +157,13 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
       if (broken.core) return { deny: 'server gone' }
       if (!want.core) return text('not connected', true)
       coreCalls.push(`${e.tool} ${args.action}`)
-      const now = JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? project(null))
+      coreArgs.push({ ...args })
+      state.onCore()
+      // As the real one: the repository's main folder is the project, whatever folder of it is named.
+      const main = mainOf(args.project!)
+      const [CORE_FILE, FILE] = [fileOf(CORE, main), fileOf(DIR, main)]
+      const now = JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? project(null, main))
+      if (want.isCoreNew && args.action === 'claim' && args.only_from !== undefined && now.pmId && now.pmId !== self && !now.isDismissed && now.pmId !== args.only_from) return text('kept', true)
       const next = JSON.stringify({ ...now, pmId: args.action === 'claim' ? (want.isTerminal ? 'claude-code:here' : self) : null, schema: 2, revision: (now.revision ?? 0) + 1 })
       files.set(CORE_FILE, next)
       files.set(FILE, next)
@@ -190,6 +207,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   // The core's own pm tool: what the mod passes on ends here.
   on('tool.call', { tool: PM_TOOL }, ($, e) => {
     coreTakes.push(String((e as unknown as { action?: string }).action))
+    passedOn.push({ ...(e as unknown as Record<string, unknown>) })
 
     return { result: 'core' } as never
   })
@@ -210,6 +228,8 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     titles,
     broken,
     coreTakes,
+    coreArgs,
+    passedOn,
     asked,
     toasts,
     renames,
@@ -220,6 +240,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     state,
     clock,
     project,
+    fileOf,
     pmOf: () => (JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? '{"pmId":null}') as { pmId: string | null }).pmId,
     mine: () => JSON.parse(files.get(`${DIR}/sessions/${self}.json`) ?? '{}') as { pmTitle?: { set: string; before: string | null } | null; isBoardOpen?: boolean },
     start: () => during($.session.start({ cwd: want.cwd ?? PROJECT, surface: 'desktop', isInteractive: true } as never)),
@@ -275,7 +296,7 @@ for (const lang of LANGS) {
         expect(w.panes.map(pane => pane.title)).toEqual([TITLE])
         expect(w.titles.local_me).toBe(TITLE)
         expect(w.renames).toEqual([`self: ${TITLE}`])
-        expect(said).toContain(is('此 Session 已擔任「Acme Storefront」的 PM。', 'This session is now the PM of "Acme Storefront".'))
+        expect(said).toContain(is('這個對話已擔任「Acme Storefront」的 PM。', 'This chat is now the PM of "Acme Storefront".'))
         expect(said).toContain(is(`這個對話已改名為「${TITLE}」。`, `This chat is now called "${TITLE}".`))
         expect(said).toContain('/board')
         // The model has the PM's rules from this very message on.
@@ -355,7 +376,7 @@ for (const lang of LANGS) {
     const said = await w.say(SAY[lang])
     expect(w.pmOf()).toBe('claude-code:here')
     expect(said).toContain(`/rename ${TITLE}`)
-    expect(said).toContain(is('此 Session 已擔任', 'This session is now the PM'))
+    expect(said).toContain(is('這個對話已擔任', 'This chat is now the PM'))
     expect(await w.pm()).toContain(is('已經是', 'already'))
     expect(w.coreCalls).toEqual(['pm claim'])
   })
@@ -401,7 +422,7 @@ test('the words that ask for it, in any chat, and the ones that only speak of it
   }
   for (const words of ['當 PM', '當PM', ' 當 pm。 ', '「當 PM」', '請當這個專案的 PM', '请当这个项目的 PM', '麻煩你來當 PM', 'Be the PM', 'be the pm.', '"Be the PM"', 'Be the PM for this project', 'Please be the project manager', 'Be this project’s PM']) {
     w.files.set(FILE, w.project(null) + ' '.repeat(w.writes.length + 3))
-    expect([words, (await w.say(words)).includes('此 Session 已擔任')]).toEqual([words, true])
+    expect([words, (await w.say(words)).includes('這個對話已擔任')]).toEqual([words, true])
     expect(w.pmOf()).toBe('local_me')
   }
 })
@@ -409,7 +430,7 @@ test('the words that ask for it, in any chat, and the ones that only speak of it
 test('"PM" alone asks for it only as the first words of a chat, and never in the PM\'s own', ZH, async ($, on) => {
   const w = world($, on, { pm: null })
   await w.start()
-  expect(await w.say(' pm ')).toContain('此 Session 已擔任')
+  expect(await w.say(' pm ')).toContain('這個對話已擔任')
   // The PM's chat speaks of the PM: no claim, no answer of the mod's. (The world still says nothing came before.)
   w.writes.length = 0
   await w.say('PM 的工作有哪些？')
@@ -537,7 +558,7 @@ for (const [name, source, mode, title, isRenamed] of [
     expect(w.asked).toEqual([])
     expect(w.renames).toEqual(isRenamed ? [`self: ${TITLE}`] : [])
     expect(w.titles.local_me).toBe(isRenamed ? TITLE : title)
-    expect(said.split('# ')[0]).toContain(isRenamed ? `這個對話已改名為「${TITLE}」` : LEFT)
+    expect(said.split('# ')[0]).toContain(isRenamed ? `這個對話已改名為「${TITLE}」` : source === 'user' ? '你取的名稱沒有動' : LEFT)
   })
 
 test('a claim while the app does not say who named the chat renames nothing', ZH, async ($, on) => {
@@ -605,3 +626,302 @@ test('what the core does itself still reaches it: status, and a hand-over', ZH, 
   await w.tool({ handover_from: 'local_old' })
   expect(w.coreTakes).toEqual(['status', 'claim'])
 })
+
+// ── One project, whatever folder of it the chat is in (T-252) ──
+
+const WEB = `${PROJECT}\\packages\\web`
+const TREE = 'C:\\Users\\dev\\Projects\\acme-feature'
+const APP_TREE = `${PROJECT}\\.claude\\worktrees\\x`
+const OTHER = 'D:\\Work\\Acme Ledger'
+const MAINS = { [PROJECT]: PROJECT, [WEB]: PROJECT, [TREE]: PROJECT, [OTHER]: OTHER, [`${OTHER}\\api`]: OTHER }
+const IS_PM = '這個對話已擔任「Acme Storefront」的 PM。'
+const STILL = '什麼都沒有改：「Acme Storefront」的 PM 還是「規劃週會」這個對話。'
+const PLACES = { 'a subfolder': WEB, 'a worktree elsewhere': TREE, 'a worktree of the app': APP_TREE } as const
+
+for (const [place, cwd] of Object.entries(PLACES))
+  for (const [way, take] of Object.entries(WAYS))
+    for (const isCoreNew of [true, false]) {
+      const at = `${place}, ${way}, ${isCoreNew ? 'this core' : 'an older core'}`
+
+      test(`another PM of the repository is asked about, by the repository's name: no writes nothing, yes takes it (${at})`, ZH, async ($, on) => {
+        const w = world($, on, { core: true, isCoreNew, pm: null, cwd, mains: MAINS })
+        await w.start()
+        // It came after this chat last looked: the button is still there.
+        w.files.set(FILE, w.project('local_old') + '  ')
+        w.state.onAsk = () => expect([w.writes, w.coreCalls]).toEqual([[], []])
+        const said = (await take(w, 'zh-TW'))!
+        expect(w.asked).toEqual(['「Acme Storefront」的 PM 現在是「規劃週會」這個對話。要改由這個對話接手嗎？'])
+        expect(said).toContain(STILL)
+        expect([w.writes, w.coreCalls, w.renames, w.panes]).toEqual([[], [], [], []])
+        expect(w.pmOf()).toBe('local_old')
+
+        w.state.answer = YES['zh-TW']
+        const taken = (await (way === 'button' ? w.pm() : take(w, 'zh-TW')))!
+        expect(w.asked.length).toBe(2)
+        expect(w.pmOf()).toBe('local_me')
+        expect(taken).toContain('這個對話接手當「Acme Storefront」的 PM 了（原本是「規劃週會」這個對話）。')
+        expect(w.titles.local_me).toBe(TITLE)
+        expect(w.coreArgs.map(one => [norm(String(one.project)), one.only_from])).toEqual([[norm(PROJECT), 'local_old']])
+        // One project, one file: none for the folder the chat is in.
+        expect([...w.files.keys()].filter(path => path.includes('/projects/')).sort()).toEqual([CORE_FILE, FILE].sort())
+      })
+    }
+
+for (const [place, cwd] of Object.entries(PLACES))
+  test(`no PM: the chat is the repository's, and known as such when it opens again (${place})`, ZH, async ($, on) => {
+    const w = world($, on, { core: true, isCoreNew: true, pm: null, cwd, mains: MAINS })
+    await w.start()
+    expect(await w.say('當 PM')).toContain(IS_PM)
+    expect([w.pmOf(), w.titles.local_me, w.asked]).toEqual(['local_me', TITLE, []])
+    await w.start()
+    expect(await w.say('當 PM')).toContain('這個對話已經是「Acme Storefront」的 PM 了')
+    expect(w.coreCalls).toEqual(['pm claim'])
+  })
+
+for (const [name, cwd, project] of [
+  ['a subfolder by its full path', PROJECT, WEB],
+  ['a subfolder from here', PROJECT, 'packages/web'],
+  ['a dot', WEB, '.'],
+  ['a dot, in a worktree elsewhere', TREE, '.'],
+  ['a folder above', WEB, '..\\..'],
+  ['a worktree elsewhere', PROJECT, '../acme-feature'],
+] as const)
+  test(`the tool, for ${name}: this project, so its PM is asked about`, ZH, async ($, on) => {
+    const w = world($, on, { core: true, pm: 'local_old', cwd, mains: MAINS })
+    await w.start()
+    expect(await w.tool({ project })).toContain(STILL)
+    expect(w.asked.length).toBe(1)
+    expect([w.writes, w.coreCalls, w.coreTakes, w.pmOf()]).toEqual([[], [], [], 'local_old'])
+  })
+
+test('the tool with an empty hand-over is a claim like any other, and an agent makes none of either', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: 'local_old', mains: MAINS })
+  await w.start()
+  for (const handover_from of ['', ' ', '\n\t']) expect(await w.tool({ handover_from })).toContain(STILL)
+  expect(w.asked.length).toBe(3)
+  for (const handover_from of [undefined, ' ', 'local_old'])
+    for (const action of ['claim', 'release']) {
+      const made = (await $.tool.call({ tool: PM_TOOL, action, handover_from, agentId: 'a1' } as never)) as { deny?: string }
+      expect(made.deny).toBe('Agent 不能當 PM。')
+    }
+  expect([w.writes, w.coreCalls, w.coreTakes, w.pmOf()]).toEqual([[], [], [], 'local_old'])
+})
+
+test('the yes is for the PM asked about: one that came in the meantime keeps the role', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', cwd: WEB, mains: MAINS, answer: YES['zh-TW'], titles: { local_third: '結帳頁' } })
+  await w.start()
+  const third = () => void w.files.set(FILE, w.project('local_third') + '    ')
+  w.state.onAsk = third
+  expect(await w.pm()).toContain('PM 還是「結帳頁」這個對話')
+  expect([w.coreCalls, w.pmOf()]).toEqual([[], 'local_third'])
+  // And one that came between the last look and the core's own write: the core says no, and nothing is written over it.
+  w.files.set(FILE, w.project('local_old') + '  ')
+  w.state.onAsk = () => {}
+  w.state.onCore = third
+  for (const take of [() => w.pm(), () => w.say('當 PM'), () => w.tool()]) {
+    w.files.set(FILE, w.project('local_old') + '  ')
+    expect(await take()).toContain('PM 還是「結帳頁」這個對話')
+    expect([w.pmOf(), w.renames, w.writes]).toEqual(['local_third', [], []])
+  }
+  // Nobody was there, and somebody came: not taken from them either.
+  w.files.set(FILE, w.project(null))
+  const before = w.asked.length
+  expect(await w.pm()).toContain('PM 還是「結帳頁」這個對話')
+  expect([w.asked.length, w.pmOf()]).toEqual([before, 'local_third'])
+})
+
+test('the tool for another project: its PM is asked about first, and the core is told whom the yes was for', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: null, mains: MAINS })
+  await w.start()
+  const file = w.fileOf(DIR, OTHER)
+  const input = { project: `${OTHER}\\api` }
+  w.files.set(file, w.project('local_old', OTHER))
+  expect(await w.tool(input)).toContain('什麼都沒有改：「Acme Ledger」的 PM 還是「規劃週會」這個對話。')
+  expect(w.asked).toEqual(['「Acme Ledger」的 PM 現在是「規劃週會」這個對話。要改由這個對話接手嗎？'])
+  expect(w.coreTakes).toEqual([])
+  w.state.answer = YES['zh-TW']
+  // Another chat took it while the question was open.
+  w.state.onAsk = () => void w.files.set(file, w.project('claude-code:77', OTHER) + '  ')
+  expect(await w.tool(input)).toContain('PM 還是另一個 Claude Code 對話')
+  expect(w.coreTakes).toEqual([])
+  w.state.onAsk = () => {}
+  expect(await w.tool(input)).toBe('core')
+  expect([norm(String(w.passedOn[0]!.project)), w.passedOn[0]!.only_from]).toEqual([norm(OTHER), 'claude-code:77'])
+  // No PM there: no question, and whoever came since is left alone.
+  w.files.set(file, w.project(null, OTHER))
+  expect(await w.tool(input)).toBe('core')
+  expect([w.asked.length, w.passedOn[1]!.only_from]).toEqual([3, ''])
+  expect([w.writes, w.coreCalls]).toEqual([[], []])
+})
+
+test('a folder of the same name in another repository is another project', ZH, async ($, on) => {
+  const twin = 'D:\\Work\\Acme Storefront'
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', cwd: `${twin}\\web`, mains: { [twin]: twin, [`${twin}\\web`]: twin } })
+  await w.start()
+  expect(await w.pm()).toContain(IS_PM)
+  expect(w.asked).toEqual([])
+  expect(JSON.parse(w.files.get(w.fileOf(CORE, twin))!).pmId).toBe('local_me')
+  expect(w.pmOf()).toBe('local_old')
+})
+
+test('without the core, a folder stands for itself as before, and the PM of the repository is not touched', ZH, async ($, on) => {
+  const w = world($, on, { pm: 'local_old', cwd: WEB, mains: MAINS })
+  await w.start()
+  expect(await w.pm()).toContain('這個對話已擔任「web」的 PM。')
+  expect([w.asked, w.pmOf()]).toEqual([[], 'local_old'])
+})
+
+for (const [place, cwd, sign] of [
+  ['a subfolder', WEB, [`${norm(PROJECT)}/.git/HEAD`, 'ref: refs/heads/main\n']],
+  ['a worktree elsewhere', TREE, [`${norm(TREE)}/.git`, `gitdir: ${norm(PROJECT)}/.git/worktrees/acme-feature\n`]],
+  ['the main folder', PROJECT, [`${norm(PROJECT)}/.git/HEAD`, 'ref: refs/heads/main\n']],
+] as const)
+  test(`git does not answer: the folders say whose repository it is, and its PM is asked about (${place})`, ZH, async ($, on) => {
+    const w = world($, on, { core: true, pm: 'local_old', cwd, mains: MAINS })
+    w.files.set(sign[0], sign[1])
+    w.broken.git = true
+    await w.start()
+    for (const [way, take] of Object.entries(WAYS)) if (way !== 'button') expect(await take(w, 'zh-TW')).toContain(STILL)
+    expect([w.asked.length, w.writes, w.coreCalls, w.coreTakes]).toEqual([3, [], [], []])
+  })
+
+test('git does not answer, and the folder names a repository nobody can tell: nothing is claimed', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: 'local_old', cwd: TREE, mains: MAINS })
+  w.files.set(`${norm(TREE)}/.git`, 'gitdir: somewhere\n')
+  w.broken.git = true
+  await w.start()
+  for (const [way, take] of Object.entries(WAYS)) if (way !== 'button') expect(await take(w, 'zh-TW')).toContain('沒有接任成功')
+  expect([w.writes, w.coreCalls, w.coreTakes, w.pmOf()]).toEqual([[], [], [], 'local_old'])
+})
+
+test('a hand-over in a subfolder asks nobody', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', cwd: WEB, mains: MAINS })
+  w.files.set(`${DIR}/sessions/local_old.json`, track('local_old', { selfHandoff: { at: NOW, tokens: 320_000, to: 'local_me' } }))
+  await w.start()
+  await w.say(`${handoverMarker('local_old')} 你是「Acme Storefront」的 PM，先讀交接筆記。`)
+  expect([w.asked, w.pmOf()]).toEqual([[], 'local_me'])
+  expect(w.coreArgs).toEqual([{ action: 'claim', project: w.coreArgs[0]!.project, handover_from: 'local_old' }])
+})
+
+// ── A claim that could not be written (T-252) ──
+
+for (const lang of LANGS) {
+  const options = { options: { language: lang } }
+  const is = (zh: string, en: string) => (lang === 'en' ? en : zh)
+  const NOT_MADE = is('沒有接任成功', 'This chat did not become the PM')
+
+  for (const core of [true, false])
+    for (const [way, take] of Object.entries({ ...WAYS, marker: (w: World, _: Lang) => w.say(`${CLAIM} 你是 PM。`) })) {
+      if (way === 'tool' && !core) continue
+
+      test(`a claim that cannot be written is said to have failed, with what to do (${way}, ${core ? 'with' : 'without'} the core, ${lang})`, options, async ($, on) => {
+        const w = world($, on, { core, pm: null })
+        await w.start()
+        w.broken.core = true
+        w.broken.write = true
+        const made = way === 'tool' ? (await $.tool.call({ tool: PM_TOOL, action: 'claim' } as never)) as { deny?: string } : null
+        const said = made ? made.deny! : (await take(w, lang))!
+        expect(said).toContain(NOT_MADE)
+        expect(said).toContain(is('磁碟', 'disk'))
+        expect(said).not.toMatch(CODES)
+        expect(said).not.toContain('disk full')
+        expect(said).not.toContain(is('# 你是', '# You are'))
+        // The model hears it too, and that it is not the PM.
+        if (way === 'words' || way === 'marker') expect(said).toContain(is('你不是 PM', 'You are not the PM'))
+        expect([w.pmOf(), w.renames, w.coreTakes]).toEqual([null, [], []])
+      })
+    }
+
+  test(`a claim that was written is not said to have failed when the board does not open (${lang})`, options, async ($, on) => {
+    const w = world($, on, { core: true, pm: null })
+    await w.start()
+    w.broken.open = true
+    expect(await w.say(SAY[lang])).toContain(is(IS_PM, 'This chat is now the PM of "Acme Storefront".'))
+    expect(w.pmOf()).toBe('local_me')
+  })
+
+  // ── What is said, once, and how much of it ──
+
+  for (const [name, more] of Object.entries({
+    'no PM': {},
+    'a name of the person\'s': { sources: { local_me: 'user' } },
+    'a name that could not be changed': { isNameFixed: true },
+    'another PM': { pm: 'local_old', answer: YES[lang] },
+  } as Record<string, Want>))
+    test(`what a claim brings the model is no longer than in 1.16.0, and the person reads nothing twice (${name}, ${lang})`, options, async ($, on) => {
+      const most = lang === 'en' ? 7_919 : 3_275
+      const w = world($, on, { core: true, pm: null, ...more })
+      await w.start()
+      const made = (await $.command.run({ command: 'pm', args: '' } as never)) as { text: string; context: string[] }
+      expect(w.pmOf()).toBe('local_me')
+      const told = made.context.join('\n').split('# ')[0]!
+      for (const sentence of made.text.split(/(?<=[。.])/).filter(one => one.trim())) expect(told).not.toContain(sentence.trim())
+      expect(made.text.length + told.length).toBeGreaterThan(60)
+      expect(made.context.join('').length).toBeLessThan(most + 1)
+    })
+
+  test(`by words, what a claim brings the model is no longer than in 1.16.0 (${lang})`, options, async ($, on) => {
+    const w = world($, on, { core: true, pm: null, sources: { local_me: 'auto' } })
+    await w.start()
+    const said = await w.say(SAY[lang])
+    expect(said).toContain(is('# 你是', '# You are'))
+    expect(said.length).toBeLessThan((lang === 'en' ? 7_919 : 3_275) + 1)
+    // One word for the chat in all of it that the person reads.
+    expect(said.split('# ')[0]).not.toMatch(/session/i)
+  })
+
+  test(`a name the person gave is said to be left as it is, not to have failed (${lang})`, options, async ($, on) => {
+    const w = world($, on, { pm: null, titles: { local_me: '我的總管' }, sources: { local_me: 'user' } })
+    await w.start()
+    const said = await w.pm()
+    expect(said).toContain(is('你取的名稱沒有動', 'keeps the name you gave it'))
+    expect(said).not.toContain(is('沒有改成', 'did not change'))
+  })
+}
+
+// ── Ways in and out that nothing kept watch on (T-252) ──
+
+test('stepping down by the tool is the mod\'s own for this project, in whatever folder of it, and the core\'s for another', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: null, mains: MAINS })
+  await w.start()
+  await w.tool()
+  expect(w.titles.local_me).toBe(TITLE)
+  expect(await w.tool({ action: 'release', project: OTHER })).toBe('core')
+  expect([w.pmOf(), w.titles.local_me]).toEqual(['local_me', TITLE])
+  expect(await w.tool({ action: 'release', project: WEB })).toContain('這個對話已卸任「Acme Storefront」的 PM')
+  expect([w.pmOf(), w.titles.local_me]).toEqual([null, '列表頁'])
+  expect([w.coreTakes, w.coreCalls]).toEqual([['release'], ['pm claim', 'pm release']])
+})
+
+test('the button pressed again while the question is open asks nothing more', ZH, async ($, on) => {
+  const w = world($, on, { pm: null })
+  await w.start()
+  w.files.set(FILE, w.project('local_old') + '  ')
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } } } as never)
+  const again: Promise<unknown>[] = []
+  w.state.onAsk = () => void again.push((ui.press({ key: 'pm:here' }) as Promise<unknown>).catch(() => undefined))
+  await (ui.press({ key: 'pm:here' }) as Promise<unknown>)
+  await w.clock.advance(1_000)
+  await Promise.all(again)
+  await w.clock.advance(1_000)
+  await ui.unmount()
+  expect(again.length).toBe(1)
+  expect(w.asked.length).toBe(1)
+  expect(w.toasts.length).toBe(1)
+})
+
+for (const cwd of [PROJECT, WEB])
+  test(`the marker of a PM chat the mod starts: no PM, this chat, another PM (${cwd === PROJECT ? 'main folder' : 'subfolder'})`, ZH, async ($, on) => {
+    const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', cwd, mains: MAINS })
+    const marked = `${CLAIM} 你是「Acme Storefront」專案的 PM。`
+    await w.start()
+    const said = await w.say(marked)
+    expect(said).toContain(STILL)
+    expect(said).toContain('你不是 PM')
+    expect([w.asked.length, w.writes, w.pmOf()]).toEqual([1, [], 'local_old'])
+    w.state.answer = YES['zh-TW']
+    await w.say(marked)
+    expect([w.asked.length, w.pmOf(), w.titles.local_me]).toEqual([2, 'local_me', TITLE])
+    await w.say(marked)
+    expect([w.asked.length, w.coreCalls]).toEqual([2, ['pm claim']])
+  })

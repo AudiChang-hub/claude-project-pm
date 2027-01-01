@@ -170,7 +170,8 @@ export async function namePm($: EngineInterface, self: Me): Promise<string> {
   if (chat?.title === title) return ''
   // A name the person gave is left as it is (T-252); so is one that may be theirs, where the app would not ask them.
   const by = chat ? namedBy(chat.label, chat.title) : null
-  if (!chat || by === 'person' || (by === 'unknown' && (await isBypass($)))) return t('claim.notNamed', { title })
+  if (by === 'person') return t('claim.nameKept')
+  if (!chat || (by === 'unknown' && (await isBypass($)))) return t('claim.notNamed', { title })
   const before = chat.title
   const isNamed = await rename($, 'self', id, title, () => keepName($, title, { set: title, before }))
 

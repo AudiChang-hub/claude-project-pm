@@ -603,11 +603,32 @@ const NOTHING_LEFT = /(沒有|没有|並無|并无|無|不再有)(任何|其他|
 
 export type Project = { key: string; name: string; path: string; sessions: Session[] }
 
-/** The project a session works on: a worktree counts as its repository. */
-export function projectPath(cwd: string): string {
+/** The folder a session works in, by its path alone: a worktree kept inside its repository counts as the repository. */
+export function ownFolder(cwd: string): string {
   const cut = cwd.search(/[\\/]\.(claude[\\/]worktrees|worktrees)[\\/]/i)
 
   return (cut >= 0 ? cwd.slice(0, cut) : cwd).replace(/[\\/]+$/, '')
+}
+
+/** The main folder of the repository a folder is in, where it is another one (hooks/repo.ts): a subfolder, a worktree elsewhere (T-252). */
+const mainFolders = new Map<string, string>()
+
+function folderKey(folder: string): string {
+  return folder.replace(/\//g, '\\').toLowerCase()
+}
+
+/** Keeps that `folder`, as ownFolder gives it, belongs to the repository whose main folder is `main`. */
+export function mainFolderIs(folder: string, main: string) {
+  const own = ownFolder(main)
+  if (folderKey(own) === folderKey(folder)) mainFolders.delete(folderKey(folder))
+  else mainFolders.set(folderKey(folder), own)
+}
+
+/** The project a session works on: a worktree counts as its repository. */
+export function projectPath(cwd: string): string {
+  const folder = ownFolder(cwd)
+
+  return mainFolders.get(folderKey(folder)) ?? folder
 }
 
 export function isScratch(cwd: string): boolean {

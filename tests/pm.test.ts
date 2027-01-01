@@ -6221,7 +6221,7 @@ test('with the core, the mod registers none of its tools, the core answers them,
   await $.session.start(START)
 
   const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
-  expect(said).toBe('此 Session 已擔任「Acme 商店後台」的 PM。')
+  expect(said).toBe('這個對話已擔任「Acme 商店後台」的 PM。')
   expect(called).toEqual(['pm claim'])
   expect(JSON.parse(files.get(CORE_PROJECT_FILE)!).pmId).toBe('local_pm')
   // No board, ledger or report of the mod's own beside the core's (3.7).
@@ -6284,7 +6284,7 @@ test('a core that cannot be reached: /pm writes the mod\'s own copy, which the c
   world(on, 'local_pm', files, [], () => null, tools)
   await $.session.start(START)
   const said = String(((await $.command.run({ command: 'pm', args: '' } as never)) as { text?: unknown }).text)
-  expect(said).toBe('此 Session 已擔任「Acme 商店後台」的 PM。')
+  expect(said).toBe('這個對話已擔任「Acme 商店後台」的 PM。')
   expect(JSON.parse(files.get(PROJECT_FILE)!).pmId).toBe('local_pm')
   expect(files.has(CORE_PROJECT_FILE)).toBe(false)
 })

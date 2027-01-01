@@ -11,6 +11,7 @@
   const listeners = { theme: () => {}, project: () => {} }
   let theme = ''
   let project = ''
+  let isQuiet = false
   const post = message => parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
   const request = (method, params) =>
     new Promise((resolve, reject) => {
@@ -33,6 +34,7 @@
     const key = result && ((result.structuredContent && result.structuredContent.project) || (result._meta && result._meta['project-pm/project']))
     if (typeof key !== 'string') return
     project = key
+    isQuiet = !!(result._meta && result._meta['project-pm/quiet'] === true)
     listeners.project(key)
   }
   addEventListener('message', event => {
@@ -82,6 +84,8 @@
     },
     theme: () => theme,
     project: () => project,
+    /** What is said where the chat's project has no board yet: of the question beside it only where there is one (T-252). */
+    noBoard: () => (isQuiet ? 'boardless' : 'unclaimed'),
     on: (name, listener) => (listeners[name] = listener),
     /** Out of sight: a hidden page, or a panel folded away (nothing of it is laid out then; innerWidth keeps its last value). */
     isAway: () => document.hidden || !document.documentElement.getBoundingClientRect().width,
@@ -97,6 +101,7 @@
           unreadable: ['This project’s data file cannot be read', '', ''],
           noProject: ['Nothing to show yet', 'Open your project in Antigravity, open a new chat and say "Be the PM". Once there is work to track, it shows up here by itself.', ''],
           unclaimed: ['This project has no board yet', 'It appears here once you answer the question on the left.', ''],
+          boardless: ['This project has no board yet', 'Say "Be the PM" in the chat, and it appears here.', ''],
         },
       },
       'zh-TW': {
@@ -110,6 +115,7 @@
           unreadable: ['讀不到這個專案的資料檔', '', ''],
           noProject: ['還沒有內容可以顯示', '在 Antigravity 打開你的專案，開一個新對話，說「當 PM」。有了要追蹤的工作，就會自己出現在這裡。', ''],
           unclaimed: ['這個專案還沒有看板', '回答左邊的問題後，就會出現在這裡。', ''],
+          boardless: ['這個專案還沒有看板', '在對話裡說「當 PM」，就會出現在這裡。', ''],
         },
       },
     },
