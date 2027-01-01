@@ -538,7 +538,9 @@ async function endWaiting($: EngineInterface, version: string, trouble: SetupErr
   if (one) await keepNotReady($, version, { ...one, trouble })
 }
 
-const forgetNotReady = ($: EngineInterface, version: string) => keepNotReady($, version, null)
+async function forgetNotReady($: EngineInterface, version: string) {
+  await keepNotReady($, version, null)
+}
 
 /** What a card says of it: `version`'s files are not there (yet). */
 async function notReadyFacts($: EngineInterface, version: string): Promise<NonNullable<Setup['notReady']>> {
@@ -615,13 +617,14 @@ async function followWait($: EngineInterface, project: string, version: string) 
 }
 
 /** When a press last looked, on a card that still waits; null takes it off. */
-const markAsked = ($: EngineInterface, project: string, askedAt: number | null) =>
-  changeCard($, s => {
+async function markAsked($: EngineInterface, project: string, askedAt: number | null) {
+  await changeCard($, s => {
     if (s.project !== project || !s.notReady || (askedAt ?? undefined) === s.notReady.askedAt) return s
     const { askedAt: _, ...notReady } = s.notReady
 
     return { ...s, notReady: askedAt === null ? notReady : { ...notReady, askedAt } }
   })
+}
 
 /** 再檢查一次, on a card that was given up on, and 重試 on a removal that found no files: one look, by the press, and the card says that it was made. */
 export async function checkRelease($: EngineInterface, projectPath: string, projectKey: string) {
