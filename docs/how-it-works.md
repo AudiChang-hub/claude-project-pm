@@ -165,10 +165,12 @@ What this lets through: a plain "沒有 commit" of changes that really are uncom
 
 ## Usage
 
+Open a new chat in your project and say "**Be the PM**". That chat is the project's PM from then on: the board opens beside it, and the chat is renamed to *project · PM*, so you find it in the list. Nobody becomes the PM by themselves. If another chat is the PM already, Project PM names it and asks you once before this one takes over; a PM that has used up its context and hands over to a new chat does not ask. The chat that is the PM no more gets its old name back. A name you give a chat yourself is left alone. A message that is only "PM" works too, as the first message of a chat; later on it may be your answer to a question, so there Claude reads it as any other message.
+
 
 | Command | What it does |
 | --- | --- |
-| `/pm` | Makes this session the project's PM and opens the board. |
+| `/pm` | The same as saying "Be the PM": makes this chat the project's PM and opens the board. |
 | `/pm off` | Steps down as PM. The ledger stays with the project for the next PM. |
 | `/board` | Opens or closes the board in any session. |
 | `/pm lang en` · `/pm lang zh-TW` · `/pm lang auto` | Switches the language of the board, the PM and its tools at once, and saves it as the `language` option. `auto` follows the system. |

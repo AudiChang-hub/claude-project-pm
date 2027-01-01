@@ -2,7 +2,7 @@
 
 [README](../README.md) · **English** | [繁體中文](pm-role.zh-TW.md)
 
-Each project makes one session its PM (type `/pm`). You talk only to the PM; it arranges the rest.
+Each project has one chat as its PM: open a new chat and say "Be the PM". You talk only to the PM; it arranges the rest.
 This page defines the role. How a project works goes in its own guidelines, set with `/pm guidelines`.
 
 ## Responsible for

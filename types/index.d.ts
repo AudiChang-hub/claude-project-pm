@@ -92,6 +92,8 @@ export type Track = {
    * wrote.
    */
   keyState?: { state: KeyState | null; turnId?: string }
+  /** The name this chat was given as it became the PM, and the one it had (T-230): taken back when it is the PM no more. */
+  pmTitle?: { set: string; before: string | null } | null
   /**
    * Whether the last turn ended on an error (turn.complete's reason `error`: a usage limit, an API error), set at every
    * turn's end; absent in a track an older mod wrote. The error's words are in the transcript, not in `lastAnswer`.
