@@ -47,6 +47,14 @@ export const cases = (): Record<string, Case> => ({
   'a sound list': { files: { 'package-lock.json': SOUND }, state: 'pass', says: [`package-lock.json: ${count(1)}`] },
   'no list at all': { files: { 'README.md': '# Acme\n', 'package.json': '{"name":"acme"}' }, state: 'skip' },
   'a high risk': { files: { 'package-lock.json': npm({ lodash: '4.17.4', 'is-odd': '3.0.1' }) }, state: 'fail', says: [ct('ci.deps.failed'), count(2)], not: [ct('ci.deps.passed').split('%s')[0]!] },
+  // T-264: these have no score. Anything else without a score does not block.
+  'packages known to be malicious': {
+    files: { 'package-lock.json': npm({ chalk: '5.6.1', 'is-odd': '3.0.1' }), 'web/package-lock.json': npm({ '@ctrl/tinycolor': '4.1.1' }) },
+    state: 'fail',
+    says: [ct('ci.deps.malicious').replace('%s', 'chalk 5.6.1 (MAL-2025-46969); @ctrl/tinycolor 4.1.1 (MAL-2025-47141)'), ct('ci.deps.maliciousFix'), count(2)],
+    not: [ct('ci.deps.passed').split('%s')[0]!, ct('ci.deps.failed'), ct('ci.deps.fix'), ct('ci.deps.low').split('%s')[1]!],
+  },
+  'a known problem without a score that is not malicious': { files: { 'Cargo.lock': 'version = 3\n\n[[package]]\nname = "ansi_term"\nversion = "0.12.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' }, state: 'pass', says: [ct('ci.deps.low').replace('%s', '1').replace('%s', 'ansi_term 0.12.1 (RUSTSEC-2021-0139)')] },
   // B1: nothing in these is broken.
   'Maven with several modules': {
     files: { 'pom.xml': pom('shop', '<packaging>pom</packaging><modules><module>core</module><module>web</module></modules>'), 'core/pom.xml': pom('core', `<dependencies>${SLF4J}</dependencies>`), 'web/pom.xml': pom('web', `<dependencies>${dep('example.acme', 'core', '1.0')}${SLF4J}</dependencies>`) },

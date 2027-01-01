@@ -227,6 +227,16 @@ for (const lang of LANGS) {
       }
     })
 
+    test('a package is malicious by its other names and with a score too, and a scanner that says all is well changes nothing', () => {
+      const [one, good] = only('a sound list')
+      for (const [code, group] of [[1, { ids: ['GHSA-acme'], aliases: ['GHSA-acme', 'MAL-2027-1'], max_severity: '' }], [0, { ids: ['MAL-2027-1'], aliases: null, max_severity: '9.8' }]] as const) {
+        const out = play(one, { ...good, code, report: { results: (good.report as { results: { packages: object[] }[] }).results.map(list => ({ ...list, packages: list.packages.map(found => ({ ...found, groups: [group] })) })) } })
+        const what = ct('ci.deps.malicious').replace('%s', `is-odd 3.0.1 (${group.ids[0]})`)
+        expectCase({ state: 'fail', says: [`| ${what} |`, `| ${ct('ci.deps.maliciousFix')} |`], not: [ct('ci.deps.failed'), ct('ci.deps.low').split('%s')[1]!] }, out)
+        assert.ok(out.stdout.includes(`::error title=${ct('ci.deps.step')}::${what} ${ct('ci.deps.maliciousFix')}\n`), out.stdout)
+      }
+    })
+
     test('the program that sums up breaks down, or is not there: the summary says so, and not to run it again', () => {
       const [one, good] = only('a sound list')
       for (const out of [play(one, { ...good, report: { results: [null] } }), play(one, good, 'node() { return 1; }'), play(one, good, 'node() { return 134; }')]) {

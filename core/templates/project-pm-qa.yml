@@ -191,6 +191,8 @@ jobs:
           PART: {{pm:ci.deps.part}}
           NOTHING: {{pm:ci.deps.nothing}}
           FAILED: {{pm:ci.deps.failed}}
+          MALICIOUS: {{pm:ci.deps.malicious}}
+          MALICIOUS_FIX: {{pm:ci.deps.maliciousFix}}
           HIT: {{pm:ci.deps.hit}}
           LOW: {{pm:ci.deps.low}}
           NONE: {{pm:ci.deps.none}}
@@ -338,7 +340,15 @@ jobs:
               // 4. Say it: the known problems, then each list with what was checked in it and what was not.
               const what = []
               const fixes = new Set()
-              const high = problems.filter(one => Number(one.max_severity) >= 7)
+              // MAL-: known to be malicious. These have no score.
+              const malicious = problems.filter(one => [...one.ids, ...(one.aliases ?? [])].some(id => id.startsWith("MAL-")))
+              const high = problems.filter(one => !malicious.includes(one) && Number(one.max_severity) >= 7)
+              const names = (found, show) => found.map(one => show(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")
+              if (malicious.length) {
+                mark("error", fill(words.MALICIOUS, names(malicious, clean)) + " " + words.MALICIOUS_FIX)
+                what.push(fill(words.MALICIOUS, names(malicious, html)))
+                fixes.add(words.MALICIOUS_FIX)
+              }
               for (const one of high) mark("error", fill(words.HIT, clean(one.name), clean(one.version), one.ids.join(", ")))
               if (high.length) {
                 what.push(words.FAILED)
@@ -361,11 +371,11 @@ jobs:
               })
               const total = all.reduce((sum, one) => sum + one.count, 0)
               const gap = lines.some(line => line.gap)
-              if (!high.length && total) what.push(fill(words.PASSED, total))
+              if (!high.length && !malicious.length && total) what.push(fill(words.PASSED, total))
               if (gap) what.push(total ? words.PART : words.NOTHING)
-              const low = problems.filter(one => !high.includes(one))
-              if (low.length) fixes.add(fill(words.LOW, low.length, low.map(one => html(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")))
-              return finish(high.length || broken ? words.FAIL : gap ? words.PARTLY : words.PASS, what.join(" "), [...fixes].join(" "), "\n" + words.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
+              const low = problems.filter(one => !malicious.includes(one) && !high.includes(one))
+              if (low.length) fixes.add(fill(words.LOW, low.length, names(low, html)))
+              return finish(malicious.length || high.length || broken ? words.FAIL : gap ? words.PARTLY : words.PASS, what.join(" "), [...fixes].join(" "), "\n" + words.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
             }
             process.exitCode = check()
           ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" && verdict=0 || verdict=$?
