@@ -12,6 +12,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Changed
 - When another chat is the PM already, Claude Code names it and asks you once before this one takes over. It used to take over without asking (T-252)
+- In Claude Code, with the program of Project PM set up, a chat you open in a subfolder of your project, or in a worktree kept somewhere else, belongs to that project: the same board and the same PM (T-252)
 - The checks for GitHub that Project PM can add to your project look for known security holes with osv-scanner 2.8.1 instead of 2.7.1 (T-234)
 
 ### Fixed
