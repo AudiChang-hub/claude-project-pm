@@ -41,6 +41,7 @@ const count = (n: number) => ct('ci.deps.count').replace('%s', String(n))
 const empty = (file: string) => `${file}: ${ct('ci.deps.empty')}`
 const unread = (file: string) => `${file}: ${ct('ci.deps.unread')}`
 const loose = (...entries: string[]) => ct('ci.deps.loose').replace('%s', entries.join(', '))
+const passed = (n: number) => ct('ci.deps.passed').replace('%s', String(n))
 
 /** A function: the words follow the language. */
 export const cases = (): Record<string, Case> => ({
@@ -104,6 +105,34 @@ export const cases = (): Record<string, Case> => ({
     not: ['more/base.txt'],
   },
   'requirements.txt that includes another list, and itself': { files: { 'requirements.txt': '-r requirements/base.txt\n-r requirements.txt\nidna==3.18\n', 'requirements/base.txt': SIX }, state: 'pass', says: [`\n- requirements.txt: ${count(2)}\n`], not: ['requirements/base.txt'] },
+  // A list that includes another has lines of its own: a match among them does not make it a part of that other list.
+  'a list that includes requirements.txt, and has a package of its own': {
+    files: { 'requirements.txt': SIX, 'requirements/dev.txt': `-r ../requirements.txt\n${SIX}django==2.0.0\n` },
+    state: 'partly',
+    says: [passed(1), `\n- requirements/dev.txt: ${count(1)} ${loose('django==2.0.0')}\n`, `\n- requirements.txt: ${count(1)}\n`],
+  },
+  'the same without the package both have': {
+    files: { 'requirements.txt': SIX, 'requirements/dev.txt': '-r ../requirements.txt\ndjango==2.0.0\n' },
+    state: 'partly',
+    says: [passed(1), `\n- requirements/dev.txt: ${count(1)} ${loose('django==2.0.0')}\n`, `\n- requirements.txt: ${count(1)}\n`],
+  },
+  'base, local and production': {
+    files: { 'requirements.txt': '-r requirements/production.txt\n', 'requirements/base.txt': `${SIX}pytz==2026.1\n`, 'requirements/local.txt': '-r base.txt\nidna==3.18\nwerkzeug==2.0.0\npytest==8.3.4\n', 'requirements/production.txt': '-r base.txt\nidna==3.18\n' },
+    state: 'partly',
+    says: [passed(3), `\n- requirements/local.txt: ${count(3)} ${loose('werkzeug==2.0.0', 'pytest==8.3.4')}\n`, `\n- requirements.txt: ${count(3)}\n`],
+    not: ['requirements/base.txt'],
+  },
+  'base, local and production with nothing left unchecked': {
+    files: { 'requirements.txt': '-r requirements/production.txt\n', 'requirements/base.txt': `${SIX}pytz==2026.1\n`, 'requirements/local.txt': '-r base.txt\nidna==3.18\n', 'requirements/production.txt': '-r base.txt\nidna==3.18\n', 'requirements/test.txt': '-r base.txt\n' },
+    state: 'pass',
+    says: [passed(3), `\n- requirements/local.txt: ${count(3)}\n`, `\n- requirements/test.txt: ${count(2)}\n`, `\n- requirements.txt: ${count(3)}\n`],
+    not: ['requirements/base.txt'],
+  },
+  'a list included by another, with a line that matches nothing': {
+    files: { 'requirements.txt': '-r requirements/base.txt\n', 'requirements/base.txt': `${SIX}rsa>=4\n`, 'requirements/notes.txt': '# none\n' },
+    state: 'partly',
+    says: [`\n- requirements.txt: ${ct('ci.deps.count').split('%s')[0]}`, `\n- requirements/base.txt: ${count(1)} ${loose('rsa>=4')}\n`, empty('requirements/notes.txt')],
+  },
   'requirements.txt with many lines that match nothing': { files: { 'requirements.txt': SIX + Array.from({ length: 22 }, (_, n) => `-e ./kit-${n}\n`).join('') }, state: 'partly', says: [`${count(1)} ${loose(Array.from({ length: 20 }, (_, n) => `-e ./kit-${n}`).join(', ') + ct('ci.deps.more').replace('%s', '2'))}`], not: ['kit-20'] },
   'versions that are not exact, and a commit': {
     files: { 'pom.xml': pom('shop', `<dependencies>${dep('org.slf4j', 'slf4j-api', 'LATEST')}</dependencies>`), 'composer.lock': JSON.stringify({ packages: [{ name: 'acme/kit', version: 'dev-main' }], 'packages-dev': [] }), 'api/requirements.txt': 'six<=1.17.0\n', 'web/package-lock.json': JSON.stringify({ name: 'acme', lockfileVersion: 1, dependencies: { kit: { version: 'git+ssh://git@github.com/acme/kit.git#da39a3ee5e6b4b0d3255bfef95601890afd80709' } } }) },

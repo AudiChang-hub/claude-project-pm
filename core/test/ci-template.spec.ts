@@ -17,7 +17,7 @@ import { setLang } from '../../hooks/messages'
 import { ct } from '../src/messages'
 import { ciTemplate } from '../src/templates'
 import { LANGS, git } from './helpers'
-import { acme, cases, expectCase, runPackages, type Case } from './osv-cases'
+import { acme, cases, expectCase, plain, runPackages, type Case } from './osv-cases'
 
 type Step = { name?: string; id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string> }
 type Job = { env?: Record<string, string>; needs?: unknown; if?: unknown; steps: Step[] }
@@ -230,6 +230,38 @@ for (const lang of LANGS) {
         assert.deepEqual(readdirSync(out.temp).sort(), ['osv-scanner', 'osv.json', 'osv.log', 'step.sh', 'summary.md'])
       })
     }
+
+    test('over all cases: every requirements file git knows and every list in the report is in the summary, and no name is a command', { skip: lang === LANGS[0] ? false : 'the names do not follow the language' }, () => {
+      for (const [name, one] of Object.entries(cases())) {
+        if (one.posix && process.platform === 'win32') continue
+        const out = play(one, RECORDED[name]!)
+        assert.deepEqual(foreign(out), [], name)
+        if (!out.summary.includes(ct('ci.deps.lists'))) continue
+        const { report } = RECORDED[name]!
+        const reported = report ? (report.results as { source: { path: string } }[]).map(list => list.source.path.replace('/@DIR@/', '')) : []
+        for (const file of [...Object.keys(one.files).filter(file => /requirements.*\.txt$/.test(file)), ...reported]) {
+          // Only a case that says so may leave a list out: its lines are in the count of the one that includes it.
+          if (!one.not?.includes(file)) assert.ok(plain(out.summary).includes(`\n- ${file.replace(/[\r\n]/g, ' ')}: `), `${name}: ${JSON.stringify(file)} is not in the summary\n${out.summary}`)
+        }
+      }
+    })
+
+    test('two lists that include each other, and that the report does not have, do not both go', () => {
+      const files = { 'requirements.txt': 'six==1.17.0\nidna==3.18\n', 'requirements/a.txt': '-r b.txt\nsix==1.17.0\n', 'requirements/b.txt': '-r a.txt\nidna==3.18\n' }
+      const packages = [['six', '1.17.0'], ['idna', '3.18']].map(([name, version]) => ({ package: { name, version, ecosystem: 'PyPI' } }))
+      const out = play({ files, state: 'pass' }, { code: 0, report: { results: [{ source: { path: '/@DIR@/requirements.txt', type: 'lockfile' }, packages }] }, log: '' })
+      const counted = ct('ci.deps.count').replace('%s', '2')
+      expectCase({ state: 'pass', says: [ct('ci.deps.passed').replace('%s', '2'), ...Object.keys(files).map(file => `\n- ${file}: ${counted}\n`)] }, out)
+    })
+
+    test('the total counts a package once, and two of one name that are not the same package twice', () => {
+      const list = (path: string, ...packages: object[]) => ({ source: { path: `/@DIR@/${path}`, type: 'lockfile' }, packages: packages.map(found => ({ package: found })) })
+      const six = { name: 'six', version: '1.17.0', ecosystem: 'npm' }
+      const kit = (commit: string) => ({ name: 'kit', version: '', commit })
+      const results = [list('a/package-lock.json', six, kit('aaaa')), list('b/package-lock.json', six, kit('bbbb')), list('c/requirements.txt', { ...six, ecosystem: 'PyPI' })]
+      const out = play({ files: { 'c/requirements.txt': 'six==1.17.0\n' }, state: 'pass' }, { code: 0, report: { results }, log: '' })
+      expectCase({ state: 'pass', says: [ct('ci.deps.passed').replace('%s', '4'), `a/package-lock.json: ${ct('ci.deps.count').replace('%s', '2')}`] }, out)
+    })
 
     test('a scanner that did not finish, or gave no report, never passes and never says there is no list', () => {
       const [one, good] = only('a sound list')

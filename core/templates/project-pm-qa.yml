@@ -291,11 +291,11 @@ jobs:
 
           // 3. What was checked in each: the packages the report gives with a whole name and an exact version (or a commit).
           // A line of requirements.txt counts when the report has it, in whichever file; any other is named.
-          const plain = (name, version = "") => name.toLowerCase().replace(/[-_.]+/g, "-") + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
-          const key = found => plain(found.name, found.version)
+          const plain = (kind, name, version = "") => kind + name.toLowerCase().replace(/[-_.]+/g, "-") + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
+          const key = found => plain(found.ecosystem, found.name, found.version || found.commit)
           const sure = found => (found.commit || /^[\w.+-]*\d/.test(found.version)) && !garbled.test(found.name + found.version)
-          const have = new Set([...lists.values()].flatMap(one => one.packages).filter(found => found.ecosystem === "PyPI" && sure(found)).map(key))
-          const included = new Set()
+          const have = new Set([...lists.values()].flatMap(one => one.packages).filter(sure).map(key))
+          const held = new Set()
           const match = (one, file, seen = new Set()) => {
             if (seen.has(real(file))) return
             seen.add(real(file))
@@ -303,11 +303,11 @@ jobs:
               const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
               const next = other && path.join(path.dirname(file), other[1])
               const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
-              const wanted = pinned && plain(pinned[1], pinned[2])
+              const wanted = pinned && plain("PyPI", pinned[1], pinned[2])
               if (next && text(next) !== undefined) match(one, next, seen)
               else if (have.has(wanted)) {
                 one.pinned.push(wanted)
-                if (seen.size > 1) included.add(real(file))
+                if (one.packages.length && file !== one.file) held.add(real(file))
               } else if (other || !/^-(?!e|-editable)/.test(line)) one.loose.push(line)
             }
           }
@@ -316,11 +316,14 @@ jobs:
             if (lines) match(one, one.file)
             else one.loose = one.packages.filter(found => !sure(found)).map(found => found.name)
             // In a .txt, type unknown: a package that those written in it bring along.
-            one.count = new Set([...one.pinned, ...one.packages.filter(found => sure(found) && (!lines || found.type === "unknown")).map(key)]).size
+            one.checked = new Set([...one.pinned, ...one.packages.filter(found => sure(found) && (!lines || found.type === "unknown")).map(key)])
+            one.count = one.checked.size
             // The scanner says nothing of what a .csproj brings along; packages.lock.json has it.
             one.direct = one.count && (named(indirect, one.file) || (/\.csproj$/i.test(one.file) && !lists.has(real(path.join(path.dirname(one.file), "packages.lock.json")))))
+            one.gaps = Object.entries({ UNREAD: one.unread, EMPTY: !one.unread && !one.count, LOOSE: one.loose.length, DIRECT: one.direct }).flatMap(([gap, is]) => is ? gap : [])
           }
-          const all = [...lists.values()].filter(one => one.packages.length || one.unread || !included.has(one.key))
+          // Left out: a list with no gap that one in the report includes.
+          const all = [...lists.values()].filter(one => one.packages.length || one.gaps.length || !held.has(one.key))
           if (!all.length) finish(say.SKIP, say.NONE)
 
           // 4. Say it: the known problems, then each list.
@@ -340,16 +343,15 @@ jobs:
           if (all.some(one => one.unread)) add(say.BROKEN, say.UNREAD_FIX)
           const bad = what.length
           const lines = all.map(one => {
-            const gaps = Object.entries({ UNREAD: one.unread, EMPTY: !one.unread && !one.count, LOOSE: one.loose.length, DIRECT: one.direct }).flatMap(([gap, is]) => is ? gap : [])
-            for (const gap of gaps) fixes.add(say[gap + "_FIX"])
+            for (const gap of one.gaps) fixes.add(say[gap + "_FIX"])
             const loose = show => one.loose.slice(0, 20).map(show).join(", ") + (one.loose.length > 20 ? fill(say.MORE, one.loose.length - 20) : "")
-            const said = show => show(one.file) + ": " + [...(one.count && !one.unread ? [fill(say.COUNT, one.count)] : []), ...gaps.map(gap => fill(say[gap], loose(show)))].join(" ")
-            if (gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
+            const said = show => show(one.file) + ": " + [...(one.count && !one.unread ? [fill(say.COUNT, one.count)] : []), ...one.gaps.map(gap => fill(say[gap], loose(show)))].join(" ")
+            if (one.gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
             else console.error(said(clean))
-            return { gap: gaps.length > 0, text: "- " + said(html) + "\n" }
+            return { gap: one.gaps.length > 0, text: "- " + said(html) + "\n" }
           })
           const gap = lines.some(line => line.gap)
-          const total = all.reduce((sum, one) => sum + one.count, 0)
+          const total = new Set(all.flatMap(one => [...one.checked])).size
           if (total && !malicious.length && !high.length) what.push(fill(say.PASSED, total))
           if (gap) what.push(total ? say.PART : say.NOTHING)
           if (low.length) fixes.add(fill(say.LOW, low.length, names(low, html)))

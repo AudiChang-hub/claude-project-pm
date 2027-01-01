@@ -924,6 +924,198 @@
   "report": "",
   "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/%0A::error::x/requirements.txt file and found 0 packages\nScanned /@DIR@/c: d, e/requirements.txt file and found 0 packages\nScanned /@DIR@/n\nError running x extractor: y/requirements.txt file and found 0 packages\nScanned /@DIR@/`touch PWNED`/requirements.txt file and found 0 packages\nScanned /@DIR@/<b>%s/requirements.txt file and found 0 packages\nScanned /@DIR@/q\"u'o/requirements.txt file and found 0 packages\nScanned /@DIR@/$(touch PWNED)/requirements.txt file and found 0 packages\nScanned /@DIR@/a|b/requirements.txt file and found 0 packages\nScanned /@DIR@/\n::stop-commands::x/requirements.txt file and found 0 packages\nEnd status: 27 dirs visited, 72 inodes visited, 18 Extract calls, 2.323361ms elapsed, 2.323449ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/%0A::error::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/c: d, e/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/n\nError running x extractor: y/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/`touch PWNED`/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/q\"u'o/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/$(touch PWNED)/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/a|b/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/\n::stop-commands::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/<b>%s/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
  },
+ "a list that includes requirements.txt, and has a package of its own": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 1.681782ms elapsed, 1.682222ms wall time\n"
+ },
+ "the same without the package both have": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 1.664257ms elapsed, 1.664802ms wall time\n"
+ },
+ "base, local and production": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "idna",
+        "version": "3.18.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/idna@3.18.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements/production.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "pytz",
+        "version": "2026.1.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pytz@2026.1.0"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 3 packages\nEnd status: 22 dirs visited, 56 inodes visited, 1 Extract calls, 2.628681ms elapsed, 2.629399ms wall time\n"
+ },
+ "base, local and production with nothing left unchecked": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "idna",
+        "version": "3.18.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/idna@3.18.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements/production.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "pytz",
+        "version": "2026.1.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pytz@2026.1.0"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 3 packages\nEnd status: 22 dirs visited, 57 inodes visited, 1 Extract calls, 2.414255ms elapsed, 2.41477ms wall time\n"
+ },
+ "a list included by another, with a line that matches nothing": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "rsa",
+        "version": "4.9.1",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/rsa@4.9.1"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "unknown"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "pyasn1",
+        "version": "0.6.5",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pyasn1@0.6.5"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 2 packages\nEnd status: 21 dirs visited, 53 inodes visited, 1 Extract calls, 1.107178ms elapsed, 1.107489ms wall time\n"
+ },
  "a folder named like a command in the old form": {
   "code": 0,
   "report": {
