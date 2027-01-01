@@ -7,7 +7,7 @@ import { MESSAGES, getLang, resolveLang, setLang, systemLocale } from '../../hoo
 import type { Lang } from '../../hooks/messages'
 
 const zhTW = {
-  'error.notGit': '這個資料夾（{path}）不在 git repo 裡，沒有交辦清單。請在專案的 git 資料夾裡使用，或先執行 git init。',
+  'error.notGit': '在這個資料夾（{path}）找不到用 Git 記錄修改的專案，所以什麼都沒有改。請改用專案的資料夾；它還沒有用 Git 的話，先問使用者要不要打開。',
   'error.noGit': '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（Mac 如果跳出安裝視窗，按「安裝」就好），裝完後開一個新的終端機視窗，再執行一次。',
   'error.remotePath': '這個路徑（{path}）不是這台電腦磁碟上的一般路徑（可能是網路位置、裝置路徑、磁碟機相對路徑、資料流、保留名稱，或經由連結指到這些地方）。Project PM 不會去開這種路徑：網路位置一開，Windows 就會連到那台主機並送出使用者的登入憑證。請用專案在這台電腦上的資料夾（以磁碟代號開頭的完整路徑，例如 C:\\…）。',
   'error.cannotWrite': 'Project PM 寫不進資料檔（{reason}），這次的內容沒有存下來。',
@@ -25,6 +25,8 @@ const zhTW = {
   'pm.released': '此 Session 已卸任「{project}」的 PM；工作項目保留，由下一任 PM 接手。',
   'pm.status': '專案「{project}」（{path}）\nPM：{pm}\n工作項目：{open} 項未結案，共 {total} 項\n看板：{url}',
   'pm.nobody': '（沒有）',
+  'pm.kept': '什麼都沒有改：「{project}」已經有 PM 了。',
+  'pm.hasPm': '什麼都沒有改：「{project}」的 PM 是{pm}。要不要改由這個對話接手，先問使用者一次；同意才再 claim，take_over_from 填 {id}。',
   'pm.noBoardUrl': '網頁看板沒有在執行（在專案資料夾執行 git pm open 打開）',
   'pm.noBoardUrlOwn': '網頁看板沒有在執行（在專案資料夾執行 {command} 打開；這個專案的 git alias pm 是使用者自己的，不能用它打開看板）',
   'pm.badAction': 'action 要是 claim、release 或 status。',
@@ -49,8 +51,9 @@ const zhTW = {
   'board.noPush': '[push 時跳過了檢查] 遠端的 {branch} 有 {n} 個 commit 沒有驗收紀錄（最新的是 {sha}）。請派驗收，或請 PM 記錄略過，或在你自己的終端機用 git pm skip 補上理由。',
   'board.pushCheckMissing': MESSAGES['zh-TW']['board.pushCheckMissing'],
   'board.pushCheckUnsure': MESSAGES['zh-TW']['board.pushCheckUnsure'],
-  'tool.pm.description': '擔任或卸任這個專案的 PM，或查看目前誰是 PM 和網頁看板的網址。claim 會附上 PM 的工作指示。',
+  'tool.pm.description': '擔任或卸任這個專案的 PM，或查看目前誰是 PM 和網頁看板的網址。claim 會附上 PM 的工作指示；已有別的 PM 時不會換，要先問使用者。',
   'tool.pm.action': 'claim：擔任 PM；release：卸任；status：目前的 PM、工作項目數和看板網址。',
+  'tool.pm.takeOverFrom': 'claim 時選填：使用者剛同意換下的 PM，照回答給的填。',
   'tool.project': '專案資料夾的路徑（選填）。沒給時用這個工具連線的工作資料夾。',
   'tool.ledger.qaSha': '這次驗收的 commit（選填）。沒給時用專案目前的 HEAD。',
   'tool.ledger.commit': '把這個 commit 記到工作項目上（update 時，選填），push 前的檢查用它找對應的工作項目。',
@@ -389,7 +392,7 @@ const zhTW = {
 type CoreKey = keyof typeof zhTW
 
 const en: Record<CoreKey, string> = {
-  'error.notGit': 'This folder ({path}) is not in a git repository, so it has no ledger. Use Project PM in the project\'s git folder, or run git init first.',
+  'error.notGit': 'No project that keeps its changes with Git was found in this folder ({path}), so nothing was changed. Use the project\'s folder; if it does not use Git yet, ask the user whether to turn it on.',
   'error.noGit': 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (if your Mac shows a window that offers to, just press Install), then open a new terminal window and run this again.',
   'error.remotePath': 'This path ({path}) is not a plain path on this computer\'s own disks (it may be a network location, a device path, a drive-relative path, a stream, a reserved name, or a link to one of these). Project PM does not open such a path: opening a network location makes Windows connect to that host and send the user\'s sign-in credentials. Use the project\'s folder on this computer (a full path starting with a drive letter, such as C:\\…).',
   'error.cannotWrite': 'Project PM could not write its data file ({reason}); nothing from this call was saved.',
@@ -407,6 +410,8 @@ const en: Record<CoreKey, string> = {
   'pm.released': 'This session is no longer the PM of "{project}"; the work items stay for the next PM.',
   'pm.status': 'Project "{project}" ({path})\nPM: {pm}\nWork items: {open} open of {total}\nBoard: {url}',
   'pm.nobody': '(nobody)',
+  'pm.kept': 'Nothing was changed: "{project}" has a PM already.',
+  'pm.hasPm': 'Nothing was changed: the PM of "{project}" is {pm}. Ask the user once whether this chat should take over; only after a yes, claim again with take_over_from: {id}.',
   'pm.noBoardUrl': 'the web board is not running (run git pm open in the project folder)',
   'pm.noBoardUrlOwn': 'the web board is not running (run {command} in the project folder; this project\'s git alias pm is the person\'s own, and does not open the board)',
   'pm.badAction': 'action must be claim, release or status.',
@@ -430,8 +435,9 @@ const en: Record<CoreKey, string> = {
   'board.noPush': '[pushed without the check] {n} commit(s) on the remote {branch} have no QA record (the latest is {sha}). Send them to QA, have the PM record a skip, or give a reason with git pm skip in your own terminal.',
   'board.pushCheckMissing': MESSAGES.en['board.pushCheckMissing'],
   'board.pushCheckUnsure': MESSAGES.en['board.pushCheckUnsure'],
-  'tool.pm.description': 'Become or stop being this project\'s PM, or see who the PM is and the web board\'s address. claim also returns the PM\'s instructions.',
+  'tool.pm.description': 'Become or stop being this project\'s PM, or see who the PM is and the web board\'s address. claim also returns the PM\'s instructions; it replaces no other PM before you ask the user.',
   'tool.pm.action': 'claim: become the PM; release: step down; status: the current PM, the work item count and the board\'s address.',
+  'tool.pm.takeOverFrom': 'Optional with claim: the PM the user just agreed to replace, as the answer names it.',
   'tool.project': 'The project folder (optional). Without it, the folder this connection works in.',
   'tool.ledger.qaSha': 'The commit this verdict checked (optional). Without it, the project\'s HEAD.',
   'tool.ledger.commit': 'Record this commit on the work item (on update, optional); the pre-push check finds the item by it.',

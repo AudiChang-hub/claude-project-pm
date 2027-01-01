@@ -617,18 +617,18 @@ function folderKey(folder: string): string {
   return folder.replace(/\//g, '\\').toLowerCase()
 }
 
-/** Keeps that `folder`, as ownFolder gives it, belongs to the repository whose main folder is `main`. */
+/** Keeps that `folder` belongs to the repository whose main folder is `main`, where its path alone says otherwise. */
 export function mainFolderIs(folder: string, main: string) {
-  const own = ownFolder(main)
-  if (folderKey(own) === folderKey(folder)) mainFolders.delete(folderKey(folder))
-  else mainFolders.set(folderKey(folder), own)
+  const [own, at] = [ownFolder(main), folder.replace(/[\\/]+$/, '')]
+  if (folderKey(own) === folderKey(ownFolder(at))) mainFolders.delete(folderKey(at))
+  else mainFolders.set(folderKey(at), own)
 }
 
 /** The project a session works on: a worktree counts as its repository. */
 export function projectPath(cwd: string): string {
   const folder = ownFolder(cwd)
 
-  return mainFolders.get(folderKey(folder)) ?? folder
+  return mainFolders.get(folderKey(cwd.replace(/[\\/]+$/, ''))) ?? mainFolders.get(folderKey(folder)) ?? folder
 }
 
 export function isScratch(cwd: string): boolean {

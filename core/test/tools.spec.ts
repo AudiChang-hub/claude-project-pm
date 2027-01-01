@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -11,7 +11,7 @@ import type { Run } from '../src/host'
 import type { Done } from '../src/install'
 import { writeLog } from '../src/install'
 import { resolveProject } from '../src/project'
-import { changeActor, loadProject, paths } from '../src/store'
+import { PmKeptError, changeActor, changeProject, loadProject, paths } from '../src/store'
 import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreProject } from '../src/types'
 import type { World } from './helpers'
@@ -306,7 +306,7 @@ for (const lang of LANGS) {
       await pmTool(w.ctx(), { action: 'claim' })
       await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
       const kept = await items()
-      const out = await updateWhile({ qa: 'pass', qa_by: 'agent:qa1', note: 'Checked' }, () => pmTool(w.ctx('claude-code:pm2'), { action: 'claim' }))
+      const out = await updateWhile({ qa: 'pass', qa_by: 'agent:qa1', note: 'Checked' }, () => pmTool(w.ctx('claude-code:pm2'), { action: 'claim', take_over_from: w.ctx().actor }))
       assert.ok(out.text.startsWith(says.onlyPm), out.text)
       assert.deepEqual(await items(), kept)
     })
@@ -420,34 +420,60 @@ for (const lang of LANGS) {
       assert.ok(again.includes(says.role) && again.includes(terminal), again)
       assert.ok(!again.includes(justClaimed), again)
       // In the desktop app there is one.
-      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim' })).text
+      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim', take_over_from: w.ctx().actor })).text
       assert.ok(desktop.includes(says.role) && desktop.includes(justClaimed), desktop)
       assert.ok(!desktop.includes(terminal), desktop)
     })
 
-    test('a claim that names the one PM it may replace leaves any other alone, from whatever folder of the repository (T-252)', async () => {
+    test('a claim replaces another PM only where it names that one, from whatever folder of the repository (T-252)', async () => {
       const web = join(w.repo, 'packages', 'web')
       mkdirSync(web, { recursive: true })
       w.commit('a.js', 'x\n', 'One')
       const tree = join(w.root, 'acme-feature')
       git(w.repo, 'worktree', 'add', tree)
       const pmNow = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).pmId
-      const claim = (id: string, project: string, only_from?: unknown) => pmTool(w.ctx(id), { action: 'claim', project, only_from })
-      assert.equal((await claim('local_old', w.repo, '')).isError, undefined)
-      assert.equal(await pmNow(), 'local_old')
+      const claim = (id: string, project: string, take_over_from?: unknown) => pmTool(w.ctx(id), { action: 'claim', project, take_over_from })
+      assert.equal((await claim('local_old', w.repo)).isError, undefined)
       for (const project of [w.repo, web, tree])
-        for (const only of ['', ' ', 'local_third', 'claude-code:old']) {
-          const out = await claim('local_me', project, only)
+        for (const named of [undefined, null, true, '', ' ', 'local_third', 'claude-code:old']) {
+          const out = await claim('local_me', project, named)
           assert.equal(out.isError, true, out.text)
-          assert.ok(out.text.includes(lang === 'en' ? 'Nothing was changed: the PM of "acme-shop" is still another Claude Code chat' : '什麼都沒有改：「acme-shop」的 PM 還是另一個 Claude Code 對話'), out.text)
-          assert.ok(!out.text.includes('local_'), out.text)
+          assert.equal(out.text, ct('pm.hasPm', { project: 'acme-shop', pm: t('claim.inClaude'), id: 'local_old' }))
           assert.equal(await pmNow(), 'local_old')
         }
       assert.equal((await claim('local_me', tree, 'local_old')).structured.before, 'local_old')
+      // A yes is for that one PM; and the PM itself needs none.
+      assert.equal((await claim('local_late', tree, 'local_old')).isError, true)
       assert.equal(await pmNow(), 'local_me')
-      // The PM itself needs no leave; and without the word it is as it always was.
-      assert.equal((await claim('local_me', web, '')).isError, undefined)
-      assert.equal((await claim('local_new', web)).structured.before, 'local_me')
+      assert.equal((await claim('local_me', web)).isError, undefined)
+      // One put away on the band is still one (T-252).
+      await changeProject((await resolveProject(w.repo))!, p => ({ project: { ...p, isDismissed: true }, result: null }), w.env)
+      assert.equal((await claim('local_new', web)).isError, true)
+    })
+
+    test('no caller replaces or lets go a PM it does not name: the store itself keeps it (T-252)', async () => {
+      const ref = (await resolveProject(w.repo))!
+      await pmTool(w.ctx('local_old'), { action: 'claim' })
+      for (const pmId of ['local_me', null])
+        for (const pmFrom of [undefined, '', 'local_me'])
+          await assert.rejects(changeProject(ref, p => ({ project: { ...p, pmId }, result: null }), w.env, { pmFrom }), PmKeptError)
+      assert.equal((await pmTool(w.ctx('local_me'), { action: 'release' })).structured.pmId, 'local_old')
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_old')
+      // Every other tool, by a chat that is not the PM.
+      for (const args of [{ action: 'add', text: 'One' }, { action: 'update', id: 1, status: 'done', force: true }, { action: 'list' }]) await ledgerTool(w.ctx('local_me'), args)
+      await reportTool(w.ctx('local_me'), { status: 'in_progress', summary: 'x' })
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_old')
+    })
+
+    test('the program writes a project\'s file in one place alone, the one that keeps the PM (T-252)', () => {
+      const src = join(import.meta.dirname, '..', 'src')
+      const lines = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts') && !f.includes('generated')).flatMap(f => readFileSync(join(src, f), 'utf8').split('\n').map(line => ({ f, line })))
+      const where = (what: RegExp) => lines.filter(one => what.test(one.line)).map(one => one.f)
+      // Who knows where a project's file is, and the two writes of it (both copies), below the gate.
+      assert.deepEqual([...new Set(where(/\.project\(|legacyProject\(/))], ['store.ts'])
+      assert.deepEqual(where(/writeAtomic\((?:coreFile|p\.)/), ['store.ts', 'store.ts'])
+      // Who sets a PM, and who names the one it may replace: a claim and a release. A new one belongs in the test above.
+      assert.deepEqual([where(/\{ \.\.\.\w+, pmId: /), where(/\{ pmFrom: /)], [['tools.ts', 'tools.ts'], ['tools.ts', 'tools.ts']])
     })
 
     test('report with a bad status changes nothing', async () => {

@@ -108,6 +108,7 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
           action: { type: 'string', enum: ['claim', 'release', 'status'], description: ct('tool.pm.action') },
           project: project(),
           handover_from: { type: 'string', description: ct('tool.pm.handoverFrom') },
+          take_over_from: { type: 'string', description: ct('tool.pm.takeOverFrom') },
         },
         required: ['action'],
       },

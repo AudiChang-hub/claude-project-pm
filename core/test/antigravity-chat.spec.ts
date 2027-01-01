@@ -14,7 +14,7 @@ import { projectKey } from '../../hooks/sessions'
 import { BOARD_URI, antigravityApp } from '../src/antigravity/apps'
 import { McpSession } from '../src/mcp'
 import { projectRefOf } from '../src/project'
-import { loadProject, paths } from '../src/store'
+import { changeProject, loadProject, paths } from '../src/store'
 import { boardOf } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, git, hostWith, world } from './helpers'
@@ -142,11 +142,30 @@ for (const lang of LANGS)
       const old = await start()
       await old(undefined, 'pm', { action: 'claim' })
       await old(undefined, 'ledger', { action: 'add', text: 'Add the Acme coupon field' })
-      await (await start())(chat(A), 'pm', { action: 'claim', takeOver: true })
+      // A yes is for the PM the chat was told of, so the question comes first (T-252).
+      const now = await start()
+      await now(chat(A), 'pm', { action: 'claim' })
+      await now(chat(A), 'pm', { action: 'claim', takeOver: true })
       for (let run = 0; run < 3; run++) {
         await (await start())(chat(A), 'ledger', { ...QA, qa: run % 2 ? 'fail' : 'pass' })
         assert.equal((await kept()).ledger[0]!.qa?.result, run % 2 ? 'fail' : 'pass')
       }
+    })
+
+    test('a yes that names nobody the chat was told of is asked about first; after that it is for that PM alone (T-252)', async () => {
+      await (await start())(chat(A), 'pm', { action: 'claim' })
+      const call = await start()
+      const said = await call(chat(B), 'pm', { action: 'claim', takeOver: true, take_over_from: `antigravity-client:${A}` })
+      assert.deepEqual([said.isError, (await kept()).pmId], [false, `antigravity-client:${A}`])
+      assert.match(said.content[0]!.text, /takeOver: true/)
+      // Somebody else came before the yes.
+      await changeProject(projectRefOf(w.repo), p => ({ project: { ...p, pmId: 'local_third' }, result: null }), w.env, { pmFrom: `antigravity-client:${A}` })
+      await call(chat(B), 'pm', { action: 'claim', takeOver: true })
+      assert.equal((await kept()).pmId, 'local_third')
+      await call(chat(B), 'pm', { action: 'claim', takeOver: true })
+      assert.equal((await kept()).pmId, `antigravity-client:${B}`)
+      const session = new McpSession({ app: 'antigravity' }, antigravityApp())
+      assert.ok(!JSON.stringify(await session.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).includes('take_over_from'))
     })
 
     test('claiming brings the board: the tool carries the page, and says which project it is for', async () => {
@@ -245,7 +264,7 @@ for (const lang of LANGS)
       assert.equal((await kept()).pmId, `antigravity-client:${B}`)
       const desk = new McpSession({ cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang, CLAUDE_CODE_SESSION_ID: 'acme-session-1' }, run: hostWith() })
       await desk.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } })
-      await desk.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim' } } })
+      await desk.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', take_over_from: `antigravity-client:${B}` } } })
       setLang(lang)
       for (const args of [{ action: 'status' }, { action: 'claim' }, { action: 'claim', takeOver: true }]) {
         const told = (await call(chat(A), 'pm', args)).content[0]!.text
@@ -374,10 +393,11 @@ test('a client that is not the plugin: what it says of a chat changes nothing', 
   const w = world('en')
   try {
     for (const name of ['claude-code', 'antigravity-client', 'claude-ai']) {
+      const take_over_from = (await loadProject(projectRefOf(w.repo), w.env)).pmId ?? undefined
       const env = { ...w.env, CLAUDE_CODE_SESSION_ID: 'acme-session-1' }
       const session = new McpSession({ cwd: w.repo, env, run: hostWith() })
       await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name } } })
-      await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim' }, _meta: subagent(SUB, A) } })
+      await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', take_over_from }, _meta: subagent(SUB, A) } })
       const { pmId } = await loadProject(projectRefOf(w.repo), w.env)
       assert.match(pmId!, name === 'claude-code' ? /^claude-code:acme-session-1$/ : new RegExp(`^${name}:[0-9a-f]{8}$`))
     }

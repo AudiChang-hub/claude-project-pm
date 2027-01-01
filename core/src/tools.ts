@@ -87,7 +87,7 @@ import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { projectRefOf } from './project'
-import { RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, listIn, loadProject, paths, readJsonFile, writeAtomic } from './store'
+import { PmKeptError, RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, listIn, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import type { NoteUnread } from './store'
 import { VERSION } from './version'
 import type { Actor, CoreItem, CoreProject } from './types'
@@ -375,7 +375,7 @@ async function ledgerUpdate(ctx: Ctx, ref: ProjectRef, input: Record<string, unk
   const ownerKey = (owner: string) => owner.trim().toLowerCase()
   const decide = (one: CoreItem, pm: string | null): Decided => {
     // Any other session's call with a verdict changes nothing, its other fields included.
-    if (input.qa !== undefined && pm && !isSameId(pm, ctx.actor)) return { answer: { text: `${ctx.app ? ct('antigravity.qaNotPm') : t('ledger.qaNotPm')}\n${ledgerRow(one)}`, structured: { error: 'not_pm', item: itemJson(one) } } }
+    if (input.qa !== undefined && pm && !isSameId(pm, ctx.actor)) return { answer: { text: `${ctx.app ? ct('antigravity.qaNotPm') : t('ledger.qaNotPm')}\n${ledgerRow(one)}`, structured: { error: 'not_pm', pmId: pm, item: itemJson(one) } } }
     const owner = input.owner === undefined ? one.owner : str(input.owner)?.trim() || null
     const isClosing = status === 'done' && one.status !== 'done' && !(input.force === true && str(input.note)?.trim())
     // The QA core (hooks/qa.ts) decides first: a verdict it cannot record changes nothing.
@@ -590,11 +590,10 @@ function pmInWords(id: string): string {
 }
 
 /**
- * `keepsPm` (the plugin inside Antigravity, T-230): a claim leaves another chat's role alone, looked at under the write's
- * own lock. `only_from` does the same for the desktop mod, which asks the user itself (hooks/actions.ts, T-252): the one
- * PM the claim may replace, '' for none. It is the mod's alone, so the tool's schema does not offer it to the model.
+ * `pm`. A claim replaces another PM only where it names that one (`take_over_from`, or the PM's own hand-over): the
+ * store sees to it (changeProject), for every caller alike (T-252). Else the answer says who the PM is, and to ask.
  */
-export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm = false } = {}): Promise<ToolResult> {
+export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
   const ref = await projectOf(ctx, input)
@@ -607,20 +606,8 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm
         const refusal = await handoverRefusal(ctx, ref, from)
         if (refusal) return { text: refusal, structured: { error: 'handover_refused' } }
       }
-      let held: string | null = null
-      const onlyFrom = str(input.only_from)?.trim()
-      const done = await changeProject(
-        ref,
-        project => {
-          const other = project.pmId && project.pmId !== ctx.actor && !project.isDismissed ? project.pmId : null
-          if (other && (keepsPm || (onlyFrom !== undefined && onlyFrom !== other))) held = other
-
-          return held ? null : { project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }
-        },
-        ctx.env,
-      )
-      if (!done) return keepsPm ? { text: '', structured: { error: 'has_pm', pmId: held, project: ref.name } } : { text: t('claim.kept', { project: ref.name, pm: pmInWords(held!) }), structured: { error: 'has_pm', pmId: held, project: ref.name }, isError: true }
-      const before = done.result
+      const done = await changeProject(ref, project => ({ project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }), ctx.env, { pmFrom: from || str(input.take_over_from)?.trim() })
+      const before = done!.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
       // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
       const next = before === ctx.actor ? '' : `\n\n${ctx.app ? ct('antigravity.justClaimed') : t('role.justClaimed')}`
@@ -630,7 +617,7 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm
     if (action === 'release') {
       const project = await loadProject(ref, ctx.env)
       if (project.pmId !== ctx.actor) return { text: ct('pm.notPm', { actor: ctx.actor, project: ref.name, pm: project.pmId ?? ct('pm.nobody') }), structured: { pmId: project.pmId } }
-      await changeProject(ref, p => (p.pmId === ctx.actor ? { project: { ...p, pmId: null }, result: true } : null), ctx.env)
+      await changeProject(ref, p => (p.pmId === ctx.actor ? { project: { ...p, pmId: null }, result: true } : null), ctx.env, { pmFrom: ctx.actor })
 
       return { text: ct('pm.released', { project: ref.name }), structured: { pmId: null } }
     }
@@ -643,6 +630,9 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm
       structured: { project: ref.name, path: ref.path, pmId: project.pmId, open, total: project.ledger.length, boardUrl: url },
     }
   } catch (err) {
+    // An error, and no answer like the others: a mod before 1.17.0 takes those for a claim that was made.
+    if (err instanceof PmKeptError) return { text: ct('pm.hasPm', { project: ref.name, pm: pmInWords(err.pmId), id: err.pmId }), structured: { error: 'has_pm', pmId: err.pmId, project: ref.name }, isError: true }
+
     return failed(err)
   }
 }
