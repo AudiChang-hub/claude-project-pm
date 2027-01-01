@@ -584,7 +584,8 @@ export async function handoverRefusal(ctx: Ctx, ref: ProjectRef, from: string): 
   return unread.length ? ct('pm.handoverUnreadable', { from, actor: ctx.actor, why: unread.join(' ') }) : ct('pm.handoverNotStarted', { from, actor: ctx.actor })
 }
 
-export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
+/** `keepsPm` (the plugin inside Antigravity, T-230): a claim leaves another chat's role alone, looked at under the write's own lock. */
+export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm = false } = {}): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
   const ref = await projectOf(ctx, input)
@@ -597,8 +598,18 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
         const refusal = await handoverRefusal(ctx, ref, from)
         if (refusal) return { text: refusal, structured: { error: 'handover_refused' } }
       }
-      const done = await changeProject(ref, project => ({ project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }), ctx.env)
-      const before = done!.result
+      let held: string | null = null
+      const done = await changeProject(
+        ref,
+        project => {
+          if (keepsPm && project.pmId && project.pmId !== ctx.actor && !project.isDismissed) held = project.pmId
+
+          return held ? null : { project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }
+        },
+        ctx.env,
+      )
+      if (!done) return { text: '', structured: { error: 'has_pm', pmId: held, project: ref.name } }
+      const before = done.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
       // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
       const next = before === ctx.actor ? '' : `\n\n${ctx.app ? ct('antigravity.justClaimed') : t('role.justClaimed', { board: BOARD_TOOL })}`

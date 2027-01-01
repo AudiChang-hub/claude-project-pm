@@ -122,10 +122,11 @@ for (const lang of LANGS)
 
     test('a call without the project does nothing and says so; outside Git it says how to go on', async () => {
       const none = await call('ledger', { action: 'add', text: 'Add the Acme coupon field' })
-      assert.equal(none.isError, true)
+      // A question, not a failure (T-230).
+      assert.equal(none.isError, false)
       assert.deepEqual(treeOf(w.env.PROJECT_PM_HOME!), {})
       const outside = await call('pm', { action: 'status', project: w.home })
-      assert.equal(outside.isError, true)
+      assert.equal(outside.isError, false)
       assert.match(outside.content[0]!.text, /git init/)
     })
 

@@ -6,15 +6,18 @@
  * The page's data tool only reads. It takes the board's two questions and nothing else, answers in this process (no
  * server, address or key), and finds a project by its key among the core's own records: never by a path.
  */
+import { stat } from 'node:fs/promises'
+
 import { boardData, projectsData } from '../boarddata'
 import type { Ctx, ToolResult } from '../context'
 import { projectOf } from '../context'
 import type { Extension, Tool } from '../mcp'
 import { RpcError } from '../mcp'
 import { ct } from '../messages'
+import { localRealpath, plainLocalPath } from '../localpath'
 import type { ProjectRef } from '../project'
 import { allProjects, loadProject } from '../store'
-import { boardTool as progressOf, roleText } from '../tools'
+import { boardTool as progressOf, pmTool, roleText } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -74,21 +77,27 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     if (isPm && !Object.keys(input).length) return words(ct('antigravity.shownAny'))
     const isAll = input.scope === 'all'
     const path = typeof input.project === 'string' ? input.project.trim() : ''
-    if (!path && !isAll) return words(ct('antigravity.needsProject'), true)
+    // A question to put to the user is no failure: the app would show it under an error (T-230).
+    if (!path && !isAll) return words(ct('antigravity.needsProject'))
     const isClaim = isPm && input.action === 'claim'
     // The role stays with the chat the person talks to: a subagent of it has an id of its own (T-224).
     if (isClaim && ctx.isSubagent) return words(ct('antigravity.subagentClaim'), true)
     // The PM already: who it is and its rules once more, and nothing is written (T-230).
     const mine = isClaim ? await ownProject(ctx, path) : null
-    const out = await own(ctx, mine ? { action: 'status', project: path } : input)
-    if (out.structured.error === 'not_git') return words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), true)
+    // One claim is enough (T-230): another chat keeps the role until the claim says the user agreed.
+    const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
+    const run: Tool = isPm ? (c, i) => pmTool(c, i, { keepsPm: input.takeOver !== true && !from }) : own
+    const out = await run(ctx, mine ? { action: 'status', project: path } : input)
+    if (out.structured.error === 'not_git') return words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), !(await isFolder(ctx, path)))
     const key = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
     current = key ?? current
     // For the page alone: some clients give the model structuredContent instead of the words, and the PM's rules are words.
     const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key ? { _meta: { [PROJECT_META]: key } } : {}) })
-    if (!isPm || out.isError || out.structured.pmId !== ctx.actor) return answer([out.text])
-    if (!isClaim) return answer([out.text, ct('antigravity.youArePm')])
-    const said = mine ? `${out.text}\n\n${ct('antigravity.youArePm')}\n\n${roleText(mine, ctx.actor, ctx.app)}` : out.text
+    if (!isPm) return answer([out.text])
+    const text = plainText(ctx, out, input.action, from)
+    if (out.isError || out.structured.pmId !== ctx.actor) return answer([text])
+    if (!isClaim) return answer([text, ct('antigravity.youArePm')])
+    const said = mine ? `${text}\n\n${ct('antigravity.youArePm')}\n\n${roleText(mine, ctx.actor, ctx.app)}` : text
 
     // Antigravity asks the person about each tool once: taking the PM role also says where things stand (T-203).
     const progress = await progressOf(ctx, { project: path }).catch(() => null)
@@ -114,7 +123,7 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
         return {
           ...shown,
           description: ct('antigravity.pm'),
-          inputSchema: { ...shown.inputSchema, properties: { ...properties, action: { ...(properties as { action?: Json }).action, description: ct('antigravity.pmAction') } } },
+          inputSchema: { ...shown.inputSchema, properties: { ...properties, action: { ...(properties as { action?: Json }).action, description: ct('antigravity.pmAction') }, takeOver: { type: 'boolean', description: ct('antigravity.takeOver') } } },
           _meta: { ui: { resourceUri: BOARD_URI }, 'com.google.antigravity/ui': { entrypoints: [ASIDE] } },
         }
       }),
@@ -160,6 +169,40 @@ async function latestProject(ctx: Ctx): Promise<string | null> {
   const at = (p: (typeof kept)[number]) => Math.max(0, ...p.ledger.map(item => Number(item.updatedAt) || 0))
 
   return kept.length ? kept.reduce((last, p) => (at(p) > at(last) ? p : last)).key : null
+}
+
+/** A PM's id as the user reads it (T-224). */
+function chatName(ctx: Ctx, id: string): string {
+  if (id === ctx.actor) return ct('antigravity.thisChat')
+  if (id.startsWith('local_') || id.startsWith('claude-code:')) return ct('antigravity.claudeChat')
+
+  return ct(id.startsWith('antigravity') ? 'antigravity.otherChat' : 'antigravity.toolChat')
+}
+
+/** The pm tool's words with no id in them; the ids stay in what the core returns beside them. */
+function plainText(ctx: Ctx, out: ToolResult, action: unknown, from: string): string {
+  const { error, pmId, before, project } = out.structured as { error?: string; pmId?: string | null; before?: string | null; project?: string }
+  const pm = pmId ? chatName(ctx, pmId) : ct('pm.nobody')
+  if (error === 'has_pm') return ct('antigravity.hasPm', { project: project!, pm })
+  // A release that was refused: its words carry the caller's id, as the one that says it is done does not.
+  if (action === 'release' && out.text.includes(ctx.actor)) return ct('antigravity.notPm', { pm })
+  let text = out.text
+  if (before !== undefined) {
+    const old = before && before !== ctx.actor ? before : null
+    const said = old ? ct('pm.tookOver', { actor: ctx.actor, project: project!, before: old }) : ct('pm.claimed', { actor: ctx.actor, project: project! })
+    text = text.replace(said, () => (old ? ct('antigravity.tookOver', { project: project!, before: chatName(ctx, old) }) : ct('antigravity.claimed', { project: project! })))
+  }
+  // Too short to be an id: not to be looked for in a sentence.
+  for (const id of [ctx.actor, pmId, from]) if (id && id.length >= 8) text = text.replaceAll(id, () => chatName(ctx, id))
+
+  return text
+}
+
+/** Whether `path` names a folder that is there: only then is "no Git yet" a question rather than a failure. */
+async function isFolder(ctx: Ctx, path: string): Promise<boolean> {
+  const plain = plainLocalPath(path, ctx.cwd)
+
+  return plain !== null && (await localRealpath(plain).then(real => stat(real!)).then(found => found.isDirectory(), () => false))
 }
 
 /** The project in `path` when the calling chat is its PM already, or null (also where that cannot be read: the claim then says why). */
