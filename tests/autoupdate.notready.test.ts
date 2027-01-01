@@ -1085,3 +1085,31 @@ test('that a program is another one is written down for the other windows, and t
   await press(a, 'setup:apply')
   expect([a.setup().error, c.store.get(CHECKS)]).toEqual(['checksum', { ...OTHER, [DOWNLOADED]: null }])
 })
+
+// ── T-251: the rest of what may go wrong ──
+
+/** What is said of a removal that did not finish, in all three places, whatever the reason. */
+const REMOVAL = { 'zh-TW': '移除設定沒有完成', en: 'Removing the setup didn’t finish' }
+for (const lang of LANGS)
+  for (const net of ['offline', 'blocked', 'down', 'tampered'] as const)
+    for (const from of ['set up before', 'just updated'] as const)
+      test(`a removal (${from}) that is ${net} is told as a removal in all three places, and not as a setup or an update (${lang})`, async () => {
+        const { c, open } = computer('fine')
+        const a = open(from === 'just updated' ? 'older' : 'current')
+        setLang(lang)
+        await a.look()
+        if (from === 'just updated') await press(a, 'setup:apply')
+        c.net = net
+        c.store.clear()
+        a.files.delete(DOWNLOADED)
+        await removeSetup(a.$, PATH, KEY)
+        const error = net === 'down' ? 'download' : net === 'tampered' ? 'checksum' : net
+        const said = await a.surfaces()
+        expect([a.setup().phase, a.setup().error, said.buttons]).toEqual(['failed', error, ['setup:retry']])
+        expect([said.card, said.work, said.band].map(words => words.includes(REMOVAL[lang]))).toEqual([true, true, true])
+        expect(said.card).toContain(t(`setup.error.${error}`))
+        for (const words of [said.card, said.work, said.band].map(all => all.replace(REMOVAL[lang], ''))) for (const key of ['ask.setupFailed', 'ask.updateFailed', 'setup.manual'] as const) expect(words).not.toContain(t(key, { to: NEW, url: 'https://github.com/AudiChang-hub/claude-project-pm/releases' }))
+        // Once it is over, a setup that fails is one again.
+        await press(a, 'setup:retry')
+        expect([a.setup().phase, a.setup().isRemoval]).toEqual(['set', undefined])
+      })

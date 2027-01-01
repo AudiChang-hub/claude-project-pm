@@ -1169,7 +1169,7 @@ export async function applySetup($: EngineInterface, projectPath: string, projec
 
 /** `listed`: what the card already lists for the person to agree to, who pressed all the same, and the version it is of. */
 async function applyRun($: EngineInterface, projectPath: string, projectKey: string, listed: { to?: string; lines: string[] }, upgrade?: Setup['upgrade']): Promise<void> {
-  const card = await begin($, projectKey, ({ asks: _asks, download: _download, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
+  const card = await begin($, projectKey, ({ asks: _asks, download: _download, isRemoval: _isRemoval, ...s }) => ({ ...s, phase: 'applying', error: null, failed: [], ...(upgrade ? { upgrade } : {}) }))
   await seeThrough($, card, () => applySteps($, projectPath, projectKey, listed, card))
 }
 
@@ -1276,7 +1276,8 @@ export async function removeSetup($: EngineInterface, projectPath: string, proje
 }
 
 async function removeRun($: EngineInterface, projectPath: string, projectKey: string): Promise<void> {
-  const card = await begin($, projectKey, s => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [] }))
+  // An update the card spoke of is not what is under way, or did not finish, from here on (T-251).
+  const card = await begin($, projectKey, ({ upgrade: _upgrade, ...s }) => ({ ...s, phase: 'removing', project: projectKey, error: null, failed: [], isRemoval: true }))
   await seeThrough($, card, () => removeSteps($, projectPath, projectKey, card))
 }
 

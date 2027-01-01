@@ -522,7 +522,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     // A release whose files are not there yet did not fail (T-206): here only where nothing goes on without the person.
     const wait = waitOf(now, facts.auto)
     if (wait) return wait.needsYou && !now.isHidden ? row(wait.title, wait.sub) : []
-    if (now.phase === 'failed') return row(now.error === 'remove' ? t('ask.removeFailed') : now.upgrade ? t('ask.updateFailed', { to }) : t('ask.setupFailed'))
+    if (now.phase === 'failed') return row(now.isRemoval || now.error === 'remove' ? t('ask.removeFailed') : now.upgrade ? t('ask.updateFailed', { to }) : t('ask.setupFailed'))
     if (now.phase === 'done') return row(now.upgrade ? t('ask.updateDone', { to }) : t('ask.setupDone'))
     if (now.phase !== 'ready' || now.isHidden) return []
     if (!now.upgrade) return row(t('ask.setup'), t('ask.setupText'))

@@ -376,6 +376,8 @@ export type Setup = {
   notReady?: { version: string; isGivenUp: boolean; askedAt?: number }
   /** What init or uninstall could not do, as it says it. */
   failed: string[]
+  /** It is 移除設定 that is under way, or that did not finish (T-251), whatever `error` says of why. */
+  isRemoval?: boolean
   /** The person hid the card for this session. */
   isHidden?: boolean
   /** While curl downloads the program: its version, and its size as the release lists it (null: not known). */
