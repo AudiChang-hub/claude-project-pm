@@ -6,10 +6,10 @@ import type { EngineInterface } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 import type { AutoUpdate, Setup } from '../types'
-import { autoUpdateRound, setAutoUpdate } from '../hooks/autoupdate'
+import { autoUpdateRound, isGotByItself, setAutoUpdate } from '../hooks/autoupdate'
 import { installedCoreVersion } from '../hooks/coreversion'
 import { setLang, t } from '../hooks/messages'
-import { NO_SETUP, applySetup, checkSetup, isProjectSetUp, removeSetup } from '../hooks/setup'
+import { NO_SETUP, applySetup, checkSetup, isProjectSetUp, notReadyRound, removeSetup } from '../hooks/setup'
 import { Sha256 } from '../hooks/sha256'
 import { renderPane } from '../hooks/view'
 
@@ -370,5 +370,55 @@ for (const [i, lang] of (['zh-TW', 'en'] as const).entries()) {
     for (const one of some) await live(one).catch((err: Error) => wrong.push(err.message))
     if (wrong.length) throw new Error(`${wrong.length} of ${some.length} cases:\n${wrong.slice(0, 5).join('\n\n')}`)
     expect(asked).toBeGreaterThan(0)
+  })
+}
+
+// T-206: how often GitHub is asked in a day, by the board's poll of every five seconds, once a release's files were
+// missing and then something else came of asking.
+/** One 404, then the hourly tries offline or with GitHub down, or three failed ones a day apart. Nothing there: 18. */
+const BOUNDS = { notOut: 18, offline: 26, down: 26, tampered: 5, blocked: 3 }
+
+for (const net of ['notOut', 'offline', 'down', 'tampered', 'blocked'] as const) {
+  test(`T-206: 24 hours of ${net} after a 404 ask GitHub at most ${BOUNDS[net]} times`, { timeoutMs: 120_000 }, async () => {
+    setLang('en')
+    now += 3 * DAY
+    const { $, w, setup } = pretend({ card: 'ready', record: 'none', answer: 'updated', event: 'nothing', stands: 'older' })
+    setAutoUpdate(true)
+    let isThere = false
+    let asks = 0
+    $.http.fetch = (async (url: string) => {
+      asks++
+      const answer = (status: number, text = '') => ({ ok: status === 200, status, headers: {}, text })
+      if (!isThere || net === 'notOut') return answer(404)
+      if (net === 'offline') throw new Error('getaddrinfo ENOTFOUND github.com')
+      if (net === 'blocked') throw new Error('refused by the network policy')
+      if (net === 'down') return answer(500)
+
+      return url.endsWith('SHA256SUMS') ? answer(200, `${SHA}  project-pm-windows-x64.exe`) : answer(404)
+    }) as typeof $.http.fetch
+    const run = $.process.run
+    // Only a file that does not match gets as far as the download.
+    $.process.run = (async (argv: string[]) => {
+      if (!argv[0]!.endsWith('curl.exe')) return run(argv)
+      asks++
+      w.files.set(argv[argv.indexOf('--output') + 1]!.replace(/\\/g, '/'), `${PROGRAM}!`)
+
+      return { exitCode: 0, stdout: '200 ', stderr: '' }
+    }) as typeof $.process.run
+    const polls = async (ms: number) => {
+      for (let gone = 0; gone < ms; gone += 5_000) {
+        now += 5_000
+        await autoUpdateRound($)
+        await notReadyRound($, () => isGotByItself($))
+      }
+    }
+    await polls(6 * MINUTE)
+    expect([asks, setup().error]).toEqual([1, 'notReady'])
+    isThere = true
+    await polls(DAY)
+    expect(asks).toBeLessThanOrEqual(BOUNDS[net])
+    expect(w.runs).toBe(0)
+    // A plain 404 waits calmly to the end of it.
+    if (net === 'notOut') expect([asks, w.toasts, setup().error, setup().notReady?.isGivenUp]).toEqual([18, [], 'notReady', true])
   })
 }

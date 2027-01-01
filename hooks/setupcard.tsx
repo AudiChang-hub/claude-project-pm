@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AutoUpdate, Me, Setup } from '../types'
 import { t } from './messages'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, saidIn, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import type { PaneInput } from './paneparts'
@@ -173,7 +173,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
           )}
           {phase === 'removed' && <Button key="setup:apply" variant="primary" label={t('setup.button')} onPress={() => checkSetup($, path, key, true)} />}
           {isNotReady && setupNow.notReady?.isGivenUp && <Button key="setup:check" variant="primary" label={t('setup.notReady.check')} onPress={() => checkRelease($, path, key)} />}
-          {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => checkSetup($, path, key, true)} />}
+          {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => (setupNow.error === 'notReadyRemove' ? removeSetup($, path, key) : checkSetup($, path, key, true))} />}
           {(phase === 'ready' || phase === 'removed' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
         </Box>
       )}

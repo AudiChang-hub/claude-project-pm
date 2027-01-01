@@ -48,7 +48,7 @@ type World = {
   sessions: Row[]
   isAppAway: boolean
   isPaneAway: boolean
-  net: 'fine' | 'offline' | 'notOut' | 'noAsset' | 'tampered'
+  net: 'fine' | 'offline' | 'blocked' | 'down' | 'notOut' | 'noAsset' | 'tampered'
   answers: Answer[]
   curls: string[]
   fetched: string[]
@@ -163,6 +163,8 @@ function world(on: On, given: Partial<World> = {}): World {
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
     if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
+    if (w.net === 'blocked') return { deny: 'refused by the network policy' }
+    if (w.net === 'down') return { value: { status: 500, ok: false, headers: {}, text: '' } }
     const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
@@ -2923,6 +2925,126 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.press({ key: 'setup:remove-yes' })
     expect([await says(ui, words.remove), w.runs]).toEqual([true, []])
     expect((await ui.find({ key: 'setup' }))?.props.borderColor).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+// ── T-206: something else comes up while the files are waited for ──
+for (const lang of ['zh-TW', 'en'] as const) {
+  const words =
+    lang === 'en'
+      ? {
+          waiting: /^The files for v1\.2\.0 are still being prepared/,
+          givenUp: 'v1.2.0 is not available yet. The current version keeps working.',
+          remove: /so setup can’t be removed just yet/,
+          tampered: /^The downloaded file doesn’t match the published one/,
+          offline: /^Can’t reach GitHub/,
+          down: /^The download didn’t finish/,
+          blocked: /^This computer’s network rules don’t allow/,
+        }
+      : {
+          waiting: /^v1\.2\.0 的檔案還在準備中/,
+          givenUp: 'v1.2.0 目前還沒辦法取得。目前的版本照常可以用。',
+          remove: /所以現在還不能移除設定/,
+          tampered: /^下載的檔案和發布時的不一樣/,
+          offline: /^連不上 GitHub/,
+          down: /^下載沒有完成/,
+          blocked: /^這台電腦的網路規定不允許/,
+        }
+  const test = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-206 (${lang}): ${name}`, { timeoutMs: 240_000, options: { language: lang, newVersionNotice: false, autoUpdate: isOn } }, body)
+  type Ui = Awaited<ReturnType<typeof paneOf>>
+  const says = async (ui: Ui, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+  const has = async (ui: Ui, key: string) => !!(await ui.find({ key }))
+  const start = async ($: Parameters<TestBody>[0], on: On, given: Partial<World>) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, given)
+    await $.session.start(START)
+    const ui = await paneOf($)
+
+    return { clock, w, ui }
+  }
+  const held = (checks: number, nextAt: number) => new Map<string, unknown>([['coreNotReady', { version: '1.2.0', checks, nextAt }]])
+  /** Every time GitHub was asked for anything of the release. */
+  const asked = (w: World) => w.fetched.length + w.curls.length + w.heads
+  const checksOf = (w: World) => (w.store.get('coreNotReady') as { checks: number }).checks
+  const NAMES = { tampered: 'a file that does not match', offline: 'offline', down: 'GitHub answering 500', blocked: 'the network refusing it' }
+
+  for (const net of ['tampered', 'offline', 'down', 'blocked'] as const) {
+    const wait = net === 'offline' || net === 'down' ? HOUR : 24 * HOUR
+    test(`on, waiting and then ${NAMES[net]}: its own message and spacing, and it updates once that is over`, true, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'notOut' })
+      await pass(clock, 6 * MINUTE)
+      expect(await says(ui, words.waiting)).toBe(true)
+      w.net = net
+      await pass(clock, 12 * MINUTE)
+      expect([await says(ui, words.waiting), await says(ui, words[net])]).toEqual([false, true])
+      const count = asked(w)
+      await pass(clock, 40 * MINUTE)
+      expect(asked(w)).toBe(count)
+      w.net = 'fine'
+      await afterWait(w, clock, wait)
+      expect([updates(w), await says(ui, words[net]), w.store.has('coreNotReady')]).toEqual([1, false, false])
+      await ui.unmount()
+    })
+
+    test(`off, waiting and then ${NAMES[net === 'tampered' ? 'down' : net]}${net === 'tampered' ? ' (seen by another window as a file that does not match)' : ''}: that is said at once, and nothing more is asked by itself`, false, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(3, NOW + 10 * MINUTE) })
+      await pass(clock, MINUTE)
+      expect(await says(ui, words.waiting)).toBe(true)
+      if (net === 'tampered') w.store.set('coreNotReady', { version: '1.2.0', checks: 3, nextAt: NOW + 10 * MINUTE, trouble: 'checksum' })
+      else w.net = net
+      await pass(clock, 11 * MINUTE)
+      expect([await says(ui, words.waiting), await says(ui, words[net]), await has(ui, 'setup:retry')]).toEqual([false, true, true])
+      const count = asked(w)
+      await pass(clock, HOUR)
+      expect(asked(w)).toBe(count)
+      await ui.press({ key: 'setup:retry' })
+      expect([await has(ui, 'setup:apply'), asked(w)]).toEqual([true, count])
+      await ui.unmount()
+    })
+  }
+
+  test('on, files missing again after being offline go on with the count, and it stops at 18', true, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(16, 0) })
+    await pass(clock, MINUTE)
+    expect(checksOf(w)).toBe(17)
+    w.net = 'offline'
+    await pass(clock, 11 * MINUTE)
+    expect([checksOf(w), await says(ui, words.offline)]).toEqual([17, true])
+    w.net = 'notOut'
+    await afterWait(w, clock, HOUR)
+    expect([checksOf(w), await says(ui, words.givenUp)]).toEqual([18, true])
+    const count = asked(w)
+    await pass(clock, 2 * HOUR)
+    expect(asked(w)).toBe(count)
+    await ui.unmount()
+  })
+
+  for (const after of ['notOut', 'fine'] as const) {
+    test(`off, given up, then refused by the network: one press of Try again asks once (${after === 'fine' ? 'the files are there' : 'still not there'})`, false, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'blocked', store: held(18, 0) })
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:check' })
+      expect([await says(ui, words.blocked), w.fetched.length]).toEqual([true, 1])
+      w.net = after
+      await ui.press({ key: 'setup:retry' })
+      expect(w.fetched.length).toBe(2)
+      expect([await says(ui, words.givenUp), await has(ui, 'setup:apply'), w.curls, w.runs]).toEqual([after === 'notOut', after === 'fine', [], []])
+      await ui.unmount()
+    })
+  }
+
+  test('Try again on a removal that found no files tries the removal again', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    await ui.press({ key: 'setup:retry' })
+    expect([await says(ui, words.remove), w.fetched.length, w.runs]).toEqual([true, 2, []])
+    w.net = 'fine'
+    await ui.press({ key: 'setup:retry' })
+    expect(w.runs.map(argv => argv[1])).toEqual(['uninstall'])
+    expect(await says(ui, words.remove)).toBe(false)
     await ui.unmount()
   })
 }

@@ -27,7 +27,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, QUIET_MS, backgroundOf, isActorAtWork, parseSessions, projectKey, projectPath } from './sessions'
-import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isHeldBack, notReadyOf, showNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isStillTheSame, jsonOf, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -491,8 +491,9 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   if (isMade && !(before?.state === 'failed' && before.error === null)) return isStillOlder()
   await offer($, project, { from, to })
   // A release GitHub does not have yet (T-206) is no try, and is asked for when it is due, not by this record's time.
-  const isWaiting = (await read($, setup)).error === 'notReady'
-  if (isHeldBack(await notReadyOf($, to), now)) {
+  const awaited = await notReadyOf($, to)
+  const isWaiting = isAwaited(awaited)
+  if (isHeldBack(awaited, now)) {
     await showNotReady($, project, { from, to })
     await show($, before)
 
@@ -521,6 +522,8 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
 
       return LOOK_MS
     }
+    // Whatever else it is, it is no longer waited for: the card offers the update again, with this below it.
+    await endNotReady($, project)
     if (error !== 'offline' && (error !== 'download' || hasBegun)) return stop({ state: 'failed', error, lines, tries: error === 'platform' ? MAX_TRIES : tries + 1, nextAt: now + AGAIN_MS }, t('auto.toastFailed', { project: self.projectName, version: to }))
     if (!before || (before.state === 'failed' && !tries)) return stop({ state: 'failed', error, lines, nextAt: now + OFFLINE_MS }, null)
     // What was asked, or did not work, before still stands: once this is over it is no news either.

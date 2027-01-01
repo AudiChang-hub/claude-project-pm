@@ -441,13 +441,15 @@ export async function placesOf($: EngineInterface): Promise<Places | SetupError>
 //
 // main may name a version before its release is out. That is no failure: it is asked again every 10 minutes, 18 times in
 // all (about 3 hours), and then no more by itself. Kept for every window and every later start, by the version.
+// Anything else that comes of asking ends the waiting (`trouble`): it is said, and spaced, as it is without one. The
+// count stays, so that files found missing again go on from it.
 
 const NOT_READY_KEY = 'coreNotReady'
 const NOT_READY_MS = 10 * 60_000
 /** A poll's worth: one due in 10 minutes is not left for the round after it. */
 const NOT_READY_SLACK_MS = 30_000
 const MAX_NOT_READY = 18
-type NotReady = { version: string; checks: number; nextAt: number }
+type NotReady = { version: string; checks: number; nextAt: number; trouble?: SetupError }
 
 export async function notReadyOf($: EngineInterface, version: string): Promise<NotReady | null> {
   const one = (await $.store.get(NOT_READY_KEY).catch(() => null)) as NotReady | null | undefined
@@ -457,13 +459,22 @@ export async function notReadyOf($: EngineInterface, version: string): Promise<N
 
 const isGivenUp = (one: NotReady | null) => !!one && one.checks >= MAX_NOT_READY
 
+/** Whether `version`'s files were not there when it was last asked for. */
+export const isAwaited = (one: NotReady | null) => !!one && !one.trouble
+
 /** Whether the release is not to be asked for by itself now: it was a moment ago, or often enough. */
-export const isHeldBack = (one: NotReady | null, now: number) => !!one && (isGivenUp(one) || now < one.nextAt - NOT_READY_SLACK_MS)
+export const isHeldBack = (one: NotReady | null, now: number) => !!one && isAwaited(one) && (isGivenUp(one) || now < one.nextAt - NOT_READY_SLACK_MS)
 
 /** One more time the release was asked for and was not there. */
 async function noteNotReady($: EngineInterface, version: string) {
   const checks = ((await notReadyOf($, version))?.checks ?? 0) + 1
   await $.store.set(NOT_READY_KEY, { version, checks, nextAt: (await $.clock.now()) + NOT_READY_MS }).catch(() => undefined)
+}
+
+/** Asking for `version` came to something else than its files not being there: it is not waited for any more. */
+async function endWaiting($: EngineInterface, version: string, trouble: SetupError) {
+  const one = await notReadyOf($, version)
+  if (one) await $.store.set(NOT_READY_KEY, { ...one, trouble }).catch(() => undefined)
 }
 
 async function forgetNotReady($: EngineInterface) {
@@ -508,8 +519,13 @@ async function askRelease($: EngineInterface, places: Places): Promise<SetupErro
   return code === '404' ? 'notReady' : /^(200|30[12378])$/.test(code) ? null : 'download'
 }
 
+/** A card that waited says what stands in the way now instead. */
+async function showTrouble($: EngineInterface, project: string, trouble: SetupError) {
+  await changeCard($, s => (s.project === project && s.error === 'notReady' ? { ...s, error: trouble, notReady: undefined } : s))
+}
+
 /** A card that waits for an update's files asks again: once they are there it offers 更新; nothing is downloaded or installed. */
-async function askAgain($: EngineInterface, project: string, isPress: boolean) {
+async function askAgain($: EngineInterface, project: string) {
   const places = await placesOf($)
   if (typeof places === 'string') return
   const trouble = await askRelease($, places)
@@ -518,11 +534,14 @@ async function askAgain($: EngineInterface, project: string, isPress: boolean) {
 
     return endNotReady($, project)
   }
-  // Whatever stood in the way, it counts toward the limit: by itself this is not asked for ever.
+  if (trouble !== 'notReady') {
+    await endWaiting($, places.version, trouble)
+
+    return showTrouble($, project, trouble)
+  }
   await noteNotReady($, places.version)
   const notReady = await notReadyFacts($, places.version)
-  // A press is told what else stood in its way.
-  await changeCard($, s => (s.project !== project || s.error !== 'notReady' ? s : isPress && trouble !== 'notReady' ? { ...s, error: trouble, notReady: undefined } : { ...s, notReady }))
+  await changeCard($, s => (s.project !== project || s.error !== 'notReady' ? s : { ...s, notReady }))
 }
 
 /** 再檢查一次, on a card that was given up on: one look, by the press. */
@@ -530,7 +549,7 @@ export async function checkRelease($: EngineInterface, projectPath: string, proj
   const card = await read($, setup)
   if (card.project !== projectKey || card.error !== 'notReady') return
   if (!card.upgrade) return checkSetup($, projectPath, projectKey, true)
-  await askAgain($, projectKey, true)
+  await askAgain($, projectKey)
 }
 
 let isAsking = false
@@ -545,12 +564,15 @@ export async function notReadyRound($: EngineInterface, isByItself: () => Promis
   const self = await read($, me)
   const version = await modVersion($)
   if (!self || self.projectKey !== card.project || !version) return
-  if (isHeldBack(await notReadyOf($, version), await $.clock.now())) return
+  const one = await notReadyOf($, version)
+  // Another window, or a download, found something else meanwhile: nothing is asked for from here.
+  if (one?.trouble) return card.upgrade && (await isByItself()) ? endNotReady($, card.project) : showTrouble($, card.project, one.trouble)
+  if (isHeldBack(one, await $.clock.now())) return
   isAsking = true
   try {
     // A first setup: as when it was first looked at, which lists its changes once the program is here.
     if (!card.upgrade) return await checkSetup($, self.projectPath, card.project, true)
-    if (!(await isByItself())) await askAgain($, card.project, false)
+    if (!(await isByItself())) await askAgain($, card.project)
   } finally {
     isAsking = false
   }
@@ -563,7 +585,12 @@ export async function notReadyRound($: EngineInterface, isByItself: () => Promis
  */
 export async function programOf($: EngineInterface, places: Places, onDownload: (bytes: number | null) => Promise<boolean | void> = async () => undefined): Promise<string | SetupError> {
   for (const file of [places.installed, places.downloaded]) if (await isStillChecked($, file)) return file
-  if (!places.curl) return 'download'
+  const ended = async (error: SetupError) => {
+    await endWaiting($, places.version, error)
+
+    return error
+  }
+  if (!places.curl) return ended('download')
   const base = releaseUrl(places.version)
   const notOut = async () => {
     await noteNotReady($, places.version)
@@ -573,9 +600,9 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   // The host is asked first: when it refuses the release or cannot reach it, no curl runs.
   const sums = await sumsByHost($, `${base}/SHA256SUMS`)
   if (sums === 'notReady') return notOut()
-  if (sums === 'offline' || sums === 'blocked' || sums === 'download') return sums
+  if (sums === 'offline' || sums === 'blocked' || sums === 'download') return ended(sums)
   const expected = sumFor(sums, places.asset)
-  if (!expected) return 'download'
+  if (!expected) return ended('download')
   // The installed program (init copied it from a download of its own) is taken when it matches; else ours.
   if ((await $.fs.exists(places.installed)) && (await sha256Of($, places.installed).catch(() => '')) === expected) {
     await markChecked($, places.installed, expected)
@@ -593,17 +620,17 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
     // Whatever part of it came is never run (it is not checked), and is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
-    return got === 'notReady' ? notOut() : got
+    return got === 'notReady' ? notOut() : ended(got)
   }
   if ((await sha256Of($, places.downloaded).catch(() => '')) !== expected) {
     // Never run, and nothing left that could be: what came is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
-    return 'checksum'
+    return ended('checksum')
   }
   if (places.platform !== 'windows') {
     const made = await $.process.run(['/bin/chmod', '755', places.downloaded], { timeoutMs: 10_000 }).catch(() => null)
-    if (made?.exitCode !== 0) return 'download'
+    if (made?.exitCode !== 0) return ended('download')
   }
   await markChecked($, places.downloaded, expected)
   await forgetNotReady($)
@@ -864,8 +891,12 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
       if (from && to && isOlderVersion(from, to)) {
         const upgrade = { from, to }
         // Its files were not there: the card goes on saying so, and offers 更新 only once they are (T-206).
-        const next: Setup = (await notReadyOf($, to)) ? await notReadyCard($, projectKey, to, upgrade) : { ...NO_SETUP, phase: 'ready', project: projectKey, upgrade }
+        const one = await notReadyOf($, to)
+        // Given up on, and then something else in the way: 重試 asks for the release once, by this press.
+        const isOnceMore = isRetry && !!one?.trouble && isGivenUp(one)
+        const next: Setup = isAwaited(one) || isOnceMore ? await notReadyCard($, projectKey, to, upgrade) : { ...NO_SETUP, phase: 'ready', project: projectKey, upgrade }
         await changeCard($, () => next)
+        if (isOnceMore) await askAgain($, projectKey)
 
         return
       }
