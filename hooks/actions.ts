@@ -652,11 +652,6 @@ export async function identify($: EngineInterface, isFresh = false): Promise<Me 
   }
   if (!sameJson(known, found)) await update($, me, () => found)
   if (id) await loadMine($, id, title, cwd)
-  if (toldLeft !== cwd) {
-    toldLeft = cwd
-    const left = await leftBehind($, found)
-    if (left) $.ui.toast(left)
-  }
 
   return found
 }
@@ -664,6 +659,7 @@ export async function identify($: EngineInterface, isFresh = false): Promise<Me 
 /**
  * The work items a mod before 1.17.0 kept for this chat's folder alone, now that the folder belongs to its repository's
  * project (T-252): how many, and the file they are still in; '' where there are none. Nothing of them is moved by itself.
+ * Said as the chat takes the role, and then alone: Claude reads that answer too, so it knows which file is meant.
  */
 async function leftBehind($: EngineInterface, self: Me): Promise<string> {
   const folder = ownFolder(await folderHere($))
@@ -674,8 +670,6 @@ async function leftBehind($: EngineInterface, self: Me): Promise<string> {
 
   return count ? t('claim.leftBehind', { count, folder: folder.split(/[\\/]/).at(-1)!, project: self.projectName, file }) : ''
 }
-/** The folder whose left records were told of: once while this chat is open. */
-let toldLeft = ''
 
 /** Whether two values hold the same data: a write of the same value would redraw the board for nothing. */
 export function sameJson(a: unknown, b: unknown): boolean {

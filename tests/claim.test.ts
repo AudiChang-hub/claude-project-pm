@@ -1063,15 +1063,19 @@ for (const lang of LANGS)
     })
 
 for (const lang of LANGS)
-  test(`what a folder kept of its own before is said, with where it is, and left as it is (${lang})`, { lang } as never, async ($, on) => {
+  test(`what a folder kept of its own before is said as the chat takes the role, once, with where it is, and left as it is (${lang})`, { lang } as never, async ($, on) => {
     const w = world($, on, { core: true, pm: null, cwd: WEB, mains: MAINS })
     const left = w.fileOf(DIR, WEB)
     const kept = JSON.stringify({ ...JSON.parse(w.project(null, WEB)), ledger: [{ id: 1, text: 'One', status: 'open', createdAt: 1, updatedAt: 1 }, { id: 2, text: 'Two', status: 'done', createdAt: 1, updatedAt: 1 }] })
     w.files.set(left, kept)
     await w.start()
+    expect(w.toasts.join()).not.toContain(left)
     const said = await w.pm()
-    expect(said).toContain(left)
-    expect(w.toasts.filter(text => text.includes(left)).length).toBe(1)
+    expect(said.split(left).length).toBe(2)
+    // Opened again, and asked again: it was said.
+    await w.start()
+    for (const again of [await w.pm(), await w.say('當 PM'), await w.say('One more thing')]) expect(again).not.toContain(left)
+    expect(w.toasts.join()).not.toContain(left)
     expect(w.files.get(left)).toBe(kept)
   })
 
