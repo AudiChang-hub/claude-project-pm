@@ -21,12 +21,12 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 490.806µs elapsed, 490.871µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.199216ms elapsed, 1.199503ms wall time\n"
  },
  "no list at all": {
   "code": 128,
   "report": "",
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 18 dirs visited, 47 inodes visited, 0 Extract calls, 405.641µs elapsed, 405.708µs wall time\nNo package sources found, --help for usage information.\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 18 dirs visited, 47 inodes visited, 0 Extract calls, 730.188µs elapsed, 730.295µs wall time\nNo package sources found, --help for usage information.\n"
  },
  "a high risk": {
   "code": 1,
@@ -152,7 +152,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 431.585µs elapsed, 431.643µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 2.091481ms elapsed, 2.091895ms wall time\n"
  },
  "packages known to be malicious": {
   "code": 1,
@@ -224,7 +224,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nScanned /@DIR@/web/package-lock.json file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 963.097µs elapsed, 963.206µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nScanned /@DIR@/web/package-lock.json file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 1.981417ms elapsed, 1.981615ms wall time\n"
  },
  "a known problem without a score that is not malicious": {
   "code": 1,
@@ -259,7 +259,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/Cargo.lock file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 462.013µs elapsed, 462.066µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/Cargo.lock file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.218213ms elapsed, 1.218722ms wall time\n"
  },
  "Maven with several modules": {
   "code": 127,
@@ -307,7 +307,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/pom.xml file and found 0 packages\nScanned /@DIR@/core/pom.xml file and found 1 package\nScanned /@DIR@/web/pom.xml file and found 2 packages\nEnd status: 23 dirs visited, 56 inodes visited, 3 Extract calls, 1.995514ms elapsed, 1.995612ms wall time\nWarning: enricher transitivedependency/pomxml may be risky when run on untrusted artifacts. Please ensure you trust the source code and artifacts.\nfailed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\nError running transitivedependency/pomxml enricher: failed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/pom.xml file and found 0 packages\nScanned /@DIR@/core/pom.xml file and found 1 package\nScanned /@DIR@/web/pom.xml file and found 2 packages\nEnd status: 23 dirs visited, 56 inodes visited, 3 Extract calls, 1.935738ms elapsed, 1.936198ms wall time\nWarning: enricher transitivedependency/pomxml may be risky when run on untrusted artifacts. Please ensure you trust the source code and artifacts.\nfailed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\nError running transitivedependency/pomxml enricher: failed resolution for @DIR@/web/pom.xml: failed resolving {Maven:example.acme:web[Concrete:1.0] {}}: version Maven:example.acme:core[Concrete:1.0]: not found\n"
  },
  "a private package": {
   "code": 127,
@@ -355,12 +355,12 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 2 packages\nScanned /@DIR@/api/requirements.txt file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 1.722147ms elapsed, 1.722268ms wall time\nfailed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\nError running transitivedependency/requirements enricher: failed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 2 packages\nScanned /@DIR@/api/requirements.txt file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 767.269µs elapsed, 767.334µs wall time\nfailed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\nError running transitivedependency/requirements enricher: failed resolution for @DIR@/requirements.txt: package System(7):acme-internal-kit-zz: not found\n"
  },
  "an error page as package-lock.json": {
   "code": 128,
   "report": "",
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 441.534µs elapsed, 441.579µs wall time\nNo package sources found, --help for usage information.\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.91788ms elapsed, 1.918114ms wall time\nNo package sources found, --help for usage information.\n"
  },
  "damaged lists the scanner says nothing of, beside a good one": {
   "code": 0,
@@ -408,7 +408,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/b/Pipfile.lock file and found 0 packages\nScanned /@DIR@/e/uv.lock file and found 0 packages\nScanned /@DIR@/f/Gemfile.lock file and found 0 packages\nScanned /@DIR@/h/mix.lock file and found 0 packages\nScanned /@DIR@/g/Gemfile.lock file and found 0 packages\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nScanned /@DIR@/a/composer.lock file and found 0 packages\nFailed to determine version of <!DOCTYPE html> while parsing a yarn.lock\nFailed to determine version of <html><body>502 Bad Gateway</body></html> while parsing a yarn.lock\nScanned /@DIR@/d/yarn.lock file and found 2 packages\nScanned /@DIR@/c/pubspec.lock file and found 0 packages\nEnd status: 41 dirs visited, 91 inodes visited, 9 Extract calls, 1.276915ms elapsed, 1.277193ms wall time\nFiltered 2 local/unscannable package/s from the scan.\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/b/Pipfile.lock file and found 0 packages\nScanned /@DIR@/e/uv.lock file and found 0 packages\nScanned /@DIR@/f/Gemfile.lock file and found 0 packages\nScanned /@DIR@/h/mix.lock file and found 0 packages\nScanned /@DIR@/g/Gemfile.lock file and found 0 packages\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nScanned /@DIR@/a/composer.lock file and found 0 packages\nFailed to determine version of <!DOCTYPE html> while parsing a yarn.lock\nFailed to determine version of <html><body>502 Bad Gateway</body></html> while parsing a yarn.lock\nScanned /@DIR@/d/yarn.lock file and found 2 packages\nScanned /@DIR@/c/pubspec.lock file and found 0 packages\nEnd status: 41 dirs visited, 91 inodes visited, 9 Extract calls, 1.849602ms elapsed, 1.849746ms wall time\nFiltered 2 local/unscannable package/s from the scan.\n"
  },
  "a UTF-16 list that stops the look-up of all": {
   "code": 127,
@@ -448,14 +448,14 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/api/gradle.lockfile file and found 1 package\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 552.508µs elapsed, 552.564µs wall time\nError running vulnmatch/osvdev enricher: proto: field osv.Package.name contains invalid UTF-8\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/api/gradle.lockfile file and found 1 package\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 20 dirs visited, 50 inodes visited, 2 Extract calls, 870.914µs elapsed, 870.982µs wall time\nError running vulnmatch/osvdev enricher: proto: field osv.Package.name contains invalid UTF-8\n"
  },
  "sound lists with no packages": {
   "code": 0,
   "report": {
    "results": []
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 0 packages\nScanned /@DIR@/go.mod file and found 1 package\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 19 dirs visited, 50 inodes visited, 3 Extract calls, 994.493µs elapsed, 994.792µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 0 packages\nScanned /@DIR@/go.mod file and found 1 package\nScanned /@DIR@/package-lock.json file and found 0 packages\nEnd status: 19 dirs visited, 50 inodes visited, 3 Extract calls, 1.31992ms elapsed, 1.320036ms wall time\n"
  },
  "lists the scanner does not open": {
   "code": 0,
@@ -479,7 +479,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 27 dirs visited, 64 inodes visited, 1 Extract calls, 1.094416ms elapsed, 1.094564ms wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 27 dirs visited, 64 inodes visited, 1 Extract calls, 3.436421ms elapsed, 3.436664ms wall time\n"
  },
  "lists the scanner says it could not read": {
   "code": 127,
@@ -503,12 +503,12 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 28 dirs visited, 65 inodes visited, 4 Extract calls, 2.75473ms elapsed, 2.754942ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/b/package-lock.json: could not extract: unexpected end of JSON input\n\t@DIR@/a/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nError running python/poetrylock extractor: @DIR@/c/poetry.lock: could not extract: toml: line 1: expected '.' or '=', but got '{' instead\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/ok/package-lock.json file and found 1 package\nEnd status: 28 dirs visited, 65 inodes visited, 4 Extract calls, 1.005206ms elapsed, 1.005275ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/b/package-lock.json: could not extract: unexpected end of JSON input\n\t@DIR@/a/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nError running python/poetrylock extractor: @DIR@/c/poetry.lock: could not extract: toml: line 1: expected '.' or '=', but got '{' instead\n"
  },
  "no list read, one of them damaged": {
   "code": 128,
   "report": "",
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 407.503µs elapsed, 407.601µs wall time\nError running javascript/packagelockjson extractor: @DIR@/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 884.577µs elapsed, 884.654µs wall time\nError running javascript/packagelockjson extractor: @DIR@/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
  },
  "a damaged list git does not know": {
   "code": 127,
@@ -532,7 +532,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 18 dirs visited, 46 inodes visited, 2 Extract calls, 709.991µs elapsed, 710.063µs wall time\nError running javascript/packagelockjson extractor: @DIR@/acme-cache/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 18 dirs visited, 46 inodes visited, 2 Extract calls, 1.61953ms elapsed, 1.619697ms wall time\nError running javascript/packagelockjson extractor: @DIR@/acme-cache/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n"
  },
  "requirements.txt, line by line": {
   "code": 0,
@@ -580,7 +580,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nopenAndExtractFromFile(\"@DIR@/gone.txt\"): open @DIR@/gone.txt: no such file or directory\nScanned /@DIR@/requirements.txt file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.177329ms elapsed, 1.17749ms wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nopenAndExtractFromFile(\"@DIR@/gone.txt\"): open @DIR@/gone.txt: no such file or directory\nScanned /@DIR@/requirements.txt file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 578.226µs elapsed, 578.311µs wall time\n"
  },
  "requirements.txt, every way to write a version": {
   "code": 0,
@@ -668,7 +668,208 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 4 packages\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 593.951µs elapsed, 594.016µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 4 packages\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 789.689µs elapsed, 789.761µs wall time\n"
+ },
+ "requirements.txt that includes another list, and itself": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "idna",
+        "version": "3.18.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/idna@3.18.0"
+       }
+      },
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 2 packages\nEnd status: 20 dirs visited, 50 inodes visited, 1 Extract calls, 894.929µs elapsed, 895.048µs wall time\n"
+ },
+ "requirements.txt with many lines that match nothing": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 810.484µs elapsed, 810.591µs wall time\n"
+ },
+ "versions that are not exact, and a commit": {
+  "code": 127,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/api/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/composer.lock",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "acme/kit",
+        "version": "dev-main",
+        "ecosystem": "Packagist",
+        "purl": "pkg:composer/acme/kit@dev-main"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/pom.xml",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "org.slf4j:slf4j-api",
+        "version": "LATEST",
+        "ecosystem": "Maven",
+        "purl": "pkg:maven/org.slf4j/slf4j-api@LATEST"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/web/package-lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "https://github.com/acme/kit",
+        "version": "",
+        "ecosystem": "GIT",
+        "purl": "pkg:git/kit",
+        "commit": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/pom.xml file and found 1 package\nScanned /@DIR@/api/requirements.txt file and found 1 package\nScanned /@DIR@/web/package-lock.json file and found 1 package\nScanned /@DIR@/composer.lock file and found 1 package\nEnd status: 24 dirs visited, 59 inodes visited, 4 Extract calls, 2.674607ms elapsed, 2.674968ms wall time\nWarning: enricher transitivedependency/pomxml may be risky when run on untrusted artifacts. Please ensure you trust the source code and artifacts.\nfailed resolution for @DIR@/pom.xml: failed resolving {Maven:example.acme:shop[Concrete:1.0] {}}: version Maven:org.slf4j:slf4j-api[Concrete:LATEST]: not found\nError running transitivedependency/pomxml enricher: failed resolution for @DIR@/pom.xml: failed resolving {Maven:example.acme:shop[Concrete:1.0] {}}: version Maven:org.slf4j:slf4j-api[Concrete:LATEST]: not found\n"
+ },
+ "a list that starts with a hidden mark, which ends up in a name": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/yarn.lock",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "is-number",
+        "version": "6.0.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/is-number@6.0.0"
+       }
+      },
+      {
+       "package": {
+        "name": "﻿\"is-odd",
+        "version": "3.0.1",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/%EF%BB%BF%22is-odd@3.0.1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/yarn.lock file and found 2 packages\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 865.515µs elapsed, 865.679µs wall time\n"
+ },
+ "a .csproj with its packages.lock.json": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/Acme.csproj",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "Newtonsoft.Json",
+        "version": "13.0.3",
+        "ecosystem": "NuGet",
+        "purl": "pkg:nuget/Newtonsoft.Json@13.0.3"
+       }
+      }
+     ]
+    },
+    {
+     "source": {
+      "path": "/@DIR@/packages.lock.json",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "Newtonsoft.Json",
+        "version": "13.0.3",
+        "ecosystem": "NuGet",
+        "purl": "pkg:nuget/Newtonsoft.Json@13.0.3"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/packages.lock.json file and found 1 package\nScanned /@DIR@/Acme.csproj file and found 1 package\nEnd status: 18 dirs visited, 47 inodes visited, 2 Extract calls, 931.494µs elapsed, 931.558µs wall time\n"
  },
  "a .csproj names only its direct packages": {
   "code": 0,
@@ -692,7 +893,7 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/Plain.csproj file and found 0 packages\nScanned /@DIR@/Acme.csproj file and found 1 package\nEnd status: 18 dirs visited, 47 inodes visited, 2 Extract calls, 541.446µs elapsed, 541.485µs wall time\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/Plain.csproj file and found 0 packages\nScanned /@DIR@/Acme.csproj file and found 1 package\nEnd status: 17 dirs visited, 46 inodes visited, 2 Extract calls, 5.118554ms elapsed, 5.118622ms wall time\n"
  },
  "nothing could be looked up": {
   "code": 127,
@@ -716,11 +917,11 @@
     }
    ]
   },
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 570.058µs elapsed, 570.2µs wall time\nError running vulnmatch/osvdev enricher: max retries exceeded: attempt 4: request failed: Post \"https://api.osv.dev/v1/querybatch\": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 1 package\nEnd status: 17 dirs visited, 44 inodes visited, 1 Extract calls, 1.221708ms elapsed, 1.221949ms wall time\nError running vulnmatch/osvdev enricher: max retries exceeded: attempt 4: request failed: Post \"https://api.osv.dev/v1/querybatch\": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused\n"
  },
  "names made to mislead": {
   "code": 128,
   "report": "",
-  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/%0A::error::x/requirements.txt file and found 0 packages\nScanned /@DIR@/c: d, e/requirements.txt file and found 0 packages\nScanned /@DIR@/n\nError running x extractor: y/requirements.txt file and found 0 packages\nScanned /@DIR@/`touch PWNED`/requirements.txt file and found 0 packages\nScanned /@DIR@/<b>%s/requirements.txt file and found 0 packages\nScanned /@DIR@/q\"u'o/requirements.txt file and found 0 packages\nScanned /@DIR@/$(touch PWNED)/requirements.txt file and found 0 packages\nScanned /@DIR@/a|b/requirements.txt file and found 0 packages\nScanned /@DIR@/\n::stop-commands::x/requirements.txt file and found 0 packages\nEnd status: 27 dirs visited, 72 inodes visited, 18 Extract calls, 2.368638ms elapsed, 2.368681ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/%0A::error::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/`touch PWNED`/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/<b>%s/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/\n::stop-commands::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/c: d, e/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/n\nError running x extractor: y/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/q\"u'o/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/$(touch PWNED)/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/a|b/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/%0A::error::x/requirements.txt file and found 0 packages\nScanned /@DIR@/c: d, e/requirements.txt file and found 0 packages\nScanned /@DIR@/n\nError running x extractor: y/requirements.txt file and found 0 packages\nScanned /@DIR@/`touch PWNED`/requirements.txt file and found 0 packages\nScanned /@DIR@/<b>%s/requirements.txt file and found 0 packages\nScanned /@DIR@/q\"u'o/requirements.txt file and found 0 packages\nScanned /@DIR@/$(touch PWNED)/requirements.txt file and found 0 packages\nScanned /@DIR@/a|b/requirements.txt file and found 0 packages\nScanned /@DIR@/\n::stop-commands::x/requirements.txt file and found 0 packages\nEnd status: 27 dirs visited, 72 inodes visited, 18 Extract calls, 2.323361ms elapsed, 2.323449ms wall time\nError running javascript/packagelockjson extractor: \n\t@DIR@/%0A::error::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/c: d, e/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/n\nError running x extractor: y/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/`touch PWNED`/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/q\"u'o/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/$(touch PWNED)/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/a|b/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/\n::stop-commands::x/package-lock.json: could not extract: invalid character '<' looking for beginning of value\n\t@DIR@/<b>%s/package-lock.json: could not extract: invalid character '<' looking for beginning of value\nNo package sources found, --help for usage information.\n"
  }
 }

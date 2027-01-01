@@ -103,6 +103,15 @@ export const cases = (): Record<string, Case> => ({
     state: 'pass',
     not: ['more/base.txt'],
   },
+  'requirements.txt that includes another list, and itself': { files: { 'requirements.txt': '-r requirements/base.txt\n-r requirements.txt\nidna==3.18\n', 'requirements/base.txt': SIX }, state: 'pass', says: [`\n- requirements.txt: ${count(2)}\n`], not: ['requirements/base.txt'] },
+  'requirements.txt with many lines that match nothing': { files: { 'requirements.txt': SIX + Array.from({ length: 22 }, (_, n) => `-e ./kit-${n}\n`).join('') }, state: 'partly', says: [`${count(1)} ${loose(Array.from({ length: 20 }, (_, n) => `-e ./kit-${n}`).join(', ') + ct('ci.deps.more').replace('%s', '2'))}`], not: ['kit-20'] },
+  'versions that are not exact, and a commit': {
+    files: { 'pom.xml': pom('shop', `<dependencies>${dep('org.slf4j', 'slf4j-api', 'LATEST')}</dependencies>`), 'composer.lock': JSON.stringify({ packages: [{ name: 'acme/kit', version: 'dev-main' }], 'packages-dev': [] }), 'api/requirements.txt': 'six<=1.17.0\n', 'web/package-lock.json': JSON.stringify({ name: 'acme', lockfileVersion: 1, dependencies: { kit: { version: 'git+ssh://git@github.com/acme/kit.git#da39a3ee5e6b4b0d3255bfef95601890afd80709' } } }) },
+    state: 'partly',
+    says: [`${empty('pom.xml')} ${loose('org.slf4j:slf4j-api')}`, `${empty('composer.lock')} ${loose('acme/kit')}`, `${empty('api/requirements.txt')} ${loose('six<=1.17.0')}`, `web/package-lock.json: ${count(1)}\n`],
+  },
+  'a list that starts with a hidden mark, which ends up in a name': { files: { 'yarn.lock': '\ufeff"is-odd@npm:3.0.1":\n  version: 3.0.1\n  resolution: "is-odd@npm:3.0.1"\n\n"is-number@npm:6.0.0":\n  version: 6.0.0\n  resolution: "is-number@npm:6.0.0"\n' }, state: 'partly', says: [`yarn.lock: ${count(1)} ${ct('ci.deps.loose').split('%s')[0]}`] },
+  'a .csproj with its packages.lock.json': { files: { 'Acme.csproj': '<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n', 'packages.lock.json': JSON.stringify({ version: 1, dependencies: { 'net8.0': { 'Newtonsoft.Json': { type: 'Direct', requested: '[13.0.3, )', resolved: '13.0.3', contentHash: 'aaaa' } } } }) }, state: 'pass', says: [`Acme.csproj: ${count(1)}\n`, `packages.lock.json: ${count(1)}\n`] },
   'a .csproj names only its direct packages': { files: { 'Acme.csproj': '<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n', 'Plain.csproj': '<Project></Project>\n' }, state: 'partly', says: [`Acme.csproj: ${count(1)} ${ct('ci.deps.direct')}`], not: ['Plain.csproj'] },
   'nothing could be looked up': { files: { 'package-lock.json': npm({ lodash: '4.17.4' }) }, env: { https_proxy: 'http://127.0.0.1:9' }, state: 'fail', says: [ct('ci.deps.stopped').replace('%s', '127'), ct('ci.deps.rerun')], not: [count(1)] },
   'names made to mislead': {

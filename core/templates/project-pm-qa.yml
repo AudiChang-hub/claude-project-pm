@@ -231,154 +231,126 @@ jobs:
           sed 's/^/osv-scanner: /' "$RUNNER_TEMP/osv.log"
           echo "osv-scanner ended with $code"
           node -e '
-            const fs = require("fs")
-            const path = require("path")
-            const words = process.env
-            const [reportFile, logFile, code] = process.argv.slice(1)
-            const log = fs.readFileSync(logFile, "utf8")
-            const here = process.cwd().replaceAll("\\", "/")
-            const real = file => { try { return fs.realpathSync(file) } catch { return path.resolve(file) } }
-            const inside = file => file.replaceAll("\\", "/").replace(here + "/", "")
-            const text = file => { try { return fs.readFileSync(file, "utf8").replace(/\0/g, "") } catch { return "" } }
+          const fs = require("fs")
+          const path = require("path")
+          const say = process.env
+          const [reportFile, logFile, code] = process.argv.slice(1)
+          const log = fs.readFileSync(logFile, "utf8")
+          const here = process.cwd().replaceAll("\\", "/") + "/"
+          const inside = file => file.replace(here, "")
+          const real = file => { try { return fs.realpathSync(file) } catch { return path.resolve(file) } }
+          const text = file => { try { return fs.readFileSync(file, "utf8").replace(/\0/g, "") } catch {} }
 
-            // Names and lines come from the repository: on one line, without a password in an address, and as plain
-            // text for the summary (html) or for a mark on the run (mark).
-            const clean = value => String(value).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\/\/[^\/@\s]*@/g, "//...@").slice(0, 150)
-            const html = value => clean(value).replace(/[&<>|`*_~$\[\]\\]/g, sign => "&#" + sign.charCodeAt() + ";")
-            const fill = (text, ...values) => text.split("%s").map((part, n) => (n ? values[n - 1] : "") + part).join("")
-            const escape = text => text.replace(/[%\r\n]/g, encodeURIComponent)
-            const mark = (level, text, file) =>
-              console.log("::" + level + " " + (file ? "file=" + escape(file).replace(/[:,]/g, encodeURIComponent) + "," : "") + "title=" + words.STEP + "::" + escape(text))
-            const finish = (state, what, fix, more = "") => {
-              fs.appendFileSync(words.GITHUB_STEP_SUMMARY, "| " + [words.STEP, state, what, words.WHY, fix || "-"].join(" | ") + " |\n" + more)
-              return state === words.FAIL ? 3 : 0
+          // Names and lines come from the repository: on one line, no password in an address; html: as plain text.
+          const clean = value => value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\/\/[^\/@\s]*@/g, "//...@").slice(0, 150)
+          const html = value => clean(value).replace(/[&<>|`*_~$\[\]\\]/g, sign => "&#" + sign.charCodeAt() + ";")
+          const fill = (text, ...values) => text.replace(/%s/g, () => values.shift())
+          const mark = (level, text, file) =>
+            console.log("::" + level + " " + (file ? "file=" + file.replace(/[%\r\n:,]/g, encodeURIComponent) + "," : "") + "title=" + say.STEP + "::" + text.replaceAll("%", "%25"))
+          const finish = (state, what, fix, more = "") => {
+            fs.appendFileSync(say.GITHUB_STEP_SUMMARY, "| " + [say.STEP, state, what, say.WHY, fix || "-"].join(" | ") + " |\n" + more)
+            process.exit(state === say.FAIL ? 3 : 0)
+          }
+
+          // 1. Did the scanner get to the end? 0: nothing found, 1: something found, 128: no package read, 127: an error.
+          // Two kinds of error leave the rest checked: a list it could not read (extractor), and packages that others
+          // bring along (transitivedependency). After any other, nothing was looked up.
+          const errors = log.split(/^(?=Error running )/m).filter(part => part.startsWith("Error running "))
+          const unreadable = errors.filter(part => /^Error running \S+ extractor:/.test(part))
+          const indirect = errors.filter(part => /^Error running transitivedependency\/\S+ enricher:/.test(part))
+          const known = unreadable.length + indirect.length
+          let report
+          try { report = code === "128" ? [] : JSON.parse(fs.readFileSync(reportFile, "utf8")).results } catch {}
+          const results = report ?? []
+          const problems = results.flatMap(one => one.packages ?? []).flatMap(one => (one.groups ?? []).map(group => ({ ...one.package, ...group })))
+          const garbled = /[\p{C}\ufffd]/u
+          if (!report || errors.length > known || !{ 0: true, 1: problems.length, 127: known, 128: true }[code]) {
+            // Package names that are no text (a list saved as UTF-16) stop the look-up of every list, at each run.
+            const torn = results.filter(one => one.packages?.some(one => garbled.test(one.package.name))).map(one => html(inside(one.source.path)))
+            const what = fill(say.STOPPED, code)
+            const fix = torn.length ? torn.join(", ") + ": " + say.UNREAD_FIX : say.RERUN
+            mark("error", what + " " + fix)
+            finish(say.FAIL, what, fix)
+          }
+
+          // 2. Every package list: those git knows, by their name, and those in the report.
+          const lists = new Map()
+          const list = file => {
+            const key = real(file)
+            if (!lists.has(key)) lists.set(key, { key, file: inside(file), packages: [], loose: [], pinned: [] })
+            return lists.get(key)
+          }
+          const named = (parts, file) => parts.some(part => ["\t", " "].some(sign => part.includes(sign + (here + file).replace(/^\//, "") + ": ")))
+          for (const file of require("child_process").execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1e9 }).split("\0").filter(Boolean)) {
+            if (named(unreadable, file)) list(file).unread = true
+            else if (/\.csproj$/i.test(file) ? text(file)?.includes("PackageReference") : /(\.(lockb?|lockfile|deps\.json|pom)|requirements.*\.txt|(^|\/)((package|pnpm|conda)-lock\.(json|ya?ml)|npm-shrinkwrap\.json|packages\.(lock\.json|config)|pom\.xml|verification-metadata\.xml|go\.mod|pylock\.(.*\.)?toml|gems\.locked|cabal\.project\.freeze|(package|cartfile)\.resolved))$/i.test(file)) list(file)
+          }
+          for (const { source, packages } of results) for (const one of packages ?? []) list(source.path).packages.push({ ...one.package, type: source.type })
+
+          // 3. What was checked in each: the packages the report gives with a whole name and an exact version (or a commit).
+          // A line of requirements.txt counts when the report has it, in whichever file; any other is named.
+          const plain = (name, version = "") => name.toLowerCase().replace(/[-_.]+/g, "-") + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
+          const key = found => plain(found.name, found.version)
+          const sure = found => (found.commit || /^[\w.+-]*\d/.test(found.version)) && !garbled.test(found.name + found.version)
+          const have = new Set([...lists.values()].flatMap(one => one.packages).filter(found => found.ecosystem === "PyPI" && sure(found)).map(key))
+          const included = new Set()
+          const match = (one, file, seen = new Set()) => {
+            if (seen.has(real(file))) return
+            seen.add(real(file))
+            for (const line of (text(file) ?? "").replace(/\\\r?\n/g, " ").split(/\r?\n/).map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
+              const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
+              const next = other && path.join(path.dirname(file), other[1])
+              const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
+              const wanted = pinned && plain(pinned[1], pinned[2])
+              if (next && text(next) !== undefined) match(one, next, seen)
+              else if (have.has(wanted)) {
+                one.pinned.push(wanted)
+                if (seen.size > 1) included.add(real(file))
+              } else if (other || !/^-(?!e|-editable)/.test(line)) one.loose.push(line)
             }
+          }
+          for (const one of lists.values()) {
+            const lines = /\.txt$/i.test(one.file)
+            if (lines) match(one, one.file)
+            else one.loose = one.packages.filter(found => !sure(found)).map(found => found.name)
+            // In a .txt, type unknown: a package that those written in it bring along.
+            one.count = new Set([...one.pinned, ...one.packages.filter(found => sure(found) && (!lines || found.type === "unknown")).map(key)]).size
+            // The scanner says nothing of what a .csproj brings along; packages.lock.json has it.
+            one.direct = one.count && (named(indirect, one.file) || (/\.csproj$/i.test(one.file) && !lists.has(real(path.join(path.dirname(one.file), "packages.lock.json")))))
+          }
+          const all = [...lists.values()].filter(one => one.packages.length || one.unread || !included.has(one.key))
+          if (!all.length) finish(say.SKIP, say.NONE)
 
-            const check = () => {
-              // 1. Did the scanner get to the end? 0: nothing found, 1: something found, 128: no package read, 127: an
-              // error. Only two kinds of error leave the rest checked: a list it could not read (extractor), and the
-              // packages that others bring along (transitivedependency). After any other, nothing was looked up.
-              const errors = log.split(/^(?=Error running )/m).filter(part => part.startsWith("Error running "))
-              const unreadable = errors.filter(part => /^Error running \S+ extractor:/.test(part))
-              const indirect = errors.filter(part => /^Error running transitivedependency\/\S+ enricher:/.test(part))
-              const known = unreadable.length + indirect.length
-              let results = code === "128" ? [] : undefined
-              try { results ??= JSON.parse(fs.readFileSync(reportFile, "utf8")).results } catch {}
-              const read = Array.isArray(results)
-              if (!read) results = []
-              const garbled = /[\p{C}\ufffd]/u
-              const problems = results.flatMap(one => one.packages ?? []).flatMap(one => (one.groups ?? []).map(group => ({ ...one.package, ...group })))
-              if (!read || errors.length > known || !(["0", "1", "128"].includes(code) || (code === "127" && known)) || (code === "1" && !problems.length)) {
-                // Package names that are no text (a list saved as UTF-16) stop the look-up of every list, at each run.
-                const torn = results.filter(one => one.packages?.some(({ package: found }) => garbled.test(found.name))).map(one => html(inside(one.source.path)))
-                const what = fill(words.STOPPED, code)
-                const fix = torn.length ? torn.join(", ") + ": " + words.UNREAD_FIX : words.RERUN
-                mark("error", what + " " + fix)
-                return finish(words.FAIL, what, fix)
-              }
-
-              // 2. Every package list: those git knows by their name, and those in the report.
-              const lists = new Map()
-              const list = file => {
-                const key = real(file)
-                if (!lists.has(key)) lists.set(key, { file: inside(file), packages: [], loose: [] })
-                return lists.get(key)
-              }
-              const git = require("child_process").spawnSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1e9 })
-              if (git.status !== 0) throw new Error("git ls-files: " + git.stderr)
-              const logged = file => (here + "/" + file).replace(/^\//, "")
-              const listName = new RegExp("(^|/)(" + [
-                "[^/]*\\.(lockb?|lockfile|deps\\.json|pom)", "package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.ya?ml", "pom\\.xml|verification-metadata\\.xml|go\\.mod",
-                "[^/]*requirements[^/]*\\.txt|requirements/.*\\.txt|pylock\\.(.*\\.)?toml|conda-lock\\.ya?ml", "gems\\.locked|cabal\\.project\\.freeze",
-                "packages\\.(lock\\.json|config)|directory\\.packages\\.props|[^/]*\\.csproj", "package\\.resolved|cartfile\\.resolved",
-              ].join("|") + ")$", "i")
-              for (const file of git.stdout.split("\0").filter(Boolean)) {
-                const at = logged(file)
-                const unread = unreadable.some(part => part.includes(" extractor: " + at + ": ") || part.includes("\n\t" + at + ": ")) || log.includes("openAndExtractFromFile(\"" + at + "\"): ")
-                if (unread) list(file).unread = true
-                else if (listName.test(file) && (!/\.csproj$/i.test(file) || text(file).includes("PackageReference"))) list(file)
-              }
-              for (const { source, packages } of results) for (const { package: found } of packages ?? []) list(source.path).packages.push({ ...found, type: source.type })
-
-              // 3. What was checked in each: the packages the report gives with a whole name and a version (or a
-              // commit). A line of requirements.txt counts when the report has it, in whichever file; any other is named.
-              const plain = (name, version) => name.toLowerCase().replace(/[-_.]+/g, "-") + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
-              const whole = found => (found.version || found.commit) && !garbled.test(found.name + found.version)
-              const key = found => plain(found.name, found.version ?? "")
-              const have = new Set([...lists.values()].flatMap(one => one.packages).filter(found => found.ecosystem === "PyPI" && whole(found)).map(key))
-              const included = new Set()
-              const match = (one, file, seen = new Set()) => {
-                if (seen.has(real(file))) return
-                seen.add(real(file))
-                for (const line of text(file).replace(/\\\r?\n/g, " ").split(/\r?\n/).map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
-                  const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
-                  const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
-                  const next = other && path.join(path.dirname(file), other[1])
-                  if (next && fs.statSync(next, { throwIfNoEntry: false })?.isFile()) match(one, next, seen)
-                  else if (pinned && have.has(plain(pinned[1], pinned[2]))) {
-                    one.pinned.add(plain(pinned[1], pinned[2]))
-                    if (seen.size > 1) included.add(real(file))
-                  } else if (other || !/^-(?!e|-editable)/.test(line)) one.loose.push(line)
-                }
-              }
-              for (const one of lists.values()) {
-                const sure = one.packages.filter(whole)
-                one.pinned = new Set()
-                if (/\.txt$/i.test(one.file)) match(one, one.file)
-                else one.loose = one.packages.filter(found => !sure.includes(found)).map(found => found.name)
-                one.count = new Set([...one.pinned, ...sure.filter(found => found.type === "unknown" || !/\.txt$/i.test(one.file)).map(key)]).size
-                // The scanner says nothing of what a .csproj brings along; packages.lock.json has it.
-                one.direct = one.count > 0 && (indirect.some(part => part.includes(" " + logged(one.file) + ": ")) ||
-                  (/\.csproj$/i.test(one.file) && !lists.has(real(path.join(path.dirname(one.file), "packages.lock.json")))))
-              }
-              const all = [...lists].filter(([key, one]) => one.packages.length || one.unread || !included.has(key)).map(([, one]) => one)
-              if (!all.length) {
-                console.log(words.NONE)
-                return finish(words.SKIP, words.NONE)
-              }
-
-              // 4. Say it: the known problems, then each list with what was checked in it and what was not.
-              const what = []
-              const fixes = new Set()
-              // MAL-: known to be malicious. These have no score.
-              const malicious = problems.filter(one => [...one.ids, ...(one.aliases ?? [])].some(id => id.startsWith("MAL-")))
-              const high = problems.filter(one => !malicious.includes(one) && Number(one.max_severity) >= 7)
-              const names = (found, show) => found.map(one => show(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")
-              if (malicious.length) {
-                mark("error", fill(words.MALICIOUS, names(malicious, clean)) + " " + words.MALICIOUS_FIX)
-                what.push(fill(words.MALICIOUS, names(malicious, html)))
-                fixes.add(words.MALICIOUS_FIX)
-              }
-              for (const one of high) mark("error", fill(words.HIT, clean(one.name), clean(one.version), one.ids.join(", ")))
-              if (high.length) {
-                what.push(words.FAILED)
-                fixes.add(words.FIX)
-              }
-              const broken = all.some(one => one.unread)
-              if (broken) what.push(words.BROKEN)
-              const lines = all.map(one => {
-                const gaps = []
-                if (one.unread) gaps.push("UNREAD")
-                else if (!one.count) gaps.push("EMPTY")
-                if (one.loose.length) gaps.push("LOOSE")
-                if (one.direct) gaps.push("DIRECT")
-                for (const gap of gaps) fixes.add(words[gap + "_FIX"])
-                const loose = show => one.loose.slice(0, 20).map(show).join(", ") + (one.loose.length > 20 ? fill(words.MORE, one.loose.length - 20) : "")
-                const said = show => show(one.file) + ": " + [one.count && !one.unread ? fill(words.COUNT, one.count) : "", ...gaps.map(gap => fill(words[gap], loose(show)))].filter(Boolean).join(" ")
-                if (gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
-                else console.log(said(clean))
-                return { text: "- " + said(html) + "\n", gap: gaps.length > 0 }
-              })
-              const total = all.reduce((sum, one) => sum + one.count, 0)
-              const gap = lines.some(line => line.gap)
-              if (!high.length && !malicious.length && total) what.push(fill(words.PASSED, total))
-              if (gap) what.push(total ? words.PART : words.NOTHING)
-              const low = problems.filter(one => !malicious.includes(one) && !high.includes(one))
-              if (low.length) fixes.add(fill(words.LOW, low.length, names(low, html)))
-              return finish(malicious.length || high.length || broken ? words.FAIL : gap ? words.PARTLY : words.PASS, what.join(" "), [...fixes].join(" "), "\n" + words.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
-            }
-            process.exitCode = check()
-          ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" && verdict=0 || verdict=$?
-          if [ "$verdict" -eq 3 ]; then exit 1; fi
-          if [ "$verdict" -ne 0 ]; then fail "$CRASHED" "$CRASHED_FIX"; fi
+          // 4. Say it: the known problems, then each list with what was checked in it and what was not.
+          const what = []
+          const fixes = new Set()
+          const names = (found, show) => found.map(one => show(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")
+          // MAL-: known to be malicious. These have no score.
+          const risk = one => [...one.ids, ...(one.aliases ?? [])].some(id => id.startsWith("MAL-")) ? 2 : Number(one.max_severity) >= 7 ? 1 : 0
+          const [low, high, malicious] = [0, 1, 2].map(level => problems.filter(one => risk(one) === level))
+          const add = (text, fix) => what.push(text) && fixes.add(fix)
+          if (malicious.length) {
+            mark("error", fill(say.MALICIOUS, names(malicious, clean)) + " " + say.MALICIOUS_FIX)
+            add(fill(say.MALICIOUS, names(malicious, html)), say.MALICIOUS_FIX)
+          }
+          for (const one of high) mark("error", fill(say.HIT, clean(one.name), clean(one.version), one.ids.join(", ")))
+          if (high.length) add(say.FAILED, say.FIX)
+          if (all.some(one => one.unread)) add(say.BROKEN, say.UNREAD_FIX)
+          const bad = what.length
+          const lines = all.map(one => {
+            const gaps = Object.entries({ UNREAD: one.unread, EMPTY: !one.unread && !one.count, LOOSE: one.loose.length, DIRECT: one.direct }).flatMap(([gap, is]) => is ? gap : [])
+            for (const gap of gaps) fixes.add(say[gap + "_FIX"])
+            const loose = show => one.loose.slice(0, 20).map(show).join(", ") + (one.loose.length > 20 ? fill(say.MORE, one.loose.length - 20) : "")
+            const said = show => show(one.file) + ": " + [...(one.count && !one.unread ? [fill(say.COUNT, one.count)] : []), ...gaps.map(gap => fill(say[gap], loose(show)))].join(" ")
+            if (gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
+            else console.log(said(clean))
+            return { gap: gaps.length > 0, text: "- " + said(html) + "\n" }
+          })
+          const gap = lines.some(line => line.gap)
+          const total = all.reduce((sum, one) => sum + one.count, 0)
+          if (total && !malicious.length && !high.length) what.push(fill(say.PASSED, total))
+          if (gap) what.push(total ? say.PART : say.NOTHING)
+          if (low.length) fixes.add(fill(say.LOW, low.length, names(low, html)))
+          finish(bad ? say.FAIL : gap ? say.PARTLY : say.PASS, what.join(" "), [...fixes].join(" "), "\n" + say.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
+          ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" || { [ $? -eq 3 ] || fail "$CRASHED" "$CRASHED_FIX"; exit 1; }
 # project-pm:end

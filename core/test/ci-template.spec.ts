@@ -227,6 +227,28 @@ for (const lang of LANGS) {
       }
     })
 
+    test('what is not checked comes first, is marked on its file, and cannot write to the summary or to GitHub', () => {
+      const files = { 'a/package-lock.json': '{}', 'b/requirements.txt': 'six \\\n  ==1.17.0\nis-odd==3.0.1\nkit==latest\n<img>|%0A::error::acme\n', 'c,line=1/package-lock.json': '{}' }
+      const found = (path: string, type: string, name: string, version: string, ecosystem: string) => ({ source: { path: `/@DIR@/${path}`, type }, packages: [{ package: { name, version, ecosystem } }] })
+      // is-odd 3.0.1 is an npm package: the line of the same name in requirements.txt is not checked by that.
+      const results = [found('a/package-lock.json', 'lockfile', 'is-odd', '3.0.1', 'npm'), found('b/requirements.txt', 'lockfile', 'six', '1.17.0', 'PyPI'), found('b/requirements.txt', 'lockfile', 'kit', 'latest', 'PyPI'), found('b/requirements.txt', 'unknown', 'idna', '3.18', 'PyPI')]
+      const out = play({ files, state: 'partly' }, { code: 0, report: { results }, log: '' })
+      const gap = `${ct('ci.deps.loose').replace('%s', 'is-odd==3.0.1, kit==latest, <img>|%0A::error::acme')}`
+      expectCase({ state: 'partly', says: [`${ct('ci.deps.passed').replace('%s', '3')} ${ct('ci.deps.part')}`, `- b/requirements.txt: ${ct('ci.deps.count').replace('%s', '2')} ${gap}\n- c,line=1/package-lock.json: ${ct('ci.deps.empty')}\n- a/package-lock.json: `] }, out)
+      assert.ok(out.summary.includes('&#60;img&#62;&#124;%0A'), out.summary)
+      assert.ok(out.stdout.includes(`::warning file=b/requirements.txt,title=${ct('ci.deps.step')}::b/requirements.txt: `) && out.stdout.includes('<img>|%250A::error::acme'), out.stdout)
+      assert.ok(out.stdout.includes('::warning file=c%2Cline=1/package-lock.json,title='), out.stdout)
+    })
+
+    test('a risk of 7 blocks, a lower one is only listed', () => {
+      const [one, good] = only('a sound list')
+      for (const [max_severity, state] of [['7.0', 'fail'], ['6.9', 'pass']] as const) {
+        const out = play(one, { ...good, code: 1, report: { results: (good.report as { results: { packages: object[] }[] }).results.map(list => ({ ...list, packages: list.packages.map(found => ({ ...found, groups: [{ ids: ['GHSA-acme'], max_severity }] })) })) } })
+        expectCase({ state, says: [state === 'fail' ? ct('ci.deps.fix') : ct('ci.deps.low').replace('%s', '1').replace('%s', 'is-odd 3.0.1 (GHSA-acme)')] }, out)
+        assert.equal(out.stdout.includes(`::error title=${ct('ci.deps.step')}::${ct('ci.deps.hit').replace('%s', 'is-odd').replace('%s', '3.0.1').replace('%s', 'GHSA-acme')}\n`), state === 'fail', out.stdout)
+      }
+    })
+
     test('a package is malicious by its other names and with a score too, and a scanner that says all is well changes nothing', () => {
       const [one, good] = only('a sound list')
       for (const [code, group] of [[1, { ids: ['GHSA-acme'], aliases: ['GHSA-acme', 'MAL-2027-1'], max_severity: '' }], [0, { ids: ['MAL-2027-1'], aliases: null, max_severity: '9.8' }]] as const) {
