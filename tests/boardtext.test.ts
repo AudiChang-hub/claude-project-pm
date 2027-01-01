@@ -1,0 +1,131 @@
+import { expect, test } from 'claude-code/testing'
+
+import { MESSAGES, setLang, t } from '../hooks/messages'
+import type { Lang } from '../hooks/messages'
+import { boardText, ledgerText } from '../hooks/sessions'
+import type { BoardInput } from '../hooks/sessions'
+import { NOW, bigProject, longItem, middleProject, report, session, smallProjects, track } from './acmeledger'
+
+// T-238: what the board and ledger tools answer the model with is a summary, whole each time, in which nothing that
+// needs the PM is missing. Synthetic Acme data only.
+const LANGS: Lang[] = ['zh-TW', 'en']
+const said = <T>(lang: Lang, make: () => T): T => {
+  setLang(lang)
+  try {
+    return make()
+  } finally {
+    setLang('zh-TW')
+  }
+}
+const brief = (input: BoardInput) => boardText({ ...input, isBrief: true })
+/** The lines under a heading. */
+const under = (text: string, heading: string) => (text.split(`\n${heading}\n`)[1] ?? '').split('\n\n')[0]!.split('\n')
+const count = (text: string, part: string) => text.split(part).length - 1
+const codeOf = (id: number) => `T-${String(id).padStart(2, '0')}`
+const openOf = (input: BoardInput) => input.ledger.filter(item => item.status === 'open')
+/** How a title of the made-up project starts, as no other does. */
+const titled = (id: number) => `項目${id}：`
+
+for (const lang of LANGS) {
+  test(`T-238 (${lang}): a project of 230 items is told in half the characters or fewer, one of 40 in two thirds, and a small one in no more than before`, () =>
+    said(lang, () => {
+      // The middle one is nearly all things that need the PM, which keep their lines: less of it can go.
+      for (const [input, times] of [[bigProject(), 2], [middleProject(), 1.5]] as const) {
+        expect(brief(input).length * times).toBeLessThan(boardText(input).length)
+        expect(ledgerText(input.ledger, false, true).length * 2).toBeLessThan(ledgerText(input.ledger).length)
+        for (const isIncludingDone of [false, true]) expect(brief({ ...input, isIncludingDone }).length * 1.5).toBeLessThan(boardText({ ...input, isIncludingDone }).length)
+      }
+      const longer = smallProjects().filter(({ input }) => brief(input).length > boardText(input).length || ledgerText(input.ledger, false, true).length > ledgerText(input.ledger).length)
+      expect(longer.map(one => one.name)).toEqual([])
+    }))
+
+  test(`T-238 (${lang}): every open item is in the summary, its title once`, () =>
+    said(lang, () => {
+      for (const input of [bigProject(), middleProject(), ...smallProjects().map(one => one.input)]) {
+        const [text, list] = [brief(input), ledgerText(input.ledger, false, true)]
+        for (const { id, text: title } of openOf(input)) {
+          expect([id, text.includes(codeOf(id)), list.includes(codeOf(id))]).toEqual([id, true, true])
+          if (!title.startsWith(titled(id))) continue
+          // Two things to do about one item are two lines: its owner is gone, and it awaits its QA.
+          const isTwice = input.ledger.find(one => one.id === id)!.owner === 'local_gone'
+          expect([id, count(text, titled(id))]).toEqual([id, isTwice ? 2 : 1])
+          expect([id, count(list, titled(id))]).toEqual([id, 1])
+        }
+      }
+    }))
+
+  test(`T-238 (${lang}): whatever needs the PM keeps its line, with what to do next`, () =>
+    said(lang, () => {
+      const heading = t('board.section.attention')
+      for (const input of [bigProject(), middleProject()]) {
+        const [was, now] = [boardText(input), brief(input)].map(text => under(text!, heading)) as [string[], string[]]
+        // The fixture holds each case the summary must not lose.
+        for (const key of ['asking', 'failed', 'open', 'unreleased', 'handoffPending', 'agentVerify', 'agentFailed', 'lost', 'qaAwaiting', 'qaFailed', 'limit'] as const) {
+          const lead = key === 'limit' ? (lang === 'en' ? '- [Usage limit' : '- [額度用完') : MESSAGES[lang][`board.attention.${key}`].split(']')[0]!.replace('{code}', '')
+          expect([key, was.some(line => line.startsWith(lead)), now.some(line => line.startsWith(lead))]).toEqual([key, true, true])
+        }
+        for (const line of was) {
+          const tag = line.slice(0, line.indexOf(']') + 1)
+          const id = /T-(\d+)/.exec(line)?.[1]
+          // A session's, an agent's and a hand-over's line: word for word.
+          if (!/項目\d+：/.test(line)) expect(now).toContain(line)
+          // An item that nobody has and that failed its QA is told by the QA alone, which says that nobody has it.
+          else if (!(line.startsWith(MESSAGES[lang]['board.attention.unassigned'].split(']')[0]!) && id === '106')) expect([id, tag, now.some((one, i) => one.includes(`T-${id}`) && (one.startsWith(tag) || (/^ {2}T-/.test(one) && now.slice(0, i).some(head => head.startsWith(tag)))))]).toEqual([id, tag, true])
+        }
+        const lineOf = (id: number, from = now) => from.filter(line => line.includes(`T-${id}`)).join('\n')
+        // A failed QA: why, the commit it was of, and who has it now and how they stand.
+        expect(lineOf(105)).toContain('兩件商品時稅額少一元')
+        expect(lineOf(105)).toContain('bad0001')
+        expect(lineOf(105)).toContain(t('board.owner.status', { title: '結帳稅額', tag: t('status.running.tag'), elsewhere: '' }))
+        expect(lineOf(106)).toContain('bad0002')
+        expect(lineOf(106)).toContain(t('board.owner.unassigned'))
+        // One that nobody has and that waits on the person by its note: in those words, not its code alone.
+        expect(lineOf(108)).toContain('等使用者決定要用 A 還是 B')
+        // A verdict on a commit that the owner has gone past: both are there to compare.
+        const items = under(brief(input), t('board.section.items'))
+        expect(lineOf(111, items)).toContain('0ldc0de')
+        expect(brief(input)).toContain('feedbee')
+        // Who has each item that asks for nothing itself, and how they stand.
+        expect(lineOf(101, items)).toContain(t('board.owner.status', { title: '優惠券欄位', tag: t('status.asking.tag'), elsewhere: '' }))
+      }
+    }))
+
+  test(`T-238 (${lang}): whether all is done reads as before`, () =>
+    said(lang, () => {
+      for (const { name, input } of smallProjects()) {
+        const text = brief(input)
+        const isDone = openOf(input).length === 0
+        if (isDone) expect(text).toBe(boardText(input))
+        expect([name, text.includes(t('board.allDone'))]).toEqual([name, isDone && input.ledger.length > 0])
+        // With an item open, neither section says there is nothing but where the old one did.
+        expect([name, under(text, t('board.section.items'))[0] === t('board.none')]).toEqual([name, input.ledger.length === 0])
+        expect([name, under(text, t('board.section.attention'))[0]]).toEqual([name, under(boardText(input), t('board.section.attention'))[0] === t('board.none') ? t('board.none') : under(text, t('board.section.attention'))[0]])
+      }
+    }))
+
+  test(`T-238 (${lang}): a note that waits on the person is quoted wherever it says so, and no other note is`, () =>
+    said(lang, () => {
+      const waits = ['等使用者決定 A 或 B', '還在等 使用者回覆', '待使用者確認', '需要使用者提供帳號', '請使用者在終端機執行', '等你決定', 'Waiting for the user to pick A or B', 'blocked on the user', 'Needs the user to choose', "waiting on the user's answer"]
+      for (const note of waits) for (const owner of [null, 'local_x']) {
+        const input = { project: { name: 'Acme', path: '/w' }, sessions: [session('local_x', '橫幅', 1, true)], tracks: {}, words: {}, ledger: [longItem(1, owner, { note: `${'前文'.repeat(100)}。${note}。${'後文'.repeat(100)}` })], now: NOW, isIncludingDone: false } as BoardInput
+        for (const text of [brief(input), ledgerText(input.ledger, false, true)]) expect([note, text.includes(note)]).toEqual([note, true])
+      }
+      for (const note of ['使用者在 1 月 2 日選了 A', '等 CI 跑完', '已修好', 'The user chose A', 'Waiting for CI']) {
+        expect(ledgerText([longItem(1, null, { note })], false, true)).not.toContain(note)
+      }
+    }))
+
+  test(`T-238 (${lang}): the whole telling stays what it was, for people and on request`, () =>
+    said(lang, () => {
+      const input = bigProject()
+      const whole = boardText(input)
+      for (const item of openOf(input)) expect(under(whole, t('board.section.items')).some(line => line.startsWith(`- ${codeOf(item.id)} (id ${item.id}) [open] `) && line.includes(`條件${item.id}：`) && line.includes(`備註${item.id}：`) === item.note.startsWith('備註'))).toBe(true)
+      expect(ledgerText(input.ledger)).toContain('條件240：')
+    }))
+}
+
+test('T-238: two reports in a row, with nothing changed between them, are the same: none leans on the one before', () => {
+  const input = bigProject()
+  expect(brief(input)).toBe(brief(input))
+  expect(brief({ ...input, tracks: { ...input.tracks, local_done: track('local_done', '尺寸表', 8, report('in_progress', '又改了', 8)) } })).toContain('T-284')
+})

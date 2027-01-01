@@ -709,6 +709,31 @@ test('the CI a session names: a run id, else a commit', () => {
   expect(ciTarget('2.4.0 已推上 main，CI 還在跑')).toBe(null)
 })
 
+test('T-238: the board and the ledger answer the model in short; full gives the criteria and notes, and an id one item whole', ZH, async ($, on) => {
+  const files: Files = new Map()
+  const criteria = `匯出的金額和畫面一致。${'逐欄核對，'.repeat(30)}最後一句`
+  const item = (id: number, owner: string | null) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: `備註 ${id}`, criteria, createdAt: NOW, updatedAt: NOW })
+  files.set(
+    PROJECT_FILE,
+    JSON.stringify({ key: projectKey(PROJECT), name: 'Acme 商店後台', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [item(1, 'local_run'), item(2, null), item(3, null)], nextId: 4 }),
+  )
+  mock.clock(on, { now: NOW })
+  world(on, 'local_pm', files)
+  await $.session.start(START)
+  const call = async (tool: string, input: object) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
+
+  const board = await call('board', {})
+  expect(board).toContain(`${t('board.attention.unassignedMany', { n: 2 })}\n  T-02 項目 2\n  T-03 項目 3`)
+  for (const id of [1, 2, 3]) expect(board.split(`項目 ${id}`).length - 1).toBe(1)
+  const list = await call('ledger', { action: 'list' })
+  for (const text of [board, list]) expect(text).not.toMatch(/匯出的金額|備註 \d/)
+  for (const text of [await call('board', { full: true }), await call('ledger', { action: 'list', full: true })]) {
+    for (const id of [1, 2, 3]) expect(text).toMatch(new RegExp(`T-0${id}.*項目 ${id}.*匯出的金額.*備註 ${id}`))
+  }
+  const one = await call('ledger', { action: 'list', id: 2 })
+  for (const text of ['項目 2', criteria, '備註 2']) expect(one).toContain(text)
+})
+
 test('an owner working from another project is not lost; only one gone from the list is', ZH, async ($, on) => {
   const files: Files = new Map()
   const item = (id: number, owner: string) => ({ id, text: `項目 ${id}`, owner, status: 'open', note: '', createdAt: NOW, updatedAt: NOW })

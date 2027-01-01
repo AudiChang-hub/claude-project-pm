@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Changed
+- When Claude looks at the board or the list of work items, it now reads a shorter summary: each item once, and what needs you or the PM first. It asks for an item's criteria and notes when it needs them. The board you see is the same (T-238)
+
 ## [1.17.0] - 2027-01-02
 
 ### Added

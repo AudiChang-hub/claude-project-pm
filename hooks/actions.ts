@@ -2117,6 +2117,7 @@ export async function registerTools($: EngineInterface) {
       properties: {
         scope: { type: 'string', enum: ['project', 'all'], description: t('tool.board.scope') },
         include_done: { type: 'boolean', description: t('tool.board.includeDone') },
+        full: { type: 'boolean', description: t('tool.board.full') },
       },
     },
     isDeferred: false,
@@ -2130,6 +2131,7 @@ export async function registerTools($: EngineInterface) {
         action: { type: 'string', enum: ['add', 'update', 'list', 'agent_done'] },
         id: { type: 'number', description: t('tool.ledger.id') },
         include_done: { type: 'boolean', description: t('tool.ledger.includeDone') },
+        full: { type: 'boolean', description: t('tool.ledger.full') },
         text: { type: 'string', description: t('tool.ledger.text') },
         owner: { type: 'string', description: t('tool.ledger.owner') },
         status: { type: 'string', enum: ['open', 'done', 'dropped'] },
@@ -2571,6 +2573,7 @@ export async function board($: EngineInterface, input: Record<string, unknown>):
         stepsLost: lost,
         now,
         isIncludingDone,
+        isBrief: input.full !== true,
         live,
         thresholds: getThresholds(),
         pmId: files[p.key]?.pmId ?? null,
@@ -2809,7 +2812,7 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
   const action = str(input.action)
   // Each answer is what the call changed or asked for, not the whole ledger: every answer goes into the PM's conversation.
   if (action === 'list') {
-    if (input.id === undefined) return ledgerText(project.ledger, input.include_done === true)
+    if (input.id === undefined) return ledgerText(project.ledger, input.include_done === true, input.full !== true)
     const one = project.ledger.find(i => i.id === Number(input.id))
 
     return one ? ledgerRow(one, true) : t('ledger.notFound', { id: String(input.id) })

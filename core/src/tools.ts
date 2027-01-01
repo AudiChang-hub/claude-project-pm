@@ -284,7 +284,7 @@ async function ledgerOn(ctx: Ctx, ref: ProjectRef, input: Record<string, unknown
       const isAll = input.include_done === true
       const items = isAll ? project.ledger : project.ledger.filter(i => i.status === 'open')
 
-      return { text: ledgerText(project.ledger, isAll), structured: { items: items.map(itemJson) } }
+      return { text: ledgerText(project.ledger, isAll, input.full !== true), structured: { items: items.map(itemJson) } }
     }
     const one = project.ledger.find(i => i.id === Number(input.id))
 
@@ -785,14 +785,15 @@ const QA_LOOK: Record<QaShown, string | null> = { pass: 'success', fail: 'error'
 
 /**
  * The board tool. `isForPeople`: the words as people read them, each session by name and never by its raw id (T-43;
- * `project-pm board` in a terminal, T-46); the model's board keeps the ids, which it assigns owners by.
+ * `project-pm board` in a terminal, T-46); the model's board keeps the ids, which it assigns owners by, and is a
+ * summary unless it asks for `full` (T-238).
  */
 export async function boardTool(ctx: Ctx, input: Record<string, unknown>, isForPeople = false): Promise<ToolResult> {
-  if (input.scope === 'all') return boardOfAll(ctx, input.include_done === true, isForPeople)
+  if (input.scope === 'all') return boardOfAll(ctx, input.include_done === true, input.full !== true, isForPeople)
   const ref = await projectOf(ctx, input)
   if (!ref) return notGit(ctx, input)
   try {
-    const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true, ASKED_ONCE)
+    const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true, ASKED_ONCE, input.full !== true)
 
     return { text: isForPeople ? peopleText : text, structured: withoutGalaxy(json) }
   } catch (err) {
@@ -808,7 +809,7 @@ function withoutGalaxy(json: BoardJson): Record<string, unknown> {
 }
 
 /** Every project the core keeps, one board after another; then why, for each whose data cannot be read (T-113). */
-async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boolean): Promise<ToolResult> {
+async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isBrief: boolean, isForPeople: boolean): Promise<ToolResult> {
   try {
     const dir = join(paths(ctx.env).home, 'projects')
     const names = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith('.json'))
@@ -816,7 +817,7 @@ async function boardOfAll(ctx: Ctx, isIncludingDone: boolean, isForPeople: boole
     const boards: { text: string; peopleText: string; json: BoardJson }[] = []
     for (const name of names) {
       const one = kept.find(p => `${projectRefOf(p.path).file}.json` === name)
-      if (one) boards.push(await boardOf(ctx, projectRefOf(one.path), isIncludingDone, ASKED_ONCE))
+      if (one) boards.push(await boardOf(ctx, projectRefOf(one.path), isIncludingDone, ASKED_ONCE, isBrief))
     }
     const texts = [...boards.map(b => (isForPeople ? b.peopleText : b.text)), ...unreadable.map(one => one.message)]
 
@@ -839,9 +840,9 @@ function isRunning(pid: number | undefined): boolean {
 /**
  * The board of one project: the mod's board text, and the same as JSON for the web board and other programs. `most`: the
  * programs it may start and how long it waits on them before it answers with what it holds (T-236; 3.1: every call
- * within 10 s).
+ * within 10 s). `isBrief`: `text`, the model's, is the summary (T-238); what people see never is.
  */
-export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean, most = REFRESH): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
+export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolean, most = REFRESH, isBrief = false): Promise<{ text: string; peopleText: string; json: BoardJson; project: CoreProject }> {
   const project = await loadProject(ref, ctx.env)
   const owners = project.ledger.filter(i => i.status === 'open' && i.owner).map(i => i.owner!)
   let found: ProjectSessions
@@ -914,7 +915,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     pmId: project.pmId,
   }
   // The model's board names sessions with their ids; the web board's words, for people, by name alone (T-43).
-  let text = boardText(input)
+  let text = boardText({ ...input, isBrief })
   const peopleInput = { ...input, isForPeople: true }
   let forPeople = boardText(peopleInput)
   const who = whoOf(peopleInput)

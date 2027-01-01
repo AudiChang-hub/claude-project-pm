@@ -190,8 +190,8 @@ PM 自己呼叫 Agent 時，mod 會：
 
 PM 有兩個專屬工具（不需要你自己呼叫）：
 
-- `mcp__project-pm__board`：專案狀態報告（需要處理的事項、工作項目、所有 Session）。`scope: "all"` 看所有專案，`include_done: true` 一併列出已結束的 Session 與已完成的工作項目。
-- `mcp__project-pm__ledger`：工作項目的 `add`、`update`（負責人、狀態 `open`／`done`／`dropped`、備註）與 `list`，以及把 PM 自己已結束的 Agent 標成已處理的 `agent_done`（見〈Session 還是 Agent〉）。`add` 和 `update` 只回傳被改的那一項；`list` 預設只列未結案的，`include_done: true` 列出全部，指定 `id` 會顯示那一項的完整內容和備註。清單裡每項的內容和備註都截成一行，所以就算有幾百項，PM 每次呼叫也只讀幾百字。
+- `mcp__project-pm__board`：專案狀態報告（需要處理的事項、工作項目、所有 Session）。`scope: "all"` 看所有專案，`include_done: true` 一併列出已結束的 Session 與已完成的工作項目。Claude 拿到的是摘要：每個工作項目只列一次，有事要處理的列在「需要處理」，其他列在「工作項目」，不附驗收條件和備註（備註寫著在等你的會引用那一段）；`full: true` 會附上截短的條件和備註。
+- `mcp__project-pm__ledger`：工作項目的 `add`、`update`（負責人、狀態 `open`／`done`／`dropped`、備註）與 `list`，以及把 PM 自己已結束的 Agent 標成已處理的 `agent_done`（見〈Session 還是 Agent〉）。`add` 和 `update` 只回傳被改的那一項；`list` 預設只列未結案的，`include_done: true` 列出全部，指定 `id` 會顯示那一項的完整內容和備註。清單裡每項只有短短一行，不附驗收條件和備註；`full: true` 會附上截短的條件和備註。
 
 專案以 Session 的工作資料夾區分；`.claude/worktrees/` 或 `.worktrees/` 底下的 git worktree 算在它所屬的 repository。
 

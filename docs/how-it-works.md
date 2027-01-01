@@ -190,8 +190,8 @@ Open a new chat in your project and say "**Be the PM**". That chat is the projec
 
 The PM has two tools of its own, which you do not call directly:
 
-- `mcp__project-pm__board`: the project status report (what needs attention, the ledger, every session). Pass `scope: "all"` for every project, `include_done: true` to list finished sessions and items too.
-- `mcp__project-pm__ledger`: `add`, `update` (owner, status `open` / `done` / `dropped`, note) and `list` the work items, and `agent_done` to mark one of the PM's own ended agents as handled (see *Sessions or agents*). `add` and `update` answer with the one item they changed; `list` shows the open items, `include_done: true` every item, and an `id` one item with its text and note in full. In a list each text and note is cut to one short line, so a ledger of hundreds of items costs the PM a few hundred characters a call.
+- `mcp__project-pm__board`: the project status report (what needs attention, the ledger, every session). Pass `scope: "all"` for every project, `include_done: true` to list finished sessions and items too. Claude gets a summary: each work item once, where it needs attention or else under the work items, without its criteria and note (a note that says the work waits on you is quoted); `full: true` adds them, cut short.
+- `mcp__project-pm__ledger`: `add`, `update` (owner, status `open` / `done` / `dropped`, note) and `list` the work items, and `agent_done` to mark one of the PM's own ended agents as handled (see *Sessions or agents*). `add` and `update` answer with the one item they changed; `list` shows the open items, `include_done: true` every item, and an `id` one item with its text and note in full. In a list each item is one short line, without its criteria and note; `full: true` adds them, cut short.
 
 A project is the folder a session works in; a git worktree under `.claude/worktrees/` or `.worktrees/` counts as its repository.
 

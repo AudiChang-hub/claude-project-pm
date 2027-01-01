@@ -1653,14 +1653,34 @@ export const SAID = 160
 export const NEXT = 80
 export const ITEM_TEXT = 100
 export const ITEM_NOTE = 60
+/** The title of an item that nobody has yet, and of one told of a second time, in a summary (T-238). */
+export const ITEM_SHORT = 40
 
-/** A work item as one line of the ledger: its text and note clipped, or whole for the one item asked for. */
-export function ledgerRow(item: LedgerItem, isWhole = false): string {
-  const text = isWhole ? item.text : clip(item.text, ITEM_TEXT)
-  const note = item.note ? t('board.itemNote', { note: isWhole ? item.note : clip(item.note, ITEM_NOTE) }) : ''
+/** Words of a note that say the work waits on the person: 等使用者決定, "waiting for the user"; not 不用等使用者. */
+const WAITS_ON_PERSON = /(?<!不|無|不用|不必|不需要|無需)(?:等|待|需要|[需須]由|請)\s*(?:使用者|用戶|您|你)|\b(?:wait(?:s|ing)?|blocked|pending|held)\s+(?:for|on)\s+(?:the\s+)?(?:user|person|you)\b|\bneeds?\s+(?:the\s+)?(?:user|person|you)\b/i
+
+/** What a summary keeps of an item's note: where it says that the work waits on the person, in its own words; else ''. */
+function waitingNote(item: LedgerItem): string {
+  const at = item.note.search(WAITS_ON_PERSON)
+  if (at < 0) return ''
+  const from = item.note.length > ITEM_NOTE ? Math.max(0, at - 10) : 0
+
+  return t('board.itemNote', { note: clip(`${from ? '…' : ''}${item.note.slice(from)}`, ITEM_NOTE) })
+}
+
+/** Whether nothing is known of an open item but that nobody has it: a summary names it by its code and short title. */
+const isUntouched = (item: LedgerItem) => item.status === 'open' && !item.owner?.trim() && !item.qa && !waitingNote(item)
+
+/**
+ * A work item as one line of the ledger: its text and note clipped, or whole for the one item asked for. `isBrief`:
+ * without its criteria and note (T-238).
+ */
+export function ledgerRow(item: LedgerItem, isWhole = false, isBrief = false): string {
+  const text = isWhole ? item.text : clip(item.text, isBrief && isUntouched(item) ? ITEM_SHORT : ITEM_TEXT)
+  const note = isBrief ? waitingNote(item) : item.note ? t('board.itemNote', { note: isWhole ? item.note : clip(item.note, ITEM_NOTE) }) : ''
   const shown = qaShown(item, false)
   const qa = shown ? t('board.itemQa', { qa: qaText(item, shown, isWhole) }) : ''
-  const criteria = item.criteria ? t('board.itemCriteria', { criteria: isWhole ? item.criteria : clip(item.criteria, ITEM_NOTE) }) : ''
+  const criteria = item.criteria && !isBrief ? t('board.itemCriteria', { criteria: isWhole ? item.criteria : clip(item.criteria, ITEM_NOTE) }) : ''
 
   return t('ledger.row', { code: itemCode(item.id), id: item.id, status: item.status, text, owner: item.owner ?? t('ledger.unassigned'), qa, criteria, note })
 }
@@ -1694,12 +1714,12 @@ export function hasDelivered(one: AgentRecord): boolean {
   return isDeliveredAgent(one.state) && (one.state === 'done' || (!!one.commit && !isLeftUncommitted(one)))
 }
 
-/** The ledger's open items, or every item with `isIncludingDone`, a line each; and how many are left out. */
-export function ledgerText(items: LedgerItem[], isIncludingDone = false): string {
+/** The ledger's open items, or every item with `isIncludingDone`, a line each (`isBrief`: a shorter one, ledgerRow); and how many are left out. */
+export function ledgerText(items: LedgerItem[], isIncludingDone = false, isBrief = false): string {
   if (items.length === 0) return t('ledger.empty')
   const shown = isIncludingDone ? items : items.filter(item => item.status === 'open')
   const hidden = items.length - shown.length
-  const rows = shown.length ? shown.map(item => ledgerRow(item)).join('\n') : t('ledger.noneOpen')
+  const rows = shown.length ? shown.map(item => ledgerRow(item, false, isBrief)).join('\n') : t('ledger.noneOpen')
 
   return hidden > 0 ? `${rows}\n${t('ledger.hidden', { n: hidden })}` : rows
 }
@@ -1851,6 +1871,11 @@ export type BoardInput = {
   stepsLost?: Record<string, string>
   now: number
   isIncludingDone: boolean
+  /**
+   * The summary the board tool answers the model with (T-238): each work item once, where it needs attention or else
+   * among the items, and without its criteria and note. Whole each time: it never leans on an earlier one.
+   */
+  isBrief?: boolean
   /** Words for people (the web board): sessions by name alone, never by id (T-43). The model's board keeps the ids. */
   isForPeople?: boolean
   /** The desktop app's live context of running sessions (get_usage), by id: newer than a track's own figure (T-48). */
@@ -2429,29 +2454,6 @@ export function boardText(input: BoardInput): string {
   }
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
   const sessionOf = (id: string) => everyone.find(s => isSameId(s.id, id))
-  for (const item of openLedger) {
-    const damaged = item.owner ? input.stepsLost?.[heldKey(item.owner)] : undefined
-    if (item.owner && damaged) {
-      const one = sessionOf(item.owner)
-      attention.push(t('board.attention.stepsLost', { code: itemCode(item.id), text: item.text, title: one ? sessionName(one, tracks[one.id]) : shortId(item.owner), file: damaged }))
-    }
-    if (!item.owner) attention.push(t('board.attention.unassigned', { code: itemCode(item.id), text: item.text }))
-    // Held for want of its record (T-122): why.
-    else if (input.heldOwners?.[heldKey(item.owner)]) {
-      const line = { code: itemCode(item.id), text: item.text, why: input.heldOwners[heldKey(item.owner)]!.why }
-      attention.push(isAgentId(item.owner) ? t('board.attention.agentHeld', line) : t('board.attention.ownerHeld', line))
-    }
-    // An agent owner is accounted for by its own record (above, and in the owner's words below).
-    else if (!isAgentId(item.owner) && !sessionOf(item.owner)) {
-      const gone = goneOf(input.gone, item.owner)
-      const line = { code: itemCode(item.id), text: item.text }
-      // Last seen unfinished (T-114): with its name, where it stood and what to do.
-      if (isGoneOpen(gone)) {
-        const name = sessionName(gone.session, gone.track)
-        attention.push(t('board.attention.lostOpen', { ...line, owner: input.isForPeople ? name : `${name} (${gone.session.id})`, tag: goneStatusText(gone, 'tag') }))
-      } else attention.push(t('board.attention.lost', { ...line, owner: input.isForPeople ? shortId(item.owner) : item.owner.trim() }))
-    }
-  }
   /** An owner as the ledger shows it: its name and status, and whether it works from another project's folder. */
   const ownerText = ownerTextOf(input)
   const isDelivered = deliveredOf(input)
@@ -2469,19 +2471,69 @@ export function boardText(input: BoardInput): string {
     return t('board.itemProgress', { progress: t('progress.at', { pct: progress.percent, step: stepWord(progress.step) }) })
   }
   if (openLedger.length) lines.splice(breakdownAt, 0, openBreakdown(openLedger.map(item => ({ item, qa: qaOf(item) }))).text)
-  attention.push(...qaAttention(openLedger, isDelivered, ownerText, whoOf(input)))
+  // Who checked it: by name for people, by id for the model (whoOf).
+  const qaPart = (item: LedgerItem) => {
+    const shown = qaOf(item)
+
+    return shown ? t('board.itemQa', { qa: qaText(item, shown, false, whoOf(input)) }) : ''
+  }
+  // The open items named under what needs attention. The summary (isBrief) says there all it says of one, and leaves it
+  // out of the items below.
+  const told = new Set<number>()
+  const lineOf = (item: LedgerItem) => ({ code: itemCode(item.id), text: input.isBrief ? clip(item.text, told.has(item.id) ? ITEM_SHORT : ITEM_TEXT) : item.text })
+  const tell = (item: LedgerItem, line: string, facts: () => string) => {
+    attention.push(input.isBrief && !told.has(item.id) ? `${line}${facts()}${waitingNote(item)}` : line)
+    told.add(item.id)
+  }
+  const standing = (item: LedgerItem) => `${qaPart(item)}${progressText(item)}`
+  const ownerAndStanding = (item: LedgerItem) => `${t('board.itemOwner', { owner: ownerText(item.owner) })}${standing(item)}`
+  const tellUnassigned = (item: LedgerItem) => tell(item, t('board.attention.unassigned', lineOf(item)), () => qaPart(item))
+  for (const item of openLedger) {
+    const damaged = item.owner ? input.stepsLost?.[heldKey(item.owner)] : undefined
+    if (item.owner && damaged) {
+      const one = sessionOf(item.owner)
+      tell(item, t('board.attention.stepsLost', { ...lineOf(item), title: one ? sessionName(one, tracks[one.id]) : shortId(item.owner), file: damaged }), () => ownerAndStanding(item))
+    }
+    if (!item.owner) {
+      // In the summary, one that failed its QA is told by that alone (below), and those with nothing to say but their title together.
+      if (!input.isBrief || (!isUntouched(item) && qaOf(item) !== 'fail')) tellUnassigned(item)
+    }
+    // Held for want of its record (T-122): why.
+    else if (input.heldOwners?.[heldKey(item.owner)]) {
+      const line = { ...lineOf(item), why: input.heldOwners[heldKey(item.owner)]!.why }
+      tell(item, isAgentId(item.owner) ? t('board.attention.agentHeld', line) : t('board.attention.ownerHeld', line), () => ownerAndStanding(item))
+    }
+    // An agent owner is accounted for by its own record (above, and in the owner's words below).
+    else if (!isAgentId(item.owner) && !sessionOf(item.owner)) {
+      const gone = goneOf(input.gone, item.owner)
+      const line = lineOf(item)
+      // Last seen unfinished (T-114): with its name, where it stood and what to do.
+      if (isGoneOpen(gone)) {
+        const name = sessionName(gone.session, gone.track)
+        tell(item, t('board.attention.lostOpen', { ...line, owner: input.isForPeople ? name : `${name} (${gone.session.id})`, tag: goneStatusText(gone, 'tag') }), () => standing(item))
+      } else tell(item, t('board.attention.lost', { ...line, owner: input.isForPeople ? shortId(item.owner) : item.owner.trim() }), () => standing(item))
+    }
+  }
+  for (const item of openLedger) {
+    for (const line of qaAttention([{ ...item, text: lineOf(item).text }], isDelivered, ownerText, whoOf(input))) tell(item, line, () => (qaOf(item) === 'awaiting' ? '' : ownerAndStanding(item)))
+  }
+  const untouched = input.isBrief ? openLedger.filter(item => isUntouched(item) && !told.has(item.id)) : []
+  if (untouched.length === 1) tellUnassigned(untouched[0]!)
+  else if (untouched.length) {
+    attention.push(t('board.attention.unassignedMany', { n: untouched.length }), ...untouched.map(item => `  ${itemCode(item.id)} ${clip(item.text, ITEM_SHORT)}`))
+    for (const item of untouched) told.add(item.id)
+  }
   lines.push('', t('board.section.attention'), attention.length ? attention.join('\n') : t('board.none'))
 
   lines.push('', t('board.section.items'))
-  const shown = input.isIncludingDone ? ledger : openLedger
-  if (shown.length === 0) lines.push(openLedger.length === 0 && ledger.length > 0 ? t('board.allDone') : t('board.none'))
+  const kept = input.isIncludingDone ? ledger : openLedger
+  const shown = input.isBrief ? kept.filter(item => !told.has(item.id)) : kept
+  if (input.isBrief && told.size) lines.push(t('board.itemsAbove', { n: told.size }))
+  else if (shown.length === 0) lines.push(openLedger.length === 0 && ledger.length > 0 ? t('board.allDone') : t('board.none'))
   for (const item of shown) {
-    const note = item.note ? t('board.itemNote', { note: clip(item.note, ITEM_NOTE) }) : ''
-    const shownQa = qaOf(item)
-    // Who checked it: by name for people, by id for the model (whoOf).
-    const qa = shownQa ? t('board.itemQa', { qa: qaText(item, shownQa, false, whoOf(input)) }) : ''
-    const criteria = item.criteria ? t('board.itemCriteria', { criteria: clip(item.criteria, ITEM_NOTE) }) : ''
-    lines.push(t('board.item', { code: itemCode(item.id), id: item.id, status: item.status, text: clip(item.text, ITEM_TEXT), owner: ownerText(item.owner), qa, progress: progressText(item), criteria, note }))
+    const note = input.isBrief ? waitingNote(item) : item.note ? t('board.itemNote', { note: clip(item.note, ITEM_NOTE) }) : ''
+    const criteria = item.criteria && !input.isBrief ? t('board.itemCriteria', { criteria: clip(item.criteria, ITEM_NOTE) }) : ''
+    lines.push(t('board.item', { code: itemCode(item.id), id: item.id, status: item.status, text: clip(item.text, ITEM_TEXT), owner: ownerText(item.owner), qa: qaPart(item), progress: progressText(item), criteria, note }))
   }
 
   if (agents.length) {
