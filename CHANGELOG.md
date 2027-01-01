@@ -5,10 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
-## [Unreleased]
+## [1.17.0] - 2027-01-02
 
 ### Added
-- **In Claude Code too, "Be the PM" is all you say.** The chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A name you gave a chat yourself is left alone (T-252)
+- **In Claude Code too, "Be the PM" is all you say.** The chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A chat you named yourself keeps its name (T-252)
 
 ### Changed
 - When another chat is the PM already, Claude Code names it and asks you once before this one takes over. It used to take over without asking (T-252)
@@ -18,7 +18,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - In large projects, the board and the line above the prompt draw faster than in 1.16.0 on Claude Code 2.1.358 (T-248)
 - In Antigravity, the board of a project without a PM yet says so, instead of showing another project's board (T-250)
 - In Claude Code, a removal that did not finish is called that everywhere. The board's **Work** page and the line above the prompt used to say that the setup did not finish (T-251)
-- A program that cannot be read for a moment, held by an antivirus program for example, is no longer said to differ from the published one, or downloaded again. A computer whose kind could not be read for a moment is offered **Try again**, where it used to be told that there is no version for it (T-251)
+- A program that cannot be read for a moment, held by an antivirus program for example, is no longer said to differ from the published one, or downloaded again and again: the next try reads what is there first, and the card says what to do when it stays like that. A computer whose kind could not be read for a moment is offered **Try again**, where it used to be told that there is no version for it (T-251)
 - An update you hid says why it could not be had when you show it again, and an automatic update no longer waits for days after the computer's clock was put back (T-251)
 - The checks for GitHub no longer pass, or say that there was nothing to check, when the packages could not be checked: the scanner was not downloaded or failed, or a lockfile could not be read. They fail and say what was not checked and what to do. A high risk in a package without a version is no longer taken for a low one (T-247)
 
