@@ -48,10 +48,11 @@ type World = {
   sessions: Row[]
   isAppAway: boolean
   isPaneAway: boolean
-  net: 'fine' | 'offline' | 'notOut' | 'tampered'
+  net: 'fine' | 'offline' | 'blocked' | 'down' | 'notOut' | 'noAsset' | 'tampered'
   answers: Answer[]
   curls: string[]
   fetched: string[]
+  heads: number
   runs: string[][]
   toasts: string[]
   saved: { key: string; value: unknown }[]
@@ -79,7 +80,7 @@ type World = {
 }
 
 function world(on: On, given: Partial<World> = {}): World {
-  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), looks: [], links: [], ...given }
+  const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], heads: 0, runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), looks: [], links: [], ...given }
   const { files, store } = w
   files.set(`${DIR}/projects/${keyFile(KEY)}.json`, JSON.stringify({ key: KEY, name: 'Acme Shop', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   files.set('C:/Windows/System32/curl.exe', 'MZ')
@@ -162,6 +163,8 @@ function world(on: On, given: Partial<World> = {}): World {
   on('http.fetch', ($, e) => {
     w.fetched.push(e.url)
     if (w.net === 'offline') return { deny: 'getaddrinfo ENOTFOUND github.com' }
+    if (w.net === 'blocked') return { deny: 'refused by the network policy' }
+    if (w.net === 'down') return { value: { status: 500, ok: false, headers: {}, text: '' } }
     const text = e.url === SUMS_URL && w.net !== 'notOut' ? `${new Sha256().update(asBytes(PROGRAM)).hex()}  project-pm-windows-x64.exe\n` : ''
 
     return { value: { status: text ? 200 : 404, ok: !!text, headers: {}, text } }
@@ -169,8 +172,15 @@ function world(on: On, given: Partial<World> = {}): World {
   on('process.run', async ($, e) => {
     const answer = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv[0] === CURL) {
+      // Asking whether the program's file is there, without getting it (T-206).
+      if (e.argv.includes('--head')) {
+        w.heads++
+
+        return answer(0, w.net === 'noAsset' ? '404' : '302')
+      }
       const out = norm(e.argv[e.argv.indexOf('--output') + 1]!)
       w.curls.push(out)
+      if (w.net === 'noAsset') return answer(0, '404 ')
       files.set(out, w.net === 'tampered' ? `${PROGRAM}!` : PROGRAM)
 
       return answer(0, w.curl ? await w.curl(e.argv.at(-1)!) : '200 ')
@@ -345,14 +355,14 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  for (const net of ['offline', 'notOut'] as const) test(`on, ${net === 'offline' ? 'offline' : 'before the release is out'} it stays quiet and tries again an hour later`, true, async ($, on) => {
+  test('on, offline it stays quiet and tries again an hour later', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { net })
+    const w = world(on, { net: 'offline' })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
     expect([w.fetched.length, w.curls.length, w.toasts.length]).toEqual([1, 0, 0])
-    expect(await ui.find({ type: 'Text', text: net === 'offline' ? words.offline : words.download })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: words.offline })).toBeDefined()
     expect((w.store.get(`autoUpdate:${KEY}`) as { tries: number }).tries).toBe(0)
     w.net = 'fine'
     await pass(clock, 6 * MINUTE)
@@ -2761,4 +2771,280 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+}
+
+// ── T-206: main names a version whose files GitHub does not have yet ──
+for (const lang of ['zh-TW', 'en'] as const) {
+  const words =
+    lang === 'en'
+      ? {
+          auto: 'The files for v1.2.0 are still being prepared. The current version keeps working, and it updates by itself once they are ready. There is nothing to do.',
+          press: 'The files for v1.2.0 are still being prepared. The current version keeps working. The Update button comes back here once they are ready.',
+          first: 'The files for v1.2.0 are still being prepared. The Set up button appears here once they are ready.',
+          givenUp: 'v1.2.0 is not available yet. The current version keeps working.',
+          givenUpFirst: 'v1.2.0 is not available yet. You can check again later.',
+          remove: 'The files for v1.2.0 are still being prepared, so setup can’t be removed just yet. Nothing was changed, and the current version keeps working.',
+          check: 'Check again',
+        }
+      : {
+          auto: 'v1.2.0 的檔案還在準備中。目前的版本照常可以用；準備好之後會自己更新，什麼都不用做。',
+          press: 'v1.2.0 的檔案還在準備中。目前的版本照常可以用；準備好之後，這裡會再出現「更新」按鈕。',
+          first: 'v1.2.0 的檔案還在準備中。準備好之後，這裡會出現「設定」按鈕。',
+          givenUp: 'v1.2.0 目前還沒辦法取得。目前的版本照常可以用。',
+          givenUpFirst: 'v1.2.0 目前還沒辦法取得，可以晚一點再檢查。',
+          remove: 'v1.2.0 的檔案還在準備中，所以現在還不能移除設定。什麼都沒有改，目前的版本照常可以用。',
+          check: '再檢查一次',
+        }
+  const test = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-206 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, autoUpdate: isOn } }, body)
+  type Ui = Awaited<ReturnType<typeof paneOf>>
+  const says = async (ui: Ui, text: string) => !!(await ui.find({ type: 'Text', text }))
+  const has = async (ui: Ui, key: string) => !!(await ui.find({ key }))
+  /** Nothing of an alarm, and nothing to press: no red, no 重試, no 更新. */
+  const isPlain = async (ui: Ui) => {
+    expect((await ui.find({ key: 'setup' }))?.props.borderColor).toBeUndefined()
+    expect([await has(ui, 'setup:retry'), await has(ui, 'setup:apply'), await has(ui, 'setup-auto:0')]).toEqual([false, false, false])
+  }
+  const start = async ($: Parameters<TestBody>[0], on: On, given: Partial<World>) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, given)
+    await $.session.start(START)
+    const ui = await paneOf($)
+
+    return { clock, w, ui }
+  }
+  const held = (checks: number, nextAt: number) => new Map<string, unknown>([['coreNotReady', { version: '1.2.0', checks, nextAt }]])
+
+  for (const net of ['notOut', 'noAsset'] as const) {
+    test(`on, ${net === 'notOut' ? 'SHA256SUMS' : 'the program'} not found is no failed try: a plain card, asked again in about 10 minutes, then it updates by itself`, true, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net })
+      await pass(clock, 6 * MINUTE)
+      expect(await says(ui, words.auto)).toBe(true)
+      await isPlain(ui)
+      expect([w.fetched.filter(url => url === SUMS_URL).length, w.runs, w.toasts]).toEqual([1, [], []])
+      expect((w.store.get(`autoUpdate:${KEY}`) as { tries?: number } | undefined)?.tries).toBeUndefined()
+      await pass(clock, 4 * MINUTE)
+      expect(w.fetched.filter(url => url === SUMS_URL).length).toBe(1)
+      await pass(clock, 3 * MINUTE)
+      expect(w.fetched.filter(url => url === SUMS_URL).length).toBe(2)
+      w.net = 'fine'
+      await pass(clock, 12 * MINUTE)
+      expect([updates(w), await says(ui, words.auto), w.toasts.length, w.store.has('coreNotReady')]).toEqual([1, false, 1, false])
+      await ui.unmount()
+    })
+  }
+
+  test('on, files that never come are asked for 18 times in all and no more, then said once, plainly; a press asks once more', true, async ($, on) => {
+    // 16 asked for already: the two left, then none.
+    const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(16, 0) })
+    await pass(clock, 30 * MINUTE)
+    expect([w.fetched.length, w.curls, w.toasts]).toEqual([2, [], []])
+    expect((w.store.get('coreNotReady') as { checks: number }).checks).toBe(18)
+    expect(await says(ui, words.givenUp)).toBe(true)
+    expect(await says(ui, words.auto)).toBe(false)
+    await isPlain(ui)
+    await pass(clock, 30 * MINUTE)
+    expect(w.fetched.length).toBe(2)
+    expect((await ui.find({ key: 'setup:check' }))?.props.label).toBe(words.check)
+    await ui.press({ key: 'setup:check' })
+    expect([w.fetched.length, await says(ui, words.givenUp)]).toEqual([3, true])
+    w.net = 'fine'
+    await ui.press({ key: 'setup:check' })
+    await pass(clock, 6 * MINUTE)
+    expect(updates(w)).toBe(1)
+    await ui.unmount()
+  })
+
+  for (const isOn of [true, false]) {
+    test(`${isOn ? 'on' : 'off'}, Claude Code opened again after it was given up on asks nothing by itself`, isOn, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(18, 0) })
+      await pass(clock, HOUR)
+      expect([w.fetched, w.curls, w.heads]).toEqual([[], [], 0])
+      expect(await says(ui, words.givenUp)).toBe(true)
+      await isPlain(ui)
+      await ui.unmount()
+    })
+  }
+
+  test('off, opened again while waiting: no Update until the files are there, and nothing is installed without it', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(3, NOW + 10 * MINUTE) })
+    await pass(clock, 8 * MINUTE)
+    expect([w.fetched.length, await says(ui, words.press)]).toEqual([0, true])
+    await isPlain(ui)
+    await pass(clock, 3 * MINUTE)
+    expect(w.fetched.length).toBe(1)
+    w.net = 'fine'
+    await pass(clock, 11 * MINUTE)
+    expect([await says(ui, words.press), await has(ui, 'setup:apply'), w.curls, w.runs]).toEqual([false, true, [], []])
+    await ui.unmount()
+  })
+
+  for (const net of ['notOut', 'noAsset'] as const) {
+    test(`off, Update pressed before ${net === 'notOut' ? 'SHA256SUMS' : 'the program'} is there: a plain card, and Update again once it is`, false, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net })
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:apply' })
+      expect(await says(ui, words.press)).toBe(true)
+      await isPlain(ui)
+      const curls = w.curls.length
+      await pass(clock, 12 * MINUTE)
+      expect([await says(ui, words.press), w.curls.length, w.runs]).toEqual([true, curls, []])
+      w.net = 'fine'
+      await pass(clock, 11 * MINUTE)
+      expect([await says(ui, words.press), w.curls.length, w.runs]).toEqual([false, curls, []])
+      await ui.press({ key: 'setup:apply' })
+      expect(updates(w)).toBe(1)
+      await ui.unmount()
+    })
+  }
+
+  test('a first setup waits the same way, and lists its changes once the files are there', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', files: new Map([[LOG, JSON.stringify({ entries: [] })]]) })
+    await pass(clock, MINUTE)
+    expect(await says(ui, words.first)).toBe(true)
+    await isPlain(ui)
+    await pass(clock, 7 * MINUTE)
+    expect(w.fetched.length).toBe(1)
+    w.net = 'fine'
+    await pass(clock, 4 * MINUTE)
+    expect([await says(ui, words.first), await has(ui, 'setup:apply')]).toEqual([false, true])
+    expect(w.runs.map(argv => argv.slice(1))).toEqual([['init', '--json']])
+    await ui.unmount()
+  })
+
+  test('a first setup given up on says so, with no word of a current version', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', files: new Map([[LOG, JSON.stringify({ entries: [] })]]), store: held(18, 0) })
+    await pass(clock, HOUR)
+    expect([w.fetched, await says(ui, words.givenUpFirst)]).toEqual([[], true])
+    await ui.unmount()
+  })
+
+  test('Remove setup that needs the program not there yet says so, and asks for no other try', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    expect([await says(ui, words.remove), w.runs]).toEqual([true, []])
+    expect((await ui.find({ key: 'setup' }))?.props.borderColor).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+// ── T-206: something else comes up while the files are waited for ──
+for (const lang of ['zh-TW', 'en'] as const) {
+  const words =
+    lang === 'en'
+      ? {
+          waiting: /^The files for v1\.2\.0 are still being prepared/,
+          givenUp: 'v1.2.0 is not available yet. The current version keeps working.',
+          remove: /so setup can’t be removed just yet/,
+          tampered: /^The downloaded file doesn’t match the published one/,
+          offline: /^Can’t reach GitHub/,
+          down: /^The download didn’t finish/,
+          blocked: /^This computer’s network rules don’t allow/,
+        }
+      : {
+          waiting: /^v1\.2\.0 的檔案還在準備中/,
+          givenUp: 'v1.2.0 目前還沒辦法取得。目前的版本照常可以用。',
+          remove: /所以現在還不能移除設定/,
+          tampered: /^下載的檔案和發布時的不一樣/,
+          offline: /^連不上 GitHub/,
+          down: /^下載沒有完成/,
+          blocked: /^這台電腦的網路規定不允許/,
+        }
+  const test = (name: string, isOn: boolean, body: TestBody) => kitTest(`T-206 (${lang}): ${name}`, { timeoutMs: 240_000, options: { language: lang, newVersionNotice: false, autoUpdate: isOn } }, body)
+  type Ui = Awaited<ReturnType<typeof paneOf>>
+  const says = async (ui: Ui, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+  const has = async (ui: Ui, key: string) => !!(await ui.find({ key }))
+  const start = async ($: Parameters<TestBody>[0], on: On, given: Partial<World>) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, given)
+    await $.session.start(START)
+    const ui = await paneOf($)
+
+    return { clock, w, ui }
+  }
+  const held = (checks: number, nextAt: number) => new Map<string, unknown>([['coreNotReady', { version: '1.2.0', checks, nextAt }]])
+  /** Every time GitHub was asked for anything of the release. */
+  const asked = (w: World) => w.fetched.length + w.curls.length + w.heads
+  const checksOf = (w: World) => (w.store.get('coreNotReady') as { checks: number }).checks
+  const NAMES = { tampered: 'a file that does not match', offline: 'offline', down: 'GitHub answering 500', blocked: 'the network refusing it' }
+
+  for (const net of ['tampered', 'offline', 'down', 'blocked'] as const) {
+    const wait = net === 'offline' || net === 'down' ? HOUR : 24 * HOUR
+    test(`on, waiting and then ${NAMES[net]}: its own message and spacing, and it updates once that is over`, true, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'notOut' })
+      await pass(clock, 6 * MINUTE)
+      expect(await says(ui, words.waiting)).toBe(true)
+      w.net = net
+      await pass(clock, 12 * MINUTE)
+      expect([await says(ui, words.waiting), await says(ui, words[net])]).toEqual([false, true])
+      const count = asked(w)
+      await pass(clock, 40 * MINUTE)
+      expect(asked(w)).toBe(count)
+      w.net = 'fine'
+      await afterWait(w, clock, wait)
+      expect([updates(w), await says(ui, words[net]), w.store.has('coreNotReady')]).toEqual([1, false, false])
+      await ui.unmount()
+    })
+
+    test(`off, waiting and then ${NAMES[net === 'tampered' ? 'down' : net]}${net === 'tampered' ? ' (seen by another window as a file that does not match)' : ''}: that is said at once, and nothing more is asked by itself`, false, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(3, NOW + 10 * MINUTE) })
+      await pass(clock, MINUTE)
+      expect(await says(ui, words.waiting)).toBe(true)
+      if (net === 'tampered') w.store.set('coreNotReady', { version: '1.2.0', checks: 3, nextAt: NOW + 10 * MINUTE, trouble: 'checksum' })
+      else w.net = net
+      await pass(clock, 11 * MINUTE)
+      expect([await says(ui, words.waiting), await says(ui, words[net]), await has(ui, 'setup:retry')]).toEqual([false, true, true])
+      const count = asked(w)
+      await pass(clock, HOUR)
+      expect(asked(w)).toBe(count)
+      await ui.press({ key: 'setup:retry' })
+      expect([await has(ui, 'setup:apply'), asked(w)]).toEqual([true, count])
+      await ui.unmount()
+    })
+  }
+
+  test('on, files missing again after being offline go on with the count, and it stops at 18', true, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', store: held(16, 0) })
+    await pass(clock, MINUTE)
+    expect(checksOf(w)).toBe(17)
+    w.net = 'offline'
+    await pass(clock, 11 * MINUTE)
+    expect([checksOf(w), await says(ui, words.offline)]).toEqual([17, true])
+    w.net = 'notOut'
+    await afterWait(w, clock, HOUR)
+    expect([checksOf(w), await says(ui, words.givenUp)]).toEqual([18, true])
+    const count = asked(w)
+    await pass(clock, 2 * HOUR)
+    expect(asked(w)).toBe(count)
+    await ui.unmount()
+  })
+
+  for (const after of ['notOut', 'fine'] as const) {
+    test(`off, given up, then refused by the network: one press of Try again asks once (${after === 'fine' ? 'the files are there' : 'still not there'})`, false, async ($, on) => {
+      const { clock, w, ui } = await start($, on, { net: 'blocked', store: held(18, 0) })
+      await pass(clock, MINUTE)
+      await ui.press({ key: 'setup:check' })
+      expect([await says(ui, words.blocked), w.fetched.length]).toEqual([true, 1])
+      w.net = after
+      await ui.press({ key: 'setup:retry' })
+      expect(w.fetched.length).toBe(2)
+      expect([await says(ui, words.givenUp), await has(ui, 'setup:apply'), w.curls, w.runs]).toEqual([after === 'notOut', after === 'fine', [], []])
+      await ui.unmount()
+    })
+  }
+
+  test('Try again on a removal that found no files tries the removal again', false, async ($, on) => {
+    const { clock, w, ui } = await start($, on, { net: 'notOut', files: new Map([[LOG, JSON.stringify(newerLog)]]) })
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:remove' })
+    await ui.press({ key: 'setup:remove-yes' })
+    await ui.press({ key: 'setup:retry' })
+    expect([await says(ui, words.remove), w.fetched.length, w.runs]).toEqual([true, 2, []])
+    w.net = 'fine'
+    await ui.press({ key: 'setup:retry' })
+    expect(w.runs.map(argv => argv[1])).toEqual(['uninstall'])
+    expect(await says(ui, words.remove)).toBe(false)
+    await ui.unmount()
+  })
 }

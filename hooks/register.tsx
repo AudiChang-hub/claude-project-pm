@@ -56,14 +56,14 @@ import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
-import { autoUpdateRound, changeAutoUpdate, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
+import { autoUpdateRound, changeAutoUpdate, isGotByItself, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
 import { takeOverNotice, unsay } from './notice'
 import { isNewYearNowOn, isNewYearOn, setNewYear } from './newyearswitch'
 import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
 import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
-import { clearLeftPrograms } from './setup'
+import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
@@ -295,6 +295,8 @@ async function start($: EngineInterface) {
     .catch(() => undefined))
   // On its own clock, and not waited for: getting the program may take minutes. Off, it does nothing (T-125).
   $.clock.every(POLL_MS, () => void autoUpdateRound($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`)))
+  // A release that was not there yet is asked for again (T-206).
+  $.clock.every(POLL_MS, () => void notReadyRound($, () => isGotByItself($)).catch(err => $.ui.log(`project-pm: setup: ${reason(err)}`)))
   $.clock.every(POLL_MS, () => void pushCheckRound($).catch(err => $.ui.log(`project-pm: push check: ${reason(err)}`)))
   // Usage and power, on its own clock too: the first reading of the records takes a while (meter.ts).
   $.clock.every(POLL_MS, () => void meterRound($).catch(() => undefined))
