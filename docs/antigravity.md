@@ -29,7 +29,7 @@ If you used the earlier trial, also take `project-pm` out of `~/.gemini/config/m
 2. To have the AI keep track of progress, now or later: in your project, open a new chat and say "**Be the PM**". The board opens on the right of the chat.
 3. From then on, tell that chat what you want done, and ask it "how is it going?" whenever you like.
 
-You can also type `/pm`, or ask in your own words, such as "Be the PM for this project". If another chat is the PM already, this one asks before it takes over.
+You can also type `/pm`, or ask in your own words, such as "Be the PM for this project". If another chat is the PM already, Project PM refuses the first time and has the AI ask you. Project PM cannot see your answer itself: from there on it relies on the AI to go by it.
 
 Close Antigravity, open it again, and the same chat is still the PM. After an update from 1.15.1 or older, it may ask to take the role once more: say yes, your list of work is still there.
 

@@ -54,7 +54,10 @@ type Want = {
   self?: string
   /** Where git says each folder's repository is: its main folder. Any other folder is one of its own. */
   mains?: Record<string, string>
-  /** The core leaves another PM alone unless it is the one the claim names (`take_over_from`, T-252); else it is an older one, which takes the role from anybody. */
+  /**
+   * The core leaves another PM alone unless the mod, which asked the person, names it (`by_mod`, `take_over_from`), and
+   * tells the PM's id to the mod alone (T-252); else it is an older one, which takes the role from anybody.
+   */
   isCoreNew?: boolean
   /** The language the core answers in. */
   coreLang?: Lang
@@ -169,6 +172,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
         if (want.git === 'no') return text('not in a git repository', true)
         const main = mainOf(fullOf(args.project!))
         const held = JSON.parse(files.get(fileOf(CORE, main)) ?? files.get(fileOf(DIR, main)) ?? project(null, main))
+        if (want.isCoreNew && held.pmId && (e.args as { by_mod?: unknown }).by_mod !== true) held.pmId = 'another Claude Code chat'
 
         return text(lang === 'en' ? `Project "${main.split(/[\\/]/).at(-1)}" (${main})\nPM: ${held.pmId ?? '(nobody)'}\nWork items: 0 open of 0\nBoard: -` : `專案「${main.split(/[\\/]/).at(-1)}」（${main}）\nPM：${held.pmId ?? '（沒有）'}\n工作項目：0 項未結案，共 0 項\n看板：-`)
       }
@@ -180,7 +184,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
       const main = mainOf(fullOf(args.project!))
       const [CORE_FILE, FILE] = [fileOf(CORE, main), fileOf(DIR, main)]
       const now = JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? project(null, main))
-      if (want.isCoreNew && args.action === 'claim' && !args.handover_from && now.pmId && now.pmId !== self && now.pmId !== args.take_over_from) return text('kept', true)
+      if (want.isCoreNew && args.action === 'claim' && !args.handover_from && now.pmId && now.pmId !== self && ((args as { by_mod?: unknown }).by_mod !== true || now.pmId !== args.take_over_from)) return text('kept', true)
       const next = JSON.stringify({ ...now, pmId: args.action === 'claim' ? (want.isTerminal ? 'claude-code:here' : self) : null, schema: 2, revision: (now.revision ?? 0) + 1 })
       files.set(CORE_FILE, next)
       files.set(FILE, next)
@@ -678,7 +682,7 @@ for (const [place, cwd] of Object.entries(PLACES))
         expect(w.pmOf()).toBe('local_me')
         expect(taken).toContain('這個對話接手當「Acme Storefront」的 PM 了（原本是「規劃週會」這個對話）。')
         expect(w.titles.local_me).toBe(TITLE)
-        expect(w.coreArgs.map(one => [norm(String(one.project)), one.take_over_from])).toEqual([[norm(cwd), 'local_old']])
+        expect(w.coreArgs.map(one => [norm(String(one.project)), one.take_over_from, one.by_mod])).toEqual([[norm(cwd), 'local_old', true]])
         // One project, one file: none for the folder the chat is in.
         expect([...w.files.keys()].filter(path => path.includes('/projects/')).sort()).toEqual([CORE_FILE, FILE].sort())
       })
@@ -763,7 +767,7 @@ test('the tool for another project: its PM is asked about first, and the core is
   expect(w.coreTakes).toEqual([])
   w.state.onAsk = () => {}
   expect(await w.tool(input)).toBe('core')
-  expect([norm(String(w.passedOn[0]!.project)), w.passedOn[0]!.take_over_from]).toEqual([norm(`${OTHER}\\api`), 'claude-code:77'])
+  expect([norm(String(w.passedOn[0]!.project)), w.passedOn[0]!.take_over_from, w.passedOn[0]!.by_mod]).toEqual([norm(`${OTHER}\\api`), 'claude-code:77', true])
   // No PM there: no question, and whoever came since is left alone.
   w.files.set(file, w.project(null, OTHER))
   expect(await w.tool(input)).toBe('core')
@@ -1015,6 +1019,23 @@ test('the board does not open: what is passed on is never an empty sentence', ZH
   const said = await w.pm()
   expect(said).not.toMatch(/轉告使用者：\s*(?:\n|$)/)
   expect(w.pmOf()).toBe('local_me')
+})
+
+test('what the model brings along as if it were the mod is never passed on', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', mains: MAINS })
+  await w.start()
+  const own = { by_mod: true, take_over_from: 'local_old' }
+  expect(await w.tool(own)).toContain(STILL)
+  w.files.set(w.fileOf(DIR, OTHER), w.project('local_old', OTHER))
+  expect(await w.tool({ ...own, project: OTHER })).toContain('「Acme Ledger」的 PM 還是')
+  expect(w.passedOn).toEqual([])
+  // What goes to the core as it is: a status, a hand-over, another project's release.
+  for (const input of [{ action: 'status' }, { handover_from: 'local_old' }, { action: 'release', project: OTHER }]) await w.tool({ ...own, ...input })
+  expect(w.passedOn.map(one => [one.by_mod, one.take_over_from])).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined]])
+  // The app itself fails on the way: still not passed on.
+  w.broken.status = w.broken.app = true
+  await w.tool({ ...own, project: OTHER })
+  expect(w.passedOn.every(one => one.by_mod === undefined && one.take_over_from === undefined)).toBe(true)
 })
 
 for (const lang of LANGS)

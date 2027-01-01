@@ -11,7 +11,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - **In Claude Code too, "Be the PM" is all you say.** In the desktop app the chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A chat you named yourself keeps its name. In a terminal with only the program of Project PM, the chat becomes the PM and nothing opens or is renamed (T-252)
 
 ### Changed
-- When another chat is the PM already, this one takes over only after you agree. In the desktop app, Project PM names that chat and asks you once. In a terminal with only the program, the program refuses, says which tool the PM is in, and tells Claude to ask you first. It used to take over without asking (T-252)
+- When another chat is the PM already, this one takes over only after you agree. In the desktop app, Project PM names that chat and asks you once. In a terminal with only the program, the program refuses, says which tool the PM is in, and tells Claude to ask you first; it cannot see your answer itself. It used to take over without asking (T-252)
 - In Claude Code, with the program of Project PM set up, a chat you open in a subfolder of your project, or in a worktree kept somewhere else, belongs to that project: it sees that project's board and PM, and "Be the PM" there is about that project. The PM's board does not list such chats yet. Work items such a folder kept in a list of its own are not deleted or moved: Project PM says how many there are and which file they are in (T-252)
 - The checks for GitHub that Project PM can add to your project look for known security holes with osv-scanner 2.8.1 instead of 2.7.1 (T-234)
 

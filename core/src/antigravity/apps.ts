@@ -17,7 +17,7 @@ import { ct } from '../messages'
 import { localRealpath, plainLocalPath } from '../localpath'
 import type { ProjectRef } from '../project'
 import { allProjects, loadProject } from '../store'
-import { boardTool as progressOf, roleText } from '../tools'
+import { boardTool as progressOf, refusedFor, roleText } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -52,8 +52,6 @@ function isAsked(input: Json): boolean {
 export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, name: string, input: Json) => Promise<ToolResult | null>; aside: string[]; news?: (ctx: Ctx) => Promise<string> } = { tools: () => [], call: async () => null, aside: [] }): Extension {
   /** The project the chat last named: what a board opened by hand shows first. In memory only. */
   let current: string | null = null
-  /** The PM each chat was last told of, by chat and project: the one that `takeOver: true`, the user's yes, is about (T-252). */
-  const told = new Map<string, string>()
 
   const boardTool = async (ctx: Ctx, input: Json): Promise<Json> => {
     if (!isAsked(input)) return data(400, { error: 'not_asked' })
@@ -93,11 +91,11 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const mine = isClaim ? await ownProject(ctx, path) : null
     const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
     const ref = path ? await projectOf(ctx, { project: path }) : null
-    const seat = `${ctx.actor}\n${ref?.key}`
-    const ran = await own(ctx, mine ? { action: 'status', project: path } : isPm ? { ...input, take_over_from: input.takeOver === true && !from ? told.get(seat) : undefined } : input)
+    // `takeOver: true`, the user's yes, is for the PM this chat's last claim was refused for, and for no other (T-252).
+    const agreed = input.takeOver === true && !from && ref ? refusedFor(ctx, ref) : undefined
+    const ran = await own(ctx, mine ? { action: 'status', project: path } : isPm ? { ...input, take_over_from: agreed, by_mod: undefined } : input)
     // Another chat keeps the role until the user agreed: a question, and no failure (T-230).
     const out = ran.structured.error === 'has_pm' ? { ...ran, isError: false } : ran
-    if (typeof out.structured.pmId === 'string' && out.structured.pmId !== ctx.actor) told.set(seat, out.structured.pmId)
     if (out.structured.error === 'not_git') {
       const [hasGit, isThere] = [(await ctx.run(['git', '--version'], ctx.cwd)) !== null, await isFolder(ctx, path)]
 

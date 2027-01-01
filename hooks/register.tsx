@@ -332,9 +332,9 @@ async function claimAsked($: EngineInterface, e: Parameters<typeof promptAfter>[
   return claimWords($, await claimOrSay($))
 }
 
-/** A call of the pm tool with no PM named to replace. */
+/** A call of the pm tool with no PM named to replace, and nothing in it that only the mod says to the core (`by_mod`). */
 function withoutYes<E>(e: E): E {
-  const { take_over_from: _, ...rest } = e as E & { take_over_from?: unknown }
+  const { take_over_from: _, by_mod: __, ...rest } = e as E & { take_over_from?: unknown; by_mod?: unknown }
 
   return rest as E
 }
@@ -714,7 +714,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: CORE_PM_TOOL }, async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     const isRelease = input.action === 'release'
-    if (input.action !== 'claim' && !isRelease) return next(e)
+    if (input.action !== 'claim' && !isRelease) return next(withoutYes(e))
     if (e.agentId !== undefined) return { deny: t('claim.agent') }
     // The person's yes is asked for here: one the model brings along is never passed on (T-252).
     const asked = withoutYes(e)
@@ -727,7 +727,7 @@ export const register: Register = (on, options) => {
     const may = project ? await claimElsewhere($, self, project) : 'own'
     if (may === 'own') return { result: await claimWords($, await claim($), { isAsked: true }) }
 
-    return 'why' in may ? { result: may.why } : next(may.from ? ({ ...asked, take_over_from: may.from } as typeof e) : asked)
+    return 'why' in may ? { result: may.why } : next(may.from ? ({ ...asked, take_over_from: may.from, by_mod: true } as typeof e) : asked)
   }).catch(async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     // A claim or release that failed here is not the core's to make: it would take over without asking (T-252). Where the

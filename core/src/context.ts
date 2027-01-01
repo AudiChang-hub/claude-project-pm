@@ -19,6 +19,8 @@ export type Ctx = {
   run: Run
   now: () => number
   facts: Facts
+  /** The PM each chat's last claim was refused for, by chat and project (pmTool, T-252); gone with the connection. */
+  refused: Map<string, string>
   /** The folders the MCP client says it works in (roots/list), when it says: they come before `cwd` (3.1). */
   roots?: () => Promise<string[]>
   /** The app this program runs in as its plugin (T-199): what is said of Claude Code is said of that app's chat then. */
@@ -37,7 +39,7 @@ export function newCtx(part: Partial<Ctx> & { actor: string; tool: string }): Ct
   const now = part.now ?? Date.now
   initLang(part.env ?? process.env)
 
-  return { cwd: process.cwd(), env: process.env, facts: newFacts(run, now), ...part, run, now }
+  return { cwd: process.cwd(), env: process.env, facts: newFacts(run, now), refused: new Map(), ...part, run, now }
 }
 
 /**

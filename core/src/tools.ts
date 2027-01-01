@@ -590,14 +590,27 @@ function pmInWords(id: string): string {
 }
 
 /**
+ * The PM this chat's last claim of the project was refused for, which told it to ask the user; undefined where none was
+ * (T-252). No other answer opens the way to taking over, whatever it says of the PM.
+ */
+export function refusedFor(ctx: Ctx, ref: ProjectRef): string | undefined {
+  return ctx.refused.get(seatIn(ctx, ref))
+}
+const seatIn = (ctx: Ctx, ref: ProjectRef) => `${ctx.actor}\n${ref.key}`
+
+/**
  * `pm`. A claim replaces another PM only where it names that one (`take_over_from`, or the PM's own hand-over): the
- * store sees to it (changeProject), for every caller alike (T-252). Else the answer says who the PM is, and to ask.
+ * store sees to it (changeProject), for every caller alike (T-252). Else the answer says who the PM is, and to ask; only
+ * after that answer does the name count. Whether the user was then asked, no text can prove.
+ * `by_mod`, in no description: the desktop mod, which asks the person itself (hooks/actions.ts askForRole) and takes this
+ * argument out of the model's own calls. Its first claim counts, and it is told the PM's id.
  */
 export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
   const ref = await projectOf(ctx, input)
   if (!ref) return notGit(ctx, input)
+  const isMod = input.by_mod === true
   try {
     if (action === 'claim') {
       // A PM's own hand-over (T-48): only the session the old PM started takes over from it, and only while it is the PM.
@@ -606,7 +619,11 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
         const refusal = await handoverRefusal(ctx, ref, from)
         if (refusal) return { text: refusal, structured: { error: 'handover_refused' } }
       }
-      const done = await changeProject(ref, project => ({ project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }), ctx.env, { pmFrom: from || str(input.take_over_from)?.trim() })
+      const named = str(input.take_over_from)?.trim()
+      const agreed = isMod || named === refusedFor(ctx, ref) ? named : undefined
+      const done = await changeProject(ref, project => ({ project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }), ctx.env, { pmFrom: from || agreed })
+      // A yes is for once.
+      ctx.refused.delete(seatIn(ctx, ref))
       const before = done!.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
       // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
@@ -624,13 +641,16 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<
     const project = await loadProject(ref, ctx.env)
     const url = ctx.app ? null : await boardUrl(ctx, ref)
     const open = project.ledger.filter(i => i.status === 'open').length
+    // Another PM's id is of no use to the model, which would only take it for the name that a claim wants (T-252).
+    const pm = !project.pmId ? ct('pm.nobody') : isMod || ctx.app || project.pmId === ctx.actor ? project.pmId : pmInWords(project.pmId)
 
     return {
-      text: ct('pm.status', { project: ref.name, path: ref.path, pm: project.pmId ?? ct('pm.nobody'), open, total: project.ledger.length, url: ctx.app ? ct('antigravity.board') : (url ?? (await howToOpen(ctx, ref))) }),
+      text: ct('pm.status', { project: ref.name, path: ref.path, pm, open, total: project.ledger.length, url: ctx.app ? ct('antigravity.board') : (url ?? (await howToOpen(ctx, ref))) }),
       structured: { project: ref.name, path: ref.path, pmId: project.pmId, open, total: project.ledger.length, boardUrl: url },
     }
   } catch (err) {
     // An error, and no answer like the others: a mod before 1.17.0 takes those for a claim that was made.
+    if (err instanceof PmKeptError && action === 'claim') ctx.refused.set(seatIn(ctx, ref), err.pmId)
     if (err instanceof PmKeptError) return { text: ct('pm.hasPm', { project: ref.name, pm: pmInWords(err.pmId), id: err.pmId }), structured: { error: 'has_pm', pmId: err.pmId, project: ref.name }, isError: true }
 
     return failed(err)

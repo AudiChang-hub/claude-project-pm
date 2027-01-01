@@ -168,6 +168,42 @@ for (const lang of LANGS)
       assert.ok(!JSON.stringify(await session.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).includes('take_over_from'))
     })
 
+    test('takeOver counts only after this chat\'s own claim was refused, for this project and this PM (T-252)', async () => {
+      const other = join(w.root, 'acme-other')
+      mkdirSync(other)
+      git(other, 'init')
+      const call = await start()
+      for (const folder of [w.repo, other]) await call(chat(A), 'pm', { action: 'claim' }, folder)
+      await call(chat(A), 'ledger', { action: 'add', text: 'Add the Acme coupon field' })
+      const taking = { action: 'claim', takeOver: true }
+      const isAsked = (out: Answer) => assert.match(out.content[0]!.text, lang === 'en' ? /Ask once/ : /問一次使用者/)
+      // Nothing but a refused claim says that the user was to be asked.
+      for (const [name, args] of [['pm', { action: 'status' }], ['pm', { action: 'release' }], ['pm', { action: 'status', takeOver: true, by_mod: true }], ['board', {}], ['ledger', { action: 'list' }], ['ledger', QA], ['report', { status: 'done', summary: 'x' }]] as const) {
+        const now = await start()
+        const said = await now(chat(B), name, args)
+        assert.ok(!/takeOver/.test(said.content[0]!.text), said.content[0]!.text)
+        isAsked(await now(chat(B), 'pm', { ...taking, by_mod: true, take_over_from: `antigravity-client:${A}` }))
+        assert.equal((await kept()).pmId, `antigravity-client:${A}`, name)
+      }
+      // Another project's refusal, a third chat's, and a subagent's are not this one's.
+      await call(chat(B), 'pm', { action: 'claim' }, other)
+      await call(chat('cccccccc-0000-4000-8000-000000000003'), 'pm', { action: 'claim' })
+      await call(subagent(SUB, B), 'pm', { action: 'claim' })
+      isAsked(await call(chat(B), 'pm', taking))
+      assert.equal((await kept()).pmId, `antigravity-client:${A}`)
+      // The app was opened again in between: asked once more.
+      const again = await start()
+      isAsked(await again(chat(B), 'pm', taking))
+      // A status in between takes the user's yes away from nobody.
+      await again(chat(B), 'pm', { action: 'status' })
+      await again(chat(B), 'pm', taking)
+      assert.equal((await kept()).pmId, `antigravity-client:${B}`)
+      // Taken back since: the old yes is used up.
+      for (const args of [{ action: 'claim' }, taking]) await again(chat(A), 'pm', args)
+      isAsked(await again(chat(B), 'pm', taking))
+      assert.equal((await kept()).pmId, `antigravity-client:${A}`)
+    })
+
     test('claiming brings the board: the tool carries the page, and says which project it is for', async () => {
       const call = await start()
       const claimed = await call(chat(A), 'pm', { action: 'claim' })
@@ -264,7 +300,7 @@ for (const lang of LANGS)
       assert.equal((await kept()).pmId, `antigravity-client:${B}`)
       const desk = new McpSession({ cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang, CLAUDE_CODE_SESSION_ID: 'acme-session-1' }, run: hostWith() })
       await desk.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } })
-      await desk.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', take_over_from: `antigravity-client:${B}` } } })
+      for (const named of [{}, { take_over_from: `antigravity-client:${B}` }]) await desk.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', ...named } } })
       setLang(lang)
       for (const args of [{ action: 'status' }, { action: 'claim' }, { action: 'claim', takeOver: true }]) {
         const told = (await call(chat(A), 'pm', args)).content[0]!.text
@@ -397,7 +433,7 @@ test('a client that is not the plugin: what it says of a chat changes nothing', 
       const env = { ...w.env, CLAUDE_CODE_SESSION_ID: 'acme-session-1' }
       const session = new McpSession({ cwd: w.repo, env, run: hostWith() })
       await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name } } })
-      await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', take_over_from }, _meta: subagent(SUB, A) } })
+      for (const named of [{}, { take_over_from }]) await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', ...named }, _meta: subagent(SUB, A) } })
       const { pmId } = await loadProject(projectRefOf(w.repo), w.env)
       assert.match(pmId!, name === 'claude-code' ? /^claude-code:acme-session-1$/ : new RegExp(`^${name}:[0-9a-f]{8}$`))
     }

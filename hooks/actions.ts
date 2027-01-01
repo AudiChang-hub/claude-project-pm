@@ -2167,11 +2167,12 @@ type Seat = { pmId: string | null; path: string }
 /**
  * Whose PM a claim of `project` would be about, and who that is, in the core's own words (`pm status`, T-252): the same
  * path goes to the same program as the claim will, so nothing here works the project out a second time. A core of any
- * version answers it. `refused`: it would not say, in its words; null where it does not answer.
+ * version answers it; `by_mod` has this one say the PM's id, which it tells no model. `refused`: it would not say, in
+ * its words; null where it does not answer.
  */
 async function seatOf($: EngineInterface, project: string): Promise<Seat | { refused: string } | null> {
   try {
-    const said = await callCore($, 'pm', { action: 'status', project })
+    const said = await callCore($, 'pm', { action: 'status', project, by_mod: true })
     // Greedy: the last such lines are the answer's own, whatever the folder is called.
     const found = /^[^"「]*["「]([\s\S]*)[)）]\nPM(?:: |：)(.+)\n(?:Work items|工作項目)/.exec(said)
     const path = found && pathIn(found[1]!)
@@ -2204,14 +2205,14 @@ async function folderHere($: EngineInterface): Promise<string> {
  * Writes the project's PM through the core (`pm claim`, `pm release`), which locks the file and writes both copies;
  * null when the core is not there or did not answer, and the mod writes its own copy instead, which the core reads
  * (E1). Afterwards the project is read again. `refused`: the core answered, and would not, in its words: the mod then
- * writes nothing of its own either (T-113). `from`: the PM a claim may replace, as the person agreed (T-252). `as`: what
- * the core calls this chat, where its answer says so.
+ * writes nothing of its own either (T-113). `from`: the PM a claim may replace, as the person agreed (T-252); `by_mod`
+ * tells the core that they were asked here. `as`: what the core calls this chat, where its answer says so.
  */
 async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 'release', { handoverFrom, from }: { handoverFrom?: string; from?: string | null } = {}): Promise<{ project: ProjectFile; as?: string } | { refused: string } | null> {
   if (!(await usesCore($))) return null
   let said: string
   try {
-    said = await callCore($, 'pm', { action, project: await folderHere($), ...(handoverFrom ? { handover_from: handoverFrom } : from ? { take_over_from: from } : {}) })
+    said = await callCore($, 'pm', { action, project: await folderHere($), ...(handoverFrom ? { handover_from: handoverFrom } : from ? { take_over_from: from, by_mod: true } : {}) })
   } catch (err) {
     $.ui.log(`project-pm: ${reason(err)}`)
 
