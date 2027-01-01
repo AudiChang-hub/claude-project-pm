@@ -64,7 +64,7 @@ import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
 import { getLang, resolveLang, setLang, systemLocale, t } from './messages'
 import { reloadIfUpdated } from './update'
-import { autoUpdateRound, changeAutoUpdate, isGotByItself, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
+import { autoUpdateRound, turnEnded, changeAutoUpdate, isGotByItself, isAutoUpdateOn, isStillOn, setAutoUpdate } from './autoupdate'
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
 import { takeOverNotice, unsay } from './notice'
 import { isNewYearNowOn, isNewYearOn, setNewYear } from './newyearswitch'
@@ -551,6 +551,8 @@ export const register: Register = (on, options) => {
         // stays: steps lost before it hold nothing any more (modStepsLost, T-134).
         ...((t.reportAt ?? 0) > t.turnAt ? {} : { report: undefined }),
       }))
+      // An update that waited for this turn (T-257), not waited for: it takes a while.
+      void turnEnded($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`))
       // The title is often given after the first turn.
       if (getMine() && !getMine()?.title) {
         try {

@@ -1,5 +1,5 @@
 // Automatic updates of the core (T-125, hooks/autoupdate.ts): off by default and then nothing runs; on, an older core's
-// project is updated in the background while it is idle, once, and the person is told or asked. The desktop app, the
+// project is updated in the background as this chat's turn ends, once, and the person is told or asked. The desktop app, the
 // disk, GitHub and the core's program are stood in for from memory; what the program itself does is core/test/update.spec.ts.
 import { expect, mock, test as kitTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
@@ -63,6 +63,8 @@ type World = {
   curl?: (url: string) => Promise<string>
   /** The `autoUpdate` row of `/config` as another window left it; undefined: the engine does not list it. */
   option?: boolean
+  /** Done each time the list of chats is asked for. */
+  onList?: () => void
   /** How many times a program was read, to be checked (T-138): in the tests it is one piece. */
   reads: number
   /** The hooks folder git says it uses (T-143); null or left out: git gives no answer. What it was asked is in `gits`. */
@@ -79,6 +81,21 @@ type World = {
   isExecutable?: boolean
 }
 
+const OWN_TRACK = `${DIR}/sessions/local_pm.json`
+/** This chat in a turn that goes on for as long as the list has it so: what an update waits for (T-257). */
+const inTurn = () => [row('local_pm', { isRunning: true })]
+const GOES_ON = NOW + 365 * 24 * HOUR
+/** This chat's own record, with such a turn in it or taken out again; one the mod noted itself stays. */
+function ownTrack(w: World): string | undefined {
+  const text = w.files.get(OWN_TRACK)
+  const isOn = w.sessions.some(one => one.sessionId === 'local_pm' && one.isRunning)
+  if (isOn) return JSON.stringify({ ...JSON.parse(text ?? track('local_pm')), turnStartedAt: GOES_ON })
+  if (!text?.includes(String(GOES_ON))) return text
+  const { turnStartedAt: _, ...rest } = JSON.parse(text)
+
+  return JSON.stringify(rest)
+}
+
 function world(on: On, given: Partial<World> = {}): World {
   const w: World = { files: new Map(), store: new Map(), sessions: [row('local_a')], isAppAway: false, isPaneAway: false, net: 'fine', answers: [{ state: 'updated' }], curls: [], fetched: [], heads: 0, runs: [], toasts: [], saved: [], isConfigShut: false, reads: 0, gits: [], mtimes: new Map(), looks: [], links: [], ...given }
   const { files, store } = w
@@ -88,6 +105,7 @@ function world(on: On, given: Partial<World> = {}): World {
   mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows', ...(w.config ? { CLAUDE_CONFIG_DIR: w.config } : {}) })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.start', ($, e) => ({ text: e.text, turnId: e.turnId }) as never)
+  on('turn.complete', () => ({ text: '' }))
   on('session.cwd', () => ({ value: PROJECT }))
   on('session.id', () => ({ value: 'transcript-local_pm' }))
   on('session.info', () => ({ value: { platform: 'windows' as const, isHosted: false, transcriptPath: '' } }))
@@ -134,7 +152,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('fs.read', ($, e) => {
     w.looks.push(e.path)
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
-    const text = files.get(norm(e.path))
+    const text = norm(e.path) === OWN_TRACK ? ownTrack(w) : files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     const { as, offset = 0, length = text.length } = e as { as?: string; offset?: number; length?: number }
     if (as === 'bytes') w.reads++
@@ -213,6 +231,7 @@ function world(on: On, given: Partial<World> = {}): World {
     const text = (said: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: said }], isError } })
     if (e.server === 'project-pm') return text('not connected', true)
     if (e.tool === 'get_session') return text(JSON.stringify({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT }))
+    if (e.tool === 'list_sessions') w.onList?.()
     if (e.tool === 'list_sessions') return w.isAppAway ? text('not connected', true) : text(JSON.stringify(w.sessions))
     if (e.tool === 'list_events') return text('[assistant] Done.\n[result] done (success), 1 turns')
 
@@ -256,12 +275,11 @@ for (const lang of ['zh-TW', 'en'] as const) {
         checksum: /^The downloaded file doesn’t match the published one/,
         offline: /^Can’t reach GitHub/,
         download: /^The download didn’t finish/,
-        waiting: /^The new version is downloaded and checked\. It is applied once this project is idle/,
-        atWork: '“Checkout page” is still at work, or has only just finished',
-        self: 'This session is still at work, or has only just finished',
-        unsure: /^There is no telling whether anyone is at work \(.+\)$/,
+        waiting: /^The new version is downloaded and checked\. It is applied by itself as soon as this chat ends its turn, with nothing to press/,
+        held: /^The new version is downloaded and checked, but it cannot be applied yet, for the reason below/,
+        unsure: /^A chat’s record cannot be read \(.+\), so nothing is updated yet$/,
         ask: /^This update stopped to ask you first/,
-        stopped: 'This version is not tried again by itself. Press Update to try once more.',
+        stopped: 'This version is not tried again by itself. Press Update below to try once more.',
         again: /^It is tried again in about \d+ h/,
         toastAsk: /needs your OK to update to v1\.2\.0/,
         // The switch says how it stands (T-179), no longer what a press does: off where it can be turned on.
@@ -278,12 +296,11 @@ for (const lang of ['zh-TW', 'en'] as const) {
         checksum: /^下載的檔案和發布時的不一樣/,
         offline: /^連不上 GitHub/,
         download: /^下載沒有完成/,
-        waiting: /^新版已下載並核對好，等這個專案閒置就會自動更新/,
-        atWork: '「Checkout page」還在工作，或剛剛才結束',
-        self: '這個 Session 還在工作，或剛剛才結束',
-        unsure: /^看不出有沒有人在工作（.+）$/,
+        waiting: /^新版已下載並核對好。等這個對話做完這一輪，就會自動更新，不用按任何東西/,
+        held: /^新版已下載並核對好，但是現在還不能更新，原因寫在下面/,
+        unsure: /^有一份對話紀錄讀不到（.+），所以先不更新$/,
         ask: /^這次更新先停下來問你/,
-        stopped: '這一版不會再自動嘗試。要再試的話，請按「更新」。',
+        stopped: '這一版不會再自動嘗試。要再試一次的話，請按下面的「更新」。',
         again: /^大約 \d+ 小時後會自動再試/,
         toastAsk: /要更新到 v1\.2\.0，需要你先同意/,
         on: '自動更新：關',
@@ -372,31 +389,59 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  test('on, it waits while a session of the project is at work, says which, and applies once it is idle', true, async ($, on) => {
+  const ended = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never
+
+  test('on, a day of agents, other chats and turns with seconds between them: it is applied as the first turn since ends', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { sessions: [row('local_a', { isRunning: true }), row('local_b', { title: 'Blog', cwd: 'C:\\Users\\dev\\Projects\\Acme Blog', isRunning: true })] })
+    const agents = [{ id: 'a1', description: 'Acme', item: null, type: 'x', isolated: false, state: 'running', startedAt: NOW }]
+    const w = world(on, { sessions: [row('local_a', { isRunning: true }), row('local_b', { isRunning: true })] })
+    w.files.set(OWN_TRACK, track('local_pm', { agents, background: [{ id: 'b1', label: 'Acme tests', at: NOW }] }))
+    w.files.set(`${DIR}/sessions/local_a.json`, track('local_a', { agents }))
     await $.session.start(START)
+    await $.turn.start({ turnId: 'turn-0' } as never)
     const ui = await paneOf($)
-    await pass(clock, 6 * MINUTE)
-    // Downloaded meanwhile, once.
+    // Downloaded meanwhile, once; in the turn nothing is run, and the card says what it waits for.
+    await pass(clock, 4 * MINUTE)
     expect([w.curls.length, w.runs.length]).toEqual([1, 0])
     expect(await ui.find({ type: 'Text', text: words.waiting })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: words.atWork })).toBeDefined()
-    // Just finished: the next turn may be about to start.
-    w.sessions = [row('local_a', { lastActivityAt: new Date(NOW + 6 * MINUTE).toISOString() })]
-    await pass(clock, MINUTE)
-    expect(w.runs.length).toBe(0)
-    await pass(clock, 3 * MINUTE)
-    expect([w.curls.length, updates(w)]).toEqual([1, 1])
+    await $.turn.complete(ended)
+    // The next one begins at once, before anything could be looked at.
+    await $.turn.start({ turnId: 'turn-1' } as never)
+    await clock.advance(1_000)
+    expect([w.curls.length, updates(w), w.toasts]).toEqual([1, 1, [words.done]])
+    // The rest of the day: once.
+    for (let turn = 2; turn < 6; turn++) {
+      await pass(clock, 2 * MINUTE)
+      await $.turn.complete(ended)
+      await clock.advance(2_000)
+      await $.turn.start({ turnId: `turn-${turn}` } as never)
+    }
+    expect(updates(w)).toBe(1)
+    await ui.unmount()
+  })
+
+  test('on, a turn that ended while it was still downloaded does not count: it is applied as the one that goes on by then ends', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let isThere = () => {}
+    const w = world(on, { curl: () => new Promise(done => (isThere = () => done('200 '))) })
+    await $.session.start(START)
+    await $.turn.start({ turnId: 'turn-0' } as never)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    await $.turn.complete(ended)
+    await $.turn.start({ turnId: 'turn-1' } as never)
+    isThere()
+    await pass(clock, 6 * MINUTE)
+    expect([w.curls.length, updates(w)]).toEqual([1, 0])
+    await $.turn.complete(ended)
+    await clock.advance(1_000)
+    expect(updates(w)).toBe(1)
     await ui.unmount()
   })
 
   const stands: [string, (w: World) => void, string | RegExp][] = [
-    ['another session has a background command going', w => w.files.set(`${DIR}/sessions/local_a.json`, track('local_a', { background: [{ id: 'b1', label: 'Acme tests', at: NOW }] })), words.atWork],
-    ['another session has an agent going', w => w.files.set(`${DIR}/sessions/local_a.json`, track('local_a', { agents: [{ id: 'a1', description: 'Acme', item: null, type: 'x', isolated: false, state: 'running', startedAt: NOW }] })), words.atWork],
     ['a session\'s record cannot be read', w => w.files.set(`${DIR}/sessions/local_a.json`, '{"id":"local_a","ba'), words.unsure],
-    ['the app does not say who is at work', w => void (w.isAppAway = true), words.unsure],
-    ['a session\'s last activity is not known', w => void (w.sessions = [row('local_a', { lastActivityAt: '' })]), words.atWork],
+    ['a record of the core\'s cannot be read', w => w.files.set('C:/home/.project-pm/actors/claude-code%3Aacme2.json', '{ cut off'), words.unsure],
   ]
   for (const [what, make, line] of stands) {
     test(`on, it does not apply where ${what}`, true, async ($, on) => {
@@ -409,8 +454,61 @@ for (const lang of ['zh-TW', 'en'] as const) {
       make(w)
       await pass(clock, 6 * MINUTE)
       expect(w.runs).toEqual([])
-      expect(await ui.find({ type: 'Text', text: line })).toBeDefined()
+      for (const text of [line, words.held]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
       await ui.unmount()
+    })
+  }
+
+  for (const [what, make] of [
+    ['the app does not say who is at work', w => void (w.isAppAway = true)],
+    ['a session\'s last activity is not known', w => void (w.sessions = [row('local_a', { lastActivityAt: '' })])],
+  ] as [string, (w: World) => void][]) {
+    test(`on, it is applied all the same where ${what}: nobody else is waited for`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on)
+      await $.session.start(START)
+      await clock.advance(400)
+      make(w)
+      await pass(clock, 6 * MINUTE)
+      expect(updates(w)).toBe(1)
+    })
+  }
+
+  // Once, no words are in it. `seen`: that the call was made at all, so that a name the mod no longer uses shows.
+  for (const kind of isEn ? (['fs.exists', 'fs.read', 'fs.write', 'fs.stat', 'fs.list', 'process.run', 'mcp.call', 'store.get', 'store.set', 'session.info', 'ui.toast'] as const) : []) {
+    test(`on, ${kind} failing once as the turn ends never leaves it stuck: it is applied, then or at the next try, and once`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      let isArmed = false
+      let seen = false
+      const shaky = ((name: string, ...rest: unknown[]) => {
+        const answer = rest.pop() as (...given: unknown[]) => unknown
+        const once = (...given: unknown[]) => {
+          if (!isArmed) return answer(...given)
+          isArmed = false
+          seen = true
+          throw new Error('EIO: acme')
+        }
+        return (on as unknown as (...given: unknown[]) => unknown)(name, ...rest, name === kind ? once : answer)
+      }) as unknown as On
+      const w = world(shaky)
+      await $.session.start(START)
+      await $.turn.start({ turnId: 'turn-0' } as never)
+      await pass(clock, 4 * MINUTE)
+      expect(updates(w)).toBe(0)
+      isArmed = true
+      await $.turn.complete(ended)
+      await $.turn.start({ turnId: 'turn-1' } as never)
+      await pass(clock, 6 * MINUTE)
+      const record = w.store.get(`autoUpdate:${KEY}`) as { nextAt?: number } | undefined
+      if (!updates(w)) {
+        // Put off, as the card says: its time comes, and a turn ends.
+        expect(record?.nextAt).toBeGreaterThan(NOW)
+        w.store.set(`autoUpdate:${KEY}`, { ...record, nextAt: 0 })
+        await pass(clock, 4 * MINUTE)
+        await $.turn.complete(ended)
+        await pass(clock, 2 * MINUTE)
+      }
+      expect([seen, updates(w)]).toEqual([true, 1])
     })
   }
 
@@ -422,7 +520,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await $.turn.start({ turnId: 'turn-1' } as never)
     await pass(clock, 6 * MINUTE)
     expect(w.runs).toEqual([])
-    expect(await ui.find({ type: 'Text', text: words.self })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: words.waiting })).toBeDefined()
     await ui.unmount()
   })
 
@@ -483,7 +581,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  test('on, a terminal session the core sees at work holds it up without counting as a try', true, async ($, on) => {
+  test('on, a core that says it cannot be done now holds it up without counting as a try', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on, { answers: [{ state: 'busy', lines: ['Acme terminal is at work'] }, { state: 'busy', lines: ['Acme terminal is at work'] }, { state: 'updated' }] })
     await $.session.start(START)
@@ -518,7 +616,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   for (const answer of [{ state: 'ask', lines: ['Acme: the MCP server was changed'] }, { state: 'failed', lines: ['Acme: put back'] }]) {
     test(`on, a card the person hid is there again when a toast points to it (${answer.state})`, true, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      const w = world(on, { answers: [answer], sessions: [row('local_a', { isRunning: true })] })
+      const w = world(on, { answers: [answer], sessions: inTurn() })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, MINUTE)
@@ -635,7 +733,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const clock = mock.clock(on, { now: NOW })
       const w = world(on, {
         option: when !== 'before the download',
-        sessions: [row('local_a', { isRunning: true })],
+        sessions: inTurn(),
         curl: async () => {
           if (when === 'during the download' && w.curls.length === 1) w.option = false
 
@@ -659,6 +757,80 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await ui.unmount()
     })
   }
+
+  // ── What the acceptance of T-257 found ──
+
+  const passing = isEn ? /^The new version is downloaded and checked, but .+ Once that is over, it is applied by itself, with nothing to press\.$/ : /^新版已下載並核對好，但是.+等它結束後就會自動更新，不用按任何東西。$/
+  const seenTo = isEn ? /Once that is seen to/ : /處理好之後/
+  const otherWindow = isEn ? /^Another window is setting up, updating or removing Project PM right now, so nothing was touched\.$/ : /^另一個視窗正在設定、更新或移除 Project PM，這次先不動任何東西。$/
+  const isOnCard = async (ui: Awaited<ReturnType<typeof paneOf>>, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+  /** The core says that it cannot do it now, by what ends by itself. */
+  const isLater = (lines: string[], notes: string[]) => (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'update' ? JSON.stringify({ state: 'busy', lines, notes, isLocked: true }) : '' })
+
+  for (const how of ['in another window', 'here']) {
+    test(`T-257: off ${how} and on again in a later turn, it waits for that turn to end, as its card says`, true, async ($, on) => {
+      const clock = mock.clock(on, { now: NOW })
+      const w = world(on, { option: true, sessions: inTurn() })
+      await $.session.start(START)
+      const ui = await paneOf($)
+      const turn = async (isOn: boolean) => (how === 'here' ? void (await $.command.run({ command: 'pm', args: `auto-update ${isOn ? 'on' : 'off'}` } as never)) : void (w.option = isOn))
+      await pass(clock, MINUTE)
+      await turn(false)
+      await $.turn.complete(ended)
+      await pass(clock, MINUTE)
+      await turn(true)
+      await pass(clock, 12 * MINUTE)
+      expect([updates(w), await isOnCard(ui, words.waiting)]).toEqual([0, true])
+      w.sessions = [row('local_a')]
+      await $.turn.complete(ended)
+      await pass(clock, MINUTE)
+      expect(updates(w)).toBe(1)
+      await ui.unmount()
+    })
+  }
+
+  test('T-257: a push that holds the core up is no try and no news: every few minutes for an hour, then once an hour', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, core: isLater(['Acme: a push is running'], ['Acme: wait for it']) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 4 * MINUTE)
+    expect(updates(w)).toBe(2)
+    expect([await isOnCard(ui, passing), await isOnCard(ui, 'Acme: a push is running'), await isOnCard(ui, 'Acme: wait for it'), await isOnCard(ui, seenTo), w.toasts]).toEqual([true, true, true, false, []])
+    await pass(clock, HOUR)
+    const inFirstHour = updates(w)
+    await pass(clock, 6 * HOUR)
+    const later = updates(w) - inFirstHour
+    expect([inFirstHour >= 10 && inFirstHour <= 15, later >= 4 && later <= 6, w.toasts]).toEqual([true, true, []])
+    w.core = undefined
+    await pass(clock, HOUR + 6 * MINUTE)
+    expect([updates(w) - inFirstHour - later, w.toasts.length]).toEqual([1, 1])
+    await ui.unmount()
+  })
+
+  test('T-257: another window at the setup is waited for, and nobody is told to press or to see to it', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, core: isLater(['Acme: wait, then try again'], []) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, 2 * MINUTE)
+    expect([await isOnCard(ui, passing), await isOnCard(ui, otherWindow), await isOnCard(ui, 'Acme: wait, then try again'), await isOnCard(ui, seenTo)]).toEqual([true, true, false, false])
+    await ui.unmount()
+  })
+
+  test('T-257: a program changed while the last look before it runs goes on is not run', true, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { option: true, sessions: inTurn() })
+    await $.session.start(START)
+    await pass(clock, MINUTE)
+    expect(w.files.get(OWN)).toBe(PROGRAM)
+    // Changed as the list of chats is asked for, which is after the program was looked for and before it is run.
+    w.onList = () => void w.files.set(OWN, `X${PROGRAM.slice(1)}`)
+    w.sessions = [row('local_a')]
+    await $.turn.complete(ended)
+    await pass(clock, MINUTE)
+    expect([updates(w), w.files.get(OWN) === PROGRAM]).toEqual([0, false])
+  })
 
   test('T-174: turned off in another window as the download begins: it is not gone on with', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
@@ -1159,7 +1331,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const clock = mock.clock(on, { now: NOW })
       const removed = JSON.stringify({ ...olderLog, entries: [] })
       const w = world(on, {
-        sessions: [row('local_a', { isRunning: true })],
+        sessions: inTurn(),
         core: argv => {
           if (argv[0] !== 'update') return { exitCode: 0, stdout: JSON.stringify({ changes: ['Acme change'], notes: [] }) }
           w.files.set(LOG, removed)
@@ -1266,7 +1438,6 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const [newMcp, newHook] = newerLog.entries as [object, object]
   /** An install log as init writes it: each entry with its time. */
   const logAt = (...entries: [object, number][]) => JSON.stringify({ version: '1.2.0', entries: entries.map(([one, at]) => ({ ...one, at })) })
-  const busyOne = () => [row('local_a', { isRunning: true })]
   const [WHY, SAVED] = ['Acme: claude mcp list does not show project-pm', 'Acme: not put back; what it held is in backups/abc']
   const said = (value: object, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value) })
 
@@ -1294,7 +1465,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   again('where a press of Update worked and the project is older by the log all the same, no automatic one is begun', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { sessions: busyOne(), core: () => said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] }) })
+    const w = world(on, { sessions: inTurn(), core: () => said({ state: 'updated', from: '1.1.0', version: '1.2.0', lines: [], notes: [] }) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
@@ -1356,7 +1527,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const clock = mock.clock(on, { now: NOW })
       let answer: { exitCode: number; stdout: string } = said({ state, lines: ['Acme news'], notes: [] }, state === 'ask' ? 0 : 1)
       // The press finds nothing to ask, and someone at work: init is run, and fails.
-      const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : w.sessions[0]!.isRunning ? said({ state: 'busy', lines: ['Acme terminal'], notes: [] }) : answer) })
+      const w = world(on, { sessions: inTurn(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : w.sessions[0]!.isRunning ? said({ state: 'busy', lines: ['Acme terminal'], notes: [] }) : answer) })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, 6 * MINUTE)
@@ -1413,7 +1584,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   for (const isBySelf of [false, true]) {
     again(`another window's update is said to be automatic only where it was: ${isBySelf ? 'it was' : 'a press there, or init in a terminal'}`, true, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      const w = world(on, { sessions: busyOne() })
+      const w = world(on, { sessions: inTurn() })
       await $.session.start(START)
       const ui = await paneOf($)
       await pass(clock, 6 * MINUTE)
@@ -1437,30 +1608,33 @@ for (const lang of ['zh-TW', 'en'] as const) {
     w.mtimes.set(file, at)
   }
   const busy = { state: 'busy', lines: ['Acme terminal is at work'] }
-  const atWorkInTerminal = isEn ? '“Acme terminal” is still at work, or has only just finished' : '「Acme terminal」還在工作，或剛剛才結束'
 
-  after('an hour of work in a terminal starts the core not once, and reads its program not once more; once it is idle the program is checked again and applied within minutes', async ($, on) => {
+  after('a session at work in a terminal, or one that left an agent or a command running there, holds nothing up', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { answers: [busy] })
+    const w = world(on)
     terminal(w, NOW, { state: 'running', promptAt: NOW })
+    terminal(w, NOW, { state: 'idle', turnAt: NOW, agents: [{ id: 'a1', state: 'running', startedAt: NOW }], background: [{ id: 'b1', label: 'Acme tests', at: NOW }] }, 'claude-code:acme2')
+    await $.session.start(START)
+    await pass(clock, 2 * MINUTE)
+    expect([updates(w), w.toasts.length]).toEqual([1, 1])
+  })
+
+  after('an hour of a turn that goes on starts the core not once, and reads its program not once more', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: inTurn() })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 2 * MINUTE)
     const { reads } = w
     await pass(clock, HOUR)
     expect([updates(w), w.reads - reads, w.curls.length]).toEqual([0, 0, 1])
-    expect(await isShown(ui, atWorkInTerminal)).toBe(true)
-    w.answers = [{ state: 'updated' }]
-    terminal(w, NOW + 62 * MINUTE, { state: 'idle', turnAt: NOW + 62 * MINUTE })
+    w.sessions = [row('local_a')]
     await pass(clock, MINUTE)
-    // Only just finished: the next turn may be about to start.
-    expect(updates(w)).toBe(0)
-    await pass(clock, 3 * MINUTE)
     expect([updates(w), w.reads - reads, w.toasts.length]).toEqual([1, 1, 1])
     await ui.unmount()
   })
 
-  after('where the core alone sees someone at work, it is asked again after a minute, then every five; once it is idle the update is applied within minutes', async ($, on) => {
+  after('where the core says that it cannot be done now, it is asked again after a minute, then every five; once it can the update is applied within minutes', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on, { answers: [busy] })
     await $.session.start(START)
@@ -1477,25 +1651,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await ui.unmount()
   })
 
-  for (const [what, extra, isHeld] of [
-    ['has an agent going', { state: 'idle', turnAt: NOW - HOUR, agents: [{ id: 'a1', state: 'running', startedAt: NOW - MINUTE }] }, true],
-    ['has a background command going', { state: 'idle', turnAt: NOW - HOUR, background: [{ id: 'b1', label: 'Acme tests', at: NOW - MINUTE }] }, true],
-    ['names its folder alone', { projectKey: undefined, state: 'running', promptAt: NOW }, true],
-    ['is idle', { state: 'idle', turnAt: NOW - HOUR, lastSeenAt: NOW }, false],
-    ['is of another project', { projectKey: 'c:/projects/acme-blog', state: 'running', promptAt: NOW }, false],
-    ['has given no sign for a day', { state: 'running', promptAt: NOW - 25 * HOUR, lastSeenAt: NOW - 25 * HOUR }, false],
-  ] as const) {
-    after(`a session in a terminal that ${what} ${isHeld ? 'holds the update up without a start of the core' : 'holds nothing up'}`, async ($, on) => {
-      const clock = mock.clock(on, { now: NOW })
-      const w = world(on)
-      terminal(w, NOW, extra)
-      await $.session.start(START)
-      await pass(clock, 6 * MINUTE)
-      expect(updates(w)).toBe(isHeld ? 0 : 1)
-    })
-  }
-
-  after('someone at work in a terminal beside a record of the core\'s that cannot be read: both are on the card, and what to do', async ($, on) => {
+  after('someone at work in a terminal beside a record of the core\'s that cannot be read: the record is on the card, and what to do', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const w = world(on)
     terminal(w, NOW, { state: 'running', promptAt: NOW })
@@ -1504,7 +1660,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     const ui = await paneOf($)
     await pass(clock, 3 * MINUTE)
     expect(updates(w)).toBe(0)
-    for (const text of [atWorkInTerminal, /actors\/claude-code%3Aacme2\.json/, third.how]) expect(await isShown(ui, text)).toBe(true)
+    for (const text of [/actors\/claude-code%3Aacme2\.json/, third.how]) expect(await isShown(ui, text)).toBe(true)
     await ui.unmount()
   })
 
@@ -1560,7 +1716,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       const [oldMcp, oldHook] = olderLog.entries as [object, object]
       let at = NOW
       const w = world(on, {
-        sessions: how === 'by a press' ? busyOne() : [row('local_a')],
+        sessions: how === 'by a press' ? inTurn() : [row('local_a')],
         core: argv => {
           w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
 
@@ -1726,7 +1882,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   asking('a press asked first: the automatic update that finds the same asks nothing twice; what it finds besides is told, in its place', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     let lines = [MCP_CHANGED]
-    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said({ ...question, lines }) : done(w)) })
+    const w = world(on, { sessions: inTurn(), core: argv => (argv[0] === 'update' ? said({ ...question, lines }) : done(w)) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
@@ -1745,7 +1901,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   asking('someone at work does not hold up what the person pressed: with nothing to ask, it is made at once', false, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said(busy) : done(w)) })
+    const w = world(on, { sessions: inTurn(), core: argv => (argv[0] === 'update' ? said(busy) : done(w)) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, MINUTE)
@@ -1762,6 +1918,17 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, MINUTE)
     await ui.press({ key: 'setup:apply' })
     expect([verbs(w), await isShown(ui, 'Acme: another window is updating'), await isShown(ui, third.left), !!(await ui.find({ key: 'setup:retry' }))]).toEqual([[CHECK], true, true, true])
+    await ui.unmount()
+  })
+
+  asking('T-257: a push that holds the core up at a press: nothing is written, and the card says why and what to do', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: a push is running'], notes: ['Acme: press again after it'], isLocked: true }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, 'Acme: a push is running'), await isShown(ui, 'Acme: press again after it'), !!(await ui.find({ key: 'setup:retry' }))]).toEqual([[CHECK], true, true, true])
     await ui.unmount()
   })
 
@@ -1816,7 +1983,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     let lines = [MCP_CHANGED]
     let isFailing = true
     const w = world(on, {
-      sessions: busyOne(),
+      sessions: inTurn(),
       core: argv => (argv[0] !== 'update' ? (isFailing ? said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1) : done(w, NOW + 13 * MINUTE)) : w.sessions[0]!.isRunning ? said(busy) : said({ ...question, lines })),
     })
     await $.session.start(START)
@@ -2090,7 +2257,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   asking('a press takes the old list off the card: once it failed, the same question of an automatic update is news, and told', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'update' ? said(question) : said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1)) })
+    const w = world(on, { sessions: inTurn(), core: argv => (argv[0] === 'update' ? said(question) : said({ changes: [], notes: [], failed: [WHY, SAVED] }, 1)) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
@@ -2300,13 +2467,15 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const LEFT = [WHY, SAVED]
   /** An automatic update that failed and left something of the person's in the backups, as the mod's store keeps it. */
   const leftBy = (to: string, extra: object = {}) => new Map<string, unknown>([[`autoUpdate:${KEY}`, { project: KEY, from: '1.1.0', to, state: 'failed', at: NOW - HOUR, error: 'init', lines: LEFT, tries: 3, nextAt: NOW + 23 * HOUR, bytes: null, ...extra }]])
-  const busyWords = isEn ? '“Checkout page” is still at work, or has only just finished' : '「Checkout page」還在工作，或剛剛才結束'
+  const busyWords = isEn
+    ? 'The new version is downloaded and checked. It is applied by itself as soon as this chat ends its turn, with nothing to press and without waiting for other chats or agents.'
+    : '新版已下載並核對好。等這個對話做完這一輪，就會自動更新，不用按任何東西，也不會等其他對話或 Agent。'
   const says = async (ui: Ui) => [await saysOnce(ui, SAVED), await saysOnce(ui, WHY)]
 
   for (const how of ['by itself', 'by a press as another window downloads it'] as const) {
     kept(`an update to an earlier version could not put all back, then the mod went up a version: it is said while this one is offered, and once it is made ${how}`, true, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      const w = world(on, { sessions: busyOne(), store: leftBy('1.1.5'), core: argv => (done(w), said(argv[0] === 'update' ? { state: 'updated', lines: [], notes: [] } : { changes: [], notes: [], failed: [] })) })
+      const w = world(on, { sessions: inTurn(), store: leftBy('1.1.5'), core: argv => (done(w), said(argv[0] === 'update' ? { state: 'updated', lines: [], notes: [] } : { changes: [], notes: [], failed: [] })) })
       await $.session.start(START)
       const ui = await paneOf($)
       if (how === 'by itself') {
@@ -2418,7 +2587,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   kept('the card says an update is done and where something is kept, then a newer version is offered, and made: it is still said', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     outlives(on, 'setup', doneBefore())
-    const w = world(on, { sessions: busyOne() })
+    const w = world(on, { sessions: inTurn() })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
@@ -2446,7 +2615,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   kept('a press of Update failed, an automatic one asks below it, and the person says Not now: once the card is back, it is still said', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     let question = { ...asksOne }
-    const w = world(on, { sessions: busyOne(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: LEFT }, 1) : w.sessions[0]!.isRunning ? said(busy) : said(question)) })
+    const w = world(on, { sessions: inTurn(), core: argv => (argv[0] === 'init' ? said({ changes: [], notes: [], failed: LEFT }, 1) : w.sessions[0]!.isRunning ? said(busy) : said(question)) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
@@ -2476,7 +2645,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     expect(await says(ui)).toEqual([1, 1])
     // The next automatic one waits for someone at work: it says so below what the press said.
     w.net = 'fine'
-    w.sessions = busyOne()
+    w.sessions = inTurn()
     await afterWait(w, clock, 24 * HOUR)
     expect([await isShown(ui, busyWords), await says(ui)]).toEqual([true, [1, 1]])
     await ui.press({ key: 'setup:retry' })
@@ -2513,7 +2682,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
         const [oldMcp, oldHook] = olderLog.entries as [object, object]
         let at = NOW
         const w = world(on, {
-          sessions: how === 'by itself' ? [row('local_a')] : busyOne(),
+          sessions: how === 'by itself' ? [row('local_a')] : inTurn(),
           core: () => {
             w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
 

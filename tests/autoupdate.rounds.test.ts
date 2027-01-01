@@ -224,7 +224,7 @@ async function live(c: Case) {
   /** A person's press of a first Set up did not work: the card says that. */
   let isFirstFailed = false
   const gotSoFar = () => [w.fetched, w.curls, w.runs]
-  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), again: t('setup.again'), notMade: t('setup.error.init'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), autoDone: t('auto.upgraded', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
+  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), again: t('setup.again'), notMade: t('setup.error.init'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), autoDone: t('auto.upgraded', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), held: t('auto.held'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
   /** A person acts, or the project is set up anew: what was said or done before is another matter. */
   const anew = (isUpdated: boolean) => {
     Object.assign(w, { updates: 0, done: 0, toasts: [] })
@@ -252,7 +252,7 @@ async function live(c: Case) {
       const record = w.store.get(`autoUpdate:${w.project}`) as AutoUpdate | undefined
       const isHidden = setup().phase === 'ready' && setup().isHidden
       // Tried again, and held up by who is at work.
-      const isWaiting = !!record && now >= record.nextAt && !!has(say.waiting).length
+      const isWaiting = !!record && now >= record.nextAt && !!has(say.waiting, say.held).length
       const none = (...lines: string[]) => hold(!has(...lines).length, `says "${has(...lines).join('" and "')}" while ${stands}`)
       if (stands === 'none') {
         none(say.up, say.set, say.autoSet, say.autoDone, say.done, say.soon, say.ask, say.failed, say.still, say.upFailed)

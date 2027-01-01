@@ -5,7 +5,7 @@
  * one edited since loses only what init put in (text between markers, hook entries found by their command). Nothing
  * outside these files is touched: no PATH, no registry, no Node install (5.4).
  */
-import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, rename, rm, rmdir, stat, statfs, symlink, unlink, utimes } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, lutimes, mkdir, open, readFile, readdir, readlink, realpath, rename, rm, rmdir, stat, statfs, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, createReadStream, existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -342,6 +342,47 @@ class OtherHookError extends Error {
   }
 }
 
+/** Init's own hook was deleted while this run was at work (T-257): not that another one is there. */
+class HookGoneError extends Error {}
+
+/** Another program has init's hook open, and Windows does not let it be replaced meanwhile (T-257): that passes by itself, unlike a hook there is no right to change. */
+class HookHeldError extends Error {
+  constructor(file: string, cause: unknown) {
+    super(ct('init.hookHeld', { file }), { cause })
+  }
+}
+
+/**
+ * Whether this account may not rename `file` (Windows, T-257). A file in use and one that is forbidden are refused alike
+ * (EPERM) where another is to take its place. Asked to give it the name it has, which changes nothing, Windows refuses
+ * only the forbidden one so, and says of one nobody else may touch now that it is busy.
+ */
+const isForbidden = (file: string) => rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EPERM' || err.code === 'EACCES')
+
+/** Why init's hook could not be replaced, in plain words: in use, or not to be changed by this account; anything else with the system's reason. */
+async function whyNotReplaced(file: string, err: NodeJS.ErrnoException): Promise<Error> {
+  if (err.code === 'ENOENT') return new HookGoneError(ct('init.hookGone', { file }), { cause: err })
+  if (!['EPERM', 'EACCES', 'EBUSY', 'EROFS'].includes(err.code ?? '')) return new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+
+  return process.platform === 'win32' && !(await isForbidden(file)) ? new HookHeldError(file, err) : new StoreError(ct('init.hookRights', { file }), { cause: err })
+}
+
+/**
+ * Renames `temp` over `hook` while a push runs it (Windows, T-257): sh keeps the file open to its end, and Node's rename
+ * is refused for as long. The `mv` that comes with Git, as the sh that runs the hook does, asks for the rename that
+ * Windows allows all the same, in one step as well: the running hook goes on with the old text, and the next push finds
+ * the new one. On NTFS on this computer alone: elsewhere that `mv` would take the old one away first. `own` is the hook's
+ * second name: one that holds something else by now is not written over. Whether it was done.
+ */
+async function renameByGit(temp: string, hook: string, own: string, run: InstallEnv['run']): Promise<boolean> {
+  if (process.platform !== 'win32' || (await realpath(hook).catch(() => '\\\\')).startsWith('\\\\')) return false
+  const swap = '!f() { df --output=fstype -- "$2" | grep -qx ntfs && cmp -s -- "$3" "$2" && exec mv -f -- "$1" "$2"; }; f'
+  const names = [temp, hook, own].map(name => name.replaceAll('\\', '/'))
+  await run(['git', '-c', `alias.pm-rename=${swap}`, 'pm-rename', ...names], dirname(hook), 20_000)
+
+  return !(await isThere(temp))
+}
+
 /** Init's hook could not be put in (`cause`), and a person's is still aside: `left` says where, and what to do. */
 class HookLeftError extends Error {
   constructor(cause: Error, left: string) {
@@ -448,12 +489,11 @@ async function nameHook(from: string, hook: string) {
 }
 
 /** Puts init's hook where there is none now, whole at once as writeAtomic does, with its `mode` from the start: git passes over one it may not execute (T-125). */
-async function putHook(hook: string, text: string, mode = 0o755, onWritten: () => Promise<void> = async () => {}) {
+async function putHook(hook: string, text: string, mode = 0o755) {
   const temp = besideOf(hook)
   try {
     await writeAtomic(temp, text, { isPrivate: false })
     if (process.platform !== 'win32') await chmod(temp, mode)
-    await onWritten()
     await nameHook(temp, hook).catch((err: Error) => {
       throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
     })
@@ -466,34 +506,98 @@ async function putHook(hook: string, text: string, mode = 0o755, onWritten: () =
  * Puts `text` in the place of init's own hook, whose text was `was` when it was last read: OtherHookError, with
  * nothing written over, where another program has put its own there since (T-127). Through a link, the file it leads to.
  */
-async function replaceHook(file: string, was: string, text: string, mode?: number) {
+async function replaceHook(file: string, was: string, text: string, run: InstallEnv['run'], mode?: number) {
   const hook = (await linkedFile(file)) ?? file
   const isOwn = async (held: string) => (await lookedInto(held)) === was
+  // A second name of one that is forbidden could not be taken away again.
+  if (process.platform === 'win32' && (await isForbidden(hook))) throw new StoreError(ct('init.hookRights', { file: hook }))
   // init's has a second name meanwhile: it is back if this fails, and what is written into it up to the last moment is seen.
   const own = besideOf(hook)
-  await alsoNamed(hook, own).catch((err: NodeJS.ErrnoException) => {
-    throw new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+  await alsoNamed(hook, own).catch(async (err: NodeJS.ErrnoException) => {
+    throw await whyNotReplaced(hook, err)
   })
-  let isLeft = false
-  let isAway = false
-  try {
-    try {
-      // The new one is written, and on the disk, before init's older one goes: a push finds no hook for as short as can be.
-      await putHook(hook, text, mode, async () => {
-        if (!(await takeAway(hook, isOwn))) throw new OtherHookError()
-        isAway = true
-      })
-    } catch (err) {
-      // As it was, unless another has the name by now: without either, git would run none.
-      if (isAway) await alsoNamed(own, hook).catch((stuck: NodeJS.ErrnoException) => (isLeft = stuck.code !== 'EEXIST'))
-      throw err
+  const temp = besideOf(hook)
+  // Windows renames over no file marked read-only: unmarked for that moment, and marked again where it stays (T-257).
+  const { mode: had } = await stat(own)
+  const isMarked = process.platform === 'win32' && !(had & 0o200)
+  // Where a file has one name only, the second one is a copy, which does not show what is written into the hook: the open file does.
+  const isOne = await isOneFile(hook, own)
+  let opened = isOne ? null : await open(hook, 'r')
+  let tries = 0
+  const check = async () => {
+    if (!(await isOwn(hook).catch(() => false))) throw (await isThere(hook)) ? new OtherHookError() : new HookGoneError(ct('init.hookGone', { file: hook }))
+    // Windows may not rename over a file that is open, this one included: then without that last look.
+    if (opened && ++tries > 5) {
+      await opened.close()
+      opened = null
     }
+  }
+  const put = (retries?: number) => retryHeld(() => rename(temp, hook), check, retries)
+  try {
+    await writeAtomic(temp, text, { isPrivate: false })
+    if (process.platform !== 'win32') await chmod(temp, mode ?? 0o755)
+    // In one step, so that a push finds the one or the other at every moment (T-257): without a hook, or with an empty
+    // one, git would push what nobody checked. The limit is nameHook's: one renamed into place since this last look is lost.
+    if (isMarked) await chmod(hook, had | 0o200)
+    await put(process.platform === 'win32' ? 5 : undefined)
+      .catch(async (err: NodeJS.ErrnoException) => {
+        if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code ?? '')) throw err
+        if (!(isOne && (await renameByGit(temp, hook, own, run)))) await put()
+      })
+      .catch(async (err: Error) => {
+        throw err instanceof OtherHookError || err instanceof HookGoneError ? err : await whyNotReplaced(hook, err)
+      })
+    const late = await opened?.readFile()
+    if (late && !late.equals(await readFile(own))) await writeFile(own, late)
     if (await isOwn(own)) return
     await renameOver(own, hook)
     throw new OtherHookError()
   } finally {
-    if (!isLeft) await unlink(own).catch(() => {})
+    await opened?.close()
+    const isBack = isMarked && (await isOwn(hook).catch(() => false))
+    for (const one of [temp, own]) await unlink(one).catch(() => {})
+    if (isBack) await chmod(hook, had).catch(() => {})
   }
+}
+
+/**
+ * replaceHook, with the time and the read-only mark the hook had. The time init's hook first came there stays:
+ * isMovedAside goes by it, should the record be lost later. The mark is the person's (T-257).
+ */
+async function rewriteHook(file: string, was: string, text: string, run: InstallEnv['run']) {
+  const had = await stat(file)
+  await replaceHook(file, was, text, run)
+  await utimes(file, had.atime, had.mtime).catch(() => {})
+  await chmod(file, had.mode & 0o200 ? 0o755 : 0o555)
+}
+
+/**
+ * Why init's hook cannot be replaced now, or null (T-257): found out before anything else is changed, by putting the text
+ * it has in its place. One that is not init's is for the run itself to tell. On Windows alone: nowhere else is a file that is
+ * in use in the way.
+ */
+async function hookInTheWay(changes: Change[], ie: InstallEnv): Promise<Error | null> {
+  for (const change of changes) {
+    if (change.kind !== 'prepush') continue
+    const text = await lookedInto(change.file).catch(() => null)
+    const next = text?.includes(SH_START) ? hookWith(text, change.command) : null
+    if (text === null || next === null || next === text) continue
+    try {
+      await rewriteHook(change.file, text, text, ie.run)
+    } catch (err) {
+      // Deleted this very moment: the run puts one in.
+      if (!(err instanceof HookGoneError)) return err instanceof OtherHookError ? new Error(ct('init.hookAppeared', { file: change.file })) : (err as Error)
+    }
+  }
+
+  return null
+}
+
+/** Whether two names are of one file, and not of a copy. */
+async function isOneFile(a: string, b: string): Promise<boolean> {
+  const [one, other] = [await stat(a, { bigint: true }), await stat(b, { bigint: true })]
+
+  return one.ino === other.ino && one.dev === other.dev
 }
 
 /** Gives a person's hook init moved aside its name again, over init's own at most: never over another one there now (T-126). */
@@ -1315,7 +1419,6 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
       // was moved aside for it goes back at uninstall.
       const hasAside = isOursAlready && (await isMovedAside(change.file))
-      const was = isOursAlready ? await stat(change.file) : null
       // The person may have changed the line init writes anew: a copy is kept first, as of the other files (T-149).
       if (isOursAlready && hookWith(prior, change.command) !== prior) await backupOf(ie, change.file)
       if (isMoved) {
@@ -1327,12 +1430,10 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
         trace.isMoved = true
       }
       try {
-        if (isOursAlready) await replaceHook(change.file, prior, hookWith(prior, change.command)!)
+        if (isOursAlready) await rewriteHook(change.file, prior, hookWith(prior, change.command)!, ie.run)
         else await putHook(change.file, prePushScript(change.command))
         trace.isPut = true
-        // The time init's hook first came there stays: isMovedAside goes by it, should the record be lost later.
-        if (was) await utimes(change.file, was.atime, was.mtime).catch(() => {})
-        if (process.platform !== 'win32') await chmod(change.file, 0o755)
+        if (!isOursAlready && process.platform !== 'win32') await chmod(change.file, 0o755)
       } catch (err) {
         // Without init's hook, git would run none: the person's gets its name back (T-126).
         const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
@@ -1599,8 +1700,8 @@ export async function underInstallLock<T>(env: NodeJS.ProcessEnv, fn: () => Prom
   }
 }
 
-/** `asks`: what the person changed and init writes over, by name (T-141); left out where init stopped before it looked. */
-export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[]; asks?: string[] }
+/** `asks`: what the person changed and init writes over, by name (T-141); left out where init stopped before it looked. `isHeld`: it failed as another program uses the hook, a push say, and all is as it was (T-257). */
+export type InitResult = { applied: Done[]; notes: string[]; failed: string[]; changes: string[]; asks?: string[]; isHeld?: true }
 
 /** One step of the way back from an update that failed: `back` throws where it does not work, and `how` then says what a person can do (T-126). */
 type WayBack = { what: string; back: () => Promise<unknown>; how: () => Promise<string> }
@@ -1715,8 +1816,8 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
             const put = hookWith(prior, change.command)!
             if (isGone) await putHook(change.file, prior, mode ?? undefined)
             else if (now !== prior && now !== put) throw new OtherHookError()
-            else if (now !== prior) await replaceHook(change.file, put, prior, mode ?? undefined)
-            if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
+            else if (now !== prior) await replaceHook(change.file, put, prior, ie.run, mode ?? undefined)
+            if (mode !== null) await chmod(change.file, mode)
 
             return
           }
@@ -1790,6 +1891,13 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
   const isReinstall = log.entries.some(e => e.project === ref.key)
+  const inTheWay = isReinstall && process.platform === 'win32' ? await hookInTheWay(changes, ie) : null
+  if (inTheWay) {
+    say(inTheWay.message)
+
+    return { applied: [], notes, failed: [inTheWay.message, ct('init.rolledBack')], changes: listed, asks, ...(inTheWay instanceof HookHeldError ? { isHeld: true } : {}) }
+  }
+  let isHeld = false
   const wayBack: WayBack[] = []
   const applied: Done[] = []
   const failed: string[] = []
@@ -1837,6 +1945,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
         if (done.kind === 'prepush') log.projectHooks = [...hooks.filter(e => e !== own), log.entries.find((e): e is HookDone => sameTarget(e, done))!]
       } catch (err) {
         // Where a hook moved aside is by the end is said once this run is put back, which tries again (T-127).
+        if (err instanceof HookHeldError) isHeld = true
         const why = isReinstall && err instanceof HookLeftError ? (err.cause as Error) : err
         failed.push(`${describe(change).split('\n')[0]}: ${why instanceof Error ? why.message : String(why)}`)
       }
@@ -1878,6 +1987,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
         left.push(ct('init.notPutBack', { what, reason: message, how: await how() }))
       }
     }
+    if (left.length || failed.length > 1) isHeld = false
     failed.push(left.length ? ct('init.rolledBackPartly', { left: left.join('\n') }) : ct('init.rolledBack'))
   } else if (!failed.length) {
     // Not part of the settings: one that fails leaves the projects as they were (each is written only after its backup).
@@ -1893,7 +2003,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   }
   say(failed.length ? ct('init.partly', { n: isReinstall ? 0 : applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
 
-  return { applied, notes, failed, changes: listed, asks }
+  return { applied, notes, failed, changes: listed, asks, ...(isHeld && isReinstall ? { isHeld } : {}) }
 }
 
 function sameTarget(a: Done | Change, b: Done | Change): boolean {
