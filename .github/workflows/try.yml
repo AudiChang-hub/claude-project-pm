@@ -88,12 +88,20 @@ jobs:
         if: runner.os == 'Linux'
         run: node --import tsx test/warm-browser.ts
       - name: Test the source
+        if: runner.os != 'Windows'
         env:
           # ci-template-live.spec.ts needs Linux; any other leaves it unread.
           PROJECT_PM_TEMPLATE_LIVE: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           read -ra specs <<< "$SPECS"
           node --import tsx --test --test-timeout=600000 "${specs[@]/#/test/}"
+      # From PowerShell: core.yml says why (T-274).
+      - name: Test the source (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $specs = -split $env:SPECS | ForEach-Object { "test/$_" }
+          node --import tsx --test --test-timeout=600000 @specs
       # The specs core.yml also runs against the built program; binary.spec.ts runs on nothing else.
       - name: Build the bundle and the single executable
         if: needs.plan.outputs.built != ''
