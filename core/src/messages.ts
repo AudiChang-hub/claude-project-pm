@@ -330,7 +330,9 @@ const zhTW = {
   'ci.deps.rerun': '在 GitHub 打開這次執行，按「Re-run jobs」再跑一次；還是一樣的話，請 AI 看這一步的紀錄。',
   'ci.deps.broken': '這次沒檢查到：這些套件清單讀不懂或讀不到：%s。',
   'ci.deps.brokenHit': '這次沒檢查到這個套件清單：讀不懂或讀不到。請 AI 修好它。',
-  'ci.deps.brokenFix': '請 AI 修好這些檔案（例如重新產生 lockfile），推上去後會再檢查一次。',
+  'ci.deps.brokenFix': '請 AI 修好這些檔案（例如重新產生 lockfile，或把 requirements.txt 改存成不含 BOM 的 UTF-8），推上去後會再檢查一次。',
+  'ci.deps.loose': '有 %s 個套件沒有寫固定版本，這次沒檢查：%s。',
+  'ci.deps.looseFix': '請 AI 幫沒寫固定版本的套件補上版本（例如 acme==1.2.3），下次就會檢查。',
   // ── The plugin inside Antigravity (T-199) ──
   'antigravity.project': '專案資料夾的完整路徑（必填，每次都要帶）。',
   'antigravity.needsProject': '這次什麼都沒做：請在 project 填專案資料夾的完整路徑，再呼叫一次。',
@@ -712,7 +714,9 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'ci.deps.rerun': 'Open this run on GitHub and choose "Re-run jobs"; if it happens again, ask the AI to read the log of this step.',
   'ci.deps.broken': 'Not checked this time: these package lists could not be read: %s.',
   'ci.deps.brokenHit': 'This package list was not checked: it could not be read. Ask the AI to fix it.',
-  'ci.deps.brokenFix': 'Ask the AI to fix these files (for example by generating the lockfile again); they are checked again when you push.',
+  'ci.deps.brokenFix': 'Ask the AI to fix these files (for example by generating the lockfile again, or saving requirements.txt as UTF-8 without a BOM); they are checked again when you push.',
+  'ci.deps.loose': '%s package(s) have no fixed version in the list and were not checked this time: %s.',
+  'ci.deps.looseFix': 'Ask the AI to give the packages without a fixed version one (acme==1.2.3, say); they are checked next time.',
   // ── The plugin inside Antigravity (T-199) ──
   'antigravity.project': 'The full path of the project folder (required on every call).',
   'antigravity.needsProject': 'Nothing was done: give the full path of the project folder in `project` and call again.',

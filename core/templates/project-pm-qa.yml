@@ -199,6 +199,8 @@ jobs:
           BROKEN: {{pm:ci.deps.broken}}
           BROKEN_HIT: {{pm:ci.deps.brokenHit}}
           BROKEN_FIX: {{pm:ci.deps.brokenFix}}
+          LOOSE: {{pm:ci.deps.loose}}
+          LOOSE_FIX: {{pm:ci.deps.looseFix}}
         run: |
           row() { printf '| %s | %s | %s | %s | %s |\n' "$STEP" "$1" "$2" "$WHY" "$3" >> "$GITHUB_STEP_SUMMARY"; }
           tool="$RUNNER_TEMP/osv-scanner"
@@ -210,27 +212,114 @@ jobs:
           fi
           report="$RUNNER_TEMP/osv.json"
           log="$RUNNER_TEMP/osv.log"
-          "$tool" scan source --recursive --format json . > "$report" 2> "$log" && code=0 || code=$?
+          # --all-packages: the report also lists the packages that have no known problem, or were not looked up.
+          "$tool" scan source --recursive --all-packages --format json . > "$report" 2> "$log" && code=0 || code=$?
           cat "$log" >&2
 
-          # A package list the scanner cannot read does not change its exit code: it is only in what it says, as
-          # "Error running <name> extractor: <file>: <why>", or with each file on an indented line of its own.
-          here="$(pwd -P)"
+          # What was not checked does not show in the exit code. This prints, one a line: "unread" and a package list that
+          # was not read (all of it, or a part), "loose" and a package with no fixed version, "checked" once any was looked up.
+          notes="$RUNNER_TEMP/osv-notes.tsv"
+          { pwd -P; cat "$log"; } | node -e '
+            const fs = require("fs")
+            const { posix: path } = require("path")
+            const [here, ...log] = fs.readFileSync(0, "utf8").split("\n")
+            const inside = file => {
+              const full = "/" + file.replace(/^\//, "")
+              return full.startsWith(here + "/") ? full.slice(here.length + 1) : file
+            }
+            const unread = new Set()
+
+            // 1. What the scanner says: "Error running <name> extractor: <file>: <why>", or with each file on an indented
+            // line of its own. A file name may hold ": " itself: the longest piece that is a file is the name.
+            const named = text => {
+              const parts = text.split(": ")
+              const names = parts.map((_, n) => inside(parts.slice(0, n + 1).join(": ")))
+              unread.add(names.reverse().find(name => fs.existsSync(name)) ?? names.at(-1))
+            }
+            const scanned = []
+            let many = false
+            for (const line of log) {
+              const error = /^Error running .*? extractor: (.*)/.exec(line)
+              if (error) {
+                many = !error[1]
+                if (!many) named(error[1])
+              } else if (many && line.startsWith("\t")) named(line.slice(1))
+              else if (!(many && line.startsWith(" "))) many = false
+              const missing = /^openAndExtractFromFile\("(.*?)"\): /.exec(line)
+              if (missing) unread.add(inside(missing[1]))
+              const list = /^Scanned (.*) file and found \d+ packages?$/.exec(line)
+              if (list) scanned.push(inside(list[1]))
+            }
+
+            // 2. What it passes over without a word: in these lists it skips every line it does not understand (an error
+            // page, UTF-16 as Windows PowerShell writes it, a file cut short). Each is held against what a whole one has.
+            const lines = text => text.replace(/^\ufeff(?=#)/, "").split(/\r?\n/).filter(line => line.trim() && !line.startsWith("#"))
+            const whole = [
+              [/(^|\/)(Gemfile\.lock|gems\.locked)$/, text => /^(GEM|PATH|GIT|PLUGIN SOURCE)\n/.test(text) && /^DEPENDENCIES$/m.test(text)],
+              [/gradle\.lockfile$/, text => text.split("\n").every(line => /^(empty|[^\s:=<]+:[^\s:=]+:[^\s=]+)=/.test(line))],
+              [/(^|\/)mix\.lock$/, text => text.startsWith("%{")],
+              [/(^|\/)cabal\.project\.freeze$/, text => /^(active-repositories|constraints|index-state):/m.test(text)],
+              [/(^|\/)stack\.yaml\.lock$/, text => /^(packages|snapshots):/m.test(text)],
+              [/\.deps\.json$/, text => text.startsWith("{")],
+              [/(^|\/)verification-metadata\.xml$/, text => text.includes("<verification-metadata")],
+            ]
+            // A line of requirements.txt: an option, a path, a template tag; a name and its version; an address or a file.
+            const requirement = /^([-.~$\/\\]|\{[{%#]|[a-z\d][\w.-]*\s*(\[[^\]]*\])?\s*($|[-;@(<>=!~])|[^\s<>={}]*[\/\\][^\s<>]*(\s*;.*)?$)/i
+            const pip = (file, sure) => {
+              if (pip.seen.has(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return
+              pip.seen.add(file)
+              const text = fs.readFileSync(file, "utf8")
+              // Behind a byte order mark the first line is not read: no loss when it is a comment or an option.
+              if (text.includes("\0") || /^\ufeff(-r|--req|[^\s#-])/.test(text)) return unread.add(file)
+              for (const line of text.replace(/^\ufeff/, "").replace(/\\\r?\n/g, " ").split("\n").map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
+                const other = /^(?:-r|--requirement)[\s=]*"?([^"]+)/.exec(line)
+                if (other) pip(path.join(path.dirname(file), other[1]), true)
+                // Plain words in a file such as product_requirements.txt are notes, not a broken list.
+                else if (!requirement.test(line) && (sure || /^[<={]/.test(line))) unread.add(file)
+              }
+            }
+            pip.seen = new Set()
+            for (const file of scanned) {
+              if (/requirements[^\/]*\.txt$/.test(file)) pip(file, /^requirements/.test(path.basename(file)))
+              const check = whole.find(([name]) => name.test(file))
+              if (!check) continue
+              const text = lines(fs.readFileSync(file, "utf8")).join("\n")
+              if (text && (text.includes("\0") || !check[1](text))) unread.add(file)
+            }
+
+            // 3. What it found and did not look up: a package with no version. In yarn.lock that is a line that is none.
+            const loose = new Set()
+            let checked = false
+            let results = []
+            // A report that cannot be read is judged further down.
+            try { results = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).results } catch {}
+            for (const { source, packages } of Array.isArray(results) ? results : []) for (const { package: found } of packages ?? []) {
+              const file = inside(source?.path ?? "")
+              if (found.version) checked = true
+              if (/(^|\/)yarn\.lock$/.test(file)) {
+                if (/^\ufeff[^#]/.test(found.name) || (!found.version && !/^\ufeff(#|$)/.test(found.name))) unread.add(file)
+              } else if (!found.version && file.endsWith(".txt")) loose.add(found.name)
+            }
+            const say = (kind, values) => values.map(value => kind + "\t" + value + "\n").join("")
+            process.stdout.write(say("unread", [...unread].sort()) + say("loose", [...loose].sort()) + (checked ? "checked\n" : ""))
+          ' "$report" > "$notes"
+
           broken=""
-          while IFS= read -r file; do
-            file="${file#"${here#/}/"}"
-            # A file git does not track is not the project's own (an installed package's, say).
-            if [ -e "$file" ] && ! git --literal-pathspecs ls-files --error-unmatch -- "$file" > /dev/null 2>&1; then continue; fi
-            echo "::error file=$file,title=$STEP::$BROKEN_HIT"
-            broken="${broken:+$broken, }$file"
-          done < <(awk '
-            function name(text) { sub(/: .*/, "", text); print text }
-            /^Error running .* extractor: / { sub(/^Error running .* extractor: /, ""); many = ($0 == ""); if (!many) name($0); next }
-            many && /^\t/ { name(substr($0, 2)); next }
-            many && /^ / { next }
-            { many = 0 }
-            /^openAndExtractFromFile\("/ { sub(/^openAndExtractFromFile\("/, ""); sub(/"\): .*/, ""); print }
-          ' "$log" | sort -u)
+          loose=""
+          looses=0
+          checked=no
+          while IFS=$'\t' read -r kind value; do
+            case "$kind" in
+              checked) checked=yes ;;
+              loose) looses=$((looses + 1)); loose="${loose:+$loose, }$value" ;;
+              unread)
+                # A file git does not track is not the project's own (an installed package's, say).
+                if [ -e "$value" ] && ! git --literal-pathspecs ls-files --error-unmatch -- "$value" > /dev/null 2>&1; then continue; fi
+                at="${value//%/%25}"; at="${at//:/%3A}"; at="${at//,/%2C}"
+                echo "::error file=$at,title=$STEP::$BROKEN_HIT"
+                broken="${broken:+$broken, }$value" ;;
+            esac
+          done < "$notes"
 
           # 128: no package list to read.
           if [ "$code" -eq 128 ] && [ -z "$broken" ]; then
@@ -282,9 +371,14 @@ jobs:
             echo "::error title=$STEP::$said $BROKEN_FIX"
             add "$said" "$BROKEN_FIX"
           fi
-          # 0: nothing found; 1: something found; 128: no package list read. Anything else is an error.
+          # 0: nothing found; 1: something found; 128: no package list read. Anything else is an error. 127 also comes
+          # when the only trouble is a list that was not read: said above already, and the others were checked.
+          listsonly=no
+          if [ "$code" -eq 127 ] && [ "$readable" = yes ] && grep -q '^Error running .* extractor:' "$log" &&
+            ! grep '^Error running ' "$log" | grep -qv '^Error running [^ ]* extractor:'; then listsonly=yes; fi
           unchecked=""
-          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 128 ]; then
+          if [ "$listsonly" = yes ]; then :
+          elif [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 128 ]; then
             unchecked="$(printf "$STOPPED" "$code")"
           elif [ "$code" -ne 128 ] && [ "$readable" = no ]; then
             unchecked="$UNREADABLE"
@@ -293,10 +387,21 @@ jobs:
             echo "::error title=$STEP::$unchecked $RERUN"
             add "$unchecked" "$RERUN"
           fi
+          if [ "$looses" -gt 0 ]; then
+            loose="$(printf "$LOOSE" "$looses" "$loose")"
+            echo "$loose $LOOSE_FIX"
+            if [ "$note" = "-" ]; then note="$LOOSE_FIX"; else note="$LOOSE_FIX $note"; fi
+          fi
           if [ -n "$what" ]; then
+            what="$what${loose:+ $loose}"
             if [ "$note" != "-" ]; then fix="$fix $note"; fi
             row "$FAIL" "$what" "$fix"
             exit 1
           fi
-          row "$PASS" "$PASSED" "$note"
+          # No package had a version to look up: nothing was checked, so nothing passed.
+          if [ -n "$loose" ] && [ "$checked" = no ]; then
+            row "$SKIP" "$loose" "$note"
+            exit 0
+          fi
+          row "$PASS" "$PASSED${loose:+ $loose}" "$note"
 # project-pm:end

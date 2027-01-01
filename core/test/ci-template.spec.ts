@@ -43,7 +43,7 @@ for (const lang of LANGS) {
     const jobOf = (name: string) => Object.values(flow.jobs).find(job => job.steps.some(s => s.name === name || s.id === name))!
     const step = (name: string) => jobOf(name).steps.find(s => s.name === name || s.id === name)!
     /** An Acme project with these files, committed. */
-    const project = (files: Record<string, string>) => {
+    const project = (files: Record<string, string | Buffer>) => {
       const dir = join(root, 'acme-shop')
       mkdirSync(dir, { recursive: true })
       git(dir, 'init', '-q', '-b', 'main')
@@ -176,7 +176,7 @@ for (const lang of LANGS) {
     const CLEAN = '{"results":[]}'
     const unread = (file: string) => `Error running javascript/packagelockjson extractor: @/${file}: could not extract: unexpected end of JSON input`
     /** Runs the package step: the scanner prints `said`, then `log` on stderr (@ is the project's path), and ends with `code`. */
-    const scan = (code: number, said = '', log: string[] = [], { curl = '', sha256sum = 'exit 0', files = {} as Record<string, string>, untracked = {} as Record<string, string> } = {}) => {
+    const scan = (code: number, said = '', log: string[] = [], { curl = '', sha256sum = 'exit 0', files = {} as Record<string, string | Buffer>, untracked = {} as Record<string, string> } = {}) => {
       rmSync(join(root, 'acme-shop'), { recursive: true, force: true })
       const dir = project({ 'README.md': '# Acme\n', ...files })
       for (const [file, text] of Object.entries(untracked)) {
@@ -190,7 +190,7 @@ for (const lang of LANGS) {
       }
       writeFileSync(join(bin, 'said'), said)
       writeFileSync(join(bin, 'log'), log.map(line => `${line}\n`).join(''))
-      writeFileSync(join(bin, 'scanner'), `#!/usr/bin/env bash\ncat "$FAKE/said"\nhere="$(pwd -P)"\nsed "s|@|\${here#/}|g" "$FAKE/log" >&2\nexit ${code}\n`)
+      writeFileSync(join(bin, 'scanner'), `#!/usr/bin/env bash\nhere="$(pwd -P)"\nsed "s|@/|$here/|g" "$FAKE/said"\nsed "s|@|\${here#/}|g" "$FAKE/log" >&2\nexit ${code}\n`)
       program('curl', curl || 'while [ "$1" != -o ]; do shift; done\ncp "$FAKE/scanner" "$2"')
       program('sha256sum', sha256sum)
       const s = step(ct('ci.deps.step'))
@@ -264,6 +264,103 @@ for (const lang of LANGS) {
       assert.ok(low.summary.includes('acme-pad 1.0.0 (GHSA-acme)'), low.summary)
       failsWith(scan(1, report('3.1', '7.0')), said('ci.deps.failed'), said('ci.deps.fix'))
     })
+
+    // The lists the scanner reads line by line: what it does not understand it passes over, and ends as if all was well
+    // (T-247). What it says and reports here is what osv-scanner 2.8.1 does on the same files.
+    const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
+    const found = (file: string, packages: number) => `Scanned /@/${file} file and found ${packages} package${packages === 1 ? '' : 's'}`
+    /** The report of --all-packages: every package by the list it is in; one that could not be looked up has no version. */
+    const listed = (lists: Record<string, [name: string, version: string][]>) =>
+      JSON.stringify({ results: Object.entries(lists).map(([file, packages]) => ({ source: { path: `@/${file}`, type: 'lockfile' }, packages: packages.map(([name, version]) => ({ package: { name, version, ecosystem: 'x' } })) })) })
+    const HTML = '<html>\n<body>502 Bad Gateway</body>\n</html>\n'
+    const skips = (out: ReturnType<typeof scan>) => {
+      passes(out)
+      assert.ok(out.summary.includes(`| ${ct('ci.skip')} | ${ct('ci.deps.none')} |`), out.summary)
+    }
+    const clean = (out: ReturnType<typeof scan>) => {
+      passes(out)
+      assert.ok(out.summary.includes(`| ${ct('ci.pass')} | ${ct('ci.deps.passed')} |`), out.summary)
+    }
+
+    test('packages: a yarn.lock with lines that are no packages is not passed (T-247)', () => {
+      const lines = HTML.trim().split('\n')
+      const html = scan(0, listed({ 'yarn.lock': lines.map(line => [line, '']) }), [...lines.map(line => `Failed to determine version of ${line} while parsing a yarn.lock`), found('yarn.lock', 3), 'Filtered 3 local/unscannable package/s from the scan.'], { files: { 'yarn.lock': HTML } })
+      failsWith(html, said('ci.deps.broken', 'yarn.lock'), said('ci.deps.brokenFix'))
+      // Cut short, with good packages before it and a good list beside it.
+      const cut = scan(0, listed({ 'package-lock.json': [['is-odd', '3.0.1']], 'web/yarn.lock': [['is-odd', '3.0.1'], ['lodash', '']] }), [found('web/yarn.lock', 2)], { files: { 'package-lock.json': '{}', 'web/yarn.lock': 'lodash@^4.1' } })
+      failsWith(cut, said('ci.deps.broken', 'web/yarn.lock'))
+      // Behind a byte order mark only the comment at the top is misread.
+      clean(scan(0, listed({ 'yarn.lock': [['is-odd', '3.0.1'], ['\ufeff# yarn lockfile v1', '']] }), [found('yarn.lock', 2)], { files: { 'yarn.lock': '\ufeff# yarn lockfile v1\n' } }))
+    })
+
+    test('packages: a line-by-line list the scanner could not read is named, not called missing (T-247)', () => {
+      const broken: [string, string | Buffer][] = [
+        ['requirements.txt', utf16('django==2.0.0\r\n')], ['requirements.txt', '\0'.repeat(50)], ['requirements.txt', HTML], ['requirements.txt', '{"a":1}'], ['requirements.txt', '502 Bad Gateway\n'],
+        ['requirements.txt', '\ufeffdjango==2.0.0\n'], ['dev-requirements.txt', HTML], ['Gemfile.lock', HTML], ['Gemfile.lock', utf16('GEM\n')], ['Gemfile.lock', 'GEM\n  remote: https://rubyg'], ['gems.locked', '{oops'],
+        ['gradle.lockfile', HTML], ['gradle.lockfile', utf16('empty=\n')], ['gradle.lockfile', '{oops'], ['mix.lock', HTML], ['cabal.project.freeze', HTML], ['stack.yaml.lock', HTML], ['acme.deps.json', HTML], ['gradle/verification-metadata.xml', HTML],
+      ]
+      for (const [file, text] of broken) {
+        failsWith(scan(128, '', [found(file, 0), 'No package sources found, --help for usage information.'], { files: { [file]: text } }), said('ci.deps.broken', file), said('ci.deps.brokenFix'))
+      }
+      // Beside a good list the scanner ends with 0.
+      failsWith(scan(0, listed({ 'package-lock.json': [['is-odd', '3.0.1']] }), [found('requirements.txt', 0), found('package-lock.json', 1)], { files: { 'package-lock.json': '{}', 'requirements.txt': utf16('django==2.0.0\r\n') } }), said('ci.deps.broken', 'requirements.txt'))
+      // A list with good lines and then UTF-16 (>> in Windows PowerShell 5), and one another list asks for.
+      failsWith(scan(0, listed({ 'requirements.txt': [['six', '1.17.0']] }), [found('requirements.txt', 1)], { files: { 'requirements.txt': Buffer.concat([Buffer.from('six==1.17.0\r\n'), Buffer.from('django==2.0.0\r\n', 'utf16le')]) } }), said('ci.deps.broken', 'requirements.txt'))
+      failsWith(scan(128, '', [found('requirements.txt', 0)], { files: { 'requirements.txt': '-r requirements/base.txt\n', 'requirements/base.txt': utf16('django==2.0.0\r\n') } }), said('ci.deps.broken', 'requirements/base.txt'))
+    })
+
+    test('packages: an empty or a healthy list is not called broken (T-247)', () => {
+      const GEM = 'GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   2.5.0\n'
+      const empty: [string, string][] = [
+        ['requirements.txt', ''], ['requirements.txt', '\n  \n'], ['requirements.txt', '# nothing yet\n\n  # more\n'], ['requirements.txt', '\ufeff# nothing yet\n'], ['requirements.txt', '-e .\n'], ['requirements.txt', '.[dev]\r\n'],
+        ['requirements.txt', '--index-url https://pypi.acme.example/simple\n-c constraints.txt\n'], ['requirements.txt', 'git+https://github.com/acme/kit.git@v1#egg=kit\nkit @ file:///srv/kit\npackages/acme ; python_version > "3"\n{% if acme %}\n'],
+        ['requirements.txt', 'https://files.acme.example/kit-1.0-py3-none-any.whl?a=b#sha256=00\nC:\\acme\\kit\n${ACME}/kit\n'], ['product_requirements.txt', 'We need a login page.\n'],
+        ['yarn.lock', ''], ['yarn.lock', '# yarn lockfile v1\n\n\n'], ['Gemfile.lock', ''], ['Gemfile.lock', GEM], ['Gemfile.lock', GEM.replaceAll('\n', '\r\n')], ['gradle.lockfile', '\ufeff# Gradle\nempty=annotationProcessor\n'], ['mix.lock', '%{\n}\n'],
+      ]
+      for (const [file, text] of empty) skips(scan(128, '', [found(file, 0), 'No package sources found, --help for usage information.'], { files: { [file]: text } }))
+      const requirements = 'six==1.17.0 \\\n    --hash=sha256:00 \\\n    --hash=sha256:11\nidna[all]>=3,<4 ; python_version >= "3.8" # note\n Jinja2 (==3.1.6)\nkit @ git+https://github.com/acme/kit.git@main\n-r other.txt\n-r acme\n-r missing-from-git.txt\n'
+      clean(scan(0, listed({ 'requirements.txt': [['six', '1.17.0']] }), [found('requirements.txt', 3)], { files: { 'requirements.txt': requirements, 'other.txt': 'attrs==24.2.0\r\n', 'acme/kit.txt': '' } }))
+      clean(scan(0, listed({ 'gradle.lockfile': [['org.slf4j:slf4j-api', '2.0.13']] }), [found('gradle.lockfile', 1)], { files: { 'gradle.lockfile': '# Gradle\norg.slf4j:slf4j-api:2.0.13=compileClasspath,runtimeClasspath\nempty=\n' } }))
+      // Not the project's own.
+      skips(scan(128, '', [found('requirements.txt', 0)], { untracked: { 'requirements.txt': HTML } }))
+    })
+
+    test('packages: one with no fixed version is named as not checked, and does not block (T-247)', () => {
+      const files = { 'requirements.txt': 'django\nsix==1.17.0\nflask>1\n' }
+      const some = scan(0, listed({ 'requirements.txt': [['six', '1.17.0'], ['flask', ''], ['django', '']] }), [found('requirements.txt', 3)], { files })
+      passes(some)
+      const loose = said('ci.deps.loose', '2').replace('%s', 'django, flask')
+      assert.equal(row(some), `| ${ct('ci.deps.step')} | ${ct('ci.pass')} | ${ct('ci.deps.passed')} ${loose} | ${ct('ci.deps.why')} | ${ct('ci.deps.looseFix')} |`)
+      // None with a version: nothing was checked, so it does not say passed.
+      const none = scan(0, listed({ 'requirements.txt': [['flask', ''], ['django', '']] }), [found('requirements.txt', 2)], { files })
+      passes(none)
+      assert.ok(none.summary.includes(`| ${ct('ci.skip')} | ${loose} |`), none.summary)
+      // A package of the project's own in package-lock.json has none either, and needs none.
+      clean(scan(0, listed({ 'package-lock.json': [['is-odd', '3.0.1'], ['@acme/ui', '']] }), [found('package-lock.json', 2)], { files: { 'package-lock.json': '{}' } }))
+      // Beside a list that was not read, both are said.
+      failsWith(scan(0, listed({ 'requirements.txt': [['django', '']] }), [found('requirements.txt', 1), found('Gemfile.lock', 0)], { files: { ...files, 'Gemfile.lock': HTML } }), said('ci.deps.broken', 'Gemfile.lock'), said('ci.deps.loose', '1').replace('%s', 'django'))
+    })
+
+    test('packages: a list that was not read is said once, and the code 127 it leaves is no other trouble (T-247)', () => {
+      const files = { 'package-lock.json': '{}', 'sub/package-lock.json': '{' }
+      const good = listed({ 'package-lock.json': [['is-odd', '3.0.1']] })
+      const once = scan(127, good, [found('package-lock.json', 1), unread('sub/package-lock.json')], { files })
+      failsWith(once, said('ci.deps.broken', 'sub/package-lock.json'))
+      assert.ok(!once.summary.includes(said('ci.deps.stopped', '127')), once.summary)
+      clean(scan(127, good, [found('package-lock.json', 1), unread('sub/package-lock.json')], { files: { 'package-lock.json': '{}' }, untracked: { 'sub/package-lock.json': '{' } }))
+      // The lookup broke off as well: that is said too.
+      const offline = scan(127, good, [unread('sub/package-lock.json'), 'Error running vulnmatch/osvdev enricher: max retries exceeded: attempt 4'], { files })
+      failsWith(offline, said('ci.deps.broken', 'sub/package-lock.json'), said('ci.deps.stopped', '127'))
+      failsWith(scan(127, '', [unread('sub/package-lock.json')], { files }), said('ci.deps.stopped', '127'))
+    })
+
+    test('packages: a file name with a colon or a comma is shown whole (T-247)', { skip: process.platform === 'win32' ? 'Windows allows no colon in a file name' : false }, () => {
+      const file = 'a: b, c/package-lock.json'
+      const out = scan(128, '', [unread(file)], { files: { [file]: '{' } })
+      failsWith(out, said('ci.deps.broken', file))
+      assert.ok(out.stdout.includes('::error file=a%3A b%2C c/package-lock.json,title='), out.stdout)
+    })
+
     // Each field of a problem stays in its place, the empty ones too (T-247).
     const problems = (...list: { name?: string; version?: string; severity?: string; ids?: string[] }[]) =>
       JSON.stringify({ results: [{ packages: list.map(({ name = 'acme-pad', version = '1.0.0', severity = '', ids = ['GHSA-acme'] }) => ({ package: { name, version }, groups: [{ ids, max_severity: severity }] })) }] })
