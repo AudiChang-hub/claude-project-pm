@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Fixed
+- The package check for GitHub that Project PM can add to your project no longer shows a pass for something it did not check. The summary of a run now lists each package list (`package-lock.json`, `requirements.txt` and so on) with the number of packages that were checked in it. Only a requirements file that another one includes, and whose lines are all counted there, is not listed again. A list in which no package was found, and a line of `requirements.txt` that matches no checked package, is named as not checked. This does not block. A list that the scanner says it cannot read, and a scan that did not finish, do fail the check, and the summary says what to do next (T-247)
+- That check now fails when your project uses a package known to be malicious, such as chalk 5.6.1. It names the package and its version, and says what to do next. Such packages have no risk score, so they used to be listed as not blocking (T-264)
+- A project that has this check already keeps the old one until `project-pm init --ci --yes` is run in it again (T-247)
+
 ## [1.17.0] - 2027-01-02
 
 ### Added

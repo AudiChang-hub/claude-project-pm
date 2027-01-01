@@ -178,53 +178,187 @@ jobs:
           row "$FAIL" "$FAILED" "$FIX"
           exit 1
 
-      # ── 3. Package security: osv-scanner (Apache-2.0) reads the lockfiles; only high risk (CVSS 7 or more) fails ──
+      # ── 3. Package security: osv-scanner (Apache-2.0) reads the lockfiles. High risk (CVSS 7 or more),
+      # a malicious package and a list it could not read fail.
       - name: {{pm:ci.deps.step}}
         if: ${{ !cancelled() }}
         env:
           VERSION: 2.8.1
           SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
           STEP: {{pm:ci.deps.step}}
+          PARTLY: {{pm:ci.deps.partly}}
           PASSED: {{pm:ci.deps.passed}}
+          PART: {{pm:ci.deps.part}}
+          NOTHING: {{pm:ci.deps.nothing}}
           FAILED: {{pm:ci.deps.failed}}
+          MALICIOUS: {{pm:ci.deps.malicious}}
+          MALICIOUS_FIX: {{pm:ci.deps.maliciousFix}}
           HIT: {{pm:ci.deps.hit}}
           LOW: {{pm:ci.deps.low}}
           NONE: {{pm:ci.deps.none}}
           WHY: {{pm:ci.deps.why}}
           FIX: {{pm:ci.deps.fix}}
+          BROKEN: {{pm:ci.deps.broken}}
+          LISTS: {{pm:ci.deps.lists}}
+          COUNT: {{pm:ci.deps.count}}
+          UNREAD: {{pm:ci.deps.unread}}
+          UNREAD_FIX: {{pm:ci.deps.unreadFix}}
+          EMPTY: {{pm:ci.deps.empty}}
+          EMPTY_FIX: {{pm:ci.deps.emptyFix}}
+          LOOSE: {{pm:ci.deps.loose}}
+          LOOSE_FIX: {{pm:ci.deps.looseFix}}
+          MORE: {{pm:ci.deps.more}}
+          DIRECT: {{pm:ci.deps.direct}}
+          DIRECT_FIX: {{pm:ci.deps.directFix}}
+          DOWNLOAD: {{pm:ci.deps.download}}
+          STOPPED: {{pm:ci.deps.stopped}}
+          RERUN: {{pm:ci.deps.rerun}}
+          CRASHED: {{pm:ci.deps.crashed}}
+          CRASHED_FIX: {{pm:ci.deps.crashedFix}}
         run: |
-          row() { printf '| %s | %s | %s | %s | %s |\n' "$STEP" "$1" "$2" "$WHY" "$3" >> "$GITHUB_STEP_SUMMARY"; }
-          tool="$RUNNER_TEMP/osv-scanner"
-          curl -sSfL -o "$tool" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64"
-          echo "$SHA256  $tool" | sha256sum -c -
-          chmod +x "$tool"
-          report="$RUNNER_TEMP/osv.json"
-          "$tool" scan source --recursive --format json . > "$report" && code=0 || code=$?
-          # 128: no package list to read.
-          if [ "$code" -eq 128 ] || [ ! -s "$report" ]; then
-            echo "$NONE"
-            row "$SKIP" "$NONE" "-"
-            exit 0
-          fi
-          found="$RUNNER_TEMP/osv.tsv"
-          jq -r '.results[]?.packages[]? | . as $p | .groups[]? | [$p.package.name, $p.package.version, ((.max_severity // "") | tostring), (.ids | join(", "))] | @tsv' "$report" > "$found"
-          high=0
-          low=""
-          lows=0
-          while IFS=$'\t' read -r name version severity ids; do
-            if awk -v s="$severity" 'BEGIN { exit !(s != "" && s + 0 >= 7) }'; then
-              high=$((high + 1))
-              echo "::error title=$STEP::$(printf "$HIT" "$name" "$version" "$ids")"
-            else
-              lows=$((lows + 1))
-              low="$low $name $version ($ids);"
-            fi
-          done < "$found"
-          note="-"
-          if [ "$lows" -gt 0 ]; then note="$(printf "$LOW" "$lows" "$low")"; echo "$note"; fi
-          if [ "$high" -gt 0 ]; then
-            row "$FAIL" "$FAILED" "$FIX $note"
+          # One way out: behind a word of ours and without "##[", no line is a command to GitHub. Only our own marks use 3.
+          set -o pipefail
+          exec 3>&1
+          {
+          fail() {
+            echo "::error title=$STEP::$1 $2" >&3
+            printf '| %s | %s | %s | %s | %s |\n' "$STEP" "$FAIL" "$1" "$WHY" "$2" >> "$GITHUB_STEP_SUMMARY"
             exit 1
-          fi
-          row "$PASS" "$PASSED" "$note"
+          }
+          tool="$RUNNER_TEMP/osv-scanner"
+          curl -sSfL -o "$tool" "https://github.com/google/osv-scanner/releases/download/v${VERSION}/osv-scanner_linux_amd64" &&
+            echo "$SHA256  $tool" | sha256sum -c - && chmod +x "$tool" || fail "$DOWNLOAD" "$RERUN"
+          cd "$(pwd -P)"
+          # --all-packages: the report also names the packages without a known problem.
+          "$tool" scan source --recursive --all-packages --format json . > "$RUNNER_TEMP/osv.json" 2> "$RUNNER_TEMP/osv.log" && code=0 || code=$?
+          cat "$RUNNER_TEMP/osv.log"
+          echo "osv-scanner ended with $code" >&3
+          node -e '
+          const fs = require("fs")
+          const path = require("path")
+          const say = process.env
+          const [reportFile, logFile, code] = process.argv.slice(1)
+          const log = fs.readFileSync(logFile, "utf8")
+          const here = process.cwd().replaceAll("\\", "/") + "/"
+          const inside = file => file.replace(here, "")
+          const real = file => { try { return fs.realpathSync(file) } catch { return path.resolve(file) } }
+          const text = file => { try { return fs.readFileSync(file, "utf8").replace(/\0/g, "") } catch {} }
+
+          // Names and lines of the repository: on one line, no password in an address; html: plain text.
+          const clean = value => value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\/\/[^\/@\s]*@/g, "//...@").slice(0, 150)
+          const html = value => clean(value).replace(/[&<>|`*_~$\[\]\\]/g, sign => "&#" + sign.charCodeAt() + ";")
+          const fill = (text, ...values) => text.replace(/%s/g, () => values.shift())
+          const mark = (level, text, file) =>
+            console.log("::" + level + " " + (file ? "file=" + file.replace(/[%\r\n:,]/g, encodeURIComponent) + "," : "") + "title=" + say.STEP + "::" + text.replace(/[%\r\n]/g, encodeURIComponent))
+          const finish = (state, what, fix, more = "") => {
+            fs.appendFileSync(say.GITHUB_STEP_SUMMARY, "| " + [say.STEP, state, what, say.WHY, fix || "-"].join(" | ") + " |\n" + more)
+            process.exit(state === say.FAIL ? 3 : 0)
+          }
+
+          // 1. Did the scanner get to the end? 0: nothing found, 1: something found, 128: no package read, 127: an error.
+          // Two errors leave the rest checked: a list it could not read, and packages that others bring along.
+          const errors = log.split(/^(?=Error running )/m).filter(part => part.startsWith("Error running "))
+          const unreadable = errors.filter(part => /^Error running \S+ extractor:/.test(part))
+          const indirect = errors.filter(part => /^Error running transitivedependency\/\S+ enricher:/.test(part))
+          const known = unreadable.length + indirect.length
+          let report
+          try { report = code === "128" ? [] : JSON.parse(fs.readFileSync(reportFile, "utf8")).results } catch {}
+          const results = report ?? []
+          const problems = results.flatMap(one => one.packages ?? []).flatMap(one => (one.groups ?? []).map(group => ({ ...one.package, ...group })))
+          const garbled = /[\p{C}\ufffd]/u
+          if (!report || errors.length > known || !{ 0: true, 1: problems.length, 127: known, 128: true }[code]) {
+            // Package names that are no text (a list saved as UTF-16) stop the look-up of every list.
+            const torn = results.filter(one => one.packages?.some(one => garbled.test(one.package.name))).map(one => html(inside(one.source.path)))
+            const what = fill(say.STOPPED, code)
+            const fix = torn.length ? torn.join(", ") + ": " + say.UNREAD_FIX : say.RERUN
+            mark("error", what + " " + fix)
+            finish(say.FAIL, what, fix)
+          }
+
+          // 2. Every package list: those git knows, by their name, and those in the report.
+          const lists = new Map()
+          const list = file => {
+            const key = real(file)
+            if (!lists.has(key)) lists.set(key, { key, file: inside(file), packages: [], loose: [], pinned: [] })
+            return lists.get(key)
+          }
+          const named = (parts, file) => parts.some(part => ["\t", " "].some(sign => part.includes(sign + (here + file).replace(/^\//, "") + ": ")))
+          for (const file of require("child_process").execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1e9 }).split("\0").filter(Boolean)) {
+            if (named(unreadable, file)) list(file).unread = true
+            else if (/\.csproj$/i.test(file) ? text(file)?.includes("PackageReference") : /(\.(lockb?|lockfile|deps\.json|pom)|requirements.*\.txt|(^|\/)((package|pnpm|conda)-lock\.(json|ya?ml)|npm-shrinkwrap\.json|packages\.(lock\.json|config)|pom\.xml|verification-metadata\.xml|go\.mod|pylock\.(.*\.)?toml|gems\.locked|cabal\.project\.freeze|(package|cartfile)\.resolved))$/i.test(file)) list(file)
+          }
+          for (const { source, packages } of results) for (const one of packages ?? []) list(source.path).packages.push({ ...one.package, type: source.type })
+
+          // 3. What was checked in each: the packages the report gives with a whole name and an exact version (or a commit).
+          // A line of requirements.txt counts when the report has it, in whichever file; any other is named.
+          const plain = (kind, name, version = "") => kind + (kind === "PyPI" ? name.toLowerCase().replace(/[-_.]+/g, "-") : name.toLowerCase()) + "==" + version.toLowerCase().replace(/^v/, "").replace(/(^|\.)0+(?=\d)/g, "$1").replace(/(\.0)+$/, "")
+          const key = found => plain(found.ecosystem, found.name, found.version || found.commit)
+          const sure = found => (found.commit || /^[\w.+-]*\d/.test(found.version)) && !garbled.test(found.name + found.version)
+          const have = new Set([...lists.values()].flatMap(one => one.packages).filter(sure).map(key))
+          const held = new Set()
+          const match = (one, file, seen = new Set()) => {
+            if (seen.has(real(file))) return
+            seen.add(real(file))
+            // As pip reads it (req_file.py): lines end where Python splitlines ends them, a line that is only a comment ends a
+            // continued one, continued lines are joined with nothing between, and comments go after that.
+            const written = (text(file) ?? "").split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map(line => /^\s*#/.test(line) ? "" : line).join("\n").replace(/\\+(\n|$)/g, "")
+            for (const line of written.split("\n").map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
+              const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
+              const next = other && path.join(path.dirname(file), other[1])
+              const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
+              const wanted = pinned && plain("PyPI", pinned[1], pinned[2])
+              if (next && text(next) !== undefined) match(one, next, seen)
+              else if (have.has(wanted)) {
+                one.pinned.push(wanted)
+                if (one.packages.length && file !== one.file) held.add(real(file))
+              } else if (other || !/^-(?!e|-editable)/.test(line)) one.loose.push(line)
+            }
+          }
+          for (const one of lists.values()) {
+            const lines = /\.txt$/i.test(one.file)
+            if (lines) match(one, one.file)
+            else one.loose = one.packages.filter(found => !sure(found)).map(found => found.name)
+            // In a .txt, type unknown: a package that those written in it bring along.
+            one.checked = new Set([...one.pinned, ...one.packages.filter(found => sure(found) && (!lines || found.type === "unknown")).map(key)])
+            one.count = one.checked.size
+            // The scanner says nothing of what a .csproj brings along; packages.lock.json has it.
+            one.direct = one.count && (named(indirect, one.file) || (/\.csproj$/i.test(one.file) && !lists.has(real(path.join(path.dirname(one.file), "packages.lock.json")))))
+            one.gaps = Object.entries({ UNREAD: one.unread, EMPTY: !one.unread && !one.count, LOOSE: one.loose.length, DIRECT: one.direct }).flatMap(([gap, is]) => is ? gap : [])
+          }
+          // Left out: a list with no gap that one in the report includes.
+          const all = [...lists.values()].filter(one => one.packages.length || one.gaps.length || !held.has(one.key))
+          if (!all.length) finish(say.SKIP, say.NONE)
+
+          // 4. Say it: the known problems, then each list.
+          const what = []
+          const fixes = new Set()
+          const names = (found, show) => found.map(one => show(one.name + " " + one.version) + " (" + one.ids.join(", ") + ")").join("; ")
+          // MAL-: known to be malicious. These have no score.
+          const risk = one => [...one.ids, ...(one.aliases ?? [])].some(id => id.startsWith("MAL-")) ? 2 : Number(one.max_severity) >= 7 ? 1 : 0
+          const [low, high, malicious] = [0, 1, 2].map(level => problems.filter(one => risk(one) === level))
+          const add = (text, fix) => what.push(text) && fixes.add(fix)
+          if (malicious.length) {
+            mark("error", fill(say.MALICIOUS, names(malicious, clean)) + " " + say.MALICIOUS_FIX)
+            add(fill(say.MALICIOUS, names(malicious, html)), say.MALICIOUS_FIX)
+          }
+          for (const one of high) mark("error", fill(say.HIT, clean(one.name), clean(one.version), one.ids.join(", ")))
+          if (high.length) add(say.FAILED, say.FIX)
+          if (all.some(one => one.unread)) add(say.BROKEN, say.UNREAD_FIX)
+          const bad = what.length
+          const lines = all.map(one => {
+            for (const gap of one.gaps) fixes.add(say[gap + "_FIX"])
+            const loose = show => one.loose.slice(0, 20).map(show).join(", ") + (one.loose.length > 20 ? fill(say.MORE, one.loose.length - 20) : "")
+            const said = show => show(one.file) + ": " + [...(one.count && !one.unread ? [fill(say.COUNT, one.count)] : []), ...one.gaps.map(gap => fill(say[gap], loose(show)))].join(" ")
+            if (one.gaps.length) mark(one.unread ? "error" : "warning", said(clean), one.file)
+            else console.error(said(clean))
+            return { gap: one.gaps.length > 0, text: "- " + said(html) + "\n" }
+          })
+          const gap = lines.some(line => line.gap)
+          const total = new Set(all.flatMap(one => [...one.checked])).size
+          if (total && !malicious.length && !high.length) what.push(fill(say.PASSED, total))
+          if (gap) what.push(total ? say.PART : say.NOTHING)
+          if (low.length) fixes.add(fill(say.LOW, low.length, names(low, html)))
+          finish(bad ? say.FAIL : gap ? say.PARTLY : say.PASS, what.join(" "), [...fixes].join(" "), "\n" + say.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
+          ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" >&3 || { [ $? -eq 3 ] || fail "$CRASHED" "$CRASHED_FIX"; exit 1; }
+          } 2>&1 | sed -u 's/\r/ /g; s/^/osv-scanner: /; s/##\[/# #[/g'
 # project-pm:end
