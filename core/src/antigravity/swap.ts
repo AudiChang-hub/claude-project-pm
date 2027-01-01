@@ -1,0 +1,243 @@
+/**
+ * How an update changes the plugin's folder, so that being killed at any step can be put right (T-202).
+ *
+ * The folder itself never moves: its files are replaced one at a time, each by one rename, so there is always a
+ * program for Antigravity to start. Beside it, a work folder holds the new files (new/), copies of the ones in place
+ * (old/), who is at work (owner.json) and, before the first file is changed, what is going from what to what
+ * (plan.json). Whoever finds it with its owner gone finishes the change from new/, or else puts old/ back. A work
+ * folder that holds a link is left as it is: nothing is read, written or deleted through one.
+ */
+import { createHash } from 'node:crypto'
+import { copyFile, lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+import { renameOver } from '../store'
+import { isPlainName } from './zip'
+
+export const LIST = 'files.json'
+export const WORK_PREFIX = '.project-pm-update-'
+const WORK = /^\.project-pm-update-[A-Za-z0-9]{6,}$/
+/** An update takes seconds: an owner this old is gone, and its number perhaps another program's now. */
+const OWNER_LASTS = 10 * 60_000
+
+export type Hashes = Record<string, string>
+export type Plan = { from: Hashes; to: Hashes }
+/** `rename`: the system's, but for a test that has it fail; `moment`: told of each step, for a test to end there. */
+export type Hooks = { rename?: typeof renameOver; moment?: () => Promise<void> }
+export type List = { version: string; files: Hashes }
+
+export const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+export function listOf(text: string): List | null {
+  try {
+    const list = JSON.parse(text) as Partial<List> | null
+    if (!list || typeof list.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(list.version) || !list.files || typeof list.files !== 'object') return null
+
+    return Object.entries(list.files).every(([name, hash]) => isPlainName(name) && name !== LIST && /^[0-9a-f]{64}$/.test(String(hash))) ? (list as List) : null
+  } catch {
+    return null
+  }
+}
+
+/** The hash of the file at `path`, '' for something that is not a file, null for nothing. */
+async function hashOf(path: string): Promise<string | null> {
+  try {
+    return (await lstat(path)).isFile() ? sha(await readFile(path)) : ''
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null
+    throw err
+  }
+}
+
+/** Whether nothing under `dir`, nor `dir` itself, is a link or anything but files and folders. */
+async function isPlain(dir: string): Promise<boolean> {
+  if (!(await lstat(dir)).isDirectory()) return false
+  for (const one of await readdir(dir, { withFileTypes: true })) if (one.isDirectory() ? !(await isPlain(join(dir, one.name))) : !one.isFile()) return false
+
+  return true
+}
+
+/** Whether every folder on the way to `name` is a real one, or not there. */
+async function isClearWay(root: string, name: string): Promise<boolean> {
+  let at = root
+  for (const part of name.split('/').slice(0, -1)) {
+    const found = await lstat((at = join(at, part))).catch(() => null)
+    if (found?.isSymbolicLink()) return false
+  }
+
+  return true
+}
+
+/** Takes away a file of ours that is as `hash` says, and the folders it leaves empty; another one stays. */
+async function drop(root: string, name: string, hash: string, { moment }: Hooks) {
+  if ((await hashOf(join(root, name))) !== hash) return
+  await unlink(join(root, name))
+  await moment?.()
+  for (let dir = dirname(name); dir !== '.'; dir = dirname(dir)) await rmdir(join(root, dir)).catch(() => {})
+}
+
+const clashes = (a: string, b: string) => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
+
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)
+}
+/** The program late and the list of files last: until then the version in place calls itself the old one. */
+const rank = (name: string) => (name === LIST ? 2 : name === 'server.cjs' ? 1 : 0)
+
+/** Makes the folder's own files those of `to`, from new/; a failure is thrown, with the folder part changed. */
+export async function apply(root: string, work: string, { from, to }: Plan, hooks: Hooks = {}) {
+  const { rename = renameOver, moment } = hooks
+  const names = Object.keys(to).sort((a, b) => rank(a) - rank(b))
+  const gone = Object.keys(from).filter(name => !Object.hasOwn(to, name))
+  // First what is in the way of a new one: a file where a folder comes, or the other way round.
+  for (const name of gone) if (names.some(other => clashes(name, other))) await drop(root, name, from[name]!, hooks)
+  for (const name of names) {
+    const at = join(root, name)
+    if ((await hashOf(at)) === to[name]) continue
+    await mkdir(dirname(at), { recursive: true })
+    await moment?.()
+    try {
+      await rename(join(work, 'new', name), at)
+    } catch (err) {
+      if ((await hashOf(at)) !== to[name]) throw err
+    }
+    await moment?.()
+  }
+  for (const name of gone) await drop(root, name, from[name]!, hooks)
+}
+
+/** Puts the files of `from` back, from old/, as far as that goes; true when every one is as it was. */
+export async function restore(root: string, work: string, { from, to }: Plan, hooks: Hooks = {}): Promise<boolean> {
+  const { rename = renameOver, moment } = hooks
+  for (const name of Object.keys(to).filter(name => !Object.hasOwn(from, name))) await drop(root, name, to[name]!, hooks).catch(() => {})
+  let isBack = true
+  for (const [name, hash] of Object.entries(from)) {
+    try {
+      const at = join(root, name)
+      if ((await hashOf(at)) === hash) continue
+      const temp = join(work, 'tmp')
+      await mkdir(dirname(at), { recursive: true })
+      // Whole beside it first, then in its place: a kill in between leaves no half of a file.
+      await copyFile(join(work, 'old', name), temp)
+      await moment?.()
+      await rename(temp, at)
+      await moment?.()
+    } catch {
+      isBack = false
+    }
+  }
+
+  return isBack
+}
+
+/** Takes a work folder away. Who is at work and the plan go last: killed on the way, the next one still knows it. */
+export async function clear(work: string, { moment }: Hooks = {}) {
+  for (const name of ['new', 'old', 'tmp', 'plan.json', 'owner.json']) {
+    await rm(join(work, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    await moment?.()
+  }
+  await rmdir(work).catch(() => {})
+}
+
+/** Keeps a work folder for good: something in old/ is the person's, and nothing is to act on it. */
+export async function release(work: string) {
+  await rm(join(work, 'owner.json'), { force: true })
+  await rm(join(work, 'plan.json'), { force: true })
+}
+
+async function isAtWork(work: string): Promise<boolean> {
+  try {
+    const file = join(work, 'owner.json')
+    const { pid } = JSON.parse(await readFile(file, 'utf8')) as { pid?: number }
+    if (!pid || Date.now() - (await lstat(file)).mtimeMs > OWNER_LASTS) return false
+    process.kill(pid, 0)
+
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+const textOf = (file: string) => readFile(file, 'utf8').catch(() => '')
+
+/**
+ * What a work folder without a plan was doing, where the folder is half changed: version 1.15.1 changed files one by
+ * one where Windows held the folder, with copies in old/ and the rest of the new version, its list last, in new/.
+ */
+async function planOfOld(root: string, work: string): Promise<Plan | null> {
+  const [before, after] = await Promise.all(['old', 'new'].map(dir => textOf(join(work, dir, LIST))))
+  const [old, next, now] = [listOf(before!), listOf(after!), listOf(await textOf(join(root, LIST)))]
+  if (!old || !next) return null
+  // Whole as its own list says: not half changed, and what differs since is the person's.
+  if (now && (await Promise.all(Object.entries(now.files).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash))).every(Boolean)) return null
+
+  return { from: { ...old.files, [LIST]: sha(Buffer.from(before!)) }, to: { ...next.files, [LIST]: sha(Buffer.from(after!)) } }
+}
+
+function planIn(text: string): Plan | null {
+  try {
+    const plan = JSON.parse(text) as Plan
+    const isSound = (hashes: Hashes) => !!hashes && Object.entries(hashes).every(([name, hash]) => isPlainName(name) && typeof hash === 'string')
+
+    return isSound(plan.from) && isSound(plan.to) ? plan : null
+  } catch {
+    return null
+  }
+}
+
+/** Finishes the change a plan speaks of, or undoes it; with neither possible, everything stays as it is. */
+async function settle(root: string, work: string, plan: Plan, hooks: Hooks) {
+  const { from, to } = plan
+  const names = [...new Set([...Object.keys(from), ...Object.keys(to)])]
+  for (const name of names) if (!(await isClearWay(root, name))) return
+  const every = async (hashes: Hashes, dir: string) => (await Promise.all(Object.entries(hashes).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash || (await hashOf(join(work, dir, name))) === hash))).every(Boolean)
+  const isForward = await every(to, 'new')
+  if (!isForward && !(await every(from, 'old'))) return
+  // Neither the old nor the new: written since, by the person. Kept beside ours.
+  for (const name of names) {
+    const now = await hashOf(join(root, name))
+    if (!now || now === from[name] || now === to[name]) continue
+    let at = `${join(root, name)}.yours`
+    for (let n = 2; (await hashOf(at)) !== null && (await hashOf(at)) !== now; n++) at = `${join(root, name)}.yours${n}`
+    await copyFile(join(root, name), at)
+  }
+  if (isForward) await apply(root, work, plan, hooks)
+  else if (!(await restore(root, work, plan, hooks))) return
+  for (const [name, hash] of Object.entries(from)) if (![null, hash].includes(await hashOf(join(work, 'old', name)))) return release(work)
+  await clear(work, hooks)
+}
+
+/**
+ * Puts right what updates that were killed left beside `root`. 'busy': one is running now, and nothing of it was
+ * touched. What cannot be done now, for a file that is held, is done the next time.
+ */
+export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'busy' | void> {
+  const plugins = dirname(root)
+  const found = (await readdir(plugins).catch(() => [] as string[])).filter(name => WORK.test(name))
+  if (!found.length || !(await lstat(root).then(one => one.isDirectory(), () => false))) return
+  let isBusy = false
+  for (const name of found) {
+    const work = join(plugins, name)
+    try {
+      if (!(await isPlain(work))) continue
+      if (await isAtWork(work)) {
+        isBusy = true
+        continue
+      }
+      const planText = await textOf(join(work, 'plan.json'))
+      const isOurs = (await hashOf(join(work, 'owner.json'))) !== null
+      const plan = planText ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
+      if (plan) await settle(root, work, plan, hooks)
+      // Ended before the first file of the folder was to change.
+      else if (!planText && isOurs) await clear(work, hooks)
+      else await rmdir(work).catch(() => {})
+    } catch {
+      // Left as it is, for the next time.
+    }
+  }
+
+  return isBusy ? 'busy' : undefined
+}
+
+/** Says this process is at work in `work`. */
+export const own = (work: string) => writeFile(join(work, 'owner.json'), JSON.stringify({ pid: process.pid }))

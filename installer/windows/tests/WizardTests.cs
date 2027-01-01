@@ -174,6 +174,46 @@ namespace ProjectPm.Setup.Tests
             }
         }
 
+        /// <summary>Text size 200% leaves the window half the room, on a laptop less than its content needs.</summary>
+        [Test] static void AtTwiceTheTextSizeTheButtonsStayAndEveryWordOfTheFirstScreenCanBeReached()
+        {
+            foreach (var chinese in new[] { true, false })
+                foreach (var area in new[] { new Size(1280, 672), new Size(1093, 574) })
+                    using (var home = new Home())
+                    {
+                        var window = new Wizard(home.Make(), Test.New, "1.14.0", new Texts(chinese), 2) { ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000 };
+                        window.Width = Math.Min(900, area.Width);
+                        window.Height = Math.Min(908, area.Height);
+                        window.Show();
+                        try
+                        {
+                            window.Begin();
+                            Shown.Pump(() => window.Screen == "start");
+                            window.UpdateLayout();
+                            var frame = (FrameworkElement)window.Content;
+                            var whole = new Rect(0, 0, frame.ActualWidth * 2, frame.ActualHeight * 2);
+                            Func<FrameworkElement, Visual, Rect> at = (one, of) => one.TransformToAncestor(of).TransformBounds(new Rect(0, 0, one.ActualWidth, one.ActualHeight));
+                            var scroll = Wizard.Under(window).OfType<ScrollViewer>().Single();
+                            var inside = Wizard.Under(scroll).OfType<TextBlock>().ToList();
+                            foreach (var button in window.Buttons().Where(one => one.Name == "Install" || one.Name == "Cancel"))
+                                Test.True(button.ActualHeight > 20 && whole.Contains(at(button, frame.Parent as Visual ?? window)), button.Name + " " + at(button, window) + " in " + whole);
+                            Test.True(scroll.ScrollableWidth < 1, "wider than the window");
+                            Test.True(scroll.ScrollableHeight < 1 || scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible, "no scroll bar");
+                            Test.True(scroll.ViewportHeight > 60, "no room to read: " + scroll.ViewportHeight);
+                            Test.True(inside.Count > 5, "only " + inside.Count);
+                            foreach (var text in inside)
+                            {
+                                var top = at(text, (Visual)scroll.Content).Top;
+                                scroll.ScrollToVerticalOffset(top);
+                                window.UpdateLayout();
+                                var seen = at(text, scroll);
+                                Test.True(seen.Left >= -1 && seen.Right <= scroll.ViewportWidth + 1 && seen.Top >= -1 && seen.Bottom <= scroll.ViewportHeight + 1, text.Text + " " + seen);
+                            }
+                        }
+                        finally { window.Close(); }
+                    }
+        }
+
         // ---- Pictures of every screen, without the desktop
 
         public static int Render(string folder)
@@ -207,15 +247,24 @@ namespace ProjectPm.Setup.Tests
                 Picture(folder, name + "-en-text200", places, false, screens[name], 2, false, 1);
                 Picture(folder, name + "-zh-contrast", places, true, screens[name], 1, true, 1.5);
             }
+            // The first screen on a 1920x1080 laptop at 150%, by text size, in the dark look and in a light contrast theme.
+            foreach (var percent in new[] { 100, 200 })
+                foreach (var light in new[] { false, true })
+                {
+                    var name = "first-text" + percent + (light ? "-light" : "-dark");
+                    Picture(folder, name + "-zh", places, true, screens["1-start-no-git"], percent / 100.0, light, 1, new Size(1280, 672));
+                    Picture(folder, name + "-en", places, false, screens["1-start-no-git"], percent / 100.0, light, 1, new Size(1280, 672));
+                }
             return 0;
         }
 
-        static void Picture(string folder, string name, Places places, bool chinese, Action<Wizard> screen, double text, bool contrast, double dots)
+        static void Picture(string folder, string name, Places places, bool chinese, Action<Wizard> screen, double text, bool contrast, double dots, Size? area = null)
         {
             var window = new Wizard(new Engine(places), Test.New, "1.14.0", new Texts(chinese), text);
             window.Colours(contrast);
             screen(window);
             var top = (FrameworkElement)window.Content;
+            if (area != null) { window.Width = Math.Min(450 * text, area.Value.Width); window.Height = Math.Min(454 * text, area.Value.Height); }
             var size = new Size(window.Width, window.Height);
             top.Measure(size);
             top.Arrange(new Rect(size));

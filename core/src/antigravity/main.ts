@@ -15,6 +15,8 @@ initLang()
 const update = updateTool({ root })
 const app = antigravityApp({ tools: () => [updateDefinition()], call: async (ctx, name, input) => (name === 'plugin_update' ? update(ctx, input) : null), aside: ['plugin_update'], news: update.news })
 closeHome()
+  // An update that was killed is put right before anything else; one that cannot be now does not keep the program down.
+  .then(() => update.recover().catch(() => {}))
   .then(() => serveStdio(new McpSession({ app: 'antigravity' }, app)))
   .catch((err: unknown) => {
     process.stderr.write(`project-pm: ${err instanceof Error ? err.message : String(err)}\n`)

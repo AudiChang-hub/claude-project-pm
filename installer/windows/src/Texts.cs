@@ -40,7 +40,7 @@ namespace ProjectPm.Setup
                 case Problem.NoAntigravity:
                     return new[] { Say("這台電腦上找不到 Antigravity。", "Antigravity was not found on this computer."), Say("先安裝 Antigravity 並打開一次，再回來安裝。", "Install Antigravity and open it once, then come back.") };
                 case Problem.Busy:
-                    return new[] { Say("另一個安裝視窗正在進行。", "Another installer window is at work."), Say("等它完成，再按「再試一次」。", "Wait until it is done, then press Try again.") };
+                    return new[] { Say("另一個安裝視窗或外掛更新正在進行。", "Another installer window, or an update of the plugin, is at work."), Say("等它完成，再按「再試一次」。", "Wait until it is done, then press Try again.") };
                 default:
                     return new[] { Say("發生沒有預期的問題：", "Something unexpected happened:") + " " + e.Detail, Say("請再試一次；還是不行的話，關閉 Antigravity 後再試。", "Try again. If it still fails, close Antigravity and try once more.") };
             }

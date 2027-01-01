@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -305,3 +305,26 @@ for (const lang of LANGS)
       w.done()
     }
   })
+
+test('the program\'s start puts right what a killed update left, before it serves (T-202)', { timeout: 60_000 }, async () => {
+  const w = world('en')
+  const client = new Client({ name: 'antigravity-client', version: '2.43.1' }, { capabilities: UI as never })
+  try {
+    const plugin = join(w.root, 'plugins', 'project-pm')
+    const main = join(plugin, 'server.cjs')
+    await build({ entryPoints: [fileURLToPath(new URL('../src/antigravity/main.ts', import.meta.url))], outfile: main, bundle: true, platform: 'node', format: 'cjs', logLevel: 'error' })
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+    const work = join(w.root, 'plugins', '.project-pm-update-abc123')
+    mkdirSync(join(work, 'new'), { recursive: true })
+    writeFileSync(join(plugin, 'plugin.json'), 'before')
+    writeFileSync(join(work, 'new', 'plugin.json'), 'after')
+    writeFileSync(join(work, 'owner.json'), JSON.stringify({ pid: 0 }))
+    writeFileSync(join(work, 'plan.json'), JSON.stringify({ from: { 'plugin.json': hash('before') }, to: { 'plugin.json': hash('after') } }))
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [main], cwd: plugin, env: { ...(w.env as Record<string, string>), PROJECT_PM_LANG: 'en' }, stderr: 'pipe' }))
+    assert.equal(readFileSync(join(plugin, 'plugin.json'), 'utf8'), 'after')
+    assert.deepEqual(readdirSync(join(w.root, 'plugins')), ['project-pm'])
+  } finally {
+    await client.close()
+    w.done()
+  }
+})

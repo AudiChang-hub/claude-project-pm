@@ -4,23 +4,23 @@
  * a new major version. It changes the plugin's folder and its own small file in the core's home, nothing else.
  *
  * The new version is checked against the release's SHA256SUMS and its own files.json before anything is touched, laid
- * out beside the folder, and changes places with it; whatever goes wrong, the old one is put back. Files in the folder
- * that no version shipped move along; one of ours that somebody changed stops the update. The program that runs this
- * lives in that folder: it is in memory whole, and works elsewhere (main.ts), so Windows lets the folder go.
+ * out beside the folder, and takes the old one's place file by file (swap.ts); whatever goes wrong, the old one is put
+ * back, and a kill is put right at the next start. Files in the folder that no version shipped stay; one of ours that
+ * somebody changed stops the update. The program that runs this lives in that folder: it is in memory whole.
  */
-import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { isOlderVersion } from '../../../hooks/coreversion'
 import type { Ctx, ToolResult } from '../context'
 import { ct } from '../messages'
 import { paths, readJsonFile, renameOver, withLock, writeAtomic } from '../store'
-import { isPlainName, readZip } from './zip'
+import type { Hashes, Hooks, Plan } from './swap'
+import { LIST, WORK_PREFIX, apply, clear, listOf, own, recoverUpdate, release, restore, sha } from './swap'
+import { readZip } from './zip'
 
 const REPO = 'AudiChang-hub/claude-project-pm'
 export const ASSET = 'project-pm-antigravity.zip'
-const LIST = 'files.json'
 const MAX_DOWNLOAD = 20 * 1024 * 1024
 const VERSION = /^\d+\.\d+\.\d+$/
 /** How long taking the PM role may wait to learn of a new version (T-203). */
@@ -28,29 +28,14 @@ const CLAIM_LOOK = 3_000
 
 /** The person's choice, in the core's home. */
 type Choice = { autoUpdate?: boolean; skipVersion?: string; checkedOn?: string }
-type List = { version: string; files: Record<string, string> }
 export type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>
 /** `root`: the plugin's folder; `rename`: the system's, but for a test that has it fail. */
 export type Updater = { root: string; fetch?: Fetch; rename?: typeof renameOver }
 
 /** Said to the person as it is: the update stopped, and nothing was changed. */
 class Stop extends Error {}
-/** The old files could not all be put back: what is left of them must be kept. */
-class Stuck extends Error {}
 
-const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const major = (version: string) => version.split('.')[0]
-
-function listOf(text: string): List | null {
-  try {
-    const list = JSON.parse(text) as Partial<List> | null
-    if (!list || typeof list.version !== 'string' || !VERSION.test(list.version) || !list.files || typeof list.files !== 'object') return null
-
-    return Object.entries(list.files).every(([name, hash]) => isPlainName(name) && name !== LIST && /^[0-9a-f]{64}$/.test(String(hash))) ? (list as List) : null
-  } catch {
-    return null
-  }
-}
 
 /** Every file under `dir` by its path with /, with its hash; a link in there, or anything but files and folders, stops the update. */
 async function scan(dir: string, prefix = ''): Promise<Map<string, string>> {
@@ -65,7 +50,6 @@ async function scan(dir: string, prefix = ''): Promise<Map<string, string>> {
   return found
 }
 
-const isSame = (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([name, hash]) => b.get(name) === hash)
 
 async function download(get: Fetch, url: string, limit = 90_000): Promise<Buffer> {
   const res = await get(url, { headers: { 'User-Agent': 'project-pm' }, signal: AbortSignal.timeout(limit) })
@@ -106,91 +90,65 @@ async function fetchFiles(get: Fetch, version: string): Promise<Map<string, Buff
   return files
 }
 
-/** Puts `files` in the place of what the folder holds; returns where the old folder was left, when it could not all go. */
-export async function replaceFolder(root: string, files: Map<string, Buffer>, rename: typeof renameOver = renameOver): Promise<string | null> {
+/** Puts `files` in the place of what the folder holds; returns where copies of the old were left, when they hold more. */
+export async function replaceFolder(root: string, files: Map<string, Buffer>, rename: typeof renameOver = renameOver, moment?: Hooks['moment']): Promise<string | null> {
   if ((await lstat(root)).isSymbolicLink()) throw new Stop(ct('antigravity.updateLink', { path: root }))
   const before = await scan(root)
   const ours = listOf(await readFile(join(root, LIST), 'utf8').catch(() => ''))
   if (!ours) throw new Stop(ct('antigravity.updateUnknown', { path: root }))
-  const own = new Map(Object.entries(ours.files))
-  const changed = [...before].filter(([name, hash]) => own.has(name) && own.get(name) !== hash).map(([name]) => name)
-  const extra = [...before.keys()].filter(name => !own.has(name) && name !== LIST)
+  const shipped = new Map(Object.entries(ours.files))
+  const changed = [...before].filter(([name, hash]) => shipped.has(name) && shipped.get(name) !== hash).map(([name]) => name)
+  const extra = [...before.keys()].filter(name => !shipped.has(name) && name !== LIST)
   const lower = [...files.keys()].map(name => name.toLowerCase())
   // Where one of theirs is a file and one of the new version's a folder of that name, or the other way round, too.
   const clash = extra.filter(name => lower.some(mine => mine === name.toLowerCase() || mine.startsWith(`${name.toLowerCase()}/`) || name.toLowerCase().startsWith(`${mine}/`)))
   if (changed.length || clash.length) throw new Stop(ct('antigravity.updateChanged', { files: [...changed, ...clash].join(', '), path: root }))
+  const from: Hashes = Object.fromEntries([...before].filter(([name]) => !extra.includes(name)))
+  const plan: Plan = { from, to: Object.fromEntries([...files].map(([name, bytes]) => [name, sha(bytes)])) }
 
-  // Beside the folder, so changing places is a rename; one level down, so Antigravity does not take it for a plugin.
-  const work = await mkdtemp(join(dirname(root), '.project-pm-update-'))
+  // Beside the folder, so a file changes places by a rename; one level down, so Antigravity does not take it for a plugin.
+  const work = await mkdtemp(join(dirname(root), WORK_PREFIX))
   const [next, old] = [join(work, 'new'), join(work, 'old')]
   let isKept = false
   try {
+    await moment?.()
+    await own(work)
+    await moment?.()
     for (const [name, bytes] of files) {
       await mkdir(dirname(join(next, name)), { recursive: true })
       await writeFile(join(next, name), bytes, { flag: 'wx' })
-    }
-    for (const name of extra) {
-      await mkdir(dirname(join(next, name)), { recursive: true })
-      await copyFile(join(root, name), join(next, name))
+      await moment?.()
     }
     const laid = await scan(next)
-    if (laid.size !== files.size + extra.length || ![...files].every(([name, bytes]) => laid.get(name) === sha(bytes)) || !extra.every(name => laid.get(name) === before.get(name))) throw new Error('the new version was not written whole')
-    try {
-      await rename(root, old)
-    } catch (err) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
-      // Windows: something watches a folder inside it. The folder stays then, and its files change one by one.
-      await replaceFiles(root, next, old, files, before, own, rename)
-
-      return null
+    if (laid.size !== files.size || !Object.entries(plan.to).every(([name, hash]) => laid.get(name) === hash)) throw new Error('the new version was not written whole')
+    for (const name of Object.keys(from)) {
+      await mkdir(dirname(join(old, name)), { recursive: true })
+      await copyFile(join(root, name), join(old, name))
+      await moment?.()
     }
+    await writeAtomic(join(work, 'plan.json'), JSON.stringify(plan))
+    await moment?.()
     try {
-      await rename(next, root)
+      await apply(root, work, plan, { rename, moment })
     } catch (err) {
-      isKept = true
-      await rename(old, root)
-      isKept = false
+      // The plan stays: what is not back now, the next start puts right.
+      if (!(await restore(root, work, plan, { rename, moment }))) {
+        isKept = true
+        await unlink(join(work, 'owner.json')).catch(() => {})
+        throw new Stop(ct('antigravity.updateStuck', { old }), { cause: err })
+      }
       throw err
     }
-    // Written to since it was read: that is not ours to delete.
-    isKept = !(await scan(old).then(now => isSame(now, before), () => false))
+    // Written to between being read and being replaced: the copy is the only one, and not ours to delete.
+    const copies = await scan(old)
+    if (!Object.entries(from).every(([name, hash]) => copies.get(name) === hash)) {
+      isKept = true
+      await release(work)
+    }
 
     return isKept ? old : null
-  } catch (err) {
-    if (err instanceof Stuck) isKept = true
-    if (isKept) throw new Stop(ct('antigravity.updateStuck', { old, path: root }), { cause: err })
-    throw err
   } finally {
-    if (!isKept) await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {})
-  }
-}
-
-/** The new version's files over the old one's, files.json last; on any failure each old file goes back. */
-async function replaceFiles(root: string, next: string, old: string, files: Map<string, Buffer>, before: Map<string, string>, own: Map<string, string>, rename: typeof renameOver) {
-  const names = [...files.keys()].sort((a, b) => Number(a === LIST) - Number(b === LIST))
-  const ours = [...before.keys()].filter(name => own.has(name) || name === LIST)
-  for (const name of ours) {
-    await mkdir(dirname(join(old, name)), { recursive: true })
-    await copyFile(join(root, name), join(old, name))
-  }
-  const touched: string[] = []
-  try {
-    for (const name of names) {
-      await mkdir(dirname(join(root, name)), { recursive: true })
-      touched.push(name)
-      await rename(join(next, name), join(root, name))
-    }
-    for (const name of ours.filter(name => !files.has(name))) {
-      touched.push(name)
-      await unlink(join(root, name))
-    }
-  } catch (err) {
-    // Copied, not moved: until all of them are back, the copies stay whole.
-    for (const name of touched) if (!before.has(name)) await unlink(join(root, name)).catch(() => {})
-    for (const name of touched) if (before.has(name)) await copyFile(join(old, name), join(root, name)).catch(() => {})
-    const now = await scan(root).catch(() => new Map<string, string>())
-    if (![...before].every(([name, hash]) => now.get(name) === hash)) throw new Stuck(String(err))
-    throw err
+    if (!isKept) await clear(work, { moment }).catch(() => {})
   }
 }
 
@@ -203,6 +161,7 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     return kept && typeof kept === 'object' ? kept : {}
   }
   const versionInPlace = async () => listOf(await readFile(join(root, LIST), 'utf8').catch(() => ''))?.version ?? null
+  const alone = <T>(env: NodeJS.ProcessEnv | undefined, act: () => Promise<T>) => withLock(join(paths(env).home, 'antigravity-plugin.json.install'), act)
   const say = (text: string, isError = false): ToolResult => ({ text, structured: {}, isError })
 
   const install = async (ctx: Ctx, version: string): Promise<ToolResult> => {
@@ -211,7 +170,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     const files = await fetchFiles(get, version)
 
     // One at a time: of two windows, the second finds it done.
-    return withLock(`${choiceFile(ctx)}.install`, async () => {
+    return alone(ctx.env, async () => {
+      if ((await recoverUpdate(root)) === 'busy') throw new Stop(ct('antigravity.updateBusy'))
       const now = await versionInPlace()
       if (now && !isOlderVersion(now, version)) return say(ct('antigravity.updateDone', { from, to: now }))
       const left = await replaceFolder(root, files, rename)
@@ -292,7 +252,12 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     }
   }
 
-  return Object.assign(run, { news })
+  /** At the program's start: what an update that was killed left half done (T-202). */
+  const recover = async (env: NodeJS.ProcessEnv = process.env) => {
+    if ((await readdir(dirname(root))).some(name => name.startsWith(WORK_PREFIX))) await alone(env, () => recoverUpdate(root))
+  }
+
+  return Object.assign(run, { news, recover })
 }
 
 export const updateDefinition = () => ({

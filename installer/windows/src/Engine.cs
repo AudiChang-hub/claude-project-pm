@@ -88,7 +88,7 @@ namespace ProjectPm.Setup
     /// next start finds the work folder and puts the old one back, or finishes. Nothing is deleted by folder: only files
     /// this program knows by their content or wrote itself, one by one.
     /// </summary>
-    public class Engine
+    public partial class Engine
     {
         const string Mark = "Made by the Project PM installer for Antigravity. It is cleaned up the next time the installer is opened.\r\n";
         const string MarkName = "made-by-project-pm-setup.txt";
@@ -159,7 +159,8 @@ namespace ProjectPm.Setup
             if ((there.Value & FileAttributes.Directory) == 0 || (there.Value & FileAttributes.ReparsePoint) != 0) return Installed.NotOurs;
             if (Directory.GetFileSystemEntries(target).Length == 0) return Installed.Nothing;
             var manifest = ManifestIn(target);
-            if (manifest == null) return Installed.NotOurs;
+            // Only the person's files, left by a removal: installing again keeps them.
+            if (manifest == null) return RemovedFromHere() ? Installed.Nothing : Installed.NotOurs;
             version = manifest.Version;
             var order = Manifest.Compare(version, offered);
             return order < 0 ? Installed.Older : order == 0 ? Installed.Same : Installed.Newer;
@@ -360,9 +361,10 @@ namespace ProjectPm.Setup
         /// </summary>
         public void Recover() { Alone(() => { NoLinks(); RecoverAlone(); return 0; }); }
 
-        void RecoverAlone()
+        /// <summary>True when the plugin's own update is running now.</summary>
+        bool RecoverAlone()
         {
-            if (!Disk.IsFolder(plugins)) return;
+            if (!Disk.IsFolder(plugins)) return false;
             foreach (var root in Directory.GetDirectories(plugins, ".project-pm-setup-*"))
             {
                 if (!WorkShape.IsMatch(Path.GetFileName(root))) continue;
@@ -380,6 +382,7 @@ namespace ProjectPm.Setup
                 }
                 catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; }
             }
+            return RecoverUpdates();
         }
 
         // ---- Installing, updating, repairing
@@ -392,7 +395,7 @@ namespace ProjectPm.Setup
                 var package = Package.Open(zip);
                 Progress(0, 1);
                 NoLinks();
-                RecoverAlone();
+                if (RecoverAlone()) throw new SetupException(Problem.Busy, Target);
                 var found = Look(package.Manifest.Version);
                 if (found.Antigravity == null && !found.Config) throw new SetupException(Problem.NoAntigravity, Disk.Shown(config));
                 if (found.State == Installed.NotOurs) throw new SetupException(Problem.NotOurs, Target);
@@ -401,7 +404,8 @@ namespace ProjectPm.Setup
                 var made = new List<string>();
                 foreach (var folder in new[] { Path.GetDirectoryName(config), config, plugins })
                     if (Disk.Attributes(folder) == null) { Directory.CreateDirectory(folder); made.Add(folder); }
-                try { return Put(package, found.State != Installed.Nothing); }
+                // Over whatever is there, if only the files a removal left.
+                try { return Put(package, Disk.IsFolder(target) && Directory.GetFileSystemEntries(target).Length > 0); }
                 catch
                 {
                     made.Reverse();
@@ -519,7 +523,7 @@ namespace ProjectPm.Setup
                 if (string.Equals(item.Path, Manifest.Name, StringComparison.OrdinalIgnoreCase)) continue;
                 string shipped, next;
                 var hash = Disk.HashOf(Disk.Join(target, item.Path));
-                if (old.Files.TryGetValue(item.Path, out shipped) && shipped == hash) continue;
+                if (old != null && old.Files.TryGetValue(item.Path, out shipped) && shipped == hash) continue;
                 if (package.Manifest.Files.TryGetValue(item.Path, out next) && next == hash) continue;
 
                 var name = Free(item.Path, taken, inside);
@@ -569,7 +573,7 @@ namespace ProjectPm.Setup
             return Alone(() =>
             {
                 NoLinks();
-                RecoverAlone();
+                if (RecoverAlone()) throw new SetupException(Problem.Busy, Target);
                 var outcome = new Outcome();
                 string version;
                 var state = State("0.0.0", out version);
@@ -623,6 +627,8 @@ namespace ProjectPm.Setup
             Moment("removed all");
             if (Disk.DeleteIfEmpty(work.Leaving)) return;
             outcome.Kept.AddRange(Disk.Walk(work.Leaving).Where(one => !one.Folder || one.Link || one.Empty).Select(one => one.Path).OrderBy(one => one, StringComparer.OrdinalIgnoreCase));
+            // What stays is the person's: the folder says a removal left it, so that installing again is not refused.
+            if (failed == null) MarkRemoved(work.Leaving);
             if (Disk.Attributes(target) == null) Disk.Move(work.Leaving, target);
             else outcome.LeftIn = Disk.Shown(work.Leaving);
             if (failed != null)

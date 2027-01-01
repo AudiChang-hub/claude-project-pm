@@ -356,13 +356,14 @@ const zhTW = {
   'antigravity.autoOn': '已記住：以後有新版會自動更新，大改版還是會先問。',
   'antigravity.autoOff': '已記住：以後有新版會先問，同意才更新。',
   'antigravity.updateDone': 'Project PM 已從 v{from} 更新到 v{to}。Antigravity 通常幾秒內就會換成新版；看板沒有回應的話，重開 Antigravity 就好。紀錄都還在。',
-  'antigravity.updateLeft': '舊版資料夾裡有更新途中才出現的檔案，沒有刪除，留在 {old}。',
+  'antigravity.updateLeft': '更新途中有檔案被改過。改過的那一份沒有刪除，留在 {old}。',
   'antigravity.updateNoFile': '沒有更新：v{version} 沒有附 Antigravity 外掛的檔案。原本的版本照常使用。',
   'antigravity.updateBadFile': '沒有更新：下載到的 v{version} 和發布的內容對不上，已經丟掉。原本的版本照常使用，請晚點再試。',
   'antigravity.updateLink': '沒有更新：{path} 是連結，不是一般的檔案或資料夾，所以沒有動它。',
   'antigravity.updateUnknown': '沒有更新：{path} 裡沒有正確的檔案清單（files.json），看不出哪些是 Project PM 的檔案，所以沒有動它。請用安裝程式重新安裝。',
   'antigravity.updateChanged': '沒有更新：外掛資料夾 {path} 裡有被改過、或會和新版撞名的檔案，為了不蓋掉它們，什麼都沒有改：{files}。請先把它們移到別的地方，再更新一次。',
-  'antigravity.updateStuck': '更新沒有完成，舊版也沒能放回原位。舊版完整留在 {old}：請關掉 Antigravity，把這個資料夾移回 {path}，再打開。',
+  'antigravity.updateBusy': '這次什麼都沒做：另一個視窗正在更新 Project PM。請稍後再檢查一次。',
+  'antigravity.updateStuck': '更新沒有完成，舊版暫時也放不回去。舊版完整留在 {old}，不要刪它：請關掉 Antigravity 再打開，會自動處理；還是不行的話，打開安裝程式。',
   'antigravity.updateFailed': '沒有更新（{reason}）。原本的版本照常使用。',
 } as const
 
@@ -711,13 +712,14 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'antigravity.autoOn': 'Remembered: new versions install by themselves from now on. A major one is still asked about first.',
   'antigravity.autoOff': 'Remembered: new versions are asked about first, and installed only after a yes.',
   'antigravity.updateDone': 'Project PM was updated from v{from} to v{to}. Antigravity usually changes over within seconds; if the board does not answer, reopen Antigravity. All records are still there.',
-  'antigravity.updateLeft': 'The old version\'s folder got a file while it was being updated, so it was not deleted: it is at {old}.',
+  'antigravity.updateLeft': 'A file was written to while it was being updated. What was written is not deleted: it is at {old}.',
   'antigravity.updateNoFile': 'Not updated: v{version} comes without the Antigravity plugin\'s file. The version in place goes on working.',
   'antigravity.updateBadFile': 'Not updated: the download of v{version} does not match what was released, and was thrown away. The version in place goes on working; try again later.',
   'antigravity.updateLink': 'Not updated: {path} is a link, not a plain file or folder, so it was left alone.',
   'antigravity.updateUnknown': 'Not updated: {path} has no sound list of files (files.json), so which of them are Project PM\'s is not known, and it was left alone. Install it again with the installer.',
   'antigravity.updateChanged': 'Not updated: the plugin\'s folder {path} holds files that were changed, or whose names the new version needs. So as not to overwrite them, nothing was changed: {files}. Move them elsewhere, then update again.',
-  'antigravity.updateStuck': 'The update was not finished, and the version before could not be put back. It is whole at {old}: close Antigravity, move that folder back to {path}, and open it again.',
+  'antigravity.updateBusy': 'Nothing was done: another window is updating Project PM right now. Check again in a moment.',
+  'antigravity.updateStuck': 'The update was not finished, and the version before could not be put back for now. It is whole at {old}; do not delete it. Close Antigravity and open it again, and this is put right by itself; if not, open the installer.',
   'antigravity.updateFailed': 'Not updated ({reason}). The version in place goes on working.',
 }
 

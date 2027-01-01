@@ -1,0 +1,228 @@
+/**
+ * An update that is killed (T-202): at whatever step, the next start brings back one complete version by itself, the
+ * old one or the new, and what the person added stays. A child of this same file updates and kills itself at the Nth
+ * step, as a computer that is switched off does: nothing of it runs afterwards.
+ */
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { replaceFolder } from '../src/antigravity/update'
+import { recoverUpdate } from '../src/antigravity/swap'
+import { renameOver } from '../src/store'
+
+type Files = Record<string, string>
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+const withList = (version: string, files: Files): Files => ({ ...files, 'files.json': JSON.stringify({ version, files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha(text)])) }) })
+const OLD = withList('1.14.0', { 'plugin.json': 'p14', 'mcp_config.json': 'm', 'server.cjs': 's14', 'skills/a/SKILL.md': 'a14', 'gone/old.txt': 'old', turns: 'a file' })
+const NEW = withList('1.15.0', { 'plugin.json': 'p15', 'mcp_config.json': 'm', 'server.cjs': 's15', 'skills/a/SKILL.md': 'a15', 'more/new.txt': 'new', 'turns/into.txt': 'a folder' })
+const MINE: Files = { 'mine/notes.txt': 'kept', 'skills/a/mine.md': 'kept too' }
+
+const put = (dir: string, files: Files) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), text)
+  }
+}
+const treeOf = (dir: string): Files => Object.fromEntries((readdirSync(dir, { recursive: true }) as string[]).filter(name => statSync(join(dir, name)).isFile()).map(name => [name.replaceAll('\\', '/'), readFileSync(join(dir, name), 'utf8')]).sort())
+const sorted = (files: Files) => Object.fromEntries(Object.entries(files).sort())
+const filesNew = () => new Map(Object.entries(NEW).map(([name, text]) => [name, Buffer.from(text)]))
+
+/** In the child: does `what`, and dies at step `at`; `hold`: waits there for that file instead. */
+async function child() {
+  const { PM_CHILD: what, PM_ROOT: root, PM_AT: at, PM_HOLD: hold } = process.env
+  let n = 0
+  const moment = async () => {
+    if (++n !== Number(at)) return
+    if (!hold) process.kill(process.pid, 'SIGKILL')
+    else writeFileSync(`${hold}.there`, '')
+    while (!hold || !existsSync(hold)) await new Promise(done => setTimeout(done, 20))
+  }
+  const rename: typeof renameOver = async (from, to) => {
+    await moment()
+    await renameOver(from, to)
+    await moment()
+  }
+  if (what === 'update') await replaceFolder(root!, filesNew(), rename, moment)
+  else await recoverUpdate(root!, { rename, moment })
+  process.exit(0)
+}
+
+if (process.env.PM_CHILD) {
+  void child()
+} else {
+  const self = fileURLToPath(import.meta.url)
+  const args = [...(self.endsWith('.ts') ? ['--import', 'tsx'] : []), self]
+  const env = (what: string, root: string, at: number, hold = '') => ({ ...process.env, NODE_TEST_CONTEXT: '', PM_CHILD: what, PM_ROOT: root, PM_AT: String(at), PM_HOLD: hold })
+  /** True when the child was killed at that step; false when it had fewer steps and finished. */
+  const killedAt = (what: 'update' | 'recover', root: string, at: number) => {
+    const out = spawnSync(process.execPath, args, { env: env(what, root, at), encoding: 'utf8', cwd: join(dirname(self), '..'), timeout: 60_000 })
+    if (out.status === 0) return false
+    assert.ok(out.signal === 'SIGKILL' || (process.platform === 'win32' && out.status === 1 && !out.stderr), `${what} ${at}: ${out.status} ${out.signal} ${out.stderr}`)
+
+    return true
+  }
+  const fresh = () => {
+    const base = mkdtempSync(join(tmpdir(), 'pm-recover-'))
+    const plugins = join(base, 'plugins')
+    const root = join(plugins, 'project-pm')
+    put(root, { ...OLD, ...MINE })
+
+    return { base, plugins, root, done: () => rmSync(base, { recursive: true, force: true }) }
+  }
+  /** One complete version, the person's files with it, and nothing left beside the folder. */
+  const isWhole = (plugins: string, root: string, why: string) => {
+    const now = treeOf(root)
+    const version = now['server.cjs'] === 's15' ? NEW : OLD
+    assert.deepEqual(now, sorted({ ...version, ...MINE }), why)
+    assert.deepEqual(readdirSync(plugins), ['project-pm'], why)
+
+    return version
+  }
+  /** Antigravity can start the plugin at every step: the files it starts from are there and whole. */
+  const canStart = (root: string, why: string) => {
+    for (const name of ['plugin.json', 'mcp_config.json', 'server.cjs']) assert.ok([OLD[name], NEW[name]].includes(readFileSync(join(root, name), 'utf8')), `${why}: ${name}`)
+  }
+
+  describe('an update that is killed', () => {
+    test('at every step, the next start brings back one complete version', async () => {
+      const seen = new Set<unknown>()
+      for (let at = 1; ; at++) {
+        const one = fresh()
+        try {
+          const wasKilled = killedAt('update', one.root, at)
+          canStart(one.root, `step ${at}`)
+          await recoverUpdate(one.root)
+          seen.add(isWhole(one.plugins, one.root, `step ${at}`))
+          if (!wasKilled) {
+            assert.ok(at > 15, `only ${at} steps`)
+            break
+          }
+        } finally {
+          one.done()
+        }
+      }
+      assert.equal(seen.size, 2)
+    })
+
+    test('and killed again while it is being put right, at every step', async () => {
+      // One kill with nothing of the new version in place yet, and one with half of it.
+      let mid = 0
+      for (let at = 1; !mid; at++) {
+        const one = fresh()
+        assert.ok(killedAt('update', one.root, at), 'no step left the folder half done')
+        if (readFileSync(join(one.root, 'plugin.json'), 'utf8') === 'p15') mid = at
+        one.done()
+      }
+      for (const first of [mid, mid + 3]) {
+        for (let at = 1; ; at++) {
+          const one = fresh()
+          try {
+            assert.ok(killedAt('update', one.root, first))
+            const wasKilled = killedAt('recover', one.root, at)
+            canStart(one.root, `${first}/${at}`)
+            await recoverUpdate(one.root)
+            isWhole(one.plugins, one.root, `${first}/${at}`)
+            if (!wasKilled) break
+          } finally {
+            one.done()
+          }
+        }
+      }
+    })
+
+    test('a file the person changed after the kill is kept beside ours', async () => {
+      const one = fresh()
+      try {
+        let at = 1
+        for (; ; at++) {
+          put(one.root, OLD)
+          assert.ok(killedAt('update', one.root, at))
+          if (readFileSync(join(one.root, 'plugin.json'), 'utf8') === 'p15') break
+          rmSync(one.plugins, { recursive: true })
+          put(one.root, { ...OLD, ...MINE })
+        }
+        writeFileSync(join(one.root, 'server.cjs'), 'my own')
+        await recoverUpdate(one.root)
+        assert.equal(treeOf(one.root)['server.cjs.yours'], 'my own')
+        assert.equal(treeOf(one.root)['server.cjs'], 's15')
+      } finally {
+        one.done()
+      }
+    })
+
+    test('two windows: neither undoes the update the other has running', async () => {
+      for (const at of [3, 12, 18]) {
+        const one = fresh()
+        const go = join(one.base, 'go')
+        const other = spawn(process.execPath, args, { env: env('update', one.root, at, go), cwd: join(dirname(self), '..'), stdio: 'inherit' })
+        const ended = new Promise<number | null>(done => other.on('exit', done))
+        try {
+          for (let waited = 0; !existsSync(`${go}.there`); waited++) {
+            assert.ok(waited < 1500, `step ${at} was not reached`)
+            await new Promise(done => setTimeout(done, 20))
+          }
+          const before = treeOf(one.plugins)
+          assert.equal(await recoverUpdate(one.root), 'busy', `step ${at}`)
+          assert.deepEqual(treeOf(one.plugins), before)
+        } finally {
+          writeFileSync(go, '')
+          assert.equal(await ended, 0)
+        }
+        assert.deepEqual(treeOf(one.root), sorted({ ...NEW, ...MINE }))
+        assert.deepEqual(readdirSync(one.plugins), ['project-pm'])
+        one.done()
+      }
+    })
+
+    test('a work folder, or its old folder, that is a link is not followed and nothing is deleted through it', async () => {
+      const one = fresh()
+      try {
+        const away = join(one.base, 'away')
+        put(away, { ...OLD, 'new/files.json': NEW['files.json']! })
+        const linked = join(one.plugins, '.project-pm-update-abc123')
+        mkdirSync(linked)
+        writeFileSync(join(linked, 'owner.json'), JSON.stringify({ pid: 0 }))
+        symlinkSync(away, join(linked, 'old'), 'junction')
+        const whole = join(one.plugins, '.project-pm-update-def456')
+        symlinkSync(away, whole, 'junction')
+        const before = [treeOf(away), treeOf(one.root)]
+        await recoverUpdate(one.root)
+        assert.deepEqual([treeOf(away), treeOf(one.root)], before)
+        assert.ok(existsSync(join(linked, 'old', 'server.cjs')) && existsSync(join(whole, 'server.cjs')))
+      } finally {
+        one.done()
+      }
+    })
+
+    test('what the version before 1.15.2 left half done is finished too, and a folder it kept is left alone', async () => {
+      // 1.15.1, its file-by-file way: copies of ours in old/, the rest of the new version in new/, no plan and no owner.
+      const one = fresh()
+      try {
+        const work = join(one.plugins, '.project-pm-update-abc123')
+        put(join(work, 'old'), OLD)
+        const { 'plugin.json': moved, ...rest } = NEW
+        delete rest['turns/into.txt']
+        rmSync(join(one.root, 'turns'))
+        put(one.root, { 'plugin.json': moved!, 'turns/into.txt': NEW['turns/into.txt']! })
+        put(join(work, 'new'), rest)
+        await recoverUpdate(one.root)
+        assert.deepEqual(treeOf(one.root), sorted({ ...NEW, ...MINE }))
+        assert.deepEqual(readdirSync(one.plugins), ['project-pm'])
+        // A folder it kept because something in it was written to: no new/ in it.
+        put(join(work, 'old'), OLD)
+        writeFileSync(join(one.root, 'server.cjs'), 'my own')
+        await recoverUpdate(one.root)
+        assert.equal(treeOf(one.root)['server.cjs'], 'my own')
+        assert.deepEqual(treeOf(join(work, 'old')), sorted(OLD))
+      } finally {
+        one.done()
+      }
+    })
+  })
+}
