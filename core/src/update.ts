@@ -27,7 +27,7 @@ import { VERSION } from './version'
 export type UpdateResult = {
   /**
    * updated; current (this version or a newer one is set up already); notSetUp; busy (a session record cannot be
-   * read, with `notes` on what to do, or another update is under way: ask again later);
+   * read, with `notes` on what to do, or another update or a push is under way: ask again later);
    * ask (the person has to agree first); failed (put back, `lines` say why).
    */
   state: 'updated' | 'current' | 'notSetUp' | 'busy' | 'ask' | 'failed'
@@ -35,7 +35,10 @@ export type UpdateResult = {
   version: string
   lines: string[]
   notes: string[]
-  /** `busy` for another init, update or uninstall alone: what the person would be asked about was not looked at (T-137). */
+  /**
+   * `busy` for what ends by itself: another init, update or uninstall, where what the person would be asked about was not
+   * looked at (T-137); or, with `notes`, a program that uses the pre-push hook, a `git push` say (T-257).
+   */
   isLocked?: true
 }
 
@@ -163,6 +166,9 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       const unread = (await unsure(ie.env, (await loadActors(ie.env)).errors)).map(reason => ct('update.unsure', { reason }))
       if (unread.length) return as('busy', unread, [ct('update.unsureHow')])
       const out = await init(ref, ie, { yes: true, ci: false }, () => undefined)
+
+      // It passes by itself, and nothing was changed: no failure (T-257).
+      if (out.isHeld) return { ...as('busy', [ct('update.hookHeld')], [ct('update.hookHeldHow')]), isLocked: true }
 
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
     })

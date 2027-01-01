@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -23,7 +23,7 @@ import type { Actor } from '../src/types'
 import { update } from '../src/update'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, fakeClaude, git, hostWith, world } from './helpers'
+import { LANGS, fakeClaude, git, hostWith, patchFs, world } from './helpers'
 
 const OLD = '1.2.0'
 
@@ -210,6 +210,146 @@ for (const lang of LANGS) {
       assert.ok(pushes.length > 3)
       for (const { code, said } of pushes) assert.ok(code !== 0 && new RegExp(`project-pm-(${OLD}|${VERSION})\\.exe`).test(said), said)
       assert.equal(git(remote, 'for-each-ref').trim(), '')
+    })
+
+    // ── The hook while something else has to do with it (T-257) ──
+
+    const isMarked = (file: string) => !(statSync(file).mode & 0o200)
+    const names = () => readdirSync(join(w.repo, '.git', 'hooks')).filter(name => name.startsWith('pre-push') && !name.endsWith('.sample')).sort()
+    /** A real push that stays in its hook, in the person's own check, until `end`. */
+    const longPush = async () => {
+      const remote = join(w.root, 'acme-remote.git')
+      if (!existsSync(remote)) git(w.repo, 'init', '-q', '--bare', remote)
+      const flag = join(w.root, 'in-hook')
+      const child = spawn('git', ['push', remote, 'HEAD:refs/heads/main'], { cwd: w.repo, env: w.env })
+      let said = ''
+      for (const stream of [child.stdout, child.stderr]) stream.on('data', data => (said += data))
+      const over = new Promise<string>(done => child.on('close', code => done(`${code} ${said}`)))
+      while (!existsSync(flag)) await new Promise(next => setTimeout(next, 20))
+
+      return { child, remote, end: async () => (unlinkSync(flag), over) }
+    }
+    /** The person's own hook, there before init: it says that it began, and goes on until told. */
+    const ownHook = () => writeFileSync(hook(), `#!/bin/sh\ntouch "${join(w.root, 'in-hook').replaceAll('\\', '/')}"\nwhile [ -e "${join(w.root, 'in-hook').replaceAll('\\', '/')}" ]; do sleep 0.1; done\n`, { mode: 0o755 })
+
+    for (const isReadOnly of [false, true]) {
+      test(`a push that stays in its hook holds no update up: it ends as it began, and the next one meets the new check${isReadOnly ? ', read-only' : ''}`, { timeout: 120_000 }, async () => {
+        ownHook()
+        await setUpOlder()
+        if (isReadOnly) chmodSync(hook(), 0o555)
+        const push = await longPush()
+        const out = await update(ref, ie())
+        const isStillRunning = push.child.exitCode === null
+        const first = await push.end()
+        assert.ok(isStillRunning)
+        assert.equal(out.state, 'updated', JSON.stringify(out))
+        assert.ok(first.includes(`project-pm-${OLD}.exe`) && !first.startsWith('0'), first)
+        const next = await longPush()
+        const second = await next.end()
+        assert.ok(second.includes(`project-pm-${VERSION}.exe`) && !second.startsWith('0'), second)
+        assert.equal(git(push.remote, 'for-each-ref').trim(), '')
+        assert.deepEqual([names(), isMarked(hook())], [['pre-push', 'pre-push.local'], isReadOnly])
+      })
+    }
+
+    test('a read-only hook is updated, and put back, and is read-only after either; so is a person\'s own, moved aside', async () => {
+      writeFileSync(hook(), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      chmodSync(hook(), 0o555)
+      await setUpOlder()
+      assert.ok(isMarked(`${hook()}.local`))
+      chmodSync(hook(), 0o555)
+      const was = readFileSync(hook(), 'utf8')
+      const unseen: InstallEnv['run'] = async (argv, ...rest) => (argv.includes('list') ? '' : ie().run(argv, ...rest))
+      assert.equal((await update(ref, ie({ run: unseen }))).state, 'failed')
+      assert.deepEqual([readFileSync(hook(), 'utf8'), isMarked(hook())], [was, true])
+      const out = await update(ref, ie())
+      assert.equal(out.state, 'updated', JSON.stringify(out))
+      assert.ok(readFileSync(hook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+      assert.deepEqual([names(), isMarked(hook()), isMarked(`${hook()}.local`)], [['pre-push', 'pre-push.local'], true, true])
+    })
+
+    /** Another program opens the hook and lets nobody else change it, as a virus scanner may: until `end`. */
+    const holder = async () => {
+      const child = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${hook()}','Open','Read','Read'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
+      await new Promise(next => child.stdout.once('data', next))
+
+      return async () => {
+        const over = new Promise(done => child.on('close', done))
+        child.stdin.end('over\n')
+        await over
+      }
+    }
+
+    test('a hook that cannot be replaced while it is in use is later, not a failure: known before anything is changed, or put back', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
+      await setUpOlder()
+      const before = snapshot(w)
+      const ran: string[] = []
+      const run: InstallEnv['run'] = async (argv, ...rest) => (ran.push(argv.join(' ')), ie().run(argv, ...rest))
+      const later = { state: 'busy', from: OLD, version: VERSION, lines: [ct('update.hookHeld')], notes: [ct('update.hookHeldHow')], isLocked: true }
+      let end = await holder()
+      const atOnce = await update(ref, ie({ run }))
+      await end()
+      assert.deepEqual(atOnce, later)
+      assert.ok(!ran.some(line => / mcp (add|remove) /.test(line)), ran.join('\n'))
+      assert.deepEqual(snapshot(w), before)
+      // It begins once the run is at work.
+      let isHeld = false
+      const inTheMiddle: InstallEnv['run'] = async (argv, ...rest) => {
+        if (argv.includes('add') && !isHeld) {
+          isHeld = true
+          end = await holder()
+        }
+
+        return ie().run(argv, ...rest)
+      }
+      const out = await update(ref, ie({ run: inTheMiddle }))
+      await end()
+      assert.ok(isHeld)
+      assert.deepEqual(out, later)
+      assert.deepEqual([await versionNow(), names(), readFileSync(hook(), 'utf8').includes(OLD)], [OLD, ['pre-push'], true])
+      assert.equal((await update(ref, ie())).state, 'updated')
+    })
+
+    test('a hook this account may not change is a failure, said in plain words', { skip: process.getuid?.() === 0 }, async () => {
+      await setUpOlder()
+      const dir = join(w.repo, '.git', 'hooks')
+      const deny = (what: string[]) => spawnSync('icacls', what, { stdio: 'ignore' })
+      if (process.platform === 'win32') {
+        deny([hook(), '/deny', `${process.env.USERNAME}:(DE)`])
+        deny([dir, '/deny', `${process.env.USERNAME}:(DC)`])
+      } else chmodSync(dir, 0o555)
+      try {
+        const lines = await holds('failed')
+        assert.deepEqual(lines, [ct('init.hookRights', { file: hook() }), ct('init.rolledBack')])
+      } finally {
+        if (process.platform === 'win32') deny([dir, '/reset', '/t'])
+        else chmodSync(dir, 0o755)
+      }
+    })
+
+    test('a hook deleted as it is to be replaced is not said to be another one, and is there again after it', async () => {
+      await setUpOlder()
+      const was = readFileSync(hook(), 'utf8')
+      let times = 0
+      const restore = patchFs(fsp => {
+        const rename = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            // The first puts the text it has in its place, before anything is changed.
+            if (to === hook() && from !== to && ++times === 2) {
+              unlinkSync(hook())
+              throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+            }
+
+            return rename(from, to)
+          },
+        })
+      })
+      const out = await update(ref, ie()).finally(restore)
+      assert.equal(out.state, 'failed')
+      assert.ok(out.lines[0]!.includes(ct('init.hookGone', { file: hook() })) && !out.lines.join().includes(ct('init.otherHook')), out.lines.join('\n'))
+      assert.deepEqual([readFileSync(hook(), 'utf8'), names()], [was, ['pre-push']])
+      assert.equal((await update(ref, ie())).state, 'updated')
     })
 
     test('a session record that cannot be read is not taken for an idle project', async () => {
