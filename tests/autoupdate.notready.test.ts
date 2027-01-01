@@ -1420,3 +1420,49 @@ test('on, an answer to the update that makes no sense is none, and is never take
     expect([at, error, tries, a.setup().phase, (await a.surfaces()).card.includes(t('auto.noAnswer'))]).toEqual([at, 'init', 1, 'ready', true])
   }
 })
+
+for (const flow of ['an update', 'a first setup', 'a removal'] as const)
+  for (const [had, before] of [['an older check of the program', { size: 7, mtimeMs: 7, sha: 'acme' }], ['a word that it is not to be trusted', null]] as const)
+    for (const [what, gone] of [['all that was kept of any file', undefined], ['what was kept of this one', {}]] as const)
+      test(`${flow}: a store that had ${had}, and that loses ${what} once it is checked, does not stop it`, async () => {
+        const { is, act, ends } = FLOWS[flow]
+        const { c, open } = computer('fine')
+        const a = open(is)
+        c.store.set(CHECKS, { ...OTHER, [DOWNLOADED]: before })
+        const lose = () => void (gone ? c.store.set(CHECKS, OTHER) : c.store.delete(CHECKS))
+        let isMarked = false
+        tap(a, async (name, call, [key]) => {
+          if (name === 'store.set' && key === CHECKS) isMarked = true
+          if (name === 'store.delete' && key === KEPT && isMarked) lose()
+
+          return call()
+        })
+        await FLOWS[flow].before(a)
+        await act(a)
+        // A first setup begins anew with the press: what the store has lost by then is got once more.
+        expect([isMarked, a.setup().phase, a.setup().error, a.w.downloads]).toEqual([true, ends, null, flow === 'a first setup' ? 2 : 1])
+      })
+
+for (const flow of ALL)
+  test(`${flow}: a download that is another file than the published one is emptied`, async () => {
+    const { is, before, act } = FLOWS[flow]
+    const { c, open } = computer('fine')
+    const a = open(is)
+    await before(a)
+    c.net = 'tampered'
+    c.store.clear()
+    await act(a)
+    expect([a.setup().error, a.files.get(DOWNLOADED)]).toEqual(['checksum', ''])
+  })
+
+test('a program that is another file by the time it is to run is emptied where the mod got it, and left where init put it', async () => {
+  for (const where of [DOWNLOADED, INSTALLED]) {
+    const { c, open } = computer('fine')
+    const a = open()
+    c.store.set(CHECKS, { [where]: { size: PROGRAM.length, mtimeMs: c.mtimeMs, sha: SHA } })
+    a.files.set(where, SWAPPED)
+    await a.look()
+    await press(a, 'setup:apply')
+    expect([where, a.setup().error, a.w.runs, a.files.get(where)]).toEqual([where, 'checksum', [], where === DOWNLOADED ? '' : SWAPPED])
+  }
+})
