@@ -12,14 +12,15 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Changed
 - When another chat is the PM already, Claude Code names it and asks you once before this one takes over. It used to take over without asking (T-252)
-- The checks for GitHub that Project PM can add to your project look for known security holes with osv-scanner 2.8.1, before 2.7.1 (T-234)
+- The checks for GitHub that Project PM can add to your project look for known security holes with osv-scanner 2.8.1 instead of 2.7.1 (T-234)
 
 ### Fixed
-- In large projects, the board and the line above the prompt draw again as fast as before Claude Code 2.1.358 (T-248)
+- In large projects, the board and the line above the prompt draw faster than in 1.16.0 on Claude Code 2.1.358 (T-248)
 - In Antigravity, the board of a project without a PM yet says so, instead of showing another project's board (T-250)
 - In Claude Code, a removal that did not finish is called that everywhere. The board's **Work** page and the line above the prompt used to say that the setup did not finish (T-251)
 - A program that cannot be read for a moment, held by an antivirus program for example, is no longer said to differ from the published one, or downloaded again. A computer whose kind could not be read for a moment is offered **Try again**, where it used to be told that there is no version for it (T-251)
 - An update you hid says why it could not be had when you show it again, and an automatic update no longer waits for days after the computer's clock was put back (T-251)
+- The checks for GitHub no longer pass, or say that there was nothing to check, when the packages could not be checked: the scanner was not downloaded or failed, or a lockfile could not be read. They fail and say what was not checked and what to do. A high risk in a package without a version is no longer taken for a low one (T-247)
 
 ## [1.16.0] - 2027-01-01
 
