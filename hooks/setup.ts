@@ -1080,7 +1080,7 @@ const foldersSaid = new Map<string, { folder: string | null; at: number }>()
 const NULL_DEVICE = /^(?:\/dev\/null|\/\/\.\/nul)$/i
 
 /** `path` as one full path without `.` and `..`: from the folder `base` where it is not a full path itself, and on its drive where it names none, as git for Windows takes `/hooks`. */
-function fullPath(path: string, base: string): string {
+export function fullPath(path: string, base: string): string {
   const drive = /^[\\/](?![\\/])/.test(path) ? (/^[a-z]:/i.exec(base)?.[0] ?? '') : ''
   const whole = (/^(?:[a-z]:)?[\\/]/i.test(path) ? `${drive}${path}` : `${base}/${path}`).replace(/\\/g, '/')
   const root = /^(?:[a-z]:\/|\/{1,2})/i.exec(whole)?.[0] ?? ''
@@ -1099,7 +1099,7 @@ type Git = (...args: string[]) => Promise<string | null>
  * A folder of the project as `git rev-parse` names it, as a full path; the null device as it is. A git before 2.31 does not know
  * `--path-format`: it prints that back, and a path from the project's folder after it (as core/src/project.ts gitFolder).
  */
-async function gitFolder(git: Git, projectPath: string, ...which: string[]): Promise<string | null> {
+export async function gitFolder(git: Git, projectPath: string, ...which: string[]): Promise<string | null> {
   const option = '--path-format=absolute'
   const said = (await git('rev-parse', option, ...which))?.trim()
   if (!said?.startsWith(option)) return said || null

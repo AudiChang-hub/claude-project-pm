@@ -584,7 +584,16 @@ export async function handoverRefusal(ctx: Ctx, ref: ProjectRef, from: string): 
   return unread.length ? ct('pm.handoverUnreadable', { from, actor: ctx.actor, why: unread.join(' ') }) : ct('pm.handoverNotStarted', { from, actor: ctx.actor })
 }
 
-/** `keepsPm` (the plugin inside Antigravity, T-230): a claim leaves another chat's role alone, looked at under the write's own lock. */
+/** Another PM by the tool it is in, never by its id. */
+function pmInWords(id: string): string {
+  return t(id.startsWith('antigravity') ? 'claim.inAntigravity' : /^(?:local_|claude-code:)/.test(id) ? 'claim.inClaude' : 'claim.inOther')
+}
+
+/**
+ * `keepsPm` (the plugin inside Antigravity, T-230): a claim leaves another chat's role alone, looked at under the write's
+ * own lock. `only_from` does the same for the desktop mod, which asks the user itself (hooks/actions.ts, T-252): the one
+ * PM the claim may replace, '' for none. It is the mod's alone, so the tool's schema does not offer it to the model.
+ */
 export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm = false } = {}): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
@@ -599,20 +608,22 @@ export async function pmTool(ctx: Ctx, input: Record<string, unknown>, { keepsPm
         if (refusal) return { text: refusal, structured: { error: 'handover_refused' } }
       }
       let held: string | null = null
+      const onlyFrom = str(input.only_from)?.trim()
       const done = await changeProject(
         ref,
         project => {
-          if (keepsPm && project.pmId && project.pmId !== ctx.actor && !project.isDismissed) held = project.pmId
+          const other = project.pmId && project.pmId !== ctx.actor && !project.isDismissed ? project.pmId : null
+          if (other && (keepsPm || (onlyFrom !== undefined && onlyFrom !== other))) held = other
 
           return held ? null : { project: { ...project, pmId: ctx.actor, isDismissed: false }, result: project.pmId }
         },
         ctx.env,
       )
-      if (!done) return { text: '', structured: { error: 'has_pm', pmId: held, project: ref.name } }
+      if (!done) return keepsPm ? { text: '', structured: { error: 'has_pm', pmId: held, project: ref.name } } : { text: t('claim.kept', { project: ref.name, pm: pmInWords(held!) }), structured: { error: 'has_pm', pmId: held, project: ref.name }, isError: true }
       const before = done.result
       const said = before && before !== ctx.actor ? ct('pm.tookOver', { actor: ctx.actor, project: ref.name, before }) : ct('pm.claimed', { actor: ctx.actor, project: ref.name })
       // The PM itself, reading its rules again (hook.pmRules): the user has not just made it the PM.
-      const next = before === ctx.actor ? '' : `\n\n${ctx.app ? ct('antigravity.justClaimed') : t('role.justClaimed', { board: BOARD_TOOL })}`
+      const next = before === ctx.actor ? '' : `\n\n${ctx.app ? ct('antigravity.justClaimed') : t('role.justClaimed')}`
 
       return { text: `${said}\n\n${roleText(ref, ctx.actor, ctx.app)}${next}`, structured: { pmId: ctx.actor, before: before ?? null, project: ref.name } }
     }

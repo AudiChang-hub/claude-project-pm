@@ -29,6 +29,9 @@ const TITLE = 'Project PM'
 const PROJECT_META = 'project-pm/project'
 /** For an answer of the pm tool's that comes before any project: else its page shows the first one it knows (T-250). */
 const NO_BOARD = { _meta: { [PROJECT_META]: '' } }
+/** With it, where the chat puts no question to the person either: the page then does not send them to one (T-252). */
+const QUIET_META = 'project-pm/quiet'
+const quietly = (key: string) => ({ _meta: { [PROJECT_META]: key, ...(key ? {} : { [QUIET_META]: true }) } })
 /** Beside the chat, in the one tab both tools share. */
 const ASIDE = { type: 'aux_pane', title: TITLE, tabKey: 'resourceUri' }
 /** The page's questions are far shorter: anything longer is not one of them. */
@@ -80,23 +83,28 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const isAll = input.scope === 'all'
     const path = typeof input.project === 'string' ? input.project.trim() : ''
     // A question to put to the user is no failure: the app would show it under an error (T-230).
-    if (!path && !isAll) return { ...words(ct('antigravity.needsProject')), ...(isPm ? NO_BOARD : {}) }
+    if (!path && !isAll) return { ...words(ct('antigravity.needsProject')), ...(isPm ? quietly('') : {}) }
     const isClaim = isPm && input.action === 'claim'
     // The role stays with the chat the person talks to: a subagent of it has an id of its own (T-224).
-    if (isClaim && ctx.isSubagent) return { ...words(ct('antigravity.subagentClaim'), true), _meta: { [PROJECT_META]: await keptKey(ctx, path) } }
+    if (isClaim && ctx.isSubagent) return { ...words(ct('antigravity.subagentClaim'), true), ...quietly(await keptKey(ctx, path)) }
     // The PM already: who it is and its rules once more, and nothing is written (T-230).
     const mine = isClaim ? await ownProject(ctx, path) : null
     // One claim is enough (T-230): another chat keeps the role until the claim says the user agreed.
     const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
     const run: Tool = isPm ? (c, i) => pmTool(c, i, { keepsPm: input.takeOver !== true && !from }) : own
     const out = await run(ctx, mine ? { action: 'status', project: path } : input)
-    if (out.structured.error === 'not_git') return { ...words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), !(await isFolder(ctx, path))), ...(isPm ? NO_BOARD : {}) }
+    if (out.structured.error === 'not_git') {
+      const [hasGit, isThere] = [(await ctx.run(['git', '--version'], ctx.cwd)) !== null, await isFolder(ctx, path)]
+
+      // Turning Git on is the one question among these.
+      return { ...words(hasGit ? ct('antigravity.notGit', { path }) : ct('antigravity.noGit'), !isThere), ...(!isPm ? {} : hasGit && isThere ? NO_BOARD : quietly('')) }
+    }
     const found = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
     // The pm tool's page is told of its project whether the call worked or not: else it may go on showing another (T-250).
     const key = isPm && !isAll ? await keptKey(ctx, path) : found
     current = key || current
     // For the page alone: some clients give the model structuredContent instead of the words, and the PM's rules are words.
-    const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key !== null ? { _meta: { [PROJECT_META]: key } } : {}) })
+    const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key !== null ? quietly(key) : {}) })
     if (!isPm) return answer([out.text])
     const text = plainText(ctx, out, input.action, from)
     if (out.isError || out.structured.pmId !== ctx.actor) return answer([text])

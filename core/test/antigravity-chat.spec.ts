@@ -201,6 +201,22 @@ for (const lang of LANGS)
       assert.equal(named(await call(subagent(SUB, A), 'pm', { action: 'claim' })), projectKey(w.repo))
     })
 
+    test('the page is told where the chat has no question to put: only a folder without Git has one (T-252)', async () => {
+      const call = await start()
+      const isQuiet = (out: Answer) => [out._meta?.['project-pm/project'], out._meta?.['project-pm/quiet']]
+      const other = join(w.root, 'acme-other')
+      mkdirSync(other)
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'claim' }, other)), ['', undefined])
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'claim' }, '')), ['', true])
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'claim' }, join(w.root, 'not-there'))), ['', true])
+      git(other, 'init')
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'status' }, other)), ['', true])
+      assert.deepEqual(isQuiet(await call(subagent(SUB, A), 'pm', { action: 'claim' }, other)), ['', true])
+      mkdirSync(paths(w.env).project(projectRefOf(other)), { recursive: true })
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'claim' }, other)), ['', true])
+      assert.deepEqual(isQuiet(await call(chat(A), 'pm', { action: 'claim' })), [projectKey(w.repo), undefined])
+    })
+
     test('the PM asked again says so, and nothing is written; only its own chat is told it is the PM (T-230)', async () => {
       const call = await start()
       await call(chat(A), 'pm', { action: 'claim' })
@@ -330,6 +346,20 @@ test('the page hears that there is no board yet, and has plain words for it in b
   for (const key of ['acme-1', '']) hear({ source: parent, data: { method: 'ui/notifications/tool-result', params: { content: [], _meta: { 'project-pm/project': key } } } })
   assert.deepEqual([heard, window.projectPmHost!.project()], [['acme-1', ''], ''])
   for (const lang of ['en', 'zh-TW']) assert.ok(window.projectPmHost!.words[lang]!.states.unclaimed?.[0], lang)
+})
+
+test('the page speaks of a question on the left only where the chat has one (T-252)', () => {
+  let hear: (event: unknown) => void = () => {}
+  const parent = { postMessage: () => {} }
+  const window: { projectPmHost?: { noBoard: () => string; words: Record<string, { states: Record<string, string[]> }> } } = {}
+  runInNewContext(readFileSync(fileURLToPath(new URL('../src/panel/bridge.js', import.meta.url)), 'utf8'), { window, parent, document: { documentElement: { dataset: {} } }, addEventListener: (_: string, listener: typeof hear) => (hear = listener), setTimeout, clearTimeout, URL })
+  const host = window.projectPmHost!
+  for (const [isQuiet, lang, says] of [[true, 'zh-TW', /說「當 PM」/], [undefined, 'zh-TW', /左邊的問題/], [true, 'en', /Be the PM/], [undefined, 'en', /question on the left/]] as const) {
+    hear({ source: parent, data: { method: 'ui/notifications/tool-result', params: { content: [], _meta: { 'project-pm/project': '', ...(isQuiet ? { 'project-pm/quiet': true } : {}) } } } })
+    const said = host.words[lang]!.states[host.noBoard()]!.join(' ')
+    assert.match(said, says)
+    assert.equal(/左邊|on the left/.test(said), !isQuiet, said)
+  }
 })
 
 test('/pm is a skill of its own in the built plugin, and both skills together are no longer than the one before (T-230)', () => {

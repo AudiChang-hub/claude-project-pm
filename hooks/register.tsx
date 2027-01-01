@@ -20,6 +20,8 @@ import {
   changeMine,
   checkAgents,
   claim,
+  claimElsewhere,
+  claimOrSay,
   claimWords,
   closesBoard,
   deliveryAsk,
@@ -30,7 +32,6 @@ import {
   isPmCall,
   isReporter,
   isSelf,
-  keptElsewhere,
   ledger,
   loadRound,
   noteKeyState,
@@ -57,6 +58,7 @@ import {
 } from './actions'
 import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
 import { CORE_PM_TOOL } from './core'
+import { projectGiven } from './repo'
 import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
 import { isQaDescription } from './qa'
@@ -327,14 +329,22 @@ async function claimAsked($: EngineInterface, e: Parameters<typeof promptAfter>[
   const words = e.origin?.kind === 'plugin' ? '' : promptAfter('', e)
   if (!asksToBePm(words) && !(isPmAlone(words) && (await isFirstWord($)))) return null
 
-  return claimWords($, await claim($))
+  return claimWords($, await claimOrSay($))
+}
+
+/** The folder of the project a call of the core's pm tool is about: this chat's own where it names none (hooks/repo.ts projectGiven). */
+async function projectOfCall($: EngineInterface, input: Record<string, unknown>, self: Me): Promise<{ main: string | null } | 'given'> {
+  const given = str(input.project)?.trim()
+
+  return given ? projectGiven($, given, await $.session.cwd()) : { main: self.projectPath }
 }
 
 /** Whether the project's record says already what this claim or release of the pm tool asks for. */
 async function isWritten($: EngineInterface, input: Record<string, unknown>): Promise<boolean> {
   const self = await read($, me)
-  if (!self) return false
-  const path = str(input.project)?.trim() || self.projectPath
+  const found = self && (await projectOfCall($, input, self))
+  if (!self || !found || found === 'given' || !found.main) return false
+  const path = found.main
   const { project, blocked } = await openProject($, projectKey(path), projectName(path), projectPath(path))
   if (blocked) return false
   const isMine = !!project.pmId && isSelf(project.pmId, self)
@@ -371,15 +381,14 @@ export const register: Register = (on, options) => {
     await noticeProject($)
     await ensureTools($)
     await keepBoard($, 'prompt')
+    let notMade: string | null = null
     if (e.text.includes(CLAIM)) {
-      try {
-        const { text, isDone } = await claim($)
-        if (!isDone) $.ui.toast(text)
-      } catch (err) {
-        $.ui.log(`project-pm: ${reason(err)}`)
-      }
+      const made = await claimOrSay($)
+      if (!made.isDone) $.ui.toast(made.text)
+      // Its own words say that it is the PM: the model is told where it is not (T-252).
+      if (!made.isDone) notMade = await claimWords($, made)
     }
-    const claimed = await claimAsked($, e).catch(err => void $.ui.log(`project-pm: ${reason(err)}`))
+    const claimed = notMade ?? (await claimAsked($, e).catch(err => void $.ui.log(`project-pm: ${reason(err)}`)))
     lastOwnPrompt = promptAfter(lastOwnPrompt, e)
     noteSubmit(e as unknown as Parameters<typeof noteSubmit>[0])
     // The brief of a PM's own hand-over: this session takes the project over, when that PM started it (quota.ts).
@@ -709,28 +718,33 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: CORE_PM_TOOL }, async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     const isRelease = input.action === 'release'
-    if ((input.action !== 'claim' && !isRelease) || str(input.handover_from)) return next(e)
+    if (input.action !== 'claim' && !isRelease) return next(e)
     if (e.agentId !== undefined) return { deny: t('claim.agent') }
-    const self = await identify($)
-    const path = str(input.project)?.trim()
-    const isElsewhere = !!path && projectKey(path) !== self?.projectKey
-    if (isRelease) return self?.isPm && !isElsewhere ? { result: await release($) } : next(e)
-    if (!self) return next(e)
-    if (path && isElsewhere) {
-      const kept = await keptElsewhere($, self, path)
+    // Blank names nobody: the core takes it for a plain claim (T-252).
+    if (str(input.handover_from)?.trim()) return next(e)
+    const self = await identify($, true)
+    if (!self) return { deny: t('claim.failed') }
+    const found = await projectOfCall($, input, self)
+    // The core says what is wrong with such a path, and writes nothing.
+    if (found === 'given') return next(e)
+    const isElsewhere = !!found.main && projectKey(found.main) !== self.projectKey
+    if (isRelease) return self.isPm && found.main && !isElsewhere ? { result: await release($) } : next(e)
+    // Whose project it is cannot be told right now, so neither can whom it would be taken from.
+    if (!found.main) return { deny: t('claim.noRepo') }
+    if (!isElsewhere) return { result: await claimWords($, await claim($), { isAsked: true }) }
+    const may = await claimElsewhere($, self, found.main)
 
-      return kept ? { result: kept } : next(e)
-    }
-
-    return { result: await claimWords($, await claim($), true) }
+    return 'why' in may ? { result: may.why } : next({ ...e, project: found.main, only_from: may.onlyFrom } as typeof e)
   }).catch(async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     // A claim or release that failed here is not the core's to make: it would take over without asking (T-252). Where the
     // write was made before the failure, the core only says so; the rest (a status, a hand-over) is the core's anyway.
-    if ((input.action !== 'claim' && input.action !== 'release') || str(input.handover_from)) return next(e)
+    if ((input.action !== 'claim' && input.action !== 'release') || str(input.handover_from)?.trim()) return next(e)
     if (await isWritten($, input).catch(() => false)) return next(e)
 
-    return { deny: t('claim.failed') }
+    const self = await read($, me).catch(() => null)
+
+    return { deny: self && input.action === 'claim' && !str(input.project)?.trim() ? t('claim.notMade', { project: self.projectName }) : t('claim.failed') }
   })
   on('tool.call', { tool: LEDGER_TOOL }, async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
@@ -816,10 +830,10 @@ export const register: Register = (on, options) => {
     if (power) return { text: await changePower($, power[1] ?? '') }
     const version = /^\s*(?:new-?version|新版提醒)(?:\s+(\S+))?\s*$/i.exec(e.args)
     if (version) return { text: await changeNewVersionNotice($, version[1] ?? '') }
-    const made = await claim($)
+    const made = await claimOrSay($)
     if (!made.isDone || made.isAlready) return { text: made.text }
 
-    return { text: made.text, context: [await claimWords($, made)] }
+    return { text: made.text, context: [await claimWords($, made, { isSeen: true })] }
   })
 
   // /board turns the board on and off, and the board stays as the person leaves it. A board left undrawn (opened

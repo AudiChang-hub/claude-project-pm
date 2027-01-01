@@ -1006,7 +1006,7 @@
     }
     if (isUnclaimed) {
       $('project').closest('.picker').hidden = true
-      return 'unclaimed'
+      return host.noBoard()
     }
     // Those whose data cannot be read are listed too, after the others: chosen, the board says why (T-113).
     const listed = [
