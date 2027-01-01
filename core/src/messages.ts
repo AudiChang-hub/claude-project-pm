@@ -94,19 +94,20 @@ const zhTW = {
   // Set up from a downloaded program: the copy in ~/.project-pm/bin is the one that runs, so no one commits the download.
   'click.copied': '程式已經複製到 {folder}，這個下載的檔案可以刪掉了（別把它提交進專案）。',
   'click.failed': '出了問題，沒能做完：{reason}',
-  'push.blocked': `✋ 這次 push 先擋下來了（Project PM）
+  'push.blocked': `✋ push 先擋下來了（Project PM）
 
 還沒驗收的改動：
 {lines}
 
-為什麼要擋：沒有檢查過就上傳，壞掉的程式可能直接影響使用的人。
+為什麼要擋：壞掉的程式可能影響使用的人。
 
 接下來可以：
-  1. 請 AI 驗收：{ask}，通過後再 push 一次。
-  2. 這次確定不用驗收（例如只改說明文字），在你自己的終端機執行：
+  1. 請 AI 驗收：{ask}，通過後再 push。
+  2. 只想測試：push 到 try/… 分支。
+  3. 確定不用驗收（例如只改說明），在你自己的終端機執行：
        git pm skip "只改說明文字"
-     然後再 push。理由會記在看板上。
-     Claude Code 的 Session 不能執行這個指令：請使用者執行，或請 PM 記錄略過。`,
+     再 push。看板會記下理由。
+     Claude Code 的 Session 不能執行：請使用者執行，或請 PM 記錄略過。`,
   'push.askItem': '對 PM 說「驗收 {code}」',
   'push.askNone': '對 PM 說「把剛才的改動登記成工作項目並驗收」',
   'push.lineItem': '  • {code}「{text}」：{n} 個 commit，最新的是 {sha}',
@@ -477,14 +478,15 @@ const en: Record<CoreKey, string> = {
   'click.failed': 'Something went wrong, so this did not finish: {reason}',
   'push.blocked': `✋ This push is on hold (Project PM)
 
-Changes nobody has checked yet:
+Changes not checked yet:
 {lines}
 
-Why: uploading work nobody checked can put broken code in front of the people who use it.
+Why: unchecked work can put broken code in front of people who use it.
 
 What you can do:
   1. Ask the AI to check it: {ask}, then push again once it passes.
-  2. This change needs no check (say, only the docs changed). In your own terminal, run:
+  2. To test only, push to a branch named try/…
+  3. No check needed (say, docs only)? In your own terminal, run:
        git pm skip "docs only"
      then push again. The reason shows on the board.
      A Claude Code session cannot run it: ask the person to, or ask the PM to record the skip.`,

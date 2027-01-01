@@ -5,6 +5,7 @@
  */
 import { betterCi, ciTargets, ciVerdict, isCiPending, isPushedContent, ownCommitOf, undeliveredOf } from '../../hooks/sessions'
 import type { CiRun, Git } from '../../hooks/sessions'
+import { isOnRemote, newerTips, notPushed } from '../../hooks/trybranch'
 import type { CiCheck, PushCheck } from '../../types'
 import type { Run } from './host'
 import { GH_TIMEOUT_MS, GIT_TIMEOUT_MS } from './host'
@@ -66,9 +67,7 @@ async function askCommit(f: Facts, cwd: string, sha: string): Promise<CiCheck['s
 async function askCommitOrNewer(f: Facts, cwd: string, sha: string): Promise<{ target: string; state: CiCheck['state'] }> {
   let best = { target: `commit ${sha.slice(0, 7)}`, state: await askCommit(f, cwd, sha) }
   if (best.state === 'success') return best
-  const tips = ((await f.run(['git', 'for-each-ref', '--contains', sha, '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '')
-    .split('\n')
-    .filter((tip, i, all) => tip && tip !== sha && all.indexOf(tip) === i)
+  const tips = await newerTips(args => f.run(['git', ...args], cwd, GIT_TIMEOUT_MS), sha)
   for (const tip of tips.slice(0, CI_TIPS)) {
     const state = await askCommit(f, cwd, tip)
     if (betterCi(state, best.state) === state && state !== best.state) best = { target: `commit ${tip.slice(0, 7)}`, state }
@@ -149,7 +148,7 @@ export async function checkPush(f: Facts, id: string, cwd: string, text: string)
   const isClean = (await git(['--no-optional-locks', 'status', '--porcelain'])) === ''
   const sha = own ?? left?.sha ?? null
   const isHere = !!sha && !!(await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]))
-  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && !!(await git(['branch', '-r', '--contains', 'HEAD']))
+  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && (await isOnRemote(git, 'HEAD'))
   const check: PushCheck = { words: text, sha: sha ?? '', isPushed, isClean, isOwn: isHere && sha === own, checkedAt: now }
   f.push.set(id, check)
 
@@ -207,14 +206,14 @@ function stateOf(look: Look, cwd: string): Promise<RepoState | null> {
 }
 
 /**
- * Whether failing is how the program says no: no upstream, no such commit, no common commit, no commit yet for HEAD's
+ * Whether failing is how the program says no: no such setting, no upstream, no such commit, no common commit, no commit yet for HEAD's
  * tags, GitHub not to be asked. Any other that fails has said nothing.
  */
 function mayFail(argv: string[]): boolean {
   if (argv[0] !== 'git') return true
   if (argv.includes('--git-path')) return false
 
-  return ['rev-parse', 'symbolic-ref', 'cat-file', 'merge-base'].includes(argv[1]!) || argv.includes('--merged')
+  return ['config', 'rev-parse', 'symbolic-ref', 'cat-file', 'merge-base'].includes(argv[1]!) || argv.includes('--merged')
 }
 
 type Asking = { argv: string[]; cwd: string; timeoutMs?: number; scope: string; stamp: string; holdMs?: number | ((out: string) => number) }
@@ -289,6 +288,9 @@ export function lookRun(look: Look): Run {
     const state = await stateOf(look, cwd)
     if (!state) return null
     if (argv[0] !== 'git') return ask(look, { argv, cwd, timeoutMs, scope: state.common, stamp: '', holdMs: MINUTE })
+    // Where the remotes' branches are kept is one setting for all of the repository's worktrees; one that changed tells
+    // only once a fetch has moved them.
+    if (argv[1] === 'config') return askShared(look, state, argv.slice(1))
     // Where git's hooks are may also be set in files not looked at here (the system's settings).
     const holdMs = state.local === null ? MINUTE : argv.includes('--git-path') ? NONE_HOLD_MS : Infinity
 
@@ -375,7 +377,7 @@ function contentGit(look: Look, state: RepoState, tips: Map<string, string>): Gi
   }
 }
 
-/** Which of `shas` are on no remote branch, with where each remote branch is. */
+/** Which of `shas` are on no remote branch (those for testing, try/…, are none), with where each remote branch is. */
 async function notOnRemote(look: Look, state: RepoState, shas: string[]): Promise<{ missing: Set<string>; tips: Map<string, string> }> {
   const refs = await askShared(look, state, ['for-each-ref', '--format=%(objectname)%09%(refname:short)', 'refs/remotes'])
   const tips = new Map((refs ?? '').split('\n').filter(Boolean).map(line => [line.slice(line.indexOf('\t') + 1), line.slice(0, line.indexOf('\t'))]))
@@ -383,9 +385,10 @@ async function notOnRemote(look: Look, state: RepoState, shas: string[]): Promis
   const all = [...new Set(shas)].sort()
   // No remote branch: on none of them (asked, git would list the whole history).
   if (!tips.size) return { missing: new Set(all), tips }
+  const not = await notPushed(args => askShared(look, state, args), [...tips.keys()])
   for (let i = 0; i < all.length; i += NAMED_AT_ONCE) {
     const some = all.slice(i, i + NAMED_AT_ONCE)
-    const out = await askShared(look, state, ['rev-list', ...some, '--not', '--remotes'])
+    const out = await askShared(look, state, ['rev-list', ...some, ...not])
     const left = new Set((out ?? '').split('\n'))
     for (const sha of some) if (left.has(sha)) missing.add(sha)
   }

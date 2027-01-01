@@ -4,7 +4,8 @@
  * names commits that reached the remote without the check (`git push --no-verify`).
  *
  * A QA record covers its commit and every commit before it: `git rev-list <pushed> --not <remote> <QA commits>`
- * lists exactly the commits nobody checked.
+ * lists exactly the commits nobody checked. A push to a branch for testing only (try/…) needs no record, and what such a
+ * branch holds counts as pushed nowhere here (hooks/trybranch.ts, T-267).
  */
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -12,6 +13,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { HookRecord } from '../../hooks/pushhook'
 import { HOOK_MARKER, hookRecords, isTakenOut, lostCheckIn } from '../../hooks/pushhook'
 import { itemCode } from '../../hooks/sessions'
+import { isTryBranch, notPushed, remoteRefs } from '../../hooks/trybranch'
+import type { Git } from '../../hooks/sessions'
 import type { LostCheck } from '../../types'
 import type { Run } from './host'
 import { GIT_TIMEOUT_MS } from './host'
@@ -69,16 +72,21 @@ export async function checkPrePush(ref: ProjectRef, stdin: string, run: Run, env
   if (project.ledger.length === 0) return { ok: true }
   const left: string[] = []
   const problems: string[] = []
+  const git: Git = args => run(['git', ...args], ref.cwd, GIT_TIMEOUT_MS)
   for (const line of stdin.split('\n')) {
-    const [localRef, local, , remote] = line.trim().split(/\s+/)
-    if (!local || ZERO.test(local)) continue
-    // The remote's tip, when this repository holds it (someone else may have pushed since the last fetch).
+    // From its end: git writes what was pushed as it was typed (HEAD^{/Add the coupon}), spaces and all.
+    const words = line.trim().split(/\s+/)
+    const [local, remoteRef = '', remote] = words.length > 4 ? words.slice(-3) : words.slice(1)
+    if (!local || ZERO.test(local) || isTryBranch(remoteRef)) continue
+    const localRef = words.length > 4 ? words.slice(0, -3).join(' ') : words[0]!
+    // The remote's tip, when this repository holds it (someone else may have pushed since the last fetch). One that came
+    // there from a branch for testing hides nothing: the work on top of it needs a record, which covers it too.
     const isKnown = !!remote && !ZERO.test(remote) && (await run(['git', 'cat-file', '-e', `${remote}^{commit}`], ref.cwd, GIT_TIMEOUT_MS)) !== null
-    const range = isKnown ? [local, `^${remote}`] : [local, '--not', '--remotes']
+    const range = isKnown ? [local, `^${remote}`] : [local, ...(await notPushed(git))]
     const commits = await uncovered(project, ref.cwd, run, range)
     // git cannot answer (a shallow clone, a missing object): no guess blocks the push, but it is said and kept.
     if (commits === null) {
-      problems.push(ct('push.gitFailed', { ref: localRef ?? local }))
+      problems.push(ct('push.gitFailed', { ref: localRef }))
       continue
     }
     for (const sha of commits) if (!left.includes(sha)) left.push(sha)
@@ -161,7 +169,7 @@ export async function skipPush(ref: ProjectRef, reason: string, run: Run, env: N
   const head = await run(['git', 'rev-parse', 'HEAD'], ref.cwd, GIT_TIMEOUT_MS)
   if (!head) throw new Error('git rev-parse HEAD failed')
   const branch = (await run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], ref.cwd, GIT_TIMEOUT_MS)) || 'HEAD'
-  const pending = ((await run(['git', 'rev-list', 'HEAD', '--not', '--remotes'], ref.cwd, GIT_TIMEOUT_MS * 3)) ?? '').split('\n').filter(Boolean)
+  const pending = ((await run(['git', 'rev-list', 'HEAD', ...(await notPushed(args => run(['git', ...args], ref.cwd, GIT_TIMEOUT_MS)))], ref.cwd, GIT_TIMEOUT_MS * 3)) ?? '').split('\n').filter(Boolean)
   const done = await changeProject(
     ref,
     project => {
@@ -200,17 +208,19 @@ export async function skipPush(ref: ProjectRef, reason: string, run: Run, env: N
  * Commits on the current branch's remote that no QA record covers: pushed past the check (`git push --no-verify`).
  * Only commits the remote got after init put the hook in (`baseline`, the remote branches then) and after the
  * ledger's first item (before it the project did not use the PM, and the check let everything through).
- * Null when there is no remote branch to ask about. `commitsOf` looks many commits up at once (each name to the full hash,
+ * Null when there is no remote branch to ask about, or only one for testing (try/…). `commitsOf` looks many commits up at once (each name to the full hash,
  * those the repository lacks left out; null when git did not answer): the board's, which asks again every few seconds
  * (T-236). Only the board's: the check before a push looks each one up itself.
  */
 export async function pushedUnchecked(project: CoreProject, cwd: string, run: Run, baseline: string[], commitsOf?: (names: string[]) => Promise<Map<string, string> | null>): Promise<{ branch: string; commits: string[] } | null> {
   if (!project.ledger.length) return null
   let remote = await run(['git', 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], cwd, GIT_TIMEOUT_MS)
+  const git: Git = args => run(['git', ...args], cwd, GIT_TIMEOUT_MS)
+  if (remote && (await remoteRefs(git)).isLeftOut(remote)) remote = null
   if (!remote) {
     const branch = await run(['git', 'symbolic-ref', '--short', '-q', 'HEAD'], cwd, GIT_TIMEOUT_MS)
     const guess = branch ? `origin/${branch}` : null
-    if (guess && (await run(['git', 'rev-parse', '--verify', '--quiet', `refs/remotes/${guess}`], cwd, GIT_TIMEOUT_MS))) remote = guess
+    if (guess && (await run(['git', 'rev-parse', '--verify', '--quiet', `refs/remotes/${guess}`], cwd, GIT_TIMEOUT_MS)) && !(await remoteRefs(git)).isLeftOut(guess)) remote = guess
   }
   if (!remote) return null
   const names = qaNames(project)
@@ -226,9 +236,12 @@ export async function pushedUnchecked(project: CoreProject, cwd: string, run: Ru
   return { branch: remote, commits }
 }
 
-/** The remote branches' tips now: the pre-push hook's baseline (what was pushed before it is not its business). */
+/** The remote branches' tips now, without those for testing: the pre-push hook's baseline (what was pushed before it is not its business). */
 export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
-  return ((await run(['git', 'for-each-ref', '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
+  const lines = ((await run(['git', 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
+  const { isLeftOut } = await remoteRefs(args => run(['git', ...args], cwd, GIT_TIMEOUT_MS))
+
+  return lines.map(line => line.split(' ')).filter(([, name]) => !isLeftOut(name!)).map(([tip]) => tip!)
 }
 
 /**
