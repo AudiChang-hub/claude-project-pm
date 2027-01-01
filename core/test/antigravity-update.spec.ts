@@ -466,6 +466,26 @@ describe('the plugin\'s update', () => {
     assert.match(await tool.news(w.ctx('antigravity-client:1')), /plugin_update \(action: "check"\)/)
   })
 
+  test('with automatic updates, looked up today with nothing new, and then an install that did not happen: told again (T-208)', async () => {
+    let isNoFile = false
+    const tool = updateTool({ root, fetch: async (url, init) => (isNoFile && url.endsWith(ASSET) ? new Response('', { status: 503 }) : get(url, init)) })
+    const ctx = () => w.ctx('antigravity-client:1')
+    await update({ action: 'auto_on' })
+    for (const fail of ['the file', 'the network']) {
+      w.advance(86_400_000)
+      release('1.14.0')
+      await tool(ctx(), { action: 'check' })
+      release('1.15.0')
+      assert.equal(await tool.news(ctx()), '', 'looked up today')
+      isNoFile = fail === 'the file'
+      isOffline = !isNoFile
+      assert.equal((await tool(ctx(), { action: 'install', version: '1.15.0' })).isError, true, fail)
+      isNoFile = isOffline = false
+      assert.match(await tool.news(ctx()), /plugin_update \(action: "check"\)/, fail)
+      isUntouched()
+    }
+  })
+
   test('installed, and only the note of it cannot be written: that is no failed update', async () => {
     await update({ action: 'auto_on' })
     const choice = join(w.env.PROJECT_PM_HOME!, 'antigravity-plugin.json')
