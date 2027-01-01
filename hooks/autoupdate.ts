@@ -508,7 +508,10 @@ async function look($: EngineInterface, self: Me, now: number): Promise<number> 
   }
   // What an earlier version's says of that is said from now on, whatever holds this one up; its own says it itself.
   if (!before) await keepOnCard($, project, left)
-  if (before && ((now < before.nextAt && !isWaiting) || tries >= MAX_TRIES)) {
+  // A time further off than any that is set here was set before the clock was put back: it is due (T-251).
+  const spacing = before?.error === 'offline' || (before?.error === 'download' && !tries) ? OFFLINE_MS : AGAIN_MS
+  const isEarly = !!before && now < before.nextAt && before.nextAt - now <= spacing
+  if (before && ((isEarly && !isWaiting) || tries >= MAX_TRIES)) {
     await show($, before)
 
     return LOOK_MS

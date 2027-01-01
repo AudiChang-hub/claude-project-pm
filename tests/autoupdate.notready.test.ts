@@ -1113,3 +1113,31 @@ for (const lang of LANGS)
         await press(a, 'setup:retry')
         expect([a.setup().phase, a.setup().isRemoval]).toEqual(['set', undefined])
       })
+
+for (const net of ['offline', 'blocked'] as const)
+  test(`on, ${net}, and then the clock is put back five days: tried again at once, and no more often than before`, async () => {
+    const { c, open } = computer(net)
+    const a = open()
+    setAutoUpdate(true)
+    await pass(12 * MINUTE, [a])
+    const record = () => c.store.get(`autoUpdate:${KEY}`) as AutoUpdate
+    const tries = net === 'blocked' ? 1 : 0
+    expect([record().error, record().tries]).toEqual([net, tries])
+    const { asks } = c
+    now -= 5 * DAY
+    await pass(12 * MINUTE, [a])
+    // Once, and then as far apart as ever: an hour, or a day and three times in all.
+    expect([c.asks, record().tries, record().nextAt - now <= (net === 'blocked' ? DAY : HOUR)]).toEqual([asks + 1, tries * 2, true])
+    if (net === 'blocked') {
+      for (let nth = 0; nth < 4; nth++) {
+        now -= 5 * DAY
+        await pass(12 * MINUTE, [a])
+      }
+      expect([c.asks, record().tries]).toEqual([asks + 2, 3])
+      return
+    }
+    c.net = 'fine'
+    now -= 5 * DAY
+    await pass(12 * MINUTE, [a])
+    expect([a.w.updates, a.setup().phase]).toEqual([1, 'done'])
+  })
