@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Added
+- **In Claude Code too, "Be the PM" is all you say.** The chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A name you gave a chat yourself is left alone (T-252)
+
+### Changed
+- When another chat is the PM already, Claude Code names it and asks you once before this one takes over. It used to take over without asking (T-252)
+
+### Fixed
+- In large projects, the board and the line above the prompt draw again as fast as before Claude Code 2.1.358 (T-248)
+- In Antigravity, the board of a project without a PM yet says so, instead of showing another project's board (T-250)
+
 ## [1.16.0] - 2027-01-01
 
 ### Added
