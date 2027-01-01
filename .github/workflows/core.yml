@@ -10,6 +10,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # claude-daily.yml runs these tests against a newer Claude Code (T-227).
+  workflow_call:
+    inputs:
+      claude_code_version:
+        description: The Claude Code version to test (empty for the one named below)
+        type: string
 
 permissions:
   contents: read
@@ -24,7 +30,7 @@ jobs:
     timeout-minutes: 30
     env:
       # The Claude Code version init is checked with; claude mcp add / get / remove need no login.
-      CLAUDE_CODE_VERSION: 2.1.326
+      CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.326' }}
     defaults:
       run:
         shell: bash
@@ -51,6 +57,12 @@ jobs:
         run: npm run build && npm run sea
       - name: Install Claude Code's command line
         run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: The version asked for is the one installed
+        if: inputs.claude_code_version != ''
+        run: |
+          said="$(claude --version)"
+          echo "$said"
+          [ "${said%% *}" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::asked for Claude Code $CLAUDE_CODE_VERSION"; exit 1; }
       - name: Test the built program
         run: |
           exe="$PWD/dist/project-pm"; [ -f "$exe.exe" ] && exe="$exe.exe"
