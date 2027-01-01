@@ -2071,10 +2071,17 @@ export function shownAgents(list: AgentRecord[], now: number, isIncludingDone: b
 export function boardStatusOf(input: BoardInput, tracks: Record<string, Track>): (one: Session) => Status {
   const { all, namedOf } = ledgerViewsOf(input)
 
-  return (one: Session) => {
-    const track = tracks[one.id]
+  // Worked out once a session: each time reads every ledger through, and a board asks for each work item's owner again.
+  const statuses = new Map<Session, Status>()
 
-    return statusOf(one, track, input.words[one.id], input.now, input.ci?.[one.id], input.push?.[one.id], settledAt(one.id, all), isHandedOff(one.id, all), closedAt(one.id, track, all, namedOf(one)))
+  return (one: Session) => {
+    const known = statuses.get(one)
+    if (known) return known
+    const track = tracks[one.id]
+    const status = statusOf(one, track, input.words[one.id], input.now, input.ci?.[one.id], input.push?.[one.id], settledAt(one.id, all), isHandedOff(one.id, all), closedAt(one.id, track, all, namedOf(one)))
+    statuses.set(one, status)
+
+    return status
   }
 }
 

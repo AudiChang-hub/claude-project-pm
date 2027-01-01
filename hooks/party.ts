@@ -16,7 +16,11 @@ const CUT = 14.5
 
 /** Whether every dot lies in the field and at least `gap` off all that is in the way. */
 function isFree(dots: readonly Dot[], gap: number, { width, height, ovals, boxes }: Field): boolean {
-  return dots.every(([x, y, r]) => {
+  // Each dot by index, not destructured: every place in the field is tried, and that is slow on the engine of Claude Code 2.1.358.
+  return dots.every(dot => {
+    const x = dot[0]
+    const y = dot[1]
+    const r = dot[2]
     const off = r + gap
     if (x < off + 1 || y < off + 1 || x > width - 1 - off || y > height - 1 - off) return false
     const slant = CUT + off * Math.SQRT2
@@ -64,8 +68,9 @@ export function hatOn(head: Oval, field: Field): Hat | null {
       const y = head.y - Math.cos(at) * head.ry * out
       const lean = -at * HAT_LEAN * side
       const k = HAT_SCALE * size
-      const [cos, sin] = [Math.cos(lean) * k, Math.sin(lean) * k]
-      const dots = HAT_DOTS.map(([dx, dy, r]): Dot => [x + dx * cos - dy * sin, y + dx * sin + dy * cos, r * k])
+      const cos = Math.cos(lean) * k
+      const sin = Math.sin(lean) * k
+      const dots = HAT_DOTS.map((dot): Dot => [x + dot[0] * cos - dot[1] * sin, y + dot[0] * sin + dot[1] * cos, dot[2] * k])
       if (!isFree(dots, 1.5, field)) continue
 
       return { svg: `<g data-part="hat" transform="translate(${n2(x)} ${n2(y)}) rotate(${n2((lean * 360) / TAU)}) scale(${n2(k)})">${HAT_ART}</g>`, dots }

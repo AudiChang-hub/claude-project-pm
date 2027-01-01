@@ -62,8 +62,17 @@ export function paneModel(d: PaneInputs, view: Scope) {
   const allItems = Object.values(files).flatMap(file => file.ledger)
   const settled = (id: string) => settledAt(id, allItems)
   // As the boards read it (boardStatusOf): its report's codes are its own project's items (T-59).
-  const statusOfOne = (one: Session) =>
-    statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
+  // Worked out once a session: each time reads every ledger through, and the sort alone asks thousands of times, which
+  // takes seconds on the engine of Claude Code 2.1.358.
+  const statuses = new Map<Session, Status>()
+  function statusOfOne(one: Session): Status {
+    const known = statuses.get(one)
+    if (known) return known
+    const status = statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
+    statuses.set(one, status)
+
+    return status
+  }
   /** A status as the pane reads it: a usage limit with when it resets. */
   const labelOf = (one: Session, status: Status) => statusText(status, status === 'limit' ? limitOf(one, all[one.id], words[one.id]) : null, 'label')
   const caveatOfOne = (one: Session) => (settled(one.id) === undefined ? caveatOf(all[one.id], push[one.id]) : null)
