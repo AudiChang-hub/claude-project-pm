@@ -288,6 +288,9 @@ export function lookRun(look: Look): Run {
     const state = await stateOf(look, cwd)
     if (!state) return null
     if (argv[0] !== 'git') return ask(look, { argv, cwd, timeoutMs, scope: state.common, stamp: '', holdMs: MINUTE })
+    // Where the remotes' branches are kept is one setting for all of the repository's worktrees; one that changed tells
+    // only once a fetch has moved them.
+    if (argv[1] === 'config') return askShared(look, state, argv.slice(1))
     // Where git's hooks are may also be set in files not looked at here (the system's settings).
     const holdMs = state.local === null ? MINUTE : argv.includes('--git-path') ? NONE_HOLD_MS : Infinity
 

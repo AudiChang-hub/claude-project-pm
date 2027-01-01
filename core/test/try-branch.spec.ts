@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setLang } from '../../hooks/messages'
 import { isPushedContent } from '../../hooks/sessions'
 import type { Run } from '../src/host'
-import { askCi, checkPush, newFacts } from '../src/facts'
+import { ASKED_ONCE, askCi, boardFacts, checkPush, newFacts, newLook } from '../src/facts'
 import { ct } from '../src/messages'
 import { checkPrePush, pushedUnchecked, remoteTips, skipPush } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
@@ -21,7 +21,7 @@ import { resolveProject } from '../src/project'
 import { changeProject, loadProject } from '../src/store'
 import { ledgerTool } from '../src/tools'
 import type { World } from './helpers'
-import { LANGS, git, hostWith, world } from './helpers'
+import { LANGS, git, hostWith, serverCommand, world } from './helpers'
 
 describe('branches for testing only (T-267)', { timeout: 600_000 }, () => {
   let w: World
@@ -300,6 +300,38 @@ describe('branches for testing only (T-267)', { timeout: 600_000 }, () => {
     g('config', 'color.branch', 'always')
     g('config', 'column.ui', 'always')
     assert.equal(await isPushedContent(ask, g('rev-parse', 'HEAD')), false)
+  })
+
+  test('the board open beside it says the same, with a pull request of it fetched too', async () => {
+    const sha = commit()
+    const facts = newFacts(run)
+    const says = async () => {
+      // As its next refreshes do, until nothing is left to ask.
+      for (let i = 0; ; i++) {
+        const look = newLook(facts, ASKED_ONCE)
+        const found = await boardFacts(look, [{ id: 'a', cwd: w.repo, text: `Committed as ${sha.slice(0, 7)}, not pushed yet.`, saidAt: 0 }], Promise.resolve())
+        if (!look.isLeft || i > 5) return found.get('a')?.push?.isPushed
+      }
+    }
+    send('origin', 'main:try/x')
+    assert.equal(await says(), false)
+    onRemote('update-ref', 'refs/pull/7/head', sha)
+    g('config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*')
+    g('fetch', '-q')
+    assert.equal(await says(), false)
+    send('origin', 'main:feature')
+    assert.equal(await says(), true)
+  })
+
+  test('the program itself, as the hook runs it', () => {
+    commit()
+    const { command, args } = serverCommand('check', 'pre-push')
+    const check = (...to: string[]) => spawnSync(command, args, { cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: 'en' }, input: given(...to), encoding: 'utf8', windowsHide: true })
+    const out = check('origin', 'main:try/x')
+    assert.deepEqual([out.status, out.stderr], [0, ''])
+    const no = check('origin', 'main:try/x', 'main')
+    assert.equal(no.status, 1)
+    assert.match(no.stderr, /push to a branch named try\/…/)
   })
 
   test('the board: a newer commit on try/ does not answer for the CI of one on main', async () => {
