@@ -77,6 +77,17 @@ describe('the board inside an app', { skip: exe ? false : 'no Edge or Chrome her
     }
   })
 
+  test('a pane about 320 px wide: the outlines of the three figures are inside their card; wider, they are as large as ever (T-202)', { timeout: 120_000 }, async () => {
+    for (const [width, size] of [[300, 88], [320, 88], [328, 88], [335, 88], [336, 112], [375, 112]] as const) {
+      const seen = await browser.evaluate<{ size: number; left: number; right: number; wide: number }>(
+        host.url({ width }), DRAWN,
+        `(() => { const d = ${IN}, cells = [...d.querySelectorAll('.metric')].map(n => n.getBoundingClientRect()), card = d.querySelector('.hero__deck').getBoundingClientRect()
+          return { size: cells[0].width, left: cells[0].left - card.left, right: card.right - cells.at(-1).right, wide: d.documentElement.scrollWidth - d.documentElement.clientWidth } })()`,
+      )
+      assert.ok(seen.size === size && seen.left >= 1 && seen.right >= 1 && seen.wide <= 0, `${width} px: ${JSON.stringify(seen)}`)
+    }
+  })
+
   test('the theme follows the app while it is open, and the project the chat names is the one shown', { timeout: 120_000 }, async () => {
     const theme = await browser.evaluate<string>(host.url({ theme: 'dark', project: projectKey(w.repo) }), DRAWN, `(async () => { tell({ method: 'ui/notifications/host-context-changed', params: { theme: 'light' } }); await new Promise(r => setTimeout(r, 300)); return ${IN}.documentElement.dataset.theme })()`)
     assert.equal(theme, 'light')

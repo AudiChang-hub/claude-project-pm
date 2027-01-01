@@ -5,7 +5,8 @@
  * program for Antigravity to start. Beside it, a work folder holds the new files (new/), copies of the ones in place
  * (old/), who is at work (owner.json) and, before the first file is changed, what is going from what to what
  * (plan.json). Whoever finds it with its owner gone finishes the change from new/, or else puts old/ back; another
- * whole version that somebody put in the folder since then stays. A work
+ * whole version that somebody put in the folder since then stays. A plan that says nothing (empty, damaged) is made
+ * again from the two versions' own lists of files. A work
  * folder that holds a link is left as it is: nothing is read, written or deleted through one.
  */
 import { createHash } from 'node:crypto'
@@ -151,8 +152,9 @@ export async function clear(work: string, { moment }: Hooks = {}) {
   await rmdir(work).catch(() => {})
 }
 
-/** Keeps a work folder for good: something in old/ is the person's, and nothing is to act on it. */
+/** Keeps old/ for good: something in it is the person's, and nothing is to act on it. */
 export async function release(work: string) {
+  await rm(join(work, 'new'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   await rm(join(work, 'owner.json'), { force: true })
   await rm(join(work, 'plan.json'), { force: true })
 }
@@ -191,10 +193,39 @@ async function planOfOld(root: string, work: string): Promise<Plan | null> {
   return { from: { ...old.files, [LIST]: sha(Buffer.from(before!)) }, to: { ...next.files, [LIST]: sha(Buffer.from(after!)) } }
 }
 
+/**
+ * What an update was doing whose plan says nothing, from the lists in old/ and new/; the folder's own stands in for one
+ * that is not there (it is the last file to be replaced). A version without a list is left empty: it cannot be put in
+ * place. Without any list, what was `written`, if it names all there is in both; null where that is not so, or the folder
+ * is another version's that is not whole.
+ */
+async function planOfTorn(root: string, work: string, written: Plan | null): Promise<Plan | null> {
+  const [before, after, now] = await Promise.all(
+    [join(work, 'old'), join(work, 'new'), root].map(async dir => {
+      const text = await textOf(join(dir, LIST))
+
+      return text !== null && listOf(text) ? text : null
+    }),
+  )
+  const old = before ?? (now !== after ? now : null)
+  const next = after ?? (now !== old ? now : null)
+  if (!old && !next) {
+    if (!written) return null
+    const [olds, news] = await Promise.all(['old', 'new'].map(dir => filesIn(join(work, dir))))
+
+    return olds!.every(name => Object.hasOwn(written.from, name)) && news!.every(name => Object.hasOwn(written.to, name)) ? written : null
+  }
+  if (now && now !== old && now !== next && !(await wholeIn(root))) return null
+  const filesBy = (text: string | null | undefined): Hashes => (text ? { ...listOf(text)!.files, [LIST]: sha(Buffer.from(text)) } : {})
+
+  return { from: filesBy(old), to: filesBy(next) }
+}
+
+/** The plan as it was written, where it names files of both versions; else null. */
 function planIn(text: string): Plan | null {
   try {
     const plan = JSON.parse(text) as Plan
-    const isSound = (hashes: Hashes) => !!hashes && Object.entries(hashes).every(([name, hash]) => isPlainName(name) && typeof hash === 'string')
+    const isSound = (hashes: Hashes) => !!hashes && Object.keys(hashes).length > 0 && Object.entries(hashes).every(([name, hash]) => isPlainName(name) && /^[0-9a-f]{64}$/.test(String(hash)))
 
     return isSound(plan.from) && isSound(plan.to) ? plan : null
   } catch {
@@ -255,7 +286,20 @@ async function bringBack(root: string, work: string, { from, to }: Plan, { renam
 }
 
 /** Takes a settled work folder away, unless something in old/ is the person's. */
-async function finish(work: string, from: Hashes, hooks: Hooks) {
+async function finish(root: string, work: string, from: Hashes, isTorn: boolean, hooks: Hooks) {
+  if (isTorn) {
+    // No plan says what was copied: one that is neither as shipped nor in the folder too may be the only one.
+    for (const name of await filesIn(join(work, 'old'))) {
+      const copy = await hashOf(join(work, 'old', name))
+      if (copy !== from[name] && copy !== (await hashOf(join(root, name)))) return release(work)
+    }
+    // Ended from here on, the lists may be gone: with an owner and no plan, the next one clears the rest.
+    if ((await hashOf(join(work, 'owner.json'))) === null) await writeFile(join(work, 'owner.json'), '{"pid":0}')
+    await rm(join(work, 'plan.json'), { force: true })
+    await hooks.moment?.()
+
+    return clear(work, hooks)
+  }
   for (const [name, hash] of Object.entries(from)) if (![null, hash].includes(await hashOf(join(work, 'old', name)))) return release(work)
   await clear(work, hooks)
 }
@@ -266,13 +310,17 @@ async function finish(work: string, from: Hashes, hooks: Hooks) {
  */
 export type Unsettled = { stuck: string } | { broken: true } | { held: true }
 
-/** Finishes the change a plan speaks of, or else undoes it; with neither possible, everything stays as it is. */
-async function settle(root: string, work: string, plan: Plan, hooks: Hooks): Promise<Unsettled | void> {
+/**
+ * Finishes the change a plan speaks of, or else undoes it; with neither possible, everything stays as it is. `isTorn`:
+ * the plan was made again from the lists.
+ */
+async function settle(root: string, work: string, plan: Plan, isTorn: boolean, hooks: Hooks): Promise<Unsettled | void> {
   const { from, to } = plan
   const names = [...new Set([...Object.keys(from), ...Object.keys(to)])]
   for (const name of names) if (!(await isClearWay(root, name))) return
   // The person's own first: once the folder is whole again, nothing would come back to this work folder for them.
-  const isAllBack = await bringBack(root, work, plan, hooks)
+  // Not where the plan is torn: this version's work folder never holds any, and its own files may be missing in a list.
+  const isAllBack = isTorn || (await bringBack(root, work, plan, hooks))
   // A whole version that is neither of this change's: the person's choice since. What this change left goes.
   const there = await wholeIn(root)
   if (there && there.hash !== from[LIST] && there.hash !== to[LIST]) {
@@ -281,11 +329,11 @@ async function settle(root: string, work: string, plan: Plan, hooks: Hooks): Pro
       for (const hash of [from[name], to[name]]) if (hash) await drop(root, name, hash, hooks)
     }
 
-    if (isAllBack) await finish(work, from, hooks)
+    if (isAllBack) await finish(root, work, from, isTorn, hooks)
 
     return
   }
-  const every = async (hashes: Hashes, dir: string) => (await Promise.all(Object.entries(hashes).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash || (await hashOf(join(work, dir, name))) === hash))).every(Boolean)
+  const every = async (hashes: Hashes, dir: string) => Object.keys(hashes).length > 0 && (await Promise.all(Object.entries(hashes).map(async ([name, hash]) => (await hashOf(join(root, name))) === hash || (await hashOf(join(work, dir, name))) === hash))).every(Boolean)
   let isForward = await every(to, 'new')
   if (!isForward && !(await every(from, 'old'))) return { broken: true }
   // Neither the old nor the new: written since, by the person. Kept beside ours.
@@ -307,7 +355,7 @@ async function settle(root: string, work: string, plan: Plan, hooks: Hooks): Pro
     }
   }
   if (!isForward && !(await restore(root, work, plan, hooks))) return { stuck: join(work, 'old') }
-  if (isAllBack) await finish(work, from, hooks)
+  if (isAllBack) await finish(root, work, from, isTorn, hooks)
 }
 
 /**
@@ -332,8 +380,12 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
       }
       const planText = await textOf(join(work, 'plan.json'))
       const isOurs = (await hashOf(join(work, 'owner.json'))) !== null
-      const plan = planText !== null ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
-      if (plan) left = (await settle(root, work, plan, hooks)) ?? left
+      const written = planText !== null ? planIn(planText) : isOurs ? null : await planOfOld(root, work)
+      // A version's files without its list are not all of them: done by those alone, the rest would be lost.
+      const isTorn = planText !== null && !(written && [written.from, written.to].every(hashes => Object.hasOwn(hashes, LIST)))
+      const plan = isTorn ? await planOfTorn(root, work, written) : written
+      if (plan) left = (await settle(root, work, plan, isTorn, hooks)) ?? left
+      else if (isTorn) left = { broken: true }
       // Ended before the first file of the folder was to change.
       else if (planText === null && isOurs) await clear(work, hooks)
       else await rmdir(work).catch(() => {})
@@ -342,6 +394,9 @@ export async function recoverUpdate(root: string, hooks: Hooks = {}): Promise<'b
       if (!(await wholeIn(root).catch(() => null))) isHeld = true
     }
   }
+
+  // Said of one work folder, and put right from another.
+  if (left && 'broken' in left && (await wholeIn(root).catch(() => null))) left = undefined
 
   return isBusy ? 'busy' : (left ?? (isHeld ? { held: true } : undefined))
 }

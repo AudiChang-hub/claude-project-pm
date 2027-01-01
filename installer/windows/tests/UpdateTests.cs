@@ -349,6 +349,162 @@ namespace ProjectPm.Setup.Tests
             }
         }
 
+        // ---- A plan that says nothing
+
+        /// <summary>Cut off, zeros after a power cut, or JSON of another shape.</summary>
+        static readonly string[] Torn = { "one file", "", "{bad", "\0\0\0\0", "null", "{}", "[]", "{\"from\":{},\"to\":{}}", "{\"from\":[],\"to\":[]}", "{\"from\":{\"plugin.json\":\"" + "00000000000000000000000000000000" + "00000000000000000000000000000000" + "\"},\"to\":{}}", "{\"from\":{\"files.json\":1},\"to\":{\"files.json\":2}}" };
+
+        /// <summary>Ended before the first change ("before"), half done ("mid") or with the new version in place ("after").</summary>
+        static void TornAt(Home home, string stage, string plan, params string[] lost)
+        {
+            var work = home.Plugins + "\\" + Work;
+            var steps = Steps(home, Dead());
+            if (stage == "mid") { var n = 0; while (!File.ReadAllText(home.Target + @"\plugin.json").Contains("1.14.0")) steps[n++](); }
+            else
+            {
+                // The plan's own step, or the last one before new/ and old/ go.
+                var n = 0;
+                while (!File.Exists(work + @"\plan.json")) steps[n++]();
+                if (stage == "after") while (n < steps.Count - 4) steps[n++]();
+            }
+            File.WriteAllText(work + @"\plan.json", plan == "one file" ? new JavaScriptSerializer().Serialize(new[] { "1.13.0", "1.14.0" }.Select((version, at) => new { at, version }).ToDictionary(one => one.at == 0 ? "from" : "to", one => new Dictionary<string, string> { { "server/main.cjs", Package.Hash(Test.Bytes(Test.Plugin(one.version)["server/main.cjs"])) } })) : plan);
+            foreach (var name in lost) if (File.Exists(In(work, name))) Delete(In(work, name));
+        }
+
+        static string Version(Home home) { return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(home.Target + @"\files.json"))["version"].ToString(); }
+
+        [Test] static void WithADamagedPlanTheVersionThatIsAllThereComesBack()
+        {
+            const string noOld = "old/plugin.json", noNew = "new/server/main.cjs";
+            var cases = new[]
+            {
+                new[] { "before", "" }, new[] { "before", "", noOld }, new[] { "before", "1.13.0", noNew }, new[] { "before", "1.13.0", noOld, noNew },
+                new[] { "mid", "" }, new[] { "mid", "1.14.0", noOld }, new[] { "mid", "1.13.0", noNew },
+                new[] { "after", "1.14.0" }, new[] { "after", "1.14.0", noOld },
+                new[] { "mid", "1.14.0", "old/files.json" }, new[] { "mid", "1.13.0", "new/files.json" }, new[] { "mid", "1.13.0", "old/files.json", "new/files.json" },
+            };
+            foreach (var plan in Torn)
+                foreach (var one in cases)
+                    using (var home = Installed())
+                    {
+                        var why = plan + " " + string.Join(" ", one);
+                        TornAt(home, one[0], plan, one.Skip(2).ToArray());
+                        home.Engine.Recover();
+                        Test.True(!home.Engine.Look("1.14.0").Incomplete, why);
+                        if (one[1] != "") Test.Same(one[1], Version(home), why);
+                        foreach (var file in Test.Plugin(Version(home))) Test.Same(file.Value, File.ReadAllText(In(home.Target, file.Key)), why + ": " + file.Key);
+                        Test.Same("mine", File.ReadAllText(home.Target + @"\mine.txt"), why);
+                        Test.Same(string.Join(", ", Clean), string.Join(", ", home.InPlugins()), why);
+                    }
+        }
+
+        [Test] static void WithADamagedPlanThePuttingRightCanBeKilledAtAnyStepToo()
+        {
+            foreach (var stage in new[] { "before", "mid", "after" })
+                for (var at = 1; ; at++)
+                    using (var home = Installed())
+                    {
+                        TornAt(home, stage, "");
+                        var n = 0;
+                        home.Engine.OnMoment = name => { if (++n == at) throw new InvalidOperationException("killed"); };
+                        var killed = false;
+                        try { home.Engine.Recover(); }
+                        catch (SetupException) { killed = true; }
+                        home.Make().Recover();
+                        Whole(home, stage + " " + at);
+                        if (!killed) break;
+                    }
+        }
+
+        [Test] static void WithADamagedPlanAFileChangedSinceIsKept()
+        {
+            foreach (var stage in new[] { "before", "mid", "after" })
+                using (var home = Installed())
+                {
+                    TornAt(home, stage, "");
+                    File.WriteAllText(home.Target + @"\server\main.cjs", "my own");
+                    home.Engine.Recover();
+                    Test.True(!home.Engine.Look("1.14.0").Incomplete, stage);
+                    Test.Holds(home, Version(home), "mine.txt", "server/main.cjs.yours");
+                    Test.Same("my own", File.ReadAllText(home.Target + @"\server\main.cjs.yours"), stage);
+                }
+        }
+
+        [Test] static void WithADamagedPlanACopyThatIsNoVersionsIsKeptAndNotSpokenOfLater()
+        {
+            using (var home = Installed())
+            {
+                TornAt(home, "mid", "");
+                var copy = home.Plugins + "\\" + Work + @"\old\server\main.cjs";
+                File.WriteAllText(copy, "my own");
+                home.Engine.Recover();
+                Test.Holds(home, "1.14.0", "mine.txt");
+                Test.Same("my own", File.ReadAllText(copy));
+                Test.Names(Directory.GetFileSystemEntries(home.Plugins + "\\" + Work).Select(Path.GetFileName), "old");
+                File.WriteAllText(home.Target + @"\plugin.json", "{\"name\":\"project-pm\",\"changed\":true}");
+                home.Engine.Recover();
+                Test.True(!home.Engine.Look("1.14.0").Incomplete);
+            }
+        }
+
+        [Test] static void WithADamagedPlanAndNeitherVersionCompleteItSaysSoAndNothingIsLeftAfterTheRepair()
+        {
+            foreach (var plan in new[] { "", "{bad", "{}" })
+                using (var home = Installed())
+                {
+                    TornAt(home, "mid", plan, "new/server/main.cjs", "old/plugin.json");
+                    var before = Home.Snapshot(home.Path);
+                    home.Engine.Recover();
+                    Test.Same(before, Home.Snapshot(home.Path), plan);
+                    Repairs(home, "torn " + plan);
+                    Test.True(!home.InPlugins().Contains(Work), plan + ": " + string.Join(", ", home.InPlugins()));
+                    // A file of the plugin that the person changes later is just that.
+                    File.WriteAllText(home.Target + @"\mcp_config.json", "{\"mine\":1}");
+                    home.Engine.Recover();
+                    Test.True(!home.Engine.Look("1.14.0").Incomplete, plan);
+                }
+        }
+
+        [Test] static void WithADamagedPlanAndNoListAnywhereNothingIsTouched()
+        {
+            foreach (var plan in Torn)
+                using (var home = Installed())
+                {
+                    TornAt(home, "mid", plan, "old/files.json", "new/files.json");
+                    File.WriteAllText(home.Target + @"\files.json", "");
+                    var before = Home.Snapshot(home.Path);
+                    home.Engine.Recover();
+                    Test.Same(before, Home.Snapshot(home.Path), plan);
+                    Test.True(home.Engine.Look("1.14.0").Incomplete, plan);
+                }
+        }
+
+        [Test] static void WithADamagedPlanAndAnotherVersionsListThatIsNotWholeItIsNotPutBackToAnOlderOne()
+        {
+            using (var home = Installed())
+            {
+                TornAt(home, "mid", "");
+                File.WriteAllText(home.Target + @"\files.json", All("1.12.0")["files.json"]);
+                var before = Home.Snapshot(home.Path);
+                home.Engine.Recover();
+                Test.Same(before, Home.Snapshot(home.Path));
+                Test.True(home.Engine.Look("1.14.0").Incomplete);
+            }
+        }
+
+        [Test] static void TheRepairLeavesAFolderThatIsNotAnUpdates()
+        {
+            using (var home = Installed())
+            {
+                var theirs = home.Plugins + @"\.project-pm-update-of-mine";
+                Write(theirs + @"\plan.json", "");
+                Write(theirs + @"\old\note.txt", "mine");
+                home.Engine.Install(Test.New);
+                Test.Same("mine", File.ReadAllText(theirs + @"\old\note.txt"));
+                Test.True(File.Exists(theirs + @"\plan.json"));
+            }
+        }
+
         // ---- What a removal left
 
         static Home Removed()
