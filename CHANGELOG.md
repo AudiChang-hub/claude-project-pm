@@ -19,6 +19,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - **An update of the Antigravity plugin that was cut off is put right.** If the computer stopped in the middle, the next start finishes the update or goes back to the version before, and keeps files you changed yourself. Where neither can be done, it says so and how to repair it (T-202)
 - A plugin that was removed while Antigravity was open can be installed again at once (T-202)
 - **In Claude Code, an update whose files are not published yet no longer looks like a failed download.** The card says that they are still being prepared and that the current version keeps working, and looks again by itself about every 10 minutes, for about 3 hours. After that it offers **Check again**; where automatic updates are on, it also keeps looking for the update once a day. The board's **Work** page and the line above the prompt say the same. Being offline, or a file that does not match its checksum, is still told as what it is (T-206)
+- In Claude Code, setting up, updating or removing Project PM no longer stays under way without an end when the computer cannot save the settings, or something fails in the middle. It finishes without them, or says what was not completed so that you can try again (T-206)
 - The board no longer cuts off its buttons in Antigravity's narrow pane (T-229)
 
 ## [1.15.1] - 2026-12-31
