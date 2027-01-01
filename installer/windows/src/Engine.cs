@@ -67,6 +67,10 @@ namespace ProjectPm.Setup
         public bool Git;
         public Installed State;
         public string Version;
+        /// <summary>Installed, but not one whole version: an unfinished update, or the list of files is lost.</summary>
+        public bool Incomplete;
+        /// <summary>The list of files is lost: which ones are the plugin's is not known, so it cannot be removed.</summary>
+        public bool Unlisted;
     }
 
     public class Outcome
@@ -137,6 +141,11 @@ namespace ProjectPm.Setup
             string version2;
             found.State = State(offered, out version2);
             found.Version = version2;
+            if (found.State != Installed.Nothing && found.State != Installed.NotOurs)
+            {
+                found.Unlisted = ManifestIn(target) == null;
+                found.Incomplete = found.Unlisted || LeftHalfDone();
+            }
             return found;
         }
 
@@ -160,7 +169,13 @@ namespace ProjectPm.Setup
             if (Directory.GetFileSystemEntries(target).Length == 0) return Installed.Nothing;
             var manifest = ManifestIn(target);
             // Only the person's files, left by a removal: installing again keeps them.
-            if (manifest == null) return RemovedFromHere() ? Installed.Nothing : Installed.NotOurs;
+            if (manifest == null)
+            {
+                if (RemovedFromHere()) return Installed.Nothing;
+                // Ours by its own name, with the list of files lost: it can be repaired, never put back to an older one.
+                if (!OurPlugin(out version)) return Installed.NotOurs;
+                return version != null && Manifest.Compare(version, offered) > 0 ? Installed.Newer : Installed.Same;
+            }
             version = manifest.Version;
             var order = Manifest.Compare(version, offered);
             return order < 0 ? Installed.Older : order == 0 ? Installed.Same : Installed.Newer;
@@ -578,7 +593,7 @@ namespace ProjectPm.Setup
                 string version;
                 var state = State("0.0.0", out version);
                 if (state == Installed.Nothing) return outcome;
-                if (state == Installed.NotOurs) throw new SetupException(Problem.NotOurs, Target);
+                if (state == Installed.NotOurs || ManifestIn(target) == null) throw new SetupException(Problem.NotOurs, Target);
                 var work = Begin(new List<string>(), new Dictionary<string, string>());
                 try { Disk.Move(target, work.Leaving); }
                 catch (Exception e)

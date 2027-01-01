@@ -291,6 +291,64 @@ namespace ProjectPm.Setup.Tests
             }
         }
 
+        // ---- A folder that is not one whole version
+
+        static void Repairs(Home home, string why)
+        {
+            using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+            {
+                one.Comes("damaged");
+                Test.True(one.Says().Contains("不齊") && one.Says().Contains("修復") && !one.Says().Contains("已經裝好了") && !one.Says().Contains("✓"), why + ": " + one.Says());
+                one.Press("Install");
+                one.Comes("done");
+                Test.True(!one.Says().Contains("你改過的"), one.Says());
+            }
+            foreach (var file in Test.Plugin("1.14.0")) Test.Same(Package.Hash(Test.Bytes(file.Value)), Disk.HashOf(In(home.Target, file.Key)), why + ": " + file.Key);
+            Test.Same("mine", File.ReadAllText(home.Target + @"\mine.txt"), why);
+        }
+
+        [Test] static void AFolderLeftWithNeitherVersionCompleteSaysSoAndIsRepaired()
+        {
+            using (var home = Installed())
+            {
+                Mid(home, Dead());
+                File.Delete(In(home.Plugins + "\\" + Work + @"\new", "server/main.cjs"));
+                File.Delete(In(home.Plugins + "\\" + Work + @"\old", "plugin.json"));
+                Repairs(home, "neither");
+            }
+        }
+
+        [Test] static void AFolderThatLostItsListOfFilesIsRepairedNotRefused()
+        {
+            foreach (var broken in new[] { null, "not a list" })
+                using (var home = Installed())
+                {
+                    Delete(home.Target + @"\files.json");
+                    if (broken != null) File.WriteAllText(home.Target + @"\files.json", broken);
+                    File.WriteAllText(home.Target + @"\plugin.json", "{\"name\":\"project-pm\",\"version\":\"1.13.0\"}");
+                    Repairs(home, broken ?? "no list");
+                }
+        }
+
+        [Test] static void AFolderThatLostItsListIsNeverPutBackToAnOlderVersion()
+        {
+            using (var home = Installed())
+            {
+                Delete(home.Target + @"\files.json");
+                File.WriteAllText(home.Target + @"\plugin.json", "{\"name\":\"project-pm\",\"version\":\"1.15.0\"}");
+                var before = Home.Snapshot(home.Path);
+                using (var one = new Shown(home.Make(), Test.New, "1.14.0"))
+                {
+                    one.Comes("damaged");
+                    Test.True(one.Says().Contains("最新版"), one.Says());
+                    one.Press("GetLatest");
+                    Test.Names(one.Opened, "https://github.com/AudiChang-hub/claude-project-pm/releases/latest");
+                }
+                Test.Fails(Problem.Newer, () => home.Engine.Install(Test.New));
+                Test.Same(before, Home.Snapshot(home.Path));
+            }
+        }
+
         // ---- What a removal left
 
         static Home Removed()

@@ -77,6 +77,22 @@ namespace ProjectPm.Setup
             else Disk.DeleteIfEmpty(work);
         }
 
+        /// <summary>An update that was left unfinished, with the folder not one whole version.</summary>
+        bool LeftHalfDone()
+        {
+            try
+            {
+                return Directory.GetDirectories(plugins, ".project-pm-update-*").Any(work => UpdateShape.IsMatch(Path.GetFileName(work)) && !Disk.IsLink(work) && !AtWork(work)
+                    && (Disk.Attributes(work + @"\plan.json") != null || Disk.IsFolder(work + @"\old") && Disk.IsFolder(work + @"\new"))) && !Whole(target);
+            }
+            // A file of it is held: it cannot be shown to be whole.
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                return true;
+            }
+        }
+
         static bool Whole(string folder)
         {
             if (!Disk.IsFolder(folder)) return false;
@@ -301,14 +317,23 @@ namespace ProjectPm.Setup
             using (var handle = CreateFile(target + RemovedMark, 0x80000000, 7, IntPtr.Zero, 3, 0x80, IntPtr.Zero))
                 if (handle.IsInvalid) return false;
             if (Disk.Attributes(Disk.Join(target, Manifest.Name)) != null) return false;
+            string version;
+            return Disk.Attributes(Disk.Join(target, "plugin.json")) == null || OurPlugin(out version);
+        }
+
+        /// <summary>plugin.json names this plugin; its version, where it says a sound one.</summary>
+        bool OurPlugin(out string version)
+        {
+            version = null;
             var plugin = Disk.Join(target, "plugin.json");
-            if (Disk.Attributes(plugin) == null) return true;
-            if (HashAt(plugin) == "" || new FileInfo(plugin).Length > 1024 * 1024) return false;
+            if (Disk.Attributes(plugin) == null || HashAt(plugin) == "" || new FileInfo(plugin).Length > 1024 * 1024) return false;
             try
             {
                 var said = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(plugin)) as Dictionary<string, object>;
-                object name;
-                return said != null && said.TryGetValue("name", out name) && "project-pm".Equals(name);
+                object name, number;
+                if (said == null || !said.TryGetValue("name", out name) || !"project-pm".Equals(name)) return false;
+                if (said.TryGetValue("version", out number) && number is string && Regex.IsMatch((string)number, @"^\d{1,6}\.\d{1,6}\.\d{1,6}\z")) version = (string)number;
+                return true;
             }
             catch (ArgumentException) { return false; }
         }

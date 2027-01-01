@@ -26,6 +26,7 @@ namespace ProjectPm.Setup
     public class Wizard : Window
     {
         const string GitPage = "https://git-scm.com/download/win";
+        const string LatestPage = "https://github.com/AudiChang-hub/claude-project-pm/releases/latest";
         const string AntigravityPage = "https://antigravity.google/download";
 
         readonly Engine engine;
@@ -314,6 +315,7 @@ namespace ProjectPm.Setup
         {
             var remove = Press("Remove", texts.Say("移除", "Remove"), "Button", Confirm);
             var lines = new List<FrameworkElement>();
+            if (found.Incomplete) { Damaged(remove); return; }
             if (found.State == Installed.Newer)
             {
                 lines.Add(Line("✓", "Green", texts.Say("已安裝的比這個檔案新", "What is installed is newer than this file"), true, texts.Say("這個檔案是版本 " + version + "，不會蓋掉新的", "This file is version " + version + " and will not replace it")));
@@ -326,6 +328,23 @@ namespace ProjectPm.Setup
             lines.Add(GitLine());
             Show(older ? "update" : "repair", texts.Say("已經裝好了", "Already installed"), texts.Say("目前的版本是 ", "The version now is ") + found.Version + texts.Say("。", "."), lines, null, null,
                 remove, Press("Install", older ? texts.Say("更新", "Update") : texts.Say("修復", "Repair"), "Go", Install));
+        }
+
+        /// <summary>Not one whole version: said as it is, with the one button that puts it right.</summary>
+        void Damaged(Button remove)
+        {
+            var newer = found.State == Installed.Newer;
+            var lines = new[] {
+                Line("!", "Amber", texts.Say("外掛的檔案不齊，現在不是完整的一版", "The plugin's files are not complete: this is not one whole version"), true,
+                    newer ? texts.Say("這個安裝檔比較舊（" + version + "），修不了。請下載最新版，打開後按「修復」", "This installer is older (" + version + ") and cannot repair it. Get the latest one, open it and press Repair")
+                    : texts.Say("按「修復」換上完整的 " + version + " 版。你自己加的檔案會留著", "Press Repair to put the whole version " + version + " in place. Files you added stay")),
+                GitLine() };
+            var buttons = new List<Button>();
+            // Without its list of files, which ones to remove is not known: repair first.
+            if (!found.Unlisted) buttons.Add(remove);
+            buttons.Add(newer ? Press("GetLatest", texts.Say("下載最新版", "Get the latest"), "Go", () => Go(LatestPage)) : Press("Install", texts.Say("修復", "Repair"), "Go", Install));
+            if (newer || found.Unlisted) buttons.Insert(0, Press("Done", texts.Close, "Button", Close));
+            Show("damaged", texts.Say("需要修復", "Needs repair"), null, lines, null, null, buttons.ToArray());
         }
 
         internal void Confirm()
@@ -395,7 +414,9 @@ namespace ProjectPm.Setup
                 Step("1", Words(texts.Say("打開 Antigravity，點左側的「Project PM」", "Open Antigravity and click Project PM on the left"), "Ink", 15, true),
                     Words(found.Antigravity != null ? texts.Say("看板就在這裡", "The board is there") : texts.Say("看板就在這裡。這台電腦上沒找到程式本身，還沒裝的話請先安裝", "The board is there. The program itself was not found here; install it first if you have not"), "Dim", 13)),
                 Step("2", Words(texts.Say("想讓 AI 幫你管進度，在專案的對話貼上", "To have the AI keep track of progress, paste this in the project's chat"), "Ink", 15, true), later, box) };
-            foreach (var one in outcome.Renamed) lines.Add(Line("!", "Amber", texts.Say("你改過的檔案留成 ", "Your changed file is kept as ") + one.Value));
+            // After a repair, who changed them is not known.
+            var kept = found != null && found.Incomplete ? texts.Say("原本在那裡的檔案另外留成 ", "A file that was there is also kept as ") : texts.Say("你改過的檔案留成 ", "Your changed file is kept as ");
+            foreach (var one in outcome.Renamed) lines.Add(Line("!", "Amber", kept + one.Value));
             if (outcome.LeftIn != null) lines.Add(Line("!", "Amber", texts.Say("還有不是這個程式放的檔案，留在這裡：", "Files this program did not make were left here:"), false, outcome.LeftIn));
             Show("done", texts.Say("裝好了，可以直接用", "Installed and ready to use"), null, lines, texts.Say("有新版會先問你。再開一次這個檔案就能移除", "New versions ask you first. Open this file again to remove it"), null,
                 found.Antigravity == null ? Press("Done", texts.Close, "Go", Close) : Press("Start", texts.Say("打開 Antigravity", "Open Antigravity"), "Go", () => { if (Go(found.Antigravity)) Close(); }));

@@ -236,6 +236,8 @@ namespace ProjectPm.Setup.Tests
                 { "4-update", w => w.First(found(Installed.Older, "1.13.0", true)) },
                 { "4-repair", w => w.First(found(Installed.Same, "1.14.0", true)) },
                 { "4-newer", w => w.First(found(Installed.Newer, "1.15.0", true)) },
+                { "4-damaged", w => w.First(new Found { Config = true, Git = true, State = Installed.Same, Version = "1.14.0", Incomplete = true }) },
+                { "4-damaged-old-file", w => w.First(new Found { Config = true, Git = true, State = Installed.Newer, Version = "1.15.0", Incomplete = true, Unlisted = true }) },
                 { "5-confirm", w => w.Confirm() },
                 { "5-removed", w => w.Removed(kept) },
             };
