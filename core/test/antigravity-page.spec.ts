@@ -94,6 +94,27 @@ describe('the board inside an app', { skip: exe ? false : 'no Edge or Chrome her
     assert.ok(host.asked().at(-1)!.includes(JSON.stringify(projectKey(w.repo))))
   })
 
+  for (const scheme of ['dark', 'light'] as const)
+    test(`385 px, ${scheme}: a pm call with no board yet shows that in place of the first project, until one is named (T-250)`, { timeout: 120_000 }, async () => {
+      // The app hands over the tool's answer as soon as the page says it is ready, or after the page has drawn.
+      for (const ready of [`window.heard?.includes('ui/notifications/initialized')`, DRAWN]) {
+        const seen = await browser.evaluate<{ said: string; isHidden: boolean; isPicker: boolean; wide: number; isBack: boolean }>(
+          host.url({ width: 385, theme: scheme }), ready,
+          `(async () => { const say = key => tell({ method: 'ui/notifications/tool-result', params: { content: [], _meta: { 'project-pm/project': key } } })
+            const until = async test => { for (let i = 0; i < 150 && !test(); i++) await new Promise(r => setTimeout(r, 100)); return !!test() }
+            say('')
+            await until(() => ${IN}?.getElementById('state')?.textContent.includes('看板'))
+            // Past the next round of questions: nothing brings the other project back.
+            await new Promise(r => setTimeout(r, 6000))
+            const d = ${IN}, shown = n => n.getClientRects().length > 0
+            const first = { said: shown(d.getElementById('state')) ? d.getElementById('state').textContent : '', isHidden: !shown(d.getElementById('board')), isPicker: shown(d.getElementById('project')), wide: d.documentElement.scrollWidth - d.documentElement.clientWidth }
+            say(${JSON.stringify(projectKey(w.repo))})
+            return { ...first, isBack: await until(() => !d.getElementById('board').hidden && d.getElementById('state').hidden) } })()`,
+        )
+        assert.deepEqual(seen, { said: '這個專案還沒有看板回答左邊的問題後，就會出現在這裡。', isHidden: true, isPicker: false, wide: 0, isBack: true }, ready)
+      }
+    })
+
   test('folded away it asks for nothing; opened again it asks at once', { timeout: 120_000 }, async () => {
     const counts = await browser.evaluate<number[]>(
       host.url(), DRAWN,

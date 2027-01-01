@@ -25,8 +25,10 @@ type Json = Record<string, unknown>
 export const BOARD_URI = 'ui://project-pm/board.html'
 const PAGE_TYPE = 'text/html;profile=mcp-app'
 const TITLE = 'Project PM'
-/** Where the pm tool's answer names the project for the page (src/panel/bridge.js). */
+/** Where the pm tool's answer names the project for the page (src/panel/bridge.js); '' where it has no board yet (T-250). */
 const PROJECT_META = 'project-pm/project'
+/** For an answer of the pm tool's that comes before any project: else its page shows the first one it knows (T-250). */
+const NO_BOARD = { _meta: { [PROJECT_META]: '' } }
 /** Beside the chat, in the one tab both tools share. */
 const ASIDE = { type: 'aux_pane', title: TITLE, tabKey: 'resourceUri' }
 /** The page's questions are far shorter: anything longer is not one of them. */
@@ -78,7 +80,7 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const isAll = input.scope === 'all'
     const path = typeof input.project === 'string' ? input.project.trim() : ''
     // A question to put to the user is no failure: the app would show it under an error (T-230).
-    if (!path && !isAll) return words(ct('antigravity.needsProject'))
+    if (!path && !isAll) return { ...words(ct('antigravity.needsProject')), ...(isPm ? NO_BOARD : {}) }
     const isClaim = isPm && input.action === 'claim'
     // The role stays with the chat the person talks to: a subagent of it has an id of its own (T-224).
     if (isClaim && ctx.isSubagent) return words(ct('antigravity.subagentClaim'), true)
@@ -88,11 +90,13 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
     const run: Tool = isPm ? (c, i) => pmTool(c, i, { keepsPm: input.takeOver !== true && !from }) : own
     const out = await run(ctx, mine ? { action: 'status', project: path } : input)
-    if (out.structured.error === 'not_git') return words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), !(await isFolder(ctx, path)))
-    const key = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
-    current = key ?? current
+    if (out.structured.error === 'not_git') return { ...words((await ctx.run(['git', '--version'], ctx.cwd)) === null ? ct('antigravity.noGit') : ct('antigravity.notGit', { path }), !(await isFolder(ctx, path))), ...(isPm ? NO_BOARD : {}) }
+    const found = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
+    // The pm tool's page is told of a project with a record only: any other it cannot show (T-250).
+    const key = isPm && found && !(await allProjects(ctx.env)).kept.some(p => p.key === found) ? '' : found
+    current = key || current
     // For the page alone: some clients give the model structuredContent instead of the words, and the PM's rules are words.
-    const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key ? { _meta: { [PROJECT_META]: key } } : {}) })
+    const answer = (parts: (string | undefined)[]): Json => ({ ...words(parts.filter(Boolean).join('\n\n'), out.isError === true), ...(isPm && key !== null ? { _meta: { [PROJECT_META]: key } } : {}) })
     if (!isPm) return answer([out.text])
     const text = plainText(ctx, out, input.action, from)
     if (out.isError || out.structured.pmId !== ctx.actor) return answer([text])

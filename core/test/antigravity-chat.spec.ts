@@ -171,6 +171,19 @@ for (const lang of LANGS)
       assert.equal((JSON.parse((await call('board_data', { ask: 'board', project: projectKey(w.repo) })).content[0]!.text) as { status: number }).status, 200)
     })
 
+    test('a pm call that leaves no board says so to the page, and never names another project; a taken one is named (T-250)', async () => {
+      const call = await start()
+      const named = (out: Answer) => out._meta?.['project-pm/project']
+      // Outside Git, and with no folder named: the chat has a question to put, and there is no board yet.
+      assert.equal(named(await call(chat(A), 'pm', { action: 'claim' }, w.home)), '')
+      assert.equal(named(await call(chat(A), 'pm', { action: 'claim' }, '')), '')
+      // A folder with Git that nobody has taken up has none either.
+      assert.equal(named(await call(chat(A), 'pm', { action: 'status' })), '')
+      assert.equal(named(await call(chat(A), 'pm', { action: 'claim' })), projectKey(w.repo))
+      // Another PM, and the question whether to change: the project is there, and shown.
+      assert.equal(named(await call(chat(B), 'pm', { action: 'claim' })), projectKey(w.repo))
+    })
+
     test('the PM asked again says so, and nothing is written; only its own chat is told it is the PM (T-230)', async () => {
       const call = await start()
       await call(chat(A), 'pm', { action: 'claim' })
@@ -288,6 +301,18 @@ test('the page takes the project from the pm tool\'s answer as from show_board\'
   assert.equal(opened({ content: [], structuredContent: { project: 'acme-1' } }), 'acme-1')
   assert.equal(opened({ content: [], _meta: { 'project-pm/project': 'acme-2' } }), 'acme-2')
   for (const params of [null, { content: [] }, { _meta: null }, { _meta: { 'project-pm/project': 7 } }]) assert.equal(opened(params), 'acme-2')
+})
+
+test('the page hears that there is no board yet, and has plain words for it in both languages (T-250)', () => {
+  let hear: (event: unknown) => void = () => {}
+  const parent = { postMessage: () => {} }
+  const window: { projectPmHost?: { project: () => string; on: (name: string, listener: (key: string) => void) => void; words: Record<string, { states: Record<string, string[]> }> } } = {}
+  runInNewContext(readFileSync(fileURLToPath(new URL('../src/panel/bridge.js', import.meta.url)), 'utf8'), { window, parent, document: { documentElement: { dataset: {} } }, addEventListener: (_: string, listener: typeof hear) => (hear = listener), setTimeout, clearTimeout, URL })
+  const heard: string[] = []
+  window.projectPmHost!.on('project', key => heard.push(key))
+  for (const key of ['acme-1', '']) hear({ source: parent, data: { method: 'ui/notifications/tool-result', params: { content: [], _meta: { 'project-pm/project': key } } } })
+  assert.deepEqual([heard, window.projectPmHost!.project()], [['acme-1', ''], ''])
+  for (const lang of ['en', 'zh-TW']) assert.ok(window.projectPmHost!.words[lang]!.states.unclaimed?.[0], lang)
 })
 
 test('/pm is a skill of its own in the built plugin, and both skills together are no longer than the one before (T-230)', () => {
