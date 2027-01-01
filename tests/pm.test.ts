@@ -724,10 +724,13 @@ test('T-238: the board and the ledger answer the model in short; full gives the 
   const call = async (tool: string, input: object) => String(((await $.tool.call({ tool: `mcp__project-pm__${tool}`, ...input } as never)) as { result?: unknown }).result)
 
   const board = await call('board', {})
-  expect(board).toContain(`${t('board.attention.unassignedMany', { n: 2, progress: t('progress.at', { pct: 0, step: stepWord('unassigned') }) })}\n  T-02 項目 2\n  T-03 項目 3`)
+  expect(board).toContain(`${t('board.attention.unassignedMany', { n: 2, progress: t('progress.at', { pct: 0, step: stepWord('unassigned') }) })}\n  T-02 項目 2｜備註：備註 2\n  T-03 項目 3｜備註：備註 3`)
   for (const id of [1, 2, 3]) expect(board.split(`項目 ${id}`).length - 1).toBe(1)
   const list = await call('ledger', { action: 'list' })
-  for (const text of [board, list]) expect(text).not.toMatch(/匯出的金額|備註 \d/)
+  for (const text of [board, list]) {
+    expect(text).not.toMatch(/匯出的金額/)
+    for (const id of [1, 2, 3]) expect(text).toContain(`備註：備註 ${id}`)
+  }
   for (const text of [await call('board', { full: true }), await call('ledger', { action: 'list', full: true })]) {
     for (const id of [1, 2, 3]) expect(text).toMatch(new RegExp(`T-0${id}.*項目 ${id}.*匯出的金額.*備註 ${id}`))
   }

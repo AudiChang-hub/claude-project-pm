@@ -1655,29 +1655,38 @@ export const ITEM_TEXT = 100
 export const ITEM_NOTE = 60
 /** The title of an item that nobody has yet, and of one told of a second time, in a summary (T-238). */
 export const ITEM_SHORT = 40
+/** How much of the start of an open item's note a summary gives, where no part of it is quoted. */
+export const NOTE_START = 22
 
 /** Words of a note that say the work waits on the person: 等使用者決定, "waiting for the user"; not 不用等使用者. */
 const WAITS_ON_PERSON = /(?<!不|無|不用|不必|不需要|無需)(?:等|待|需要|[需須]由|請)\s*(?:使用者|用戶|您|你)|\b(?:wait(?:s|ing)?|blocked|pending|held)\s+(?:for|on)\s+(?:the\s+)?(?:user|person|you)\b|\bneeds?\s+(?:the\s+)?(?:user|person|you)\b/i
 
-/** What a summary keeps of an item's note: where it says that the work waits on the person, in its own words; else ''. */
-function waitingNote(item: LedgerItem): string {
+/**
+ * What a summary says of an item's note: an open item's is never left out (T-238), for no list of words finds every
+ * way to say that it waits. Where one of WAITS_ON_PERSON does, that part is quoted; else how the note starts.
+ */
+function briefNote(item: LedgerItem): string {
+  if (item.status !== 'open' || !item.note.trim()) return ''
   const at = item.note.search(WAITS_ON_PERSON)
-  if (at < 0) return ''
+  if (at < 0) return t('board.itemNote', { note: clip(item.note, NOTE_START) })
   const from = item.note.length > ITEM_NOTE ? Math.max(0, at - 10) : 0
 
   return t('board.itemNote', { note: clip(`${from ? '…' : ''}${item.note.slice(from)}`, ITEM_NOTE) })
 }
 
-/** Whether nothing is known of an open item but that nobody has it: a summary names it by its code and short title. */
-const isUntouched = (item: LedgerItem) => item.status === 'open' && !item.owner?.trim() && !item.qa && !waitingNote(item)
+/**
+ * Whether nothing is known of an open item but that nobody has it, and perhaps a note that quotes nothing: a summary
+ * names it by its code, short title and the start of that note.
+ */
+const isUntouched = (item: LedgerItem) => item.status === 'open' && !item.owner?.trim() && !item.qa && !WAITS_ON_PERSON.test(item.note)
 
 /**
  * A work item as one line of the ledger: its text and note clipped, or whole for the one item asked for. `isBrief`:
- * without its criteria and note (T-238).
+ * without its criteria, and with its note as briefNote has it (T-238).
  */
 export function ledgerRow(item: LedgerItem, isWhole = false, isBrief = false): string {
   const text = isWhole ? item.text : clip(item.text, isBrief && isUntouched(item) ? ITEM_SHORT : ITEM_TEXT)
-  const note = isBrief ? waitingNote(item) : item.note ? t('board.itemNote', { note: isWhole ? item.note : clip(item.note, ITEM_NOTE) }) : ''
+  const note = isBrief ? briefNote(item) : item.note ? t('board.itemNote', { note: isWhole ? item.note : clip(item.note, ITEM_NOTE) }) : ''
   const shown = qaShown(item, false)
   const qa = shown ? t('board.itemQa', { qa: qaText(item, shown, isWhole) }) : ''
   const criteria = item.criteria && !isBrief ? t('board.itemCriteria', { criteria: isWhole ? item.criteria : clip(item.criteria, ITEM_NOTE) }) : ''
@@ -1873,7 +1882,7 @@ export type BoardInput = {
   isIncludingDone: boolean
   /**
    * The summary the board tool answers the model with (T-238): each work item once, where it needs attention or else
-   * among the items, and without its criteria and note. Whole each time: it never leans on an earlier one.
+   * among the items, without its criteria, and with its note as briefNote has it. Whole each time: it never leans on an earlier one.
    */
   isBrief?: boolean
   /** Words for people (the web board): sessions by name alone, never by id (T-43). The model's board keeps the ids. */
@@ -2487,7 +2496,7 @@ export function boardText(input: BoardInput): string {
   const told = new Set<number>()
   const lineOf = (item: LedgerItem) => ({ code: itemCode(item.id), text: input.isBrief ? clip(item.text, told.has(item.id) ? ITEM_SHORT : ITEM_TEXT) : item.text })
   const tell = (item: LedgerItem, line: string, facts: () => string) => {
-    attention.push(input.isBrief && !told.has(item.id) ? `${line}${facts()}${waitingNote(item)}` : line)
+    attention.push(input.isBrief && !told.has(item.id) ? `${line}${facts()}${briefNote(item)}` : line)
     told.add(item.id)
   }
   const standing = (item: LedgerItem) => `${qaPart(item)}${progressText(item)}`
@@ -2534,7 +2543,7 @@ export function boardText(input: BoardInput): string {
       tellUnassigned(untouched[0]!)
       continue
     }
-    attention.push(t('board.attention.unassignedMany', { n: untouched.length, progress }), ...untouched.map(item => `  ${itemCode(item.id)} ${clip(item.text, ITEM_SHORT)}`))
+    attention.push(t('board.attention.unassignedMany', { n: untouched.length, progress }), ...untouched.map(item => `  ${itemCode(item.id)} ${clip(item.text, ITEM_SHORT)}${briefNote(item)}`))
     for (const item of untouched) told.add(item.id)
   }
   lines.push('', t('board.section.attention'), attention.length ? attention.join('\n') : t('board.none'))
@@ -2545,7 +2554,7 @@ export function boardText(input: BoardInput): string {
   if (input.isBrief && told.size) lines.push(t('board.itemsAbove', { n: told.size }))
   else if (shown.length === 0) lines.push(openLedger.length === 0 && ledger.length > 0 ? t('board.allDone') : t('board.none'))
   for (const item of shown) {
-    const note = input.isBrief ? waitingNote(item) : item.note ? t('board.itemNote', { note: clip(item.note, ITEM_NOTE) }) : ''
+    const note = input.isBrief ? briefNote(item) : item.note ? t('board.itemNote', { note: clip(item.note, ITEM_NOTE) }) : ''
     const criteria = item.criteria && !input.isBrief ? t('board.itemCriteria', { criteria: clip(item.criteria, ITEM_NOTE) }) : ''
     lines.push(t('board.item', { code: itemCode(item.id), id: item.id, status: item.status, text: clip(item.text, ITEM_TEXT), owner: ownerText(item.owner), qa: qaPart(item), progress: progressText(item), criteria, note }))
   }

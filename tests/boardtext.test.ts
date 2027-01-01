@@ -29,10 +29,10 @@ const titled = (id: number) => `項目${id}：`
 for (const lang of LANGS) {
   test(`T-238 (${lang}): a project of 230 items is told in half the characters or fewer, one of 40 in two thirds, and a small one in no more than before`, () =>
     said(lang, () => {
-      // The middle one is nearly all things that need the PM, which keep their lines: less of it can go.
+      // The middle one is nearly all things that need the PM, which keep their lines and the start of their notes: less of it can go.
       for (const [input, times] of [[bigProject(), 2], [middleProject(), 1.5]] as const) {
         expect(brief(input).length * times).toBeLessThan(boardText(input).length)
-        expect(ledgerText(input.ledger, false, true).length * 2).toBeLessThan(ledgerText(input.ledger).length)
+        expect(ledgerText(input.ledger, false, true).length * times).toBeLessThan(ledgerText(input.ledger).length)
         for (const isIncludingDone of [false, true]) expect(brief({ ...input, isIncludingDone }).length * 1.5).toBeLessThan(boardText({ ...input, isIncludingDone }).length)
       }
       const longer = smallProjects().filter(({ input }) => brief(input).length > boardText(input).length || ledgerText(input.ledger, false, true).length > ledgerText(input.ledger).length)
@@ -127,7 +127,7 @@ for (const lang of LANGS) {
       }
     }))
 
-  test(`T-238 (${lang}): a note that waits on the person is quoted wherever it says so, and no other note is`, () =>
+  test(`T-238 (${lang}): a note that waits on the person is quoted wherever it says so, and no other part of a note is`, () =>
     said(lang, () => {
       const waits = ['等使用者決定 A 或 B', '還在等 使用者回覆', '待使用者確認', '需要使用者提供帳號', '請使用者在終端機執行', '等你決定', 'Waiting for the user to pick A or B', 'blocked on the user', 'Needs the user to choose', "waiting on the user's answer"]
       for (const note of waits) for (const owner of [null, 'local_x']) {
@@ -135,7 +135,7 @@ for (const lang of LANGS) {
         for (const text of [brief(input), ledgerText(input.ledger, false, true)]) expect([note, text.includes(note)]).toEqual([note, true])
       }
       for (const note of ['使用者在 1 月 2 日選了 A', '等 CI 跑完', '已修好', 'The user chose A', 'Waiting for CI']) {
-        expect(ledgerText([longItem(1, null, { note })], false, true)).not.toContain(note)
+        expect(ledgerText([longItem(1, null, { note: `${'前文'.repeat(100)}。${note}` })], false, true)).not.toContain(note)
       }
     }))
 
@@ -147,6 +147,49 @@ for (const lang of LANGS) {
       expect(ledgerText(input.ledger)).toContain('條件240：')
     }))
 }
+
+// Words for a note that waits, on the person or on something else, that no list of phrases knows (QA of T-238).
+const NOTES = [
+  '使用者還沒回覆：刪掉還是保留？', '等候使用者回覆', '已問使用者還沒回', '卡在使用者', '要使用者同意才能做', '需使用者提供', '等妳決定',
+  'Waiting on your answer', 'Waiting for your decision', 'Awaiting user decision', 'Needs your approval', 'Pending user approval', 'Blocked: user must choose', 'Waiting for an answer from the user',
+  '等 T-100', '等 CI', '做到一半',
+]
+const plain = (id: number, owner: string | null, note: string, more = {}) => longItem(id, owner, { text: `尺寸表 ${id}`, note, criteria: '', ...more })
+const holding = (ledger: BoardInput['ledger']): BoardInput => ({ project: { name: 'Acme', path: '/w' }, sessions: [session('local_x', '橫幅', 1, true)], tracks: {}, words: {}, ledger, now: NOW, isIncludingDone: false })
+
+for (const lang of LANGS) {
+  test(`T-238 (${lang}): an open item's note is never left out of a summary, however it is worded`, () =>
+    said(lang, () => {
+      const label = t('board.itemNote', { note: '' })
+      for (const note of NOTES) {
+        // Three that nobody has (told together), one alone, one under way.
+        for (const input of [holding([plain(1, null, note), plain(2, null, ''), plain(3, null, '')]), holding([plain(1, null, note)]), holding([plain(1, 'local_x', note)])]) {
+          for (const text of [brief(input), ledgerText(input.ledger, false, true)]) {
+            const line = text.split('\n').find(one => one.includes('尺寸表 1'))!
+            // The whole of a short one; of a longer one its start, marked as cut.
+            expect([note, line.includes(note.length > 22 ? `${label}${note.slice(0, 21)}…` : `${label}${note}`)]).toEqual([note, true])
+          }
+        }
+      }
+    }))
+
+  test(`T-238 (${lang}): a long note is told by how it starts, marked as cut; a closed item's is not told`, () =>
+    said(lang, () => {
+      const note = `開頭在這裡，${'後文'.repeat(100)}最後一句`
+      const input = holding([plain(1, null, note), plain(2, null, note), plain(3, 'local_x', note), plain(4, null, note, { status: 'done' })])
+      for (const text of [brief({ ...input, isIncludingDone: true }), ledgerText(input.ledger, true, true)]) {
+        const lineOf = (id: number) => text.split('\n').find(one => one.includes(`尺寸表 ${id}`))!
+        for (const id of [1, 2, 3]) expect(lineOf(id)).toMatch(/開頭在這裡，(後文)+後?…/)
+        expect(text).not.toContain('最後一句')
+        expect(lineOf(4)).not.toContain('開頭在這裡')
+      }
+    }))
+}
+
+test('T-238: the whole list gives the title of an item that nobody has at its full length', () => {
+  const item = longItem(1, null, { text: `尺寸表${'欄'.repeat(80)}末`, note: '', criteria: '' })
+  expect(ledgerText([item])).toContain(item.text)
+})
 
 test('T-238: two reports in a row, with nothing changed between them, are the same: none leans on the one before', () => {
   const input = bigProject()

@@ -46,7 +46,9 @@ for (const lang of LANGS) {
       const [brief, full] = [(await boardTool(w.ctx(), {})).text, (await boardTool(w.ctx(), { full: true })).text]
       assert.ok(brief.length * 2 < full.length, `${brief.length} of ${full.length}`)
       for (let id = 61; id < 110; id++) assert.equal(brief.split(`項目${id}：`).length - 1, 1, `T-${id} in\n${brief}`)
-      assert.doesNotMatch(brief, /條件\d+：|備註\d+：/)
+      assert.doesNotMatch(brief, /條件\d+：/)
+      // Of a note, only its start: item 109's is told, cut short.
+      assert.ok(brief.includes(`${t('board.itemNote', { note: '' })}備註109：`) && !brief.includes(longItem(109).note), brief)
       assert.match(full, /條件109：/)
       const lineOf = (id: number) => brief.split('\n').find(line => line.includes(`T-${id}`))!
       assert.ok(lineOf(61).startsWith(t('board.attention.qaAwaiting', { code: 'T-61' }).split('T-61')[0]!), lineOf(61))
