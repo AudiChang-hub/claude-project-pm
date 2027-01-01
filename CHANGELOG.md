@@ -7,6 +7,9 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+### Changed
+- When Claude looks at the board or the list of work items, it now reads a shorter summary: what needs you or the PM first, each item usually once (twice when two different things need doing about it), and an open item with the start of its note. It asks for criteria, whole notes and the notes of done or dropped items when it needs them. The board you see is the same (T-238)
+
 ### Fixed
 - The package check for GitHub that Project PM can add to your project no longer shows a pass for something it did not check. The summary of a run now lists each package list (`package-lock.json`, `requirements.txt` and so on) with the number of packages that were checked in it. Only a requirements file that another one includes, and whose lines are all counted there, is not listed again. A list in which no package was found, and a line of `requirements.txt` that matches no checked package, is named as not checked. This does not block. A list that the scanner says it cannot read, and a scan that did not finish, do fail the check, and the summary says what to do next (T-247)
 - That check now fails when your project uses a package known to be malicious, such as chalk 5.6.1. It names the package and its version, and says what to do next. Such packages have no risk score, so they used to be listed as not blocking (T-264)

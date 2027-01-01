@@ -42,6 +42,7 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
         properties: {
           scope: { type: 'string', enum: ['project', 'all'], description: t('tool.board.scope') },
           include_done: { type: 'boolean', description: t('tool.board.includeDone') },
+          full: { type: 'boolean', description: t('tool.board.full') },
           project: project(),
         },
       },
@@ -57,6 +58,7 @@ export function toolDefinitions(env: NodeJS.ProcessEnv = process.env) {
           action: { type: 'string', enum: ['add', 'update', 'list', 'agent_done'] },
           id: { type: 'number', description: t('tool.ledger.id') },
           include_done: { type: 'boolean', description: t('tool.ledger.includeDone') },
+          full: { type: 'boolean', description: t('tool.ledger.full') },
           text: { type: 'string', description: t('tool.ledger.text') },
           owner: { type: 'string', description: t('tool.ledger.owner') },
           status: { type: 'string', enum: ['open', 'done', 'dropped'] },
