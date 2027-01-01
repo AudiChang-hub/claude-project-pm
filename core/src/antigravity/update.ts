@@ -218,7 +218,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
     const version = typeof input.version === 'string' ? input.version.replace(/^v/, '') : ''
     try {
       if (action === 'auto_on' || action === 'auto_off') {
-        await choose(ctx, { autoUpdate: action === 'auto_on' })
+        // "From now on": a look noted earlier today does not stand in the way of installing.
+        await choose(ctx, action === 'auto_on' ? { autoUpdate: true, checkedOn: undefined } : { autoUpdate: false })
 
         return say(ct(action === 'auto_on' ? 'antigravity.autoOn' : 'antigravity.autoOff'))
       }
@@ -235,7 +236,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       if (action === 'check' && !isAsked && choice.checkedOn === today) return say(ct('antigravity.updateNothing'))
       // With automatic updates, a new version that is not installed yet leaves nothing noted: it is looked up again.
       const forget = async () => {
-        if (choice.autoUpdate === true) await choose(ctx, { checkedOn: undefined })
+        // The failure being told is not to be hidden by one of this.
+        if (choice.autoUpdate === true) await choose(ctx, { checkedOn: undefined }).catch(() => {})
       }
       let latest: string
       try {
@@ -252,7 +254,8 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       const installNow = async () => {
         try {
           const done = await install(ctx, latest)
-          if (action === 'check') await note()
+          // It is installed: that the note cannot be written is no failed update.
+          if (action === 'check') await note().catch(() => {})
 
           return done
         } catch (err) {
@@ -266,7 +269,11 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       const notes = `https://github.com/${REPO}/releases/tag/v${latest}`
       if (action === 'install') {
         // What the person said yes to, and nothing newer that came out since.
-        if (version !== latest) return say(ct('antigravity.updateOther', { version, latest, notes }), true)
+        if (version !== latest) {
+          if (!isMajor) await forget()
+
+          return say(ct('antigravity.updateOther', { version, latest, notes }), true)
+        }
 
         return await installNow()
       }

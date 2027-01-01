@@ -336,6 +336,40 @@ describe('the plugin\'s update', () => {
     })
   })
 
+  test('installed, and only the note of it cannot be written: that is no failed update', async () => {
+    await update({ action: 'auto_on' })
+    const choice = join(w.env.PROJECT_PM_HOME!, 'antigravity-plugin.json')
+    let isBlocked = false
+    const out = await update({ action: 'check' }, async (from, to) => {
+      if (!isBlocked) {
+        isBlocked = true
+        rmSync(choice)
+        mkdirSync(choice)
+      }
+      await renameOver(from, to)
+    })
+    assert.equal(out.isError, false, out.text)
+    assert.match(out.text, /from v1\.14\.0 to v1\.15\.0/)
+  })
+
+  test('"from now on" after today\'s look, and the install did not happen: the next role is told again (T-208)', async () => {
+    const tool = updateTool({ root, fetch: async (url, init) => (url.endsWith(ASSET) ? new Response('', { status: 503 }) : get(url, init)) })
+    const ctx = () => w.ctx('antigravity-client:1')
+    // It failed first, and "from now on" came after.
+    await update({ action: 'check' })
+    assert.equal((await tool(ctx(), { action: 'install', version: '1.15.0' })).isError, true)
+    await update({ action: 'auto_on' })
+    assert.match(await tool.news(ctx()), /plugin_update \(action: "check"\)/)
+    // A newer one came out between the question and the install.
+    await update({ action: 'auto_off' })
+    w.advance(86_400_000)
+    await update({ action: 'check' })
+    await update({ action: 'auto_on' })
+    release('1.16.0')
+    assert.match((await update({ action: 'install', version: '1.15.0' })).text, /latest is now v1\.16\.0/)
+    assert.match(await tool.news(ctx()), /plugin_update \(action: "check"\)/)
+  })
+
   test('a failed update is told in plain words, with the technical cause last, in both languages', async () => {
     const fail = async () => {
       throw Object.assign(new Error('EIO: a cause'), { code: 'EIO' })
