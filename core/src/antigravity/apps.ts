@@ -17,7 +17,7 @@ import { ct } from '../messages'
 import { localRealpath, plainLocalPath } from '../localpath'
 import type { ProjectRef } from '../project'
 import { allProjects, loadProject } from '../store'
-import { boardTool as progressOf, pmTool, roleText } from '../tools'
+import { boardTool as progressOf, refusedFor, roleText } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -89,17 +89,20 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     if (isClaim && ctx.isSubagent) return { ...words(ct('antigravity.subagentClaim'), true), ...quietly(await keptKey(ctx, path)) }
     // The PM already: who it is and its rules once more, and nothing is written (T-230).
     const mine = isClaim ? await ownProject(ctx, path) : null
-    // One claim is enough (T-230): another chat keeps the role until the claim says the user agreed.
     const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
-    const run: Tool = isPm ? (c, i) => pmTool(c, i, { keepsPm: input.takeOver !== true && !from }) : own
-    const out = await run(ctx, mine ? { action: 'status', project: path } : input)
+    const ref = path ? await projectOf(ctx, { project: path }) : null
+    // `takeOver: true`, the user's yes, is for the PM this chat's last claim was refused for, and for no other (T-252).
+    const agreed = input.takeOver === true && !from && ref ? refusedFor(ctx, ref) : undefined
+    const ran = await own(ctx, mine ? { action: 'status', project: path } : isPm ? { ...input, take_over_from: agreed, by_mod: undefined } : input)
+    // Another chat keeps the role until the user agreed: a question, and no failure (T-230).
+    const out = ran.structured.error === 'has_pm' ? { ...ran, isError: false } : ran
     if (out.structured.error === 'not_git') {
       const [hasGit, isThere] = [(await ctx.run(['git', '--version'], ctx.cwd)) !== null, await isFolder(ctx, path)]
 
       // Turning Git on is the one question among these.
       return { ...words(hasGit ? ct('antigravity.notGit', { path }) : ct('antigravity.noGit'), !isThere), ...(!isPm ? {} : hasGit && isThere ? NO_BOARD : quietly('')) }
     }
-    const found = isAll || out.isError ? null : ((await projectOf(ctx, { project: path }))?.key ?? null)
+    const found = isAll || out.isError ? null : (ref?.key ?? null)
     // The pm tool's page is told of its project whether the call worked or not: else it may go on showing another (T-250).
     const key = isPm && !isAll ? await keptKey(ctx, path) : found
     current = key || current
@@ -127,7 +130,8 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     tools: own => [
       ...own.map(tool => {
         const input = tool.inputSchema as { properties: Json; required?: string[] }
-        const properties = { ...input.properties, project: { type: 'string', description: ct('antigravity.project') } }
+        const { take_over_from: _, ...given } = input.properties
+        const properties = { ...given, project: { type: 'string', description: ct('antigravity.project') } }
         const shown = { ...tool, inputSchema: { ...tool.inputSchema, properties, required: [...(input.required ?? []), 'project'] } }
         if (tool.name !== 'pm') return shown
 

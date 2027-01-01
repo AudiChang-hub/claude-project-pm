@@ -76,6 +76,7 @@ import {
   ownCommitOf,
   parseLastWord,
   parseSessions,
+  ownFolder,
   projectKey,
   projectName,
   projectPath,
@@ -96,7 +97,8 @@ import type { CiRun, GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import { getThresholds } from './context'
-import { findRepo, isRepoKnown } from './repo'
+import { findRepo, isRepoKnown, repoIs } from './repo'
+import { isOnRemote, newerTips } from './trybranch'
 import { gitMissing, mayTakeOver, namePm, pmName, unnameIfReplaced, unnamePm } from './pmrole'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -288,8 +290,15 @@ async function keepAside($: EngineInterface, file: string, text: string): Promis
  * in for it) is kept under a name of its own before this one takes its place. The engine this mod is tested with has no
  * rename and writes over a file in place, so it is copied there, read back, and only then written over; and a session
  * that reads a file while it is being written looks again (readCopy).
+ *
+ * The one gate for the PM on the mod's side (T-252): the PM written is the one the files name now, whatever `project`
+ * says, unless `pm` is given; and then another PM is replaced only where `pm.from` names it. The core's: changeProject.
  */
-export async function saveProject($: EngineInterface, project: ProjectFile): Promise<string | null> {
+export async function saveProject($: EngineInterface, given: ProjectFile, pm?: { from: string | null | undefined }): Promise<string | null> {
+  const { project: now } = await openProject($, given.key, given.name, given.path)
+  const isOther = !!now.pmId && now.pmId !== given.pmId && now.pmId !== pm?.from && !isSelf(now.pmId, await read($, me))
+  if (pm && isOther) return t('claim.kept', { project: given.name, pm: await pmName($, now.pmId!) })
+  const project = pm ? given : { ...given, pmId: now.pmId, isDismissed: now.pmId ? now.isDismissed : given.isDismissed }
   const found = await copiesOf($, project.key)
   const { mods, blocked } = found
   if (blocked) {
@@ -646,6 +655,21 @@ export async function identify($: EngineInterface, isFresh = false): Promise<Me 
   if (id) await loadMine($, id, title, cwd)
 
   return found
+}
+
+/**
+ * The work items a mod before 1.17.0 kept for this chat's folder alone, now that the folder belongs to its repository's
+ * project (T-252): how many, and the file they are still in; '' where there are none. Nothing of them is moved by itself.
+ * Said as the chat takes the role, and then alone: Claude reads that answer too, so it knows which file is meant.
+ */
+async function leftBehind($: EngineInterface, self: Me): Promise<string> {
+  const folder = ownFolder(await folderHere($))
+  const key = folder.replace(/\//g, '\\').toLowerCase()
+  if (self.isScratch || key === self.projectKey || (await $.fs.exists(`${folder}/.git/HEAD`).catch(() => false))) return ''
+  const file = `${await dataDir($)}/projects/${keyFile(key)}.json`
+  const count = (await readJson<ProjectFile>($, file).catch(() => null))?.ledger?.length
+
+  return count ? t('claim.leftBehind', { count, folder: folder.split(/[\\/]/).at(-1)!, project: self.projectName, file }) : ''
 }
 
 /** Whether two values hold the same data: a write of the same value would redraw the board for nothing. */
@@ -1030,9 +1054,7 @@ const CI_TIPS = 2
 async function askCommitOrNewer($: EngineInterface, cwd: string, sha: string): Promise<{ target: string; state: CiCheck['state'] }> {
   let best = { target: `commit ${sha.slice(0, 7)}`, state: await askCommit($, cwd, sha) }
   if (best.state === 'success') return best
-  const tips = ((await run($, ['git', 'for-each-ref', '--contains', sha, '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '')
-    .split('\n')
-    .filter((tip, i, all) => tip && tip !== sha && all.indexOf(tip) === i)
+  const tips = await newerTips(args => run($, ['git', ...args], cwd, GIT_TIMEOUT_MS), sha)
   for (const tip of tips.slice(0, CI_TIPS)) {
     const state = await askCommit($, cwd, tip)
     if (betterCi(state, best.state) === state && state !== best.state) best = { target: `commit ${tip.slice(0, 7)}`, state }
@@ -1160,7 +1182,7 @@ export async function checkPush($: EngineInterface, id: string, cwd: string, tex
   const sha = own ?? left?.sha ?? null
   // A hash of another repository, or none at all, says nothing here.
   const isHere = !!sha && !!(await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]))
-  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && !!(await git(['branch', '-r', '--contains', 'HEAD']))
+  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && (await isOnRemote(git, 'HEAD'))
   const check: PushCheck = { words: text, sha: sha ?? '', isPushed, isClean, isOwn: isHere && sha === own, checkedAt: now }
   await update($, pushChecks, all => ({ ...all, [id]: check }))
 
@@ -2132,17 +2154,58 @@ export async function usesCore($: EngineInterface): Promise<boolean> {
   return hasCore($, self?.projectPath ?? (await $.session.cwd()))
 }
 
+/** A project as the one that writes its PM knows it. */
+type Seat = { pmId: string | null; path: string }
+
+/**
+ * Whose PM a claim of `project` would be about, and who that is, in the core's own words (`pm status`, T-252): the same
+ * path goes to the same program as the claim will, so nothing here works the project out a second time. A core of any
+ * version answers it; `by_mod` has this one say the PM's id, which it tells no model. `refused`: it would not say, in
+ * its words; null where it does not answer.
+ */
+async function seatOf($: EngineInterface, project: string): Promise<Seat | { refused: string } | null> {
+  try {
+    const said = await callCore($, 'pm', { action: 'status', project, by_mod: true })
+    // Greedy: the last such lines are the answer's own, whatever the folder is called.
+    const found = /^[^"「]*["「]([\s\S]*)[)）]\nPM(?:: |：)(.+)\n(?:Work items|工作項目)/.exec(said)
+    const path = found && pathIn(found[1]!)
+    if (!found || !path) return { refused: t('claim.noRepo') }
+
+    return { pmId: found[2] === '(nobody)' || found[2] === '（沒有）' ? null : found[2]!, path }
+  } catch (err) {
+    $.ui.log(`project-pm: ${reason(err)}`)
+
+    return err instanceof CoreRefusal ? { refused: err.message } : null
+  }
+}
+
+/** The path in `<name>" (<path>` or `<name>」（<path>`: the name is the path's last part, so a name that holds the same signs cuts nothing wrong. */
+function pathIn(said: string): string | null {
+  for (const cut of said.matchAll(/" \(|」（/g)) {
+    const [name, path] = [said.slice(0, cut.index), said.slice(cut.index + cut[0].length)]
+    if (path === name || (path.endsWith(name) && /[\\/]/.test(path.at(-name.length - 1) ?? ''))) return path
+  }
+
+  return null
+}
+
+/** This chat's folder, as it is. */
+async function folderHere($: EngineInterface): Promise<string> {
+  return mine?.cwd || (await $.session.cwd())
+}
+
 /**
  * Writes the project's PM through the core (`pm claim`, `pm release`), which locks the file and writes both copies;
  * null when the core is not there or did not answer, and the mod writes its own copy instead, which the core reads
  * (E1). Afterwards the project is read again. `refused`: the core answered, and would not, in its words: the mod then
- * writes nothing of its own either (T-113). `onlyFrom`: the one PM a claim may replace, '' for none (T-252); a core that
- * does not know it takes the role from anybody, so each claim looks first, at the same project as the core.
+ * writes nothing of its own either (T-113). `from`: the PM a claim may replace, as the person agreed (T-252); `by_mod`
+ * tells the core that they were asked here. `as`: what the core calls this chat, where its answer says so.
  */
-async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 'release', { handoverFrom, onlyFrom }: { handoverFrom?: string; onlyFrom?: string } = {}): Promise<{ project: ProjectFile } | { refused: string } | null> {
-  if (!(await usesCore($)) || (onlyFrom !== undefined && !isRepoKnown())) return null
+async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 'release', { handoverFrom, from }: { handoverFrom?: string; from?: string | null } = {}): Promise<{ project: ProjectFile; as?: string } | { refused: string } | null> {
+  if (!(await usesCore($))) return null
+  let said: string
   try {
-    await callCore($, 'pm', { action, project: self.projectPath, ...(handoverFrom ? { handover_from: handoverFrom } : onlyFrom === undefined ? {} : { only_from: onlyFrom }) })
+    said = await callCore($, 'pm', { action, project: await folderHere($), ...(handoverFrom ? { handover_from: handoverFrom } : from ? { take_over_from: from, by_mod: true } : {}) })
   } catch (err) {
     $.ui.log(`project-pm: ${reason(err)}`)
 
@@ -2154,24 +2217,25 @@ async function pmThroughCore($: EngineInterface, self: Me, action: 'claim' | 're
   if (handoverFrom && project.pmId && project.pmId !== handoverFrom && !isSelf(project.pmId, self)) return { refused: t('claim.handoverTaken', { project: self.projectName }) }
   await update($, projects, all => ({ ...all, [project.key]: project }))
 
-  return { project }
+  return { project, as: /^[^(（]*[(（]([^)）]+)[)）]/.exec(said)?.[1] }
 }
 
 /**
- * Whether this chat may have a project's role, as `first` read it: where another chat has it, the person is asked, once.
- * The project it may be taken over in, or why not, in words. The yes is for that one PM, not for one that came meanwhile.
+ * Whether this chat may have a project's role from `first`, its PM: where that is another chat, the person is asked,
+ * once. Whom it may be taken from (null: nobody has it), or why not, in words. The yes is for that one PM, not for one
+ * that came meanwhile (`look` again).
  */
-async function askForRole($: EngineInterface, self: Me, name: string, first: ProjectFile, look: () => Promise<{ project: ProjectFile; blocked: string | null }>, onWait?: () => void): Promise<{ project: ProjectFile } | { why: string }> {
-  const asked = first.pmId
-  if (!asked || isSelf(asked, self) || first.isDismissed) return { project: first }
-  const pm = await pmName($, asked)
+async function askForRole($: EngineInterface, self: Me, name: string, first: string | null, look: () => Promise<Seat | { why: string }>, onWait?: () => void): Promise<{ from: string | null } | { why: string }> {
+  if (!first || isSelf(first, self)) return { from: first }
+  const pm = await pmName($, first)
   onWait?.()
-  if (!(await mayTakeOver($, name, pm))) return { why: t('claim.kept', { project: name, pm }) }
-  const { project, blocked } = await look()
-  if (blocked) return { why: blocked }
-  if (project.pmId && project.pmId !== asked && !isSelf(project.pmId, self)) return { why: t('claim.kept', { project: name, pm: await pmName($, project.pmId) }) }
+  const answer = await mayTakeOver($, name, pm)
+  if (answer !== 'yes') return { why: answer === 'typed' ? t('claim.typed', { project: name, pm, yes: t('claim.yes') }) : t('claim.kept', { project: name, pm }) }
+  const now = await look()
+  if ('why' in now) return now
+  if (now.pmId && now.pmId !== first && !isSelf(now.pmId, self)) return { why: t('claim.kept', { project: name, pm: await pmName($, now.pmId) }) }
 
-  return { project }
+  return { from: now.pmId }
 }
 
 /** What came of a claim: `text` says whether this chat is the PM, or why not; `more` what else the person should hear. */
@@ -2183,43 +2247,71 @@ export type Claimed = { text: string; isDone: boolean; isAlready?: boolean; more
  * (T-230). `isDone`: whether it is the PM now. `onWait` is called where the person, or the app, may take a while.
  */
 export async function claim($: EngineInterface, handoverFrom?: string, onWait?: () => void): Promise<Claimed> {
+  if (handoverFrom) return makePm($, handoverFrom, onWait)
+  // Asked for twice at once, by /pm and by the model's tool: one claim, one question (T-252).
+  if (claiming) onWait?.()
+  else claiming = makePm($, undefined, onWait).finally(() => (claiming = null))
+
+  return claiming!
+}
+let claiming: Promise<Claimed> | null = null
+/** The core's answer for a folder it finds no project for, in any version since 1.16.0 (error.notGit). */
+const NO_PROJECT = /不在 git repo|not in a git repository/
+
+async function makePm($: EngineInterface, handoverFrom?: string, onWait?: () => void): Promise<Claimed> {
   const refused = (text: string): Claimed => ({ text, isDone: false, more: [] })
-  const self = await identify($, true)
+  let self = await identify($, true)
   // In a terminal there is no id of the app's: the core names the chat, and keeps the PM.
   if (!self || (!self.id && !(await usesCore($)))) return refused(t('claim.noId'))
   if (self.isScratch) return refused(t('claim.scratch'))
-  const look = () => (handoverFrom ? openProject($, self.projectKey, self.projectName, self.projectPath) : takeProject($, self))
-  const { project: first, blocked } = await look()
-  if (blocked) return refused(blocked)
-  let project = first
+  const folder = await folderHere($)
+  // Who is asked is who will write: the core, where it answers; else the mod itself, in its own files.
+  const look = async (): Promise<Seat | { why: string }> => {
+    const seat = !handoverFrom && (await usesCore($)) ? await seatOf($, folder) : null
+    // The core's word on whose folder this is stands.
+    if (seat && 'path' in seat && projectKey(seat.path) !== self!.projectKey) {
+      repoIs(folder, seat.path)
+      self = (await identify($)) ?? self
+    }
+    const { project, blocked } = await (handoverFrom ? openProject($, self!.projectKey, self!.projectName, self!.projectPath) : takeProject($, self!))
+    if (blocked) return { why: blocked }
+    // It finds no project here (no Git, or git does not answer), which it says for the model; any other reason is said as it is (T-113).
+    if (seat && 'refused' in seat) return { why: (await gitMissing($, folder)) ?? (NO_PROJECT.test(seat.refused) ? t('claim.noRepo') : seat.refused) }
+    // It does not answer, and knows whose repository this is, where the mod cannot tell.
+    if (!seat && !handoverFrom && (await usesCore($)) && !isRepoKnown()) return { why: (await gitMissing($, folder)) ?? t('claim.noRepo') }
+
+    return seat ?? { pmId: project.pmId, path: project.path }
+  }
+  const first = await look()
+  if ('why' in first) return refused(first.why)
+  let from = handoverFrom ?? null
   if (!handoverFrom) {
-    if (isSelf(project.pmId, self) && !project.isDismissed) {
+    if (isSelf(first.pmId, self)) {
       await showPmBoard($, self)
 
       return { text: t('claim.already', { project: self.projectName }), isDone: true, isAlready: true, more: [] }
     }
-    const noGit = await gitMissing($, self.projectPath)
+    const noGit = await gitMissing($, folder)
     if (noGit) return refused(noGit)
-    // The core would know whose repository this is, and the mod cannot tell: whom it would be taken from is not known.
-    if ((await usesCore($)) && !isRepoKnown()) return refused(t('claim.noRepo'))
-    const may = await askForRole($, self, self.projectName, first, look, onWait)
+    const may = await askForRole($, self, self.projectName, first.pmId, look, onWait)
     if ('why' in may) return refused(may.why)
-    project = may.project
+    from = may.from
   }
-  const before = project.pmId && !isSelf(project.pmId, self) && !project.isDismissed ? project.pmId : null
-  const viaCore = await pmThroughCore($, self, 'claim', handoverFrom ? { handoverFrom } : { onlyFrom: project.pmId ?? '' })
+  const before = isSelf(from, self) ? null : from
+  const viaCore = await pmThroughCore($, self, 'claim', { handoverFrom, from })
   if (viaCore && 'refused' in viaCore) {
     // Another chat took the role between the last look and the core's write, which left it alone.
-    const now = handoverFrom ? null : (await look()).project
-    const other = now?.pmId && now.pmId !== project.pmId && !isSelf(now.pmId, self) && !now.isDismissed ? now.pmId : null
+    const now = handoverFrom ? null : await look()
+    const other = now && !('why' in now) && now.pmId !== from && !isSelf(now.pmId, self) ? now.pmId : null
 
     return refused(other ? t('claim.kept', { project: self.projectName, pm: await pmName($, other) }) : viaCore.refused)
   }
   if (!viaCore && !self.id) return refused(t('claim.noId'))
   // Without the core, or a core that named this session otherwise (it saw no desktop id): the mod's copy, written last,
-  // names the PM for both (mergeLegacy).
+  // names the PM for both (mergeLegacy). Read again first: somebody may have come while the core kept silent (T-252).
   if (self.id && (!viaCore || !isSelf(viaCore.project.pmId, self))) {
-    const why = await saveProject($, { ...(viaCore?.project ?? project), pmId: self.id, isDismissed: false })
+    const { project, blocked } = await openProject($, self.projectKey, self.projectName, self.projectPath)
+    const why = blocked ?? (await saveProject($, { ...project, pmId: self.id, isDismissed: false }, { from: viaCore ? viaCore.as : from }))
     if (why) return refused(why)
   }
   if (self.id) await update($, me, m => (m ? { ...m, isPm: true } : m))
@@ -2228,7 +2320,7 @@ export async function claim($: EngineInterface, handoverFrom?: string, onWait?: 
   await showPmBoard($, self)
   // A PM that could not be started before is no longer missing (T-178).
   await unsay($, 'pm')
-  const more = [t('claim.board')]
+  const more = [t('claim.board'), await leftBehind($, self)].filter(Boolean)
   onWait?.()
   const names = async () => [await namePm($, self), before ? await unnamePm($, before, self.projectName, false) : ''].filter(Boolean)
   // A hand-over goes on by itself: the app may ask about a name, and nobody may be there.
@@ -2266,7 +2358,8 @@ export async function claimOrSay($: EngineInterface, onWait?: () => void): Promi
  */
 export async function claimWords($: EngineInterface, made: Claimed, { isAsked = false, isSeen = false } = {}): Promise<string> {
   const self = await read($, me)
-  const said = t(made.isDone ? 'claim.tell' : 'claim.tellNot', { said: [...(isSeen ? [] : [made.text]), ...made.more].join(' ') })
+  // Where nothing else came of it, the first sentence is passed on all the same: never an empty one (T-252).
+  const said = t(made.isDone ? 'claim.tell' : 'claim.tellNot', { said: [...(isSeen && made.more.length ? [] : [made.text]), ...made.more].join(' ') })
   if (!self || !made.isDone || (made.isAlready && !isAsked)) return said
 
   return [said, ROLE(self), ...(made.isAlready ? [] : [t('role.justClaimed')])].join('\n\n')
@@ -2304,18 +2397,28 @@ async function claimAndSay($: EngineInterface, onWait: () => void) {
 }
 let isOffering = false
 
-/**
- * Whether the person lets this chat have another project's PM (the core's pm tool, given a path; `main`: that project's
- * own folder): whom the core may take it from ('' for nobody), or what to say.
- */
-export async function claimElsewhere($: EngineInterface, self: Me, main: string): Promise<{ onlyFrom: string } | { why: string }> {
-  const name = projectName(main)
-  const look = () => openProject($, projectKey(main), name, projectPath(main))
-  const { project, blocked } = await look()
-  if (blocked) return { why: blocked }
-  const may = await askForRole($, self, name, project, look)
+/** Whether `project`, as the model gave it, is this chat's own project, by the core's word. */
+export async function isOwnProject($: EngineInterface, self: Me, project: string): Promise<boolean> {
+  const seat = await seatOf($, project)
 
-  return 'why' in may ? may : { onlyFrom: may.project.pmId ?? '' }
+  return !!seat && !('refused' in seat) && projectKey(seat.path) === self.projectKey
+}
+
+/**
+ * Whose PM the core's own pm tool is asked for, where the call names a `project` (T-252): this chat's own project (then
+ * the claim is /pm's), or another's, where the person is asked and `from` is the one PM they let go; or what to say.
+ */
+export async function claimElsewhere($: EngineInterface, self: Me, project: string): Promise<'own' | { from: string | null } | { why: string }> {
+  const look = async () => {
+    const seat = await seatOf($, project)
+
+    return !seat ? { why: t('claim.failed') } : 'refused' in seat ? { why: seat.refused } : seat
+  }
+  const first = await look()
+  if ('why' in first) return first
+  if (projectKey(first.path) === self.projectKey) return 'own'
+
+  return askForRole($, self, projectName(first.path), first.pmId, look)
 }
 
 export async function release($: EngineInterface): Promise<string> {
@@ -2326,7 +2429,7 @@ export async function release($: EngineInterface): Promise<string> {
   if (isSelf(project.pmId, self)) {
     const viaCore = await pmThroughCore($, self, 'release')
     if (viaCore && 'refused' in viaCore) return viaCore.refused
-    const why = !viaCore || viaCore.project.pmId ? await saveProject($, { ...(viaCore?.project ?? project), pmId: null }) : null
+    const why = !viaCore || viaCore.project.pmId ? await saveProject($, { ...(viaCore?.project ?? project), pmId: null }, { from: self.id }) : null
     if (why) return why
   }
   await update($, me, m => (m ? { ...m, isPm: false } : m))

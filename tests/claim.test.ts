@@ -54,8 +54,13 @@ type Want = {
   self?: string
   /** Where git says each folder's repository is: its main folder. Any other folder is one of its own. */
   mains?: Record<string, string>
-  /** The core leaves another PM alone unless it is the one the claim names (`only_from`); else it is an older one, which takes the role from anybody. */
+  /**
+   * The core leaves another PM alone unless the mod, which asked the person, names it (`by_mod`, `take_over_from`), and
+   * tells the PM's id to the mod alone (T-252); else it is an older one, which takes the role from anybody.
+   */
   isCoreNew?: boolean
+  /** The language the core answers in. */
+  coreLang?: Lang
 }
 
 /** One chat (local_me) of the made-up project, and the app, disk and core around it, from memory. */
@@ -66,10 +71,15 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   const [asked, toasts, renames, writes, coreCalls, contexts, tools]: [string[], string[], string[], string[], string[], string[][], string[]] = [[], [], [], [], [], [], want.core ? ['pm'] : []]
   const sources: Record<string, string> = { ...want.sources }
   const coreTakes: string[] = []
+  /** The folders the core was asked about, before a claim; in either language, as its own may differ from the mod's. */
+  const looks: string[] = []
+  const lang = want.coreLang ?? 'zh-TW'
   const coreArgs: Record<string, unknown>[] = []
   const passedOn: Record<string, unknown>[] = []
-  const broken = { app: false, write: false, open: false, core: false, git: false }
+  const broken = { app: false, write: false, open: false, core: false, git: false, status: false, claim: false, exists: false }
   const mainOf = (folder: string) => Object.entries(want.mains ?? {}).find(([one]) => norm(one) === norm(folder))?.[1] ?? folder
+  /** As the core resolves it: from the folder it was started in. */
+  const fullOf = (path: string) => (/^(?:[a-z]:)?[\\/]/i.test(path) ? path : `${want.cwd ?? PROJECT}\\${path}`).split(/[\\/]/).reduce<string[]>((at, part) => (part === '..' ? at.slice(0, -1) : part === '.' ? at : [...at, part]), []).join('\\')
   const fileOf = (root: string, main: string) => `${root}/projects/${keyFile(projectKey(main))}.json`
   const panes: { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }[] = []
   const project = (pmId: string | null, main = PROJECT) => JSON.stringify({ key: projectKey(main), name: main.split('\\').at(-1), path: main, pmId, isDismissed: false, ledger: [], nextId: 1 })
@@ -126,7 +136,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
 
     return { value: undefined } as never
   })
-  on('fs.exists', ($, e) => ({ value: norm(e.path) === norm(want.cwd ?? PROJECT) || Object.keys(want.mains ?? {}).some(one => norm(one) === norm(e.path)) || files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
+  on('fs.exists', ($, e) => (broken.exists && !norm(e.path).startsWith('C:/home') ? { deny: 'EACCES' } : { value: norm(e.path) === norm(want.cwd ?? PROJECT) || Object.keys(want.mains ?? {}).some(one => norm(one) === norm(e.path)) || files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
   on('fs.read', ($, e) => {
     const found = files.get(norm(e.path))
     if (found === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -156,14 +166,25 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     if (e.server === 'project-pm') {
       if (broken.core) return { deny: 'server gone' }
       if (!want.core) return text('not connected', true)
+      if (args.action === 'status') {
+        looks.push(args.project!)
+        if (broken.status) return { deny: 'server gone' }
+        if (want.git === 'no') return text('not in a git repository', true)
+        const main = mainOf(fullOf(args.project!))
+        const held = JSON.parse(files.get(fileOf(CORE, main)) ?? files.get(fileOf(DIR, main)) ?? project(null, main))
+        if (want.isCoreNew && held.pmId && (e.args as { by_mod?: unknown }).by_mod !== true) held.pmId = 'another Claude Code chat'
+
+        return text(lang === 'en' ? `Project "${main.split(/[\\/]/).at(-1)}" (${main})\nPM: ${held.pmId ?? '(nobody)'}\nWork items: 0 open of 0\nBoard: -` : `專案「${main.split(/[\\/]/).at(-1)}」（${main}）\nPM：${held.pmId ?? '（沒有）'}\n工作項目：0 項未結案，共 0 項\n看板：-`)
+      }
       coreCalls.push(`${e.tool} ${args.action}`)
       coreArgs.push({ ...args })
       state.onCore()
+      if (broken.claim) return { deny: 'timed out' }
       // As the real one: the repository's main folder is the project, whatever folder of it is named.
-      const main = mainOf(args.project!)
+      const main = mainOf(fullOf(args.project!))
       const [CORE_FILE, FILE] = [fileOf(CORE, main), fileOf(DIR, main)]
       const now = JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? project(null, main))
-      if (want.isCoreNew && args.action === 'claim' && args.only_from !== undefined && now.pmId && now.pmId !== self && !now.isDismissed && now.pmId !== args.only_from) return text('kept', true)
+      if (want.isCoreNew && args.action === 'claim' && !args.handover_from && now.pmId && now.pmId !== self && ((args as { by_mod?: unknown }).by_mod !== true || now.pmId !== args.take_over_from)) return text('kept', true)
       const next = JSON.stringify({ ...now, pmId: args.action === 'claim' ? (want.isTerminal ? 'claude-code:here' : self) : null, schema: 2, revision: (now.revision ?? 0) + 1 })
       files.set(CORE_FILE, next)
       files.set(FILE, next)
@@ -661,7 +682,7 @@ for (const [place, cwd] of Object.entries(PLACES))
         expect(w.pmOf()).toBe('local_me')
         expect(taken).toContain('這個對話接手當「Acme Storefront」的 PM 了（原本是「規劃週會」這個對話）。')
         expect(w.titles.local_me).toBe(TITLE)
-        expect(w.coreArgs.map(one => [norm(String(one.project)), one.only_from])).toEqual([[norm(PROJECT), 'local_old']])
+        expect(w.coreArgs.map(one => [norm(String(one.project)), one.take_over_from, one.by_mod])).toEqual([[norm(cwd), 'local_old', true]])
         // One project, one file: none for the folder the chat is in.
         expect([...w.files.keys()].filter(path => path.includes('/projects/')).sort()).toEqual([CORE_FILE, FILE].sort())
       })
@@ -746,11 +767,11 @@ test('the tool for another project: its PM is asked about first, and the core is
   expect(w.coreTakes).toEqual([])
   w.state.onAsk = () => {}
   expect(await w.tool(input)).toBe('core')
-  expect([norm(String(w.passedOn[0]!.project)), w.passedOn[0]!.only_from]).toEqual([norm(OTHER), 'claude-code:77'])
+  expect([norm(String(w.passedOn[0]!.project)), w.passedOn[0]!.take_over_from, w.passedOn[0]!.by_mod]).toEqual([norm(`${OTHER}\\api`), 'claude-code:77', true])
   // No PM there: no question, and whoever came since is left alone.
   w.files.set(file, w.project(null, OTHER))
   expect(await w.tool(input)).toBe('core')
-  expect([w.asked.length, w.passedOn[1]!.only_from]).toEqual([3, ''])
+  expect([w.asked.length, w.passedOn[1]!.take_over_from]).toEqual([3, undefined])
   expect([w.writes, w.coreCalls]).toEqual([[], []])
 })
 
@@ -785,10 +806,11 @@ for (const [place, cwd, sign] of [
     expect([w.asked.length, w.writes, w.coreCalls, w.coreTakes]).toEqual([3, [], [], []])
   })
 
-test('git does not answer, and the folder names a repository nobody can tell: nothing is claimed', ZH, async ($, on) => {
+test('neither git nor the core answers, and the folder names a repository nobody can tell: nothing is claimed', ZH, async ($, on) => {
   const w = world($, on, { core: true, pm: 'local_old', cwd: TREE, mains: MAINS })
   w.files.set(`${norm(TREE)}/.git`, 'gitdir: somewhere\n')
   w.broken.git = true
+  w.broken.status = true
   await w.start()
   for (const [way, take] of Object.entries(WAYS)) if (way !== 'button') expect(await take(w, 'zh-TW')).toContain('沒有接任成功')
   expect([w.writes, w.coreCalls, w.coreTakes, w.pmOf()]).toEqual([[], [], [], 'local_old'])
@@ -925,3 +947,145 @@ for (const cwd of [PROJECT, WEB])
     await w.say(marked)
     expect([w.asked.length, w.coreCalls]).toEqual([2, ['pm claim']])
   })
+
+// ── The core says whose project it is, and the present PM stays unless it is named (T-252) ──
+
+const ODD = '/home/dev/What\u2019s next?'
+const NESTED = 'C:\\Users\\dev\\.worktrees\\acme-feature'
+const THIRD = '什麼都沒有改：「Acme Storefront」的 PM 還是「結帳頁」這個對話'
+
+for (const coreLang of LANGS)
+  for (const [name, project, breaks] of [
+    ['a name Windows would refuse', ODD, ''],
+    ['a name with the signs of the answer in it', '/home/dev/a" (b)\nPM: (nobody)\nWork items', ''],
+    ['a folder that cannot be looked at', PROJECT, 'exists'],
+    ['a folder only the core resolves', 'packages/api', ''],
+    ['a folder git does not answer for', WEB, 'git'],
+  ] as const)
+    test(`the tool, for ${name}: the PM is asked about, whatever the mod makes of the path (core: ${coreLang})`, ZH, async ($, on) => {
+      const mains = { ...MAINS, [ODD]: PROJECT, '/home/dev/a" (b)\nPM: (nobody)\nWork items': PROJECT, [`${PROJECT}\\packages\\api`]: PROJECT }
+      const w = world($, on, { core: true, coreLang, pm: 'local_old', mains })
+      await w.start()
+      if (breaks) w.broken[breaks] = true
+      // The model's own yes counts for nothing here.
+      for (const take_over_from of [undefined, 'local_old']) expect(await w.tool({ project, take_over_from })).toContain(STILL)
+      expect([w.asked.length, w.passedOn, w.coreCalls, w.pmOf()]).toEqual([2, [], [], 'local_old'])
+    })
+
+test('the core does not say who the PM is: nothing is passed on to it', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: 'local_old', mains: MAINS })
+  await w.start()
+  w.broken.status = true
+  for (const project of [WEB, OTHER]) await w.tool({ project }).catch(() => '')
+  expect([w.passedOn, w.coreCalls, w.pmOf()]).toEqual([[], [], 'local_old'])
+})
+
+for (const [way, take] of Object.entries(WAYS))
+  test(`a worktree in another folder's .worktrees is its repository's project (${way})`, ZH, async ($, on) => {
+    const w = world($, on, { core: true, pm: 'local_old', cwd: NESTED, mains: { ...MAINS, [NESTED]: PROJECT } })
+    await w.start()
+    if (way !== 'button') expect(await take(w, 'zh-TW')).toContain(STILL)
+    w.files.set(FILE, w.project(null) + ' ')
+    if (way !== 'button') expect(await take(w, 'zh-TW')).toContain(IS_PM)
+    if (way !== 'button') expect(w.pmOf()).toBe('local_me')
+  })
+
+test('the core keeps silent on the claim, and somebody else comes meanwhile: they stay, without a word written', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', answer: YES['zh-TW'], mains: MAINS, titles: { local_third: '結帳頁' } })
+  await w.start()
+  w.broken.claim = true
+  w.state.onCore = () => void w.files.set(FILE, w.project('local_third') + '  ')
+  expect(await w.pm()).toContain(THIRD)
+  expect([w.pmOf(), w.writes, w.renames]).toEqual(['local_third', [], []])
+  // Nobody else came: the mod's own copy names the PM, as before.
+  w.files.set(FILE, w.project('local_old'))
+  w.state.onCore = () => {}
+  expect(await w.pm()).toContain('接手當「Acme Storefront」的 PM 了')
+  expect(w.pmOf()).toBe('local_me')
+})
+
+test('asked for by /pm and by the tool at once: one question, and both hear the same', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', answer: YES['zh-TW'], mains: MAINS })
+  await w.start()
+  const both = await Promise.all([w.pm(), w.tool(), w.tool({ project: '.' })])
+  for (const said of both) expect(said).toContain('接手當「Acme Storefront」的 PM 了')
+  expect([w.asked.length, w.coreCalls]).toEqual([1, ['pm claim']])
+})
+
+test('the board does not open: what is passed on is never an empty sentence', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: null, mains: MAINS })
+  await w.start()
+  w.broken.open = true
+  const said = await w.pm()
+  expect(said).not.toMatch(/轉告使用者：\s*(?:\n|$)/)
+  expect(w.pmOf()).toBe('local_me')
+})
+
+test('what the model brings along as if it were the mod is never passed on', ZH, async ($, on) => {
+  const w = world($, on, { core: true, isCoreNew: true, pm: 'local_old', mains: MAINS })
+  await w.start()
+  const own = { by_mod: true, take_over_from: 'local_old' }
+  expect(await w.tool(own)).toContain(STILL)
+  w.files.set(w.fileOf(DIR, OTHER), w.project('local_old', OTHER))
+  expect(await w.tool({ ...own, project: OTHER })).toContain('「Acme Ledger」的 PM 還是')
+  expect(w.passedOn).toEqual([])
+  // What goes to the core as it is: a status, a hand-over, another project's release.
+  for (const input of [{ action: 'status' }, { handover_from: 'local_old' }, { action: 'release', project: OTHER }]) await w.tool({ ...own, ...input })
+  expect(w.passedOn.map(one => [one.by_mod, one.take_over_from])).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined]])
+  // The app itself fails on the way: still not passed on.
+  w.broken.status = w.broken.app = true
+  await w.tool({ ...own, project: OTHER })
+  expect(w.passedOn.every(one => one.by_mod === undefined && one.take_over_from === undefined)).toBe(true)
+})
+
+for (const lang of LANGS)
+  for (const [way, take] of Object.entries(WAYS))
+    test(`an answer typed into the question takes nothing over, and says what to press (${way}, ${lang})`, { options: { language: lang } }, async ($, on) => {
+      const w = world($, on, { core: true, isCoreNew: true, pm: null })
+      await w.start()
+      w.files.set(FILE, w.project('local_old') + '  ')
+      const typed = lang === 'en' ? ['yes', 'take over', 'Take over please', 'no', '好，接手'] : ['好，接手', '好', '由這個對話接手吧', '不要', 'yes']
+      for (const answer of way === 'button' ? typed.slice(0, 1) : typed) {
+        w.state.answer = answer
+        const said = (await take(w, lang))!
+        expect(said).toContain(lang === 'en' ? 'Nothing was changed: the PM of "Acme Storefront" is still the chat "規劃週會".' : STILL)
+        expect(said).toContain(lang === 'en' ? 'A typed answer does not take over.' : '打字回答不會接手。')
+        expect(said).toContain(lang === 'en' ? 'say "Be the PM" again and press "Take over"' : '再說一次「當 PM」，然後按「由這個對話接手」')
+        expect(said).not.toMatch(CODES)
+        expect([w.pmOf(), w.writes, w.coreCalls]).toEqual(['local_old', [], []])
+      }
+      // The button that says no, and a closed question, hear nothing of typing.
+      for (const answer of [lang === 'en' ? 'Not now' : '先不要', null]) {
+        if (way === 'button') break
+        w.state.answer = answer
+        expect(await take(w, lang)).not.toMatch(/typed|打字/)
+      }
+    })
+
+for (const lang of LANGS)
+  test(`what a folder kept of its own before is said as the chat takes the role, once, with where it is, and left as it is (${lang})`, { lang } as never, async ($, on) => {
+    const w = world($, on, { core: true, pm: null, cwd: WEB, mains: MAINS })
+    const left = w.fileOf(DIR, WEB)
+    const kept = JSON.stringify({ ...JSON.parse(w.project(null, WEB)), ledger: [{ id: 1, text: 'One', status: 'open', createdAt: 1, updatedAt: 1 }, { id: 2, text: 'Two', status: 'done', createdAt: 1, updatedAt: 1 }] })
+    w.files.set(left, kept)
+    await w.start()
+    expect(w.toasts.join()).not.toContain(left)
+    const said = await w.pm()
+    expect(said.split(left).length).toBe(2)
+    // Opened again, and asked again: it was said.
+    await w.start()
+    for (const again of [await w.pm(), await w.say('當 PM'), await w.say('One more thing')]) expect(again).not.toContain(left)
+    expect(w.toasts.join()).not.toContain(left)
+    expect(w.files.get(left)).toBe(kept)
+  })
+
+test('the offer put away while another chat became the PM: it stays the PM, and is not put away', ZH, async ($, on) => {
+  const w = world($, on, { pm: null })
+  await w.start()
+  const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 118, scroll: { offset: 0, bodyRows: 11 } } } as never)
+  w.files.set(FILE, w.project('local_old') + '  ')
+  await ui.press({ key: 'pm:no' })
+  const now = JSON.parse(w.files.get(FILE)!) as { pmId: string; isDismissed: boolean }
+  expect([now.pmId, now.isDismissed]).toEqual(['local_old', false])
+  await ui.unmount()
+})

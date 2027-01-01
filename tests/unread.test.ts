@@ -4,7 +4,7 @@
 // pretended from memory (acme.ts), down to the clock.
 import { expect, test as kitTest } from 'claude-code/testing'
 
-import { autoUpdateRound, setAutoUpdate, workIn } from '../hooks/autoupdate'
+import { autoUpdateRound, setAutoUpdate } from '../hooks/autoupdate'
 import { setLang, t } from '../hooks/messages'
 import { NO_SETUP, applySetup, checkSetup, hooksFolder, isStillChecked, isWithin, removeSetup } from '../hooks/setup'
 import { Sha256 } from '../hooks/sha256'
@@ -578,21 +578,20 @@ for (const [clock, ahead, isHeldUp] of [['5 seconds', 5 * SECOND, true], ['a min
     expect(c.downloads.length).toBe(isHeldUp ? 0 : 1)
   })
 
-for (const [clock, ahead, isAtWork] of [['as it is', -MINUTE, true], ['put back by a minute', MINUTE, true], ['put back by an hour', HOUR, false], ['put back by three days', 3 * DAY, false], ['as it is, an hour later', -HOUR, false]] as const)
-  test(`the clock ${clock}: a session that has just ended its turn ${isAtWork ? 'counts as at work' : 'does not count as at work'}`, async () => {
+for (const [clock, ahead] of [['as it is', -MINUTE], ['put back by a minute', MINUTE], ['put back by an hour', HOUR], ['put back by three days', 3 * DAY], ['as it is, an hour later', -HOUR]] as const)
+  test(`the clock ${clock}: this chat's turn that goes on is waited for; another chat, at work or just done, and one's own that has ended are not`, async () => {
     const { c, open } = computer()
     const a = open()
-    const self = a.get('me') as Parameters<typeof workIn>[1]
-    c.sessions = [{ sessionId: 'local_acme', title: 'Acme chat', cwd: PATH, isRunning: false, lastActivityAt: new Date(now + ahead).toISOString() }]
-    expect(await workIn(a.$, self, now)).toEqual(isAtWork ? [t('auto.atWork', { title: 'Acme chat' })] : [])
-    c.sessions = [{ sessionId: 'local_acme', title: 'Acme chat', cwd: PATH, isRunning: true, lastActivityAt: new Date(now + ahead).toISOString() }]
-    expect(await workIn(a.$, self, now)).toEqual([t('auto.atWork', { title: 'Acme chat' })])
-    c.sessions = []
-    c.put('C:/home/.claude/project-pm/sessions/local_pm.json', JSON.stringify({ id: 'local_pm', plan: [], turnAt: now + ahead }))
-    expect(await workIn(a.$, self, now)).toEqual(isAtWork ? [t('auto.selfAtWork')] : [])
-    // One whose turn goes on is at work, however the clock is put.
+    const at = new Date(now + ahead).toISOString()
+    c.sessions = [{ sessionId: 'local_acme', title: 'Acme chat', cwd: PATH, isRunning: true, lastActivityAt: at }, { sessionId: 'local_shop', title: 'Acme shop', cwd: PATH, isRunning: false, lastActivityAt: at }]
     c.put('C:/home/.claude/project-pm/sessions/local_pm.json', JSON.stringify({ id: 'local_pm', plan: [], turnStartedAt: now + ahead }))
-    expect(await workIn(a.$, self, now)).toEqual([t('auto.selfAtWork')])
+    setAutoUpdate(true)
+    await pass(12 * MINUTE, a)
+    expect([c.downloads.length, starts(c)]).toEqual([1, []])
+    expect((a.get('autoUpdate') as { state: string }).state).toBe('waiting')
+    c.put('C:/home/.claude/project-pm/sessions/local_pm.json', JSON.stringify({ id: 'local_pm', plan: [], turnAt: now + ahead }))
+    await pass(MINUTE, a)
+    expect(starts(c)).toEqual(['update'])
   })
 
 for (const [clock, ahead, isKept] of [['5 seconds', 5 * SECOND, true], ['three days', 3 * DAY, false]] as const)

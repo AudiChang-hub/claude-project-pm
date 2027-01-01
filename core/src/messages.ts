@@ -7,7 +7,7 @@ import { MESSAGES, getLang, resolveLang, setLang, systemLocale } from '../../hoo
 import type { Lang } from '../../hooks/messages'
 
 const zhTW = {
-  'error.notGit': '這個資料夾（{path}）不在 git repo 裡，沒有交辦清單。請在專案的 git 資料夾裡使用，或先執行 git init。',
+  'error.notGit': '這個資料夾（{path}）不在 git repo 裡，沒有交辦清單。請改用專案的資料夾；它還沒有用 Git 記錄修改的話，先問使用者要不要打開。',
   'error.noGit': '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（Mac 如果跳出安裝視窗，按「安裝」就好），裝完後開一個新的終端機視窗，再執行一次。',
   'error.remotePath': '這個路徑（{path}）不是這台電腦磁碟上的一般路徑（可能是網路位置、裝置路徑、磁碟機相對路徑、資料流、保留名稱，或經由連結指到這些地方）。Project PM 不會去開這種路徑：網路位置一開，Windows 就會連到那台主機並送出使用者的登入憑證。請用專案在這台電腦上的資料夾（以磁碟代號開頭的完整路徑，例如 C:\\…）。',
   'error.cannotWrite': 'Project PM 寫不進資料檔（{reason}），這次的內容沒有存下來。',
@@ -25,13 +25,15 @@ const zhTW = {
   'pm.released': '此 Session 已卸任「{project}」的 PM；工作項目保留，由下一任 PM 接手。',
   'pm.status': '專案「{project}」（{path}）\nPM：{pm}\n工作項目：{open} 項未結案，共 {total} 項\n看板：{url}',
   'pm.nobody': '（沒有）',
+  'pm.kept': '什麼都沒有改：「{project}」已經有 PM 了。',
+  'pm.hasPm': '什麼都沒有改：「{project}」的 PM 是{pm}。要不要改由這個對話接手，先問使用者一次；同意才再 claim，take_over_from 填 {id}。',
   'pm.noBoardUrl': '網頁看板沒有在執行（在專案資料夾執行 git pm open 打開）',
   'pm.noBoardUrlOwn': '網頁看板沒有在執行（在專案資料夾執行 {command} 打開；這個專案的 git alias pm 是使用者自己的，不能用它打開看板）',
   'pm.badAction': 'action 要是 claim、release 或 status。',
   'pm.handoverNotPm': '不能接手：{from} 不是「{project}」現在的 PM。',
   'pm.handoverNotStarted': '不能接手：{from} 沒有開這個 Session（{actor}）來交接 PM。',
   'pm.handoverUnreadable': '不能接手：無法確認 {from} 有沒有開這個 Session（{actor}）來交接 PM，因為讀不到它的紀錄。{why}排除之後再試一次；不等的話，請使用者決定要不要直接由這個 Session 擔任 PM（claim，不帶 handover_from）。',
-  'tool.pm.handoverFrom': 'claim 時選填：PM 自己交接時，舊 PM 的 Session id。只有舊 PM 開的那個 Session 能用它接手。',
+  'tool.pm.handoverFrom': 'claim 用：開這個對話交接的舊 PM，填 Session id。',
   'board.noSessionsRead': '（讀不到 Session 紀錄：{error}；交辦清單照常列出）',
   'board.ciChecking': '（CI 狀態查詢中，稍後再看一次看板）',
   'board.serverNotClosed': '[看板鑰匙沒有鎖好] Windows 沒能把 {file} 設成只有你能讀。裡面是網頁看板的鑰匙，拿到的人能打開看板、改工作清單。這台電腦只有你一個人用的話，可以不用處理；有其他人的帳號時，請對這個檔案按右鍵 →「內容」→「安全性」，確認只有你和系統管理員能讀。看板的伺服器停止後，這把鑰匙就失效。',
@@ -49,8 +51,8 @@ const zhTW = {
   'board.noPush': '[push 時跳過了檢查] 遠端的 {branch} 有 {n} 個 commit 沒有驗收紀錄（最新的是 {sha}）。請派驗收，或請 PM 記錄略過，或在你自己的終端機用 git pm skip 補上理由。',
   'board.pushCheckMissing': MESSAGES['zh-TW']['board.pushCheckMissing'],
   'board.pushCheckUnsure': MESSAGES['zh-TW']['board.pushCheckUnsure'],
-  'tool.pm.description': '擔任或卸任這個專案的 PM，或查看目前誰是 PM 和網頁看板的網址。claim 會附上 PM 的工作指示。',
-  'tool.pm.action': 'claim：擔任 PM；release：卸任；status：目前的 PM、工作項目數和看板網址。',
+  'tool.pm.description': '擔任 PM（claim，附工作指示）、卸任（release），或看 PM、工作項目數、看板網址（status）。已有別的 PM 先問使用者。',
+  'tool.pm.takeOverFrom': 'claim 用：使用者同意換下的 PM（照回覆）。',
   'tool.project': '專案資料夾的路徑（選填）。沒給時用這個工具連線的工作資料夾。',
   'tool.ledger.qaSha': '這次驗收的 commit（選填）。沒給時用專案目前的 HEAD。',
   'tool.ledger.commit': '把這個 commit 記到工作項目上（update 時，選填），push 前的檢查用它找對應的工作項目。',
@@ -92,19 +94,20 @@ const zhTW = {
   // Set up from a downloaded program: the copy in ~/.project-pm/bin is the one that runs, so no one commits the download.
   'click.copied': '程式已經複製到 {folder}，這個下載的檔案可以刪掉了（別把它提交進專案）。',
   'click.failed': '出了問題，沒能做完：{reason}',
-  'push.blocked': `✋ 這次 push 先擋下來了（Project PM）
+  'push.blocked': `✋ push 先擋下來了（Project PM）
 
 還沒驗收的改動：
 {lines}
 
-為什麼要擋：沒有檢查過就上傳，壞掉的程式可能直接影響使用的人。
+為什麼要擋：壞掉的程式可能影響使用的人。
 
 接下來可以：
-  1. 請 AI 驗收：{ask}，通過後再 push 一次。
-  2. 這次確定不用驗收（例如只改說明文字），在你自己的終端機執行：
+  1. 請 AI 驗收：{ask}，通過後再 push。
+  2. 只想測試：push 到 try/… 分支。
+  3. 確定不用驗收（例如只改說明），在你自己的終端機執行：
        git pm skip "只改說明文字"
-     然後再 push。理由會記在看板上。
-     Claude Code 的 Session 不能執行這個指令：請使用者執行，或請 PM 記錄略過。`,
+     再 push。看板會記下理由。
+     Claude Code 的 Session 不能執行：請使用者執行，或請 PM 記錄略過。`,
   'push.askItem': '對 PM 說「驗收 {code}」',
   'push.askNone': '對 PM 說「把剛才的改動登記成工作項目並驗收」',
   'push.lineItem': '  • {code}「{text}」：{n} 個 commit，最新的是 {sha}',
@@ -204,6 +207,9 @@ const zhTW = {
   'init.notPutBack': '• {what}：{reason}。{how}',
   'init.asideStuck': '你原本的 pre-push hook 現在在 {aside}，沒辦法改回原名（{reason}），所以 push 時不會執行它。請把它改名成 {file}。',
   'init.otherHook': '那裡現在是另一個 hook',
+  'init.hookHeld': 'push 前的檢查（{file}）正在被使用，可能是有 git push 正在執行，所以現在換不了。請等它結束後再試一次。',
+  'init.hookGone': 'push 前的檢查（{file}）在更新途中被刪掉了。請再試一次，更新會把它裝好。',
+  'init.hookRights': 'push 前的檢查（{file}）不能更換：你的電腦帳號沒有更改它或它所在資料夾的權限。請先開放這個檔案和資料夾的修改權限，再試一次。',
   'init.hookAppeared': '{file} 是 init 執行到一半時才出現的，所以沒有動它，push 前的檢查也沒有裝上。請再執行一次 init：這個 hook 會保留，兩個都會跑。',
   'init.howCopy': '原本的內容在 {copy}，請用它蓋掉 {file}。',
   'init.howNoCopy': '另存一份原本的內容也沒有成功。',
@@ -242,7 +248,8 @@ const zhTW = {
   'install.busy': '另一個視窗正在設定、更新或移除 Project PM，這次先不動任何東西。請等它完成後再試一次。',
   // ── update (T-125) ──
   'update.unsure': '有一份 Session 紀錄讀不到（{reason}），看不出有沒有人在工作',
-  'update.atWork': '「{title}」還在工作，或剛剛才結束',
+  'update.hookHeld': '現在有一個 git push 正在執行，或有別的程式正在使用 push 前的檢查，所以先不更新。設定都沒有改動。',
+  'update.hookHeldHow': '等它結束後，按「更新」就可以。有開自動更新的話不用按：第一個小時每隔幾分鐘會自動再試，之後大約每小時再試一次。',
   'update.unsureHow': '怎麼處理：那個 Session 如果還在用，它下次工作時通常會自己重建這份紀錄；如果已經不用了，請把這個檔案移到別的資料夾。處理好之後大約一小時內會自動再試，也可以現在按「更新」。',
   'update.checkLine': '執行檢查的那一行',
   'update.ask': '{what}（{why}）',
@@ -358,7 +365,7 @@ const zhTW = {
   'antigravity.claimed': '這個對話是「{project}」的 PM 了。',
   'antigravity.tookOver': '這個對話接手當「{project}」的 PM（原本是{before}）。',
   'antigravity.notPm': '沒有改任何東西：這個對話不是 PM（PM：{pm}）。',
-  'antigravity.qaNotPm': '只有 PM 能記錄驗收結果，這次沒有修改；這個對話不是 PM。請告訴使用者：到 PM 那個對話記錄，或同意後由這個對話接手（pm，claim，takeOver: true）再記錄。',
+  'antigravity.qaNotPm': '只有 PM 能記錄驗收結果，這次沒有修改；這個對話不是 PM。請告訴使用者：到 PM 那個對話記錄，或由這個對話接手（pm，claim，會先問）再記錄。',
   'antigravity.thisChat': '這個對話',
   'antigravity.otherChat': '另一個 Antigravity 對話',
   'antigravity.aChat': 'Antigravity 的對話',
@@ -409,7 +416,7 @@ const zhTW = {
 type CoreKey = keyof typeof zhTW
 
 const en: Record<CoreKey, string> = {
-  'error.notGit': 'This folder ({path}) is not in a git repository, so it has no ledger. Use Project PM in the project\'s git folder, or run git init first.',
+  'error.notGit': 'This folder ({path}) is not in a git repository, so it has no ledger. Use the project\'s folder; if it does not keep its changes with Git yet, ask the user whether to turn it on.',
   'error.noGit': 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (if your Mac shows a window that offers to, just press Install), then open a new terminal window and run this again.',
   'error.remotePath': 'This path ({path}) is not a plain path on this computer\'s own disks (it may be a network location, a device path, a drive-relative path, a stream, a reserved name, or a link to one of these). Project PM does not open such a path: opening a network location makes Windows connect to that host and send the user\'s sign-in credentials. Use the project\'s folder on this computer (a full path starting with a drive letter, such as C:\\…).',
   'error.cannotWrite': 'Project PM could not write its data file ({reason}); nothing from this call was saved.',
@@ -427,13 +434,15 @@ const en: Record<CoreKey, string> = {
   'pm.released': 'This session is no longer the PM of "{project}"; the work items stay for the next PM.',
   'pm.status': 'Project "{project}" ({path})\nPM: {pm}\nWork items: {open} open of {total}\nBoard: {url}',
   'pm.nobody': '(nobody)',
+  'pm.kept': 'Nothing was changed: "{project}" has a PM already.',
+  'pm.hasPm': 'Nothing was changed: the PM of "{project}" is {pm}. Ask the user once whether this chat should take over; only after a yes, claim again with take_over_from: {id}.',
   'pm.noBoardUrl': 'the web board is not running (run git pm open in the project folder)',
   'pm.noBoardUrlOwn': 'the web board is not running (run {command} in the project folder; this project\'s git alias pm is the person\'s own, and does not open the board)',
   'pm.badAction': 'action must be claim, release or status.',
   'pm.handoverNotPm': 'Cannot take over: {from} is not the PM of "{project}" now.',
   'pm.handoverNotStarted': 'Cannot take over: {from} did not start this session ({actor}) to hand the PM over.',
   'pm.handoverUnreadable': 'Cannot take over: whether {from} started this session ({actor}) to hand the PM over cannot be told, because its record cannot be read. {why} Once that is settled, try again; or ask the user whether this session should become the PM without waiting (claim without handover_from).',
-  'tool.pm.handoverFrom': 'Optional with claim: the old PM\'s session id, when the PM hands itself over. Only the session the old PM started can take over with it.',
+  'tool.pm.handoverFrom': 'For claim: the old PM\'s session id, if it started this session to hand over.',
   'board.noSessionsRead': '(The session records could not be read: {error}; the ledger is listed as usual.)',
   'board.ciChecking': '(Still asking GitHub about CI; look at the board again shortly.)',
   'board.serverNotClosed': '[web board key not closed] Windows did not let Project PM make {file} readable by you alone. It holds the key to the web board: whoever has it can open the board and change the work list. If nobody else has an account on this computer, there is nothing to do. If someone does, right-click the file, choose Properties, then Security, and check that only you and the administrators can read it. The key stops working when the board\'s server stops.',
@@ -450,8 +459,8 @@ const en: Record<CoreKey, string> = {
   'board.noPush': '[pushed without the check] {n} commit(s) on the remote {branch} have no QA record (the latest is {sha}). Send them to QA, have the PM record a skip, or give a reason with git pm skip in your own terminal.',
   'board.pushCheckMissing': MESSAGES.en['board.pushCheckMissing'],
   'board.pushCheckUnsure': MESSAGES.en['board.pushCheckUnsure'],
-  'tool.pm.description': 'Become or stop being this project\'s PM, or see who the PM is and the web board\'s address. claim also returns the PM\'s instructions.',
-  'tool.pm.action': 'claim: become the PM; release: step down; status: the current PM, the work item count and the board\'s address.',
+  'tool.pm.description': 'Become the project\'s PM (claim; returns its instructions), step down (release), or see the PM, work item count and board address (status). Ask the user before replacing another PM.',
+  'tool.pm.takeOverFrom': 'For claim: the PM the user agreed to replace, as the answer says.',
   'tool.project': 'The project folder (optional). Without it, the folder this connection works in.',
   'tool.ledger.qaSha': 'The commit this verdict checked (optional). Without it, the project\'s HEAD.',
   'tool.ledger.commit': 'Record this commit on the work item (on update, optional); the pre-push check finds the item by it.',
@@ -493,14 +502,15 @@ const en: Record<CoreKey, string> = {
   'click.failed': 'Something went wrong, so this did not finish: {reason}',
   'push.blocked': `✋ This push is on hold (Project PM)
 
-Changes nobody has checked yet:
+Changes not checked yet:
 {lines}
 
-Why: uploading work nobody checked can put broken code in front of the people who use it.
+Why: unchecked work can put broken code in front of people who use it.
 
 What you can do:
   1. Ask the AI to check it: {ask}, then push again once it passes.
-  2. This change needs no check (say, only the docs changed). In your own terminal, run:
+  2. To test only, push to a branch named try/…
+  3. No check needed (say, docs only)? In your own terminal, run:
        git pm skip "docs only"
      then push again. The reason shows on the board.
      A Claude Code session cannot run it: ask the person to, or ask the PM to record the skip.`,
@@ -599,6 +609,9 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'init.notPutBack': '• {what}: {reason}. {how}',
   'init.asideStuck': 'The pre-push hook you had is now at {aside}. It could not be given its name back ({reason}), so a push does not run it. Rename it to {file}.',
   'init.otherHook': 'another hook is there now',
+  'init.hookHeld': 'The check before a push ({file}) is in use, perhaps by a git push that is running, so it cannot be replaced now. Wait until that is over, then try again.',
+  'init.hookGone': 'The check before a push ({file}) was deleted while the update was at work. Try again: the update puts it in.',
+  'init.hookRights': 'The check before a push ({file}) cannot be replaced: your account on this computer may not change it or the folder it is in. Allow changes to both, then try again.',
   'init.hookAppeared': '{file} appeared while init was at work, so it was not touched, and the check before a push was not put in. Run init again: that hook is kept, and both run.',
   'init.howCopy': 'What it held before is in {copy}: put that in the place of {file}.',
   'init.howNoCopy': 'A copy of what it held before could not be saved either.',
@@ -637,7 +650,8 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'install.busy': 'Another window is setting up, updating or removing Project PM right now, so nothing was touched. Wait for it to finish, then try again.',
   // ── update (T-125) ──
   'update.unsure': 'A session\'s record cannot be read ({reason}), so there is no telling whether anyone is at work',
-  'update.atWork': '"{title}" is still at work, or has only just finished',
+  'update.hookHeld': 'A git push is running, or another program is using the check before a push, so the update waits. No setting was changed.',
+  'update.hookHeldHow': 'Once that is over, press Update. With automatic updates on there is nothing to press: it is tried again every few minutes for the first hour, then about once an hour.',
   'update.unsureHow': 'What to do: if that session is still in use, it usually begins the record anew when it next works; if it is not, move the file to another folder. Once that is done it is tried again within about an hour, or press Update now.',
   'update.checkLine': 'the line that runs the check',
   'update.ask': '{what} ({why})',
@@ -753,7 +767,7 @@ Project PM keeps this project's work list and its QA. Every Claude session worki
   'antigravity.claimed': 'This chat is now the PM of "{project}".',
   'antigravity.tookOver': 'This chat took over as the PM of "{project}" (from {before}).',
   'antigravity.notPm': 'Nothing was changed: this chat is not the PM (the PM is {pm}).',
-  'antigravity.qaNotPm': 'Only the PM records QA; nothing was changed, and this chat is not the PM. Tell the user: record it in the PM\'s chat, or, after a yes, this chat takes over (pm, claim, takeOver: true) and records it.',
+  'antigravity.qaNotPm': 'Only the PM records QA; nothing was changed, and this chat is not the PM. Tell the user: record it in the PM\'s chat, or this chat takes over (pm, claim: it asks first) and records it.',
   'antigravity.thisChat': 'this chat',
   'antigravity.otherChat': 'another Antigravity chat',
   'antigravity.aChat': 'an Antigravity chat',

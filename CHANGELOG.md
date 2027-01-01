@@ -8,14 +8,18 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 ## [1.17.0] - 2027-01-02
 
 ### Added
-- **In Claude Code too, "Be the PM" is all you say.** The chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A chat you named yourself keeps its name (T-252)
+- **In Claude Code too, "Be the PM" is all you say.** In the desktop app the chat becomes the project's PM, the board opens beside it, and the chat is renamed to *project · PM* so that you find it in the list. `/pm` does the same. A chat you named yourself keeps its name. In a terminal with only the program of Project PM, the chat becomes the PM and nothing opens or is renamed (T-252)
+- Unfinished work can go to GitHub for testing: a push to a branch whose name starts with `try/` is not held for QA. Everything else still is, also work that is on such a branch already. In a public project, others can see what is on it (T-267)
 
 ### Changed
-- When another chat is the PM already, Claude Code names it and asks you once before this one takes over. It used to take over without asking (T-252)
-- In Claude Code, with the program of Project PM set up, a chat you open in a subfolder of your project, or in a worktree kept somewhere else, belongs to that project: the same board and the same PM (T-252)
+- With automatic updates on, a new version no longer waits until nobody is at work in the project, which never comes for somebody who hands out work all day. It is applied as soon as the chat with the board ends its turn; the card says so (T-257)
+- When another chat is the PM already, this one takes over only after you agree. In the desktop app, Project PM names that chat and asks you once. In a terminal with only the program, the program refuses, says which tool the PM is in, and tells Claude to ask you first; it cannot see your answer itself. It used to take over without asking (T-252)
+- In Claude Code, with the program of Project PM set up, a chat you open in a subfolder of your project, or in a worktree kept somewhere else, belongs to that project: it sees that project's board and PM, and "Be the PM" there is about that project. The PM's board does not list such chats yet. Work items such a folder kept in a list of its own are not deleted or moved: when a chat there becomes the PM, Project PM says how many there are and which file they are in (T-252)
 - The checks for GitHub that Project PM can add to your project look for known security holes with osv-scanner 2.8.1 instead of 2.7.1 (T-234)
 
 ### Fixed
+- A `git push` at the very moment an update replaced its check could find no check, and go through unchecked. The check is now there at every moment (T-257)
+- Sentences of the setup card that Claude's desktop app cut off in a narrow panel, in Chinese, now wrap (T-257)
 - In large projects, the board and the line above the prompt draw faster than in 1.16.0 on Claude Code 2.1.358 (T-248)
 - In Antigravity, the board of a project without a PM yet says so, instead of showing another project's board (T-250)
 - In Claude Code, a removal that did not finish is called that everywhere. The board's **Work** page and the line above the prompt used to say that the setup did not finish (T-251)

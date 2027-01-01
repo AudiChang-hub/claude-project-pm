@@ -1,0 +1,163 @@
+name: Try
+
+# Chosen tests on any branch, started by hand (T-267): for work that is not checked yet, on a branch for testing only
+# (try/…), which the check before a push lets through. Its steps are those of ci.yml and core.yml, for the files named.
+# It releases nothing, and a run here stands for neither of the two: they run in full before a release.
+on:
+  workflow_dispatch:
+    inputs:
+      core_specs:
+        description: 'Files of core/test, e.g. "prepush store" (empty: none)'
+        type: string
+        default: ''
+      mod_tests:
+        description: 'Files of tests/, e.g. "pm band" (empty: none)'
+        type: string
+        default: ''
+      systems:
+        description: 'Any of: ubuntu macos windows'
+        type: string
+        default: ubuntu
+      claude_code_version:
+        description: The Claude Code version to test (empty for the one ci.yml names)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# A newer run of a branch calls off the one before it.
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.plan.outputs.core }}
+      built: ${{ steps.plan.outputs.built }}
+      mod: ${{ steps.plan.outputs.mod }}
+      systems: ${{ steps.plan.outputs.systems }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: core/.node-version
+      # What was typed reaches a script only through the environment, and goes on only as names of files that exist.
+      - name: Read what to run
+        id: plan
+        env:
+          CORE_SPECS: ${{ inputs.core_specs }}
+          MOD_TESTS: ${{ inputs.mod_tests }}
+          SYSTEMS: ${{ inputs.systems }}
+        run: node core/scripts/try-plan.mjs plan
+
+  core:
+    needs: plan
+    if: needs.plan.outputs.core != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
+      SPECS: ${{ needs.plan.outputs.core }}
+      BUILT: ${{ needs.plan.outputs.built }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: core/.node-version
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      # As in core.yml: Chrome's first start on a new Linux runner is not counted against a browser test.
+      - name: Start the test browser once
+        if: runner.os == 'Linux'
+        run: node --import tsx test/warm-browser.ts
+      - name: Test the source
+        if: runner.os != 'Windows'
+        env:
+          # ci-template-live.spec.ts needs Linux; any other leaves it unread.
+          PROJECT_PM_TEMPLATE_LIVE: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          read -ra specs <<< "$SPECS"
+          node --import tsx --test --test-timeout=600000 "${specs[@]/#/test/}"
+      # From PowerShell: core.yml says why (T-274).
+      - name: Test the source (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $specs = -split $env:SPECS | ForEach-Object { "test/$_" }
+          node --import tsx --test --test-timeout=600000 @specs
+      # The specs core.yml also runs against the built program; binary.spec.ts runs on nothing else.
+      - name: Build the bundle and the single executable
+        if: needs.plan.outputs.built != ''
+        run: npm run build && npm run sea
+      - name: Install Claude Code's command line
+        if: needs.plan.outputs.built != ''
+        run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Test the built program
+        if: needs.plan.outputs.built != ''
+        run: |
+          exe="$PWD/dist/project-pm"; [ -f "$exe.exe" ] && exe="$exe.exe"
+          read -ra specs <<< "$BUILT"
+          PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 "${specs[@]/#/test/}"
+
+  mod:
+    needs: plan
+    if: needs.plan.outputs.mod != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
+      MOD_TESTS: ${{ needs.plan.outputs.mod }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: The version asked for is the one installed
+        run: |
+          said="$(claude --version)"
+          echo "$said"
+          [ "${said%% *}" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::another Claude Code version was asked for"; exit 1; }
+      - name: Validate the plugin
+        run: claude plugin validate .
+      - name: Keep the tests named
+        # `claude plugin test` takes no file names: the others are removed from this checkout.
+        run: node core/scripts/try-plan.mjs keep tests
+      - name: Run the tests
+        # As in ci.yml: a file takes all the command says, and the step's result is the command's own exit code.
+        run: |
+          out="$RUNNER_TEMP/plugin-test.txt"
+          code=0
+          claude plugin test . > "$out" 2>&1 || code=$?
+          cat "$out"
+          echo
+          echo "Totals (exit code $code):"
+          grep -E '^ *[0-9]+ (pass|fail|skip|todo)$|^Ran [0-9]+ tests? ' "$out" || echo "::warning::The tests ended without their totals."
+          exit "$code"

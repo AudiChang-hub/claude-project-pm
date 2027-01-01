@@ -4,8 +4,8 @@
  * only where nobody has to be asked:
  *
  * - the project is set up already, by an older core than this program (never a new project, never an older version);
- * - nobody is at work in it that the core can see: Claude Code in a terminal, by its own record. The desktop app's
- *   sessions are the mod's to ask about, right before it runs this. A record that cannot be read counts as at work;
+ * - every session record of the core can be read. Who is at work in the project holds nothing up (T-257): the programs
+ *   that run go on with the older one, which stays, and a push finds the check at every moment (install.ts replaceHook);
  * - every setting it would change is one the person agreed to for this project: the install log has it (only their own
  *   press or init --yes puts it there), and it still stands as init left it. Anything else is named, nothing is changed.
  *
@@ -16,22 +16,18 @@ import { readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 
 import { isOlderVersion } from '../../hooks/coreversion'
-import { GONE_MS, QUIET_MS, isActorAtWork } from '../../hooks/sessions'
-import { isOfProject } from './actors'
 import type { Change, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, SH_START, START, askLine, blockText, changedSince, hookEventsIn, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, HookHeldError, SH_START, START, askLine, blockText, changedSince, hookEventsIn, hookText, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
 import type { Actor } from './types'
 import { VERSION } from './version'
 
-export { GONE_MS, QUIET_MS }
-
 export type UpdateResult = {
   /**
-   * updated; current (this version or a newer one is set up already); notSetUp; busy (someone is at work, or another
-   * update is under way: ask again later; with `notes`, a record nobody can read is all there is, and may stay so);
+   * updated; current (this version or a newer one is set up already); notSetUp; busy (a session record cannot be
+   * read, with `notes` on what to do, or another update or a push is under way: ask again later);
    * ask (the person has to agree first); failed (put back, `lines` say why).
    */
   state: 'updated' | 'current' | 'notSetUp' | 'busy' | 'ask' | 'failed'
@@ -39,7 +35,10 @@ export type UpdateResult = {
   version: string
   lines: string[]
   notes: string[]
-  /** `busy` for another init, update or uninstall alone: what the person would be asked about was not looked at (T-137). */
+  /**
+   * `busy` for what ends by itself: another init, update or uninstall, where what the person would be asked about was not
+   * looked at (T-137); or, with `notes`, a program that uses the pre-push hook, a `git push` say (T-257).
+   */
   isLocked?: true
 }
 
@@ -59,17 +58,8 @@ async function namelessRecords(env: NodeJS.ProcessEnv): Promise<string[]> {
   return nameless
 }
 
-/** Why it cannot be told who is at work: the session records that cannot be read, or name no session. */
+/** The session records that cannot be read, or name no session: what goes on in the project cannot be told. */
 const unsure = async (env: NodeJS.ProcessEnv, errors: string[]) => [...errors, ...(await namelessRecords(env))]
-
-/** Who is at work in the project, as the core's own records say, in words; none when it is idle. */
-export async function atWork(ref: ProjectRef, env: NodeJS.ProcessEnv, now: number): Promise<string[]> {
-  const { actors, errors } = await loadActors(env)
-  const lines = (await unsure(env, errors)).map(reason => ct('update.unsure', { reason }))
-  for (const actor of actors) if (isOfProject(actor, ref) && isActorAtWork(actor, now)) lines.push(ct('update.atWork', { title: actor.title || actor.id }))
-
-  return lines
-}
 
 /** The settings that start the program: one init leaves out would keep the older one, and the update would never be over. */
 const STARTS = ['mcp', 'hooks', 'alias']
@@ -123,7 +113,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         // Whichever project the record of the file names (T-137, changedSince).
         if (!log.entries.some(e => e.kind === 'prepush' && isSame(e.file, change.file))) return ct('update.askNew')
 
-        return (await lookedInto(change.file))?.includes(SH_START) ? changed(change) : ct('update.askGone')
+        return (await hookText(change.file))?.includes(SH_START) ? changed(change) : ct('update.askGone')
       }
       case 'alias': {
         if (!recorded(log, ref, 'alias', e => e.repo === change.repo)) return ct('update.askNew')
@@ -154,6 +144,8 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
   let from: string | null = null
   // That the desktop mod uses the core is so on every computer that has it, which is where this runs: no news.
   const as = (state: UpdateResult['state'], lines: string[] = [], notes: string[] = []): UpdateResult => ({ state, from, version: VERSION, lines, notes: notes.filter(note => note !== ct('init.modOnCore')) })
+  // It passes by itself, and nothing was changed: no failure (T-257).
+  const held = (): UpdateResult => ({ ...as('busy', [ct('update.hookHeld')], [ct('update.hookHeldHow')]), isLocked: true })
   // Looked at before the lock too: a project nobody set up gets no file of ours, not even for a moment.
   const standing = async (): Promise<{ log: InstallLog } | UpdateResult> => {
     const log = await readLog(ie.env)
@@ -172,21 +164,17 @@ export async function update(ref: ProjectRef, ie: InstallEnv): Promise<UpdateRes
       if ('state' in now) return now
       const { asks, notes } = await toAgree(ref, ie, now.log)
       if (asks.length) return as('ask', asks, notes)
-      // The last thing looked at before anything is changed.
-      const working = await atWork(ref, ie.env, ie.now)
-      // A record that cannot be read may stay so for good: what to do about it is said too, as a note where nothing else
-      // holds it up, and the mod asks less often. Someone at work besides is done sooner: it asks as often as ever.
-      if (working.length) {
-        const unread = (await unsure(ie.env, (await loadActors(ie.env)).errors)).length
-        const how = unread ? [ct('update.unsureHow')] : []
-
-        return working.length > unread ? as('busy', [...working, ...how]) : as('busy', working, how)
-      }
+      // The last thing looked at before anything is changed. It may stay so for good: what to do about it is said too.
+      const unread = (await unsure(ie.env, (await loadActors(ie.env)).errors)).map(reason => ct('update.unsure', { reason }))
+      if (unread.length) return as('busy', unread, [ct('update.unsureHow')])
       const out = await init(ref, ie, { yes: true, ci: false }, () => undefined)
+
+      if (out.isHeld) return held()
 
       return out.failed.length ? as('failed', out.failed, out.notes) : as('updated', [], out.notes)
     })
   } catch (err) {
+    if (err instanceof HookHeldError) return held()
     const why = [err instanceof Error ? err.message : String(err)]
 
     return err instanceof BusyInstallError ? { ...as('busy', why), isLocked: true } : as('failed', why)

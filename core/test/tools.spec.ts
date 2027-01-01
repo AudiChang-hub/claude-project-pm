@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
 import { stepWord } from '../../hooks/progress'
 import type { ProgressStep } from '../../hooks/progress'
+import type { Ctx } from '../src/context'
+import { toolDefinitions } from '../src/mcp'
 import { ct } from '../src/messages'
 import type { Run } from '../src/host'
 import type { Done } from '../src/install'
 import { writeLog } from '../src/install'
 import { resolveProject } from '../src/project'
-import { changeActor, loadProject, paths } from '../src/store'
+import { PmKeptError, changeActor, changeProject, loadProject, paths } from '../src/store'
 import { boardOf, boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
 import type { CoreProject } from '../src/types'
 import type { World } from './helpers'
@@ -306,7 +308,7 @@ for (const lang of LANGS) {
       await pmTool(w.ctx(), { action: 'claim' })
       await ledgerTool(w.ctx(), { action: 'add', text: 'Coupon field' })
       const kept = await items()
-      const out = await updateWhile({ qa: 'pass', qa_by: 'agent:qa1', note: 'Checked' }, () => pmTool(w.ctx('claude-code:pm2'), { action: 'claim' }))
+      const out = await updateWhile({ qa: 'pass', qa_by: 'agent:qa1', note: 'Checked' }, () => pmTool(w.ctx('claude-code:pm2'), { action: 'claim', take_over_from: w.ctx().actor, by_mod: true }))
       assert.ok(out.text.startsWith(says.onlyPm), out.text)
       assert.deepEqual(await items(), kept)
     })
@@ -420,34 +422,178 @@ for (const lang of LANGS) {
       assert.ok(again.includes(says.role) && again.includes(terminal), again)
       assert.ok(!again.includes(justClaimed), again)
       // In the desktop app there is one.
-      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim' })).text
+      const desktop = (await pmTool(w.ctx('local_pm'), { action: 'claim', take_over_from: w.ctx().actor, by_mod: true })).text
       assert.ok(desktop.includes(says.role) && desktop.includes(justClaimed), desktop)
       assert.ok(!desktop.includes(terminal), desktop)
     })
 
-    test('a claim that names the one PM it may replace leaves any other alone, from whatever folder of the repository (T-252)', async () => {
+    test('a claim replaces another PM only where it names that one, from whatever folder of the repository (T-252)', async () => {
       const web = join(w.repo, 'packages', 'web')
       mkdirSync(web, { recursive: true })
       w.commit('a.js', 'x\n', 'One')
       const tree = join(w.root, 'acme-feature')
       git(w.repo, 'worktree', 'add', tree)
       const pmNow = async () => (await loadProject((await resolveProject(w.repo))!, w.env)).pmId
-      const claim = (id: string, project: string, only_from?: unknown) => pmTool(w.ctx(id), { action: 'claim', project, only_from })
-      assert.equal((await claim('local_old', w.repo, '')).isError, undefined)
-      assert.equal(await pmNow(), 'local_old')
+      // Each chat on its own connection, which remembers what it was told.
+      const chats = new Map<string, Ctx>()
+      const claim = (id: string, project: string, take_over_from?: unknown) => pmTool(chats.get(id) ?? chats.set(id, w.ctx(id)).get(id)!, { action: 'claim', project, take_over_from })
+      assert.equal((await claim('local_old', w.repo)).isError, undefined)
       for (const project of [w.repo, web, tree])
-        for (const only of ['', ' ', 'local_third', 'claude-code:old']) {
-          const out = await claim('local_me', project, only)
+        for (const named of [undefined, null, true, '', ' ', 'local_third', 'claude-code:old']) {
+          const out = await claim('local_me', project, named)
           assert.equal(out.isError, true, out.text)
-          assert.ok(out.text.includes(lang === 'en' ? 'Nothing was changed: the PM of "acme-shop" is still another Claude Code chat' : '什麼都沒有改：「acme-shop」的 PM 還是另一個 Claude Code 對話'), out.text)
-          assert.ok(!out.text.includes('local_'), out.text)
+          assert.equal(out.text, ct('pm.hasPm', { project: 'acme-shop', pm: t('claim.inClaude'), id: 'local_old' }))
           assert.equal(await pmNow(), 'local_old')
         }
       assert.equal((await claim('local_me', tree, 'local_old')).structured.before, 'local_old')
+      // A yes is for that one PM; and the PM itself needs none.
+      assert.equal((await claim('local_late', tree, 'local_old')).isError, true)
       assert.equal(await pmNow(), 'local_me')
-      // The PM itself needs no leave; and without the word it is as it always was.
-      assert.equal((await claim('local_me', web, '')).isError, undefined)
-      assert.equal((await claim('local_new', web)).structured.before, 'local_me')
+      assert.equal((await claim('local_me', web)).isError, undefined)
+      // One put away on the band is still one (T-252).
+      await changeProject((await resolveProject(w.repo))!, p => ({ project: { ...p, isDismissed: true }, result: null }), w.env)
+      assert.equal((await claim('local_new', web)).isError, true)
+    })
+
+    describe('only a claim that was refused here opens the way to taking over (T-252)', () => {
+      const yes = (take_over_from: string, more: object = {}) => ({ action: 'claim', take_over_from, ...more })
+      const pmNow = async (folder = w.repo) => (await loadProject((await resolveProject(folder))!, w.env)).pmId
+      const another = (name = 'acme-other') => {
+        const other = join(w.root, name)
+        mkdirSync(other)
+        git(other, 'init')
+
+        return other
+      }
+      for (const [tool, me] of [['Claude Code in a terminal', 'claude-code:me'], ['Codex', 'codex:me'], ['a desktop chat without the mod', 'local_me']] as const)
+        test(`naming the PM is not enough, whatever was asked before; after a refusal it is, once (${tool})`, async () => {
+          await pmTool(w.ctx('local_old'), { action: 'claim' })
+          await ledgerTool(w.ctx('local_old'), { action: 'add', text: 'One' })
+          const ctx = w.ctx(me)
+          for (const ask of [() => pmTool(ctx, { action: 'status' }), () => pmTool(ctx, { action: 'release' }), () => pmTool(ctx, { action: 'claim', handover_from: 'local_old' }), () => boardTool(ctx, {}), () => ledgerTool(ctx, { action: 'list' }), () => ledgerTool(ctx, { action: 'update', id: 1, qa: 'pass' }), () => reportTool(ctx, { status: 'done', summary: 'x' })]) {
+            await ask()
+            const out = await pmTool({ ...ctx, refused: new Map(ctx.refused) }, yes('local_old'))
+            assert.deepEqual([out.isError, out.structured.error, await pmNow()], [true, 'has_pm', 'local_old'])
+          }
+          assert.equal((await pmTool(ctx, { action: 'claim' })).structured.error, 'has_pm')
+          // Nothing asked in between takes the yes away.
+          await pmTool(ctx, { action: 'status' })
+          assert.equal((await pmTool(ctx, yes('local_old'))).structured.before, 'local_old')
+          // The old PM takes it back: a new question.
+          await pmTool(w.ctx('local_old'), yes(me, { by_mod: true }))
+          assert.equal((await pmTool(ctx, yes('local_old'))).structured.error, 'has_pm')
+          assert.equal(await pmNow(), 'local_old')
+        })
+
+      test('a refusal is this chat\'s, for this project, and for this PM alone', async () => {
+        const other = another()
+        for (const project of [w.repo, other]) await pmTool(w.ctx('local_old'), { action: 'claim', project })
+        const [me, you] = [w.ctx('codex:me'), w.ctx('codex:you')]
+        await pmTool(me, { action: 'claim', project: other })
+        // Another project's, and another chat's: also where one program serves both chats.
+        assert.equal((await pmTool(me, yes('local_old'))).structured.error, 'has_pm')
+        for (const chat of [you, { ...me, actor: 'codex:you' }]) assert.equal((await pmTool(chat, yes('local_old', { project: other }))).structured.error, 'has_pm')
+        assert.deepEqual([await pmNow(), await pmNow(other)], ['local_old', 'local_old'])
+        // Somebody else came between the refusal and the yes, by a yes or by the PM's own hand-over: they are asked about anew.
+        await pmTool(w.ctx('local_new'), yes('local_old', { by_mod: true }))
+        for (const named of ['local_old', 'local_third']) assert.equal((await pmTool(w.ctx('codex:late'), yes(named))).structured.pmId, 'local_new')
+        mkdirSync(join(paths(w.env).legacy, 'sessions'), { recursive: true })
+        writeFileSync(paths(w.env).legacySession('local_new'), JSON.stringify({ id: 'local_new', selfHandoff: { at: NOW, tokens: 1, to: 'local_next' } }))
+        await pmTool(w.ctx('local_next'), { action: 'claim', handover_from: 'local_new' })
+        assert.equal(await pmNow(), 'local_next')
+        const again = await pmTool(me, yes('local_old'))
+        assert.deepEqual([again.structured.pmId, await pmNow()], ['local_next', 'local_next'])
+        assert.equal((await pmTool(me, yes('local_next'))).structured.before, 'local_next')
+      })
+
+      test('a refusal is found again from another folder of the project, and gone with the program', async () => {
+        const web = join(w.repo, 'packages', 'web')
+        mkdirSync(web, { recursive: true })
+        await pmTool(w.ctx('local_old'), { action: 'claim' })
+        const me = w.ctx('codex:me')
+        await pmTool(me, { action: 'claim', project: web })
+        // Started again, the program remembers nothing: it asks once more.
+        assert.equal((await pmTool(w.ctx('codex:me'), yes('local_old'))).structured.error, 'has_pm')
+        assert.equal((await pmTool(me, yes('local_old'))).structured.before, 'local_old')
+      })
+
+      test('the PM stepped down after the refusal: the role is free, and the refusal is used up', async () => {
+        const old = w.ctx('local_old')
+        const me = w.ctx('codex:me')
+        await pmTool(old, { action: 'claim' })
+        await pmTool(me, { action: 'claim' })
+        await pmTool(old, { action: 'release' })
+        assert.equal((await pmTool(me, yes('local_old'))).structured.before, null)
+        await pmTool(me, { action: 'release' })
+        await pmTool(old, { action: 'claim' })
+        assert.equal((await pmTool(me, yes('local_old'))).structured.error, 'has_pm')
+        assert.equal(await pmNow(), 'local_old')
+      })
+
+      test('the mod asks the person itself: one call is enough, and it alone is told the PM\'s id', async () => {
+        await pmTool(w.ctx('local_old'), { action: 'claim' })
+        const mod = w.ctx('local_me')
+        for (const by_mod of [undefined, false, 'true', 1]) assert.equal((await pmTool(w.ctx('local_me'), yes('local_old', { by_mod }))).structured.error, 'has_pm')
+        assert.ok((await pmTool(mod, { action: 'status', by_mod: true })).text.includes(': local_old\n') || (await pmTool(mod, { action: 'status', by_mod: true })).text.includes('：local_old\n'))
+        // Only the one it names, all the same.
+        assert.equal((await pmTool(w.ctx('local_me'), { action: 'claim', by_mod: true })).structured.error, 'has_pm')
+        assert.equal((await pmTool(w.ctx('local_me'), yes('local_third', { by_mod: true }))).structured.error, 'has_pm')
+        assert.equal((await pmTool(mod, yes('local_old', { by_mod: true }))).structured.before, 'local_old')
+        assert.ok(!JSON.stringify(toolDefinitions(w.env)).includes('by_mod'))
+      })
+
+      test('status says which tool the PM is in, and no id; the PM reads its own', async () => {
+        for (const [id, word] of [['local_old', 'claim.inClaude'], ['claude-code:acme-77', 'claim.inClaude'], ['antigravity-client:acme-7777', 'claim.inAntigravity'], ['codex:12ab34cd', 'claim.inOther']] as const) {
+          await pmTool(w.ctx(id), { action: 'claim' })
+          const { text } = await pmTool(w.ctx('codex:me'), { action: 'status' })
+          assert.ok(text.includes(t(word)) && !text.includes(id), text)
+          assert.ok((await pmTool(w.ctx(id), { action: 'status' })).text.includes(id))
+          await pmTool(w.ctx(id), { action: 'release' })
+        }
+        assert.ok((await pmTool(w.ctx('codex:me'), { action: 'status' })).text.includes(ct('pm.nobody')))
+      })
+    })
+
+    test('the pm tool is described no longer than in 1.16.0, with every rule in it (T-252)', () => {
+      const tool = toolDefinitions({}).find(one => one.name === 'pm')!
+      assert.ok(JSON.stringify(tool).length <= (lang === 'en' ? 813 : 552), String(JSON.stringify(tool).length))
+      const said = (name?: string) => (name ? (tool.inputSchema.properties as unknown as Record<string, { description: string }>)[name]!.description : tool.description)
+      for (const [name, rules] of Object.entries({
+        '': lang === 'en' ? [/become.*claim/i, /step down.*release/, /board address.*status/, /work item/, /instructions/, /ask the user/i] : [/擔任.*claim/, /卸任.*release/, /看板網址.*status/, /工作項目/, /工作指示/, /先問使用者/],
+        handover_from: lang === 'en' ? [/claim/, /old PM/, /session id/, /started/] : [/claim/, /舊 PM/, /Session id/, /開/],
+        take_over_from: lang === 'en' ? [/claim/, /agreed/, /answer/] : [/claim/, /同意/, /回覆/],
+      })) for (const rule of rules) assert.match(said(name)!, rule)
+    })
+
+    test('no caller replaces or lets go a PM it does not name: the store itself keeps it (T-252)', async () => {
+      const ref = (await resolveProject(w.repo))!
+      await pmTool(w.ctx('local_old'), { action: 'claim' })
+      for (const pmId of ['local_me', null])
+        for (const pmFrom of [undefined, '', 'local_me'])
+          await assert.rejects(changeProject(ref, p => ({ project: { ...p, pmId }, result: null }), w.env, { pmFrom }), PmKeptError)
+      assert.equal((await pmTool(w.ctx('local_me'), { action: 'release' })).structured.pmId, 'local_old')
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_old')
+      // Every other tool, by a chat that is not the PM.
+      for (const args of [{ action: 'add', text: 'One' }, { action: 'update', id: 1, status: 'done', force: true }, { action: 'list' }]) await ledgerTool(w.ctx('local_me'), args)
+      await reportTool(w.ctx('local_me'), { status: 'in_progress', summary: 'x' })
+      assert.equal((await loadProject(ref, w.env)).pmId, 'local_old')
+    })
+
+    test('the program writes a project\'s file in one place alone, the one that keeps the PM (T-252)', t => {
+      const src = join(import.meta.dirname, '..', 'src')
+      if (!existsSync(join(src, 'store.ts'))) return t.skip('bundled, without its sources')
+      const lines = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts') && !f.includes('generated')).flatMap(f => readFileSync(join(src, f), 'utf8').split('\n').map(line => ({ f, line })))
+      const where = (what: RegExp) => lines.filter(one => what.test(one.line)).map(one => one.f)
+      // Who knows where a project's file is, and the two writes of it (both copies), below the gate.
+      assert.deepEqual([...new Set(where(/\.project\(|legacyProject\(/))], ['store.ts'])
+      assert.deepEqual(where(/writeAtomic\((?:coreFile|p\.)/), ['store.ts', 'store.ts'])
+      // The mod's side: one write, below saveProject's gate, and each caller that sets a PM says whom it may replace.
+      const mod = readdirSync(join(src, '..', '..', 'hooks')).flatMap(f => readFileSync(join(src, '..', '..', 'hooks', f), 'utf8').split('\n'))
+      assert.equal(mod.filter(line => /fs\.write\(.*(?:mods\.path|core\.path|\/projects\/)/.test(line)).length, 1)
+      const sets = mod.filter(line => /saveProject\(.*pmId:/.test(line))
+      assert.ok(sets.length === 2 && sets.every(line => /, \{ from: [^}]+\}\)/.test(line)), sets.join('\n'))
+      // Who sets a PM, and who names the one it may replace: a claim and a release. A new one belongs in the test above.
+      assert.deepEqual([where(/\{ \.\.\.\w+, pmId: /), where(/\{ pmFrom: /)], [['tools.ts', 'tools.ts'], ['tools.ts', 'tools.ts']])
     })
 
     test('report with a bad status changes nothing', async () => {

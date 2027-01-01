@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -20,10 +20,10 @@ import type { ProjectRef } from '../src/project'
 import { resolveProject } from '../src/project'
 import { STALE_LOCK_MS, paths } from '../src/store'
 import type { Actor } from '../src/types'
-import { GONE_MS, QUIET_MS, update } from '../src/update'
+import { update } from '../src/update'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, fakeClaude, git, hostWith, world } from './helpers'
+import { LANGS, fakeClaude, git, hostWith, patchFs, world } from './helpers'
 
 const OLD = '1.2.0'
 
@@ -133,30 +133,360 @@ for (const lang of LANGS) {
       assert.deepEqual(snapshot(w), before)
     })
 
-    // ── Idle ──
+    // ── Who is at work holds nothing up (T-257) ──
 
-    test('it waits while a terminal session is at work, has only just finished, or left an agent or a command running', async () => {
-      await setUpOlder()
+    test('whoever is at work in a terminal, with an agent or a command running, it is updated all the same', async () => {
       const now = Date.now()
-      const working = [ct('update.atWork', { title: 'Checkout page' })]
       for (const extra of [
         { state: 'running', promptAt: now - 60_000 },
-        { state: 'idle', turnAt: now - QUIET_MS / 2 },
-        { state: 'idle', turnAt: now - QUIET_MS * 2, background: [{ id: 'b1', label: 'Acme tests', at: now - 60_000 }] },
-        { state: 'idle', turnAt: now - QUIET_MS * 2, agents: [{ id: 'a1', state: 'running', startedAt: now - 60_000 }] },
+        { state: 'idle', turnAt: now - 1_000 },
+        { state: 'idle', turnAt: now - 3_600_000, background: [{ id: 'b1', label: 'Acme tests', at: now - 60_000 }] },
+        { state: 'idle', turnAt: now - 3_600_000, agents: [{ id: 'a1', state: 'running', startedAt: now - 60_000 }] },
+        // Of another project, and one whose terminal is gone.
+        { state: 'running', promptAt: now, projectKey: 'c:/projects/acme-blog' },
+        { state: 'running', promptAt: now - 25 * 3_600_000, lastSeenAt: now - 25 * 3_600_000 },
       ]) {
+        await setUpOlder()
         actor(extra as Partial<Actor>)
-        assert.deepEqual(await holds('busy'), working, JSON.stringify(extra))
+        assert.equal((await update(ref, ie())).state, 'updated', JSON.stringify(extra))
+        assert.equal(await versionNow(), VERSION)
       }
-      // Of another project: not this one's.
-      actor({ state: 'running', promptAt: now, projectKey: 'c:/projects/acme-blog' })
+    })
+
+    test('a push in the middle of an update, or of one that is put back, is checked by the one program or the other, and never by none', { timeout: 300_000 }, async () => {
+      await setUpOlder()
+      const remote = join(w.root, 'acme-remote.git')
+      git(w.repo, 'init', '-q', '--bare', remote)
+      // Another process reads the hook all the while, as git does: it is there, whole, at every moment.
+      const watcher = `
+        const { readFileSync } = require('node:fs')
+        const seen = {}
+        let isOver = false
+        process.stdin.on('data', () => (isOver = true))
+        const look = () => {
+          for (let i = 0; i < 200; i++) {
+            let what
+            try { what = (/project-pm-[0-9.]+(?=\\.exe)/.exec(readFileSync(process.argv[1], 'utf8')) ?? ['no check in it'])[0] } catch (err) { what = err.code }
+            seen[what] = (seen[what] ?? 0) + 1
+          }
+          if (isOver) { console.log(JSON.stringify(seen)); process.exit(0) }
+          setImmediate(look)
+        }
+        console.log('ready')
+        look()`
+      const child = spawn(process.execPath, ['-e', watcher, hook()], { stdio: ['pipe', 'pipe', 'inherit'] })
+      let printed = ''
+      child.stdout.on('data', data => (printed += data))
+      while (!printed.includes('ready')) await new Promise(next => setTimeout(next, 20))
+      const pushes: { code: number | null; said: string }[] = []
+      let isOver = false
+      const pushing = (async () => {
+        while (!isOver)
+          pushes.push(
+            await new Promise(done => {
+              const one = spawn('git', ['push', remote, 'HEAD:refs/heads/main'], { cwd: w.repo, env: w.env })
+              let said = ''
+              for (const stream of [one.stdout, one.stderr]) stream.on('data', data => (said += data))
+              one.on('close', code => done({ code, said }))
+            }),
+          )
+      })()
+      const unseen: InstallEnv['run'] = async (argv, ...rest) => (argv.includes('list') ? '' : ie().run(argv, ...rest))
+      for (let round = 0; round < 8; round++) {
+        assert.equal((await update(ref, ie({ run: unseen }))).state, 'failed')
+        assert.equal(await versionNow(), OLD)
+        assert.equal((await update(ref, ie())).state, 'updated')
+        await setUpOlder()
+      }
+      isOver = true
+      await pushing
+      const closed = new Promise(done => child.on('close', done))
+      child.stdin.write('over')
+      await closed
+      const seen = JSON.parse(printed.split('\n')[1]!) as Record<string, number>
+      if (process.env.ACME_SHOW) console.log(lang, seen, pushes.length, [...new Set(pushes.map(one => `${one.code}: ${one.said.trim().split('\n')[0]}`))])
+      assert.deepEqual(Object.keys(seen).sort(), [`project-pm-${OLD}`, `project-pm-${VERSION}`].sort(), JSON.stringify(seen))
+      // The made-up program is not there to let one through: each was stopped at the check, and none reached the remote.
+      assert.ok(pushes.length > 3)
+      for (const { code, said } of pushes) assert.ok(code !== 0 && new RegExp(`project-pm-(${OLD}|${VERSION})\\.exe`).test(said), said)
+      assert.equal(git(remote, 'for-each-ref').trim(), '')
+    })
+
+    // ── The hook while something else has to do with it (T-257) ──
+
+    const isMarked = (file: string) => !(statSync(file).mode & 0o200)
+    const names = () => readdirSync(join(w.repo, '.git', 'hooks')).filter(name => name.startsWith('pre-push') && !name.endsWith('.sample')).sort()
+    /** A real push that stays in its hook, in the person's own check, until `end`. */
+    const longPush = async () => {
+      const remote = join(w.root, 'acme-remote.git')
+      if (!existsSync(remote)) git(w.repo, 'init', '-q', '--bare', remote)
+      const flag = join(w.root, 'in-hook')
+      const child = spawn('git', ['push', remote, 'HEAD:refs/heads/main'], { cwd: w.repo, env: w.env })
+      let said = ''
+      for (const stream of [child.stdout, child.stderr]) stream.on('data', data => (said += data))
+      const over = new Promise<string>(done => child.on('close', code => done(`${code} ${said}`)))
+      while (!existsSync(flag)) await new Promise(next => setTimeout(next, 20))
+
+      return { child, remote, end: async () => (unlinkSync(flag), over) }
+    }
+    /** The person's own hook, there before init: it says that it began, and goes on until told. */
+    const ownHook = () => writeFileSync(hook(), `#!/bin/sh\ntouch "${join(w.root, 'in-hook').replaceAll('\\', '/')}"\nwhile [ -e "${join(w.root, 'in-hook').replaceAll('\\', '/')}" ]; do sleep 0.1; done\n`, { mode: 0o755 })
+
+    for (const isReadOnly of [false, true]) {
+      test(`a push that stays in its hook holds no update up: it ends as it began, and the next one meets the new check${isReadOnly ? ', read-only' : ''}`, { timeout: 120_000 }, async () => {
+        ownHook()
+        await setUpOlder()
+        if (isReadOnly) chmodSync(hook(), 0o555)
+        const push = await longPush()
+        const out = await update(ref, ie())
+        const isStillRunning = push.child.exitCode === null
+        const first = await push.end()
+        assert.ok(isStillRunning)
+        assert.equal(out.state, 'updated', JSON.stringify(out))
+        assert.ok(first.includes(`project-pm-${OLD}.exe`) && !first.startsWith('0'), first)
+        const next = await longPush()
+        const second = await next.end()
+        assert.ok(second.includes(`project-pm-${VERSION}.exe`) && !second.startsWith('0'), second)
+        assert.equal(git(push.remote, 'for-each-ref').trim(), '')
+        assert.deepEqual([names(), isMarked(hook())], [['pre-push', 'pre-push.local'], isReadOnly])
+      })
+    }
+
+    test('a read-only hook is updated, and put back, and is read-only after either; so is a person\'s own, moved aside', async () => {
+      writeFileSync(hook(), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      chmodSync(hook(), 0o555)
+      await setUpOlder()
+      assert.ok(isMarked(`${hook()}.local`))
+      chmodSync(hook(), 0o555)
+      const was = readFileSync(hook(), 'utf8')
+      const unseen: InstallEnv['run'] = async (argv, ...rest) => (argv.includes('list') ? '' : ie().run(argv, ...rest))
+      assert.equal((await update(ref, ie({ run: unseen }))).state, 'failed')
+      assert.deepEqual([readFileSync(hook(), 'utf8'), isMarked(hook())], [was, true])
+      const out = await update(ref, ie())
+      assert.equal(out.state, 'updated', JSON.stringify(out))
+      assert.ok(readFileSync(hook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+      assert.deepEqual([names(), isMarked(hook()), isMarked(`${hook()}.local`)], [['pre-push', 'pre-push.local'], true, true])
+    })
+
+    /** Another program opens the hook and lets nobody else change it, as a virus scanner may: until `end`. */
+    const holder = async () => {
+      const child = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${hook()}','Open','Read','Read'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
+      await new Promise(next => child.stdout.once('data', next))
+
+      return async () => {
+        const over = new Promise(done => child.on('close', done))
+        child.stdin.end('over\n')
+        await over
+      }
+    }
+
+    test('a hook that cannot be replaced while it is in use is later, not a failure: known before anything is changed, or put back', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
+      await setUpOlder()
+      const before = snapshot(w)
+      const ran: string[] = []
+      const run: InstallEnv['run'] = async (argv, ...rest) => (ran.push(argv.join(' ')), ie().run(argv, ...rest))
+      const later = { state: 'busy', from: OLD, version: VERSION, lines: [ct('update.hookHeld')], notes: [ct('update.hookHeldHow')], isLocked: true }
+      let end = await holder()
+      const atOnce = await update(ref, ie({ run }))
+      await end()
+      assert.deepEqual(atOnce, later)
+      assert.ok(!ran.some(line => / mcp (add|remove) /.test(line)), ran.join('\n'))
+      assert.deepEqual(snapshot(w), before)
+      // It begins once the run is at work.
+      let isHeld = false
+      const inTheMiddle: InstallEnv['run'] = async (argv, ...rest) => {
+        if (argv.includes('add') && !isHeld) {
+          isHeld = true
+          end = await holder()
+        }
+
+        return ie().run(argv, ...rest)
+      }
+      const out = await update(ref, ie({ run: inTheMiddle }))
+      await end()
+      assert.ok(isHeld)
+      assert.deepEqual(out, later)
+      assert.deepEqual([await versionNow(), names(), readFileSync(hook(), 'utf8').includes(OLD)], [OLD, ['pre-push'], true])
       assert.equal((await update(ref, ie())).state, 'updated')
     })
 
-    test('a turn without a sign for a day ended with its terminal: it holds nothing up', async () => {
+    /** A program that opens the hook, or its second name, as it is told, and lets others do no more with it than `share` says; for `ms`, or until `free`. */
+    const gate = async () => {
+      const script = `while ($l = [Console]::In.ReadLine()) { $p = $l.Split('|'); if ($p[0] -eq 'free') { if ($f) { $f.Close() }; $f = $null } else { $f = [IO.File]::Open($p[0], 'Open', 'Read', $p[1]) }; 'done'; if ($p[2]) { Start-Sleep -Milliseconds $p[2]; $f.Close(); $f = $null } }`
+      const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['pipe', 'pipe', 'inherit'] })
+      const ask = (line: string) => new Promise(next => (child.stdout.once('data', next), child.stdin.write(`${line}\n`)))
+
+      return { hold: (file: string, share: string, ms = '') => ask(`${file}|${share}|${ms}`), free: () => ask('free'), end: () => new Promise(done => (child.on('close', done), child.stdin.end())) }
+    }
+    /** An update where `at` is run right before the nth time the hook (or its second name) is read or copied; which of the two that was. */
+    const atReading = async (nth: number, at: (file: string) => unknown, run?: InstallEnv['run']) => {
+      let times = 0
+      let name: string | null = null
+      const restore = patchFs(fsp => {
+        for (const op of ['readFile', 'copyFile'] as const) {
+          const real = fsp[op] as unknown as (...args: unknown[]) => Promise<unknown>
+          Object.assign(fsp, {
+            [op]: async (...args: unknown[]) => {
+              if (String(args[0]).startsWith(hook()) && ++times === nth) await at((name = String(args[0])))
+
+              return real(...args)
+            },
+          })
+        }
+      })
+      const out = await update(ref, ie(run ? { run } : {})).finally(restore)
+
+      return { out, name: name as string | null }
+    }
+    /** Every file as `before` has it. */
+    const putBack = (before: Record<string, string>) => Object.entries(before).forEach(([file, text]) => writeFileSync(file, text, 'latin1'))
+    const later = () => ({ state: 'busy', from: OLD, version: VERSION, lines: [ct('update.hookHeld')], notes: [ct('update.hookHeldHow')], isLocked: true })
+    const isAnother = (lines: string[]) => lines.some(line => line.includes(ct('init.otherHook')) || line.includes(ct('init.hookAppeared', { file: hook() })))
+
+    for (const share of [lang === 'en' ? 'None' : 'Delete'])
+      test(`a hook that another program lets nobody read is later too, whenever that begins (${share})`, { skip: process.platform !== 'win32', timeout: 300_000 }, async () => {
+        await setUpOlder()
+        const before = snapshot(w)
+        const other = await gate()
+        try {
+          for (let nth = 1; ; nth++) {
+            const { out, name } = await atReading(nth, file => other.hold(file, share, file === hook() ? '' : '1500'))
+            await other.free()
+            // The old one is in nobody's way once the new one has its place.
+            if (name !== hook()) {
+              assert.equal(out.state, 'updated', `${nth} ${JSON.stringify(out)}`)
+              putBack(before)
+            } else assert.deepEqual(out, later(), String(nth))
+            if (!name) {
+              assert.ok(nth > 9, String(nth))
+              break
+            }
+            assert.deepEqual([snapshot(w), names()], [before, ['pre-push']], String(nth))
+          }
+        } finally {
+          await other.end()
+        }
+      })
+
+    test('one that lets nobody read it for a moment only is waited for, and the update goes on', { skip: process.platform !== 'win32', timeout: 300_000 }, async () => {
       await setUpOlder()
-      const long = Date.now() - GONE_MS - 60_000
-      actor({ state: 'running', promptAt: long, lastSeenAt: long })
+      const before = snapshot(w)
+      const other = await gate()
+      try {
+        for (let nth = 1, isReached = true; isReached; nth++) {
+          putBack(before)
+          const one = await atReading(nth, file => other.hold(file, 'None', '150'))
+          isReached = !!one.name
+          assert.equal(one.out.state, 'updated', `${nth} ${JSON.stringify(one.out)}`)
+          assert.ok(readFileSync(hook(), 'utf8').includes(`project-pm-${VERSION}.exe`))
+          assert.deepEqual(names(), ['pre-push'])
+        }
+      } finally {
+        await other.end()
+      }
+    })
+
+    test('a hook this account may not read is a failure whenever that begins, never another hook, and is not written over', { skip: process.getuid?.() === 0, timeout: 300_000 }, async () => {
+      await setUpOlder()
+      const before = snapshot(w)
+      const isWindows = process.platform === 'win32'
+      for (let nth = 1; ; nth++) {
+        const { out, name } = await atReading(nth, file => (isWindows ? spawnSync('icacls', [file, '/deny', `${process.env.USERNAME}:(RD)`], { stdio: 'ignore' }) : chmodSync(file, 0)))
+        if (isWindows) spawnSync('icacls', [hook(), '/reset'], { stdio: 'ignore' })
+        else chmodSync(hook(), 0o755)
+        assert.equal(out.state, name === hook() ? 'failed' : 'updated', `${nth} ${JSON.stringify(out)}`)
+        assert.ok(!isAnother(out.lines), out.lines.join('\n'))
+        if (name !== hook()) putBack(before)
+        assert.deepEqual([snapshot(w), names()], [before, ['pre-push']], String(nth))
+        if (!name) break
+      }
+    })
+
+    test('a new hook that nobody may read as a failed update is put back is named as not put back, not as another one', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
+      await setUpOlder()
+      const other = await gate()
+      try {
+        const unseen: InstallEnv['run'] = async (argv, ...rest) => (argv.includes('list') ? (await other.hold(hook(), 'None'), '') : ie().run(argv, ...rest))
+        const out = await update(ref, ie({ run: unseen }))
+        await other.free()
+        assert.equal(out.state, 'failed', JSON.stringify(out))
+        assert.ok(out.lines.at(-1)!.includes(`• ${hook()}`) && !isAnother(out.lines), out.lines.join('\n'))
+      } finally {
+        await other.end()
+      }
+    })
+
+    test('a read-only hook whose mark this account may not take away is a failure in plain words, and as it was', { skip: process.platform !== 'win32' }, async () => {
+      await setUpOlder()
+      chmodSync(hook(), 0o555)
+      spawnSync('icacls', [hook(), '/deny', `${process.env.USERNAME}:(WA)`], { stdio: 'ignore' })
+      try {
+        assert.deepEqual(await holds('failed'), [ct('init.hookRights', { file: hook() }), ct('init.rolledBack')])
+        assert.deepEqual([names(), isMarked(hook())], [['pre-push'], true])
+      } finally {
+        spawnSync('icacls', [hook(), '/reset'], { stdio: 'ignore' })
+      }
+    })
+
+    test('a read-only hook that is held shut as it is to be replaced is read-only after it', { skip: process.platform !== 'win32', timeout: 120_000 }, async () => {
+      await setUpOlder()
+      chmodSync(hook(), 0o555)
+      const other = await gate()
+      const restore = patchFs(fsp => {
+        const chmod = fsp.chmod as unknown as (...args: unknown[]) => Promise<unknown>
+        let isHeld = false
+        Object.assign(fsp, { chmod: async (...args: unknown[]) => (await chmod(...args), args[0] === hook() && !isHeld && ((isHeld = true), await other.hold(hook(), 'None'))) })
+      })
+      try {
+        assert.deepEqual(await update(ref, ie()).finally(restore), later())
+        await other.free()
+        assert.deepEqual([names(), isMarked(hook())], [['pre-push'], true])
+      } finally {
+        await other.end()
+      }
+    })
+
+    test('a hook this account may not change is a failure, said in plain words', { skip: process.getuid?.() === 0 }, async () => {
+      await setUpOlder()
+      const dir = join(w.repo, '.git', 'hooks')
+      const deny = (what: string[]) => spawnSync('icacls', what, { stdio: 'ignore' })
+      if (process.platform === 'win32') {
+        deny([hook(), '/deny', `${process.env.USERNAME}:(DE)`])
+        deny([dir, '/deny', `${process.env.USERNAME}:(DC)`])
+      } else chmodSync(dir, 0o555)
+      try {
+        const lines = await holds('failed')
+        // Found out at the change itself, where it is not looked ahead (macOS, Linux), its name stands before the reason.
+        assert.ok(process.platform === 'win32' ? lines[0] === ct('init.hookRights', { file: hook() }) : lines[0]!.endsWith(`: ${ct('init.hookRights', { file: hook() })}`), lines[0])
+        assert.deepEqual(lines.slice(1), [ct('init.rolledBack')])
+      } finally {
+        if (process.platform === 'win32') deny([dir, '/reset', '/t'])
+        else chmodSync(dir, 0o755)
+      }
+    })
+
+    test('a hook deleted as it is to be replaced is not said to be another one, and is there again after it', async () => {
+      await setUpOlder()
+      const was = readFileSync(hook(), 'utf8')
+      let times = 0
+      const restore = patchFs(fsp => {
+        const rename = fsp.rename as unknown as (...args: unknown[]) => Promise<unknown>
+        Object.assign(fsp, {
+          rename: async (from: string, to: string) => {
+            // The first puts the text it has in its place, before anything is changed.
+            if (to === hook() && from !== to && ++times === (process.platform === 'win32' ? 2 : 1)) {
+              unlinkSync(hook())
+              throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+            }
+
+            return rename(from, to)
+          },
+        })
+      })
+      const out = await update(ref, ie()).finally(restore)
+      assert.equal(out.state, 'failed')
+      assert.ok(out.lines[0]!.includes(ct('init.hookGone', { file: hook() })) && !out.lines.join().includes(ct('init.otherHook')), out.lines.join('\n'))
+      assert.deepEqual([readFileSync(hook(), 'utf8'), names()], [was, ['pre-push']])
       assert.equal((await update(ref, ie())).state, 'updated')
     })
 
@@ -521,11 +851,9 @@ for (const lang of LANGS) {
       assert.ok(last.includes(ct('init.howMcpUnset', { command })) && !last.includes(ct('init.howMcpUnread', { command })), last)
     })
 
-    test('a session record that cannot be read is said with what to do about it; a session at work is not', async () => {
+    test('a session record that cannot be read is said with what to do about it', async () => {
       await setUpOlder()
       actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
-      const at = await update(ref, ie())
-      assert.deepEqual([at.state, at.notes], ['busy', []])
       for (const text of ['{ cut off', '{}']) {
         writeFileSync(paths(w.env).actor('claude-code:acme1'), text)
         const out = await update(ref, ie())
@@ -680,17 +1008,12 @@ for (const lang of LANGS) {
       assert.equal(await versionNow(), VERSION)
     })
 
-    test('someone at work beside a record that cannot be read: it is no answer that stays the same, and what to do is said all the same', async () => {
+    test('beside a record that cannot be read, someone at work is not what it waits for: the record alone is said, and what to do', async () => {
       await setUpOlder()
       actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
       writeFileSync(paths(w.env).actor('claude-code:acme2'), '{ cut off')
-      const both = await update(ref, ie())
-      assert.deepEqual([both.state, both.lines.length, both.notes], ['busy', 3, []], JSON.stringify(both))
-      assert.deepEqual(both.lines.slice(1), [ct('update.atWork', { title: 'Checkout page' }), ct('update.unsureHow')])
-      // It ends: the record alone is left, which stays so until someone sees to it.
-      actor({ state: 'idle', turnAt: Date.now() - QUIET_MS * 2 })
-      const alone = await update(ref, ie())
-      assert.deepEqual([alone.lines.length, alone.notes], [1, [ct('update.unsureHow')]])
+      const out = await update(ref, ie())
+      assert.deepEqual([out.state, out.lines.length, out.notes], ['busy', 1, [ct('update.unsureHow')]], JSON.stringify(out))
     })
 
     test('whether a failed update put all back is told by what init says last, as the card reads it', () => {
@@ -987,7 +1310,7 @@ for (const lang of LANGS) {
       assert.deepEqual([wrote, snapshot(w)], [[], { ...before, [claudeJson()]: DAMAGED }])
     })
 
-    test('busy because another window is at the settings is told apart from someone at work: only the first says so', { timeout: 60_000 }, async () => {
+    test('busy because another window is at the settings is told apart from a record that cannot be read: only the first says so', { timeout: 60_000 }, async () => {
       await setUpOlder()
       setEntry(entry => ({ ...entry, env: { ACME_KEEP: SECRET } }))
       let free: () => void = () => undefined
@@ -999,9 +1322,10 @@ for (const lang of LANGS) {
       // What would be asked about was never looked at.
       assert.deepEqual([out.state, out.isLocked], ['busy', true])
       setEntry(({ env: _, ...entry }) => entry)
-      actor({ state: 'running', promptAt: Date.now(), lastSeenAt: Date.now() })
-      const working = await update(ref, ie())
-      assert.deepEqual([working.state, 'isLocked' in working], ['busy', false])
+      actor({})
+      writeFileSync(paths(w.env).actor('claude-code:acme1'), '{ cut off')
+      const unread = await update(ref, ie())
+      assert.deepEqual([unread.state, 'isLocked' in unread], ['busy', false])
     })
 
     // ── The program itself, from an older version to this one ──

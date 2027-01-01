@@ -42,6 +42,16 @@ const TURN_MS = 50
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
 
+/** The write would have put another chat in the place of the PM `pmId` without naming it: nothing was written (T-252). */
+export class PmKeptError extends StoreError {
+  constructor(
+    readonly pmId: string,
+    project: string,
+  ) {
+    super(ct('pm.kept', { project }))
+  }
+}
+
 export function paths(env: NodeJS.ProcessEnv = process.env) {
   const home = dataHome(env)
   const legacy = legacyHome(env)
@@ -461,12 +471,15 @@ export async function allProjects(env: NodeJS.ProcessEnv = process.env): Promise
  * The project is written to the core's folder with `revision` one higher,
  * and to the mod's folder too while the mod keeps one (E1). `change` returning null writes nothing. `isUpkeep` (T-76):
  * a change that is not one of the work, as fillClosedAt's: the revision and the galaxy's phase stay as they were.
+ *
+ * The one gate for the PM (T-252): whatever the caller, a PM is replaced or let go only by a write that names it in
+ * `pmFrom`, looked at under the lock. Else a PmKeptError, and nothing is written: a caller that forgets replaces nobody.
  */
 export async function changeProject<R>(
   ref: ProjectRef,
   change: (project: CoreProject) => { project: CoreProject; result: R } | null | Promise<{ project: CoreProject; result: R } | null>,
   env: NodeJS.ProcessEnv = process.env,
-  { isUpkeep = false }: { isUpkeep?: boolean } = {},
+  { isUpkeep = false, pmFrom }: { isUpkeep?: boolean; pmFrom?: string } = {},
 ): Promise<{ project: CoreProject; result: R } | null> {
   const p = paths(env)
   const coreFile = p.project(ref)
@@ -475,6 +488,11 @@ export async function changeProject<R>(
     const { project: current, core, mods } = await readProject(ref, env)
     const changed = await change(current)
     if (!changed) return null
+    if (changed.project.pmId !== current.pmId) {
+      if (current.pmId && pmFrom !== current.pmId) throw new PmKeptError(current.pmId, ref.name)
+      // The mod's copy may name a PM this one does not.
+      if (mods.state === 'closed') throw new StoreError(blockedText(ref.name, { why: 'closed', file: p.legacyProject(ref), reason: mods.reason }))
+    }
     if (core.state === 'damaged') await putAside(coreFile)
     if (mods.state === 'damaged') await putAside(p.legacyProject(ref))
     // The galaxy's phase follows the ledger (T-73): the write that opens the first item or closes the last begins a new one.
