@@ -1176,3 +1176,81 @@ test('on, an update that was put off and then is offline: called back, it says w
   await press(a, 'setup:show')
   expect((await a.surfaces()).card).toContain(t('setup.error.offline'))
 })
+
+/** Reading the program fails `times` times once it has been checked: as its SHA-256 is read afresh. */
+function unreadable(a: Window, times = 1) {
+  let isChecked = false
+  const left = { times }
+  tap(a, (name, call, [file]) => {
+    if (name === 'store.delete' && file === KEPT) isChecked = true
+    if (isChecked && name === 'fs.read' && /project-pm-[\d.]+\.exe$/.test(String(file)) && left.times-- > 0) return Promise.reject(new Error('EBUSY'))
+
+    return call()
+  })
+}
+const UNREAD = { 'zh-TW': '讀不到檔案，請再試一次。', en: 'The file can’t be read. Please try again.' }
+
+for (const flow of ['an update', 'a first setup', 'a removal'] as const)
+  for (const lang of LANGS)
+    test(`${flow}: a program that cannot be read once, right before it is run, is not run, and is not called another file; 重試 does not get it again (${lang})`, async () => {
+      const { is, before, act, ends, runs } = FLOWS[flow]
+      const { c, open } = computer('fine')
+      const a = open(is)
+      await before(a)
+      setLang(lang)
+      const list = [...a.w.runs]
+      // A first setup's program was checked as its changes were listed.
+      unreadable(a)
+      if (flow === 'a first setup') await a.$.store.delete(KEPT)
+      await act(a)
+      const said = await a.surfaces()
+      expect([a.setup().error, said.card.includes(UNREAD[lang]), said.card.includes(t('setup.error.checksum')), said.buttons, a.w.runs]).toEqual(['unread', true, false, ['setup:retry'], list])
+      expect([a.files.get(DOWNLOADED), (c.store.get(CHECKS) as Record<string, { sha: string }>)[DOWNLOADED]?.sha]).toEqual([PROGRAM, SHA])
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect([a.setup().phase, a.w.downloads, a.w.runs.at(-1)]).toEqual([ends, 1, runs.at(-1)])
+    })
+
+test('a program whose reading fails once right after it came, or where init put it, is read again: no second download', async () => {
+  for (const where of [DOWNLOADED, INSTALLED]) {
+    const { open } = computer('fine')
+    const a = open()
+    if (where === INSTALLED) a.files.set(INSTALLED, PROGRAM)
+    let left = 1
+    tap(a, (name, call, [file]) => (name === 'fs.read' && file === where && left-- > 0 ? Promise.reject(new Error('EBUSY')) : call()))
+    await a.look()
+    await press(a, 'setup:apply')
+    expect([where, left < 1, a.setup().phase, a.w.downloads]).toEqual([where, true, 'done', where === INSTALLED ? 0 : 1])
+  }
+})
+
+test('a program that cannot be read at all after it came is told so, and not run', async () => {
+  const { open } = computer('fine')
+  const a = open()
+  tap(a, (name, call, [file]) => (name === 'fs.read' && file === DOWNLOADED ? Promise.reject(new Error('EBUSY')) : call()))
+  await a.look()
+  await press(a, 'setup:apply')
+  expect([a.setup().error, a.w.runs]).toEqual(['unread', []])
+})
+
+test('on, a program that cannot be read right before it is run: three tries, a day apart, by one download, and none of them runs it', async () => {
+  const { c, open } = computer('fine')
+  const a = open()
+  setAutoUpdate(true)
+  await a.look()
+  unreadable(a, Infinity)
+  const tries = () => c.store.get(`autoUpdate:${KEY}`) as AutoUpdate
+  await pass(12 * MINUTE, [a])
+  expect([tries().error, tries().tries, (await a.surfaces()).card.includes(t('setup.error.unread'))]).toEqual(['unread', 1, true])
+  await pass(6 * DAY, [a], 5 * MINUTE)
+  expect([tries().tries, a.w.runs, a.w.downloads]).toEqual([3, [], 1])
+})
+
+test('on, a program that could not be read once is updated to at the next try, without another download', async () => {
+  const { open } = computer('fine')
+  const a = open()
+  setAutoUpdate(true)
+  unreadable(a)
+  await pass(25 * HOUR, [a], 5 * MINUTE)
+  expect([a.w.updates, a.w.downloads, a.setup().phase]).toEqual([1, 1, 'done'])
+})

@@ -353,7 +353,7 @@ export type Scope = 'project' | 'all'
  * uninstall did not finish. T-164: no git that works here, git did not say whether this is a git project, this computer
  * would not let the checked program run.
  */
-export type SetupError = 'offline' | 'blocked' | 'notReady' | 'notReadyRemove' | 'download' | 'checksum' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
+export type SetupError = 'offline' | 'blocked' | 'notReady' | 'notReadyRemove' | 'download' | 'checksum' | 'unread' | 'platform' | 'notGit' | 'noGit' | 'gitUnclear' | 'cannotRun' | 'init' | 'remove' | 'log'
 
 /**
  * One-click setup for this session's project (T-51): unknown until checked; fetching (getting and checking the core's

@@ -452,17 +452,23 @@ export async function isStillChecked($: EngineInterface, file: string): Promise<
 }
 
 /**
- * Whether `file` still has the SHA-256 it was checked with, read afresh (about 3 s for the program) right before it
- * changes anything. When it does not, it is never run, is forgotten as checked, and (the mod's own download) is emptied.
+ * Null where `file` still has the SHA-256 it was checked with, read afresh (about 3 s for the program) right before it
+ * changes anything; else why it is not to be run. When it has another one, it is forgotten as checked, and (the mod's own
+ * download) is emptied. One that cannot be read now may be the same all the same (T-251): it stays as it is, for the next
+ * time.
  */
-export async function isStillTheSame($: EngineInterface, file: string, places: Places): Promise<boolean> {
+export async function whyNotRun($: EngineInterface, file: string, places: Places): Promise<'checksum' | 'unread' | null> {
   await keptChecks($)
   const sha = ownChecks.get(file)?.one?.sha
-  if (sha && (await sha256Of($, file).catch(() => '')) === sha) return true
+  if (sha) {
+    const now = await sha256Of($, file).catch(() => null)
+    if (now === null) return 'unread'
+    if (now === sha) return null
+  }
   await keepChecked($, file, null)
   if (file === places.downloaded) await $.fs.write(file, '').catch(() => undefined)
 
-  return false
+  return 'checksum'
 }
 
 async function markChecked($: EngineInterface, file: string, sha: string) {
@@ -523,7 +529,7 @@ const GIVEN_UP_MS = 24 * 60 * 60_000
 /** How long the card says that a press has just looked. */
 const ASKED_MS = 60_000
 /** What asking may come to, but for the files not being there. */
-const TROUBLES = ['offline', 'blocked', 'download', 'checksum'] as const
+const TROUBLES = ['offline', 'blocked', 'download', 'checksum', 'unread'] as const
 type NotReady = { version: string; checks: number; nextAt: number; trouble?: SetupError }
 /** As the store has it: the last version asked for, and all others: one left out would be counted from nothing again. */
 type KeptNotReady = NotReady & { others?: NotReady[] }
@@ -767,7 +773,7 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   const expected = sumFor(sums, places.asset)
   if (!expected) return ended('download')
   // The installed program (init copied it from a download of its own) is taken when it matches; else ours.
-  if ((await $.fs.exists(places.installed)) && (await sha256Of($, places.installed).catch(() => '')) === expected) {
+  if ((await $.fs.exists(places.installed)) && (await askTwice(() => sha256Of($, places.installed))) === expected) {
     await markChecked($, places.installed, expected)
     places.isJustRead = true
     await forgetNotReady($, places.version)
@@ -786,7 +792,10 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
 
     return got === 'notReady' ? notOut() : ended(got)
   }
-  if ((await sha256Of($, places.downloaded).catch(() => '')) !== expected) {
+  const sha = await askTwice(() => sha256Of($, places.downloaded))
+  // Not checked, so never run: the next try gets it anew.
+  if (sha === null) return ended('unread')
+  if (sha !== expected) {
     // Never run, and nothing left that could be: what came is emptied.
     await $.fs.write(places.downloaded, '').catch(() => undefined)
 
@@ -1121,7 +1130,8 @@ async function previewSteps($: EngineInterface, projectPath: string, projectKey:
   const program = await programOf($, places, bytes => step({ download: { version: places.version, bytes } }))
   if (program !== places.installed && program !== places.downloaded) return stop(program as SetupError)
   // As before whatever else the core is run for: not one that changed since its check, though it only looks here.
-  if (!places.isJustRead && !(await isStillTheSame($, program, places))) return stop('checksum')
+  const why = places.isJustRead ? null : await whyNotRun($, program, places)
+  if (why) return stop(why)
   if (!(await step())) return
   at.error = 'init'
   const { ran, isRefused } = await startCore($, program, ['init', '--json'], projectPath)
@@ -1186,8 +1196,9 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
   /** Runs the core; null where it is not to be run (the card says why, or is another copy's). */
   const run = async (args: string[]) => {
     // Checked once more right before it changes anything: a file changed since its check is never run.
-    if (!(await isStillTheSame($, program, places))) {
-      await stop('checksum')
+    const why = await whyNotRun($, program, places)
+    if (why) {
+      await stop(why)
 
       return null
     }
@@ -1289,7 +1300,8 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
   // Nothing waits to remove it later: it says so, and the press is the person's to make again.
   if (program !== places.installed && program !== places.downloaded) return stop(program === 'notReady' ? 'notReadyRemove' : (program as SetupError))
   // As before 設定: checked once more right before it changes anything, and never run when it changed since its check.
-  if (!(await isStillTheSame($, program, places))) return stop('checksum')
+  const why = await whyNotRun($, program, places)
+  if (why) return stop(why)
   if (!(await step({}, true))) return
   at.error = 'remove'
   const { ran, isRefused } = await startCore($, program, ['uninstall', '--yes', '--json'], projectPath)
