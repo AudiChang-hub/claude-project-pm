@@ -1160,8 +1160,11 @@ for (const lang of LANGS)
       await press(a, 'setup:show')
       const said = await a.surfaces()
       expect([said.card.includes(why), said.buttons]).toEqual([true, ['setup:apply', 'setup:hide']])
-      c.net = 'fine'
       await press(a, 'setup:apply')
+      expect([a.setup().phase, a.setup().trouble]).toEqual(['failed', undefined])
+      c.net = 'fine'
+      await press(a, 'setup:retry')
+      if (a.setup().phase === 'ready') await press(a, 'setup:apply')
       expect([a.setup().phase, a.setup().trouble, (await a.surfaces()).card.includes(why)]).toEqual(['done', undefined, false])
     })
 
@@ -1316,15 +1319,18 @@ test('a removal that worked where no notice can be shown: the card itself tells 
   const { open } = computer('fine')
   const a = open('current')
   await a.look()
+  let isShut = true
   tap(a, async (name, call, [first]) => {
-    if (name.startsWith('state.') && (first as { key: string }).key === 'notice') throw new Error('EIO')
+    if (isShut && name.startsWith('state.') && (first as { key: string }).key === 'notice') throw new Error('EIO')
     if (name !== 'process.run' || (first as string[])[1] !== 'uninstall') return call()
     await call()
 
     return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: LEFT, failed: [] }), stderr: '' }
   })
   await removeSetup(a.$, PATH, KEY)
-  expect([a.setup().phase, a.setup().notes]).toEqual(['removed', LEFT])
+  isShut = false
+  const { card } = await a.surfaces()
+  expect([a.setup().phase, a.setup().notes, LEFT.map(line => card.includes(line))]).toEqual(['removed', LEFT, [true, true]])
 })
 
 for (const what of ['session.info', 'uname', 'uname, with an exit code'] as const)
@@ -1373,7 +1379,8 @@ for (const flow of ALL)
       await act(a)
       const at = JSON.stringify(odd)
       expect([at, a.setup().phase, a.w.runs, a.w.downloads]).toEqual([at, ends, runs, 1])
-      expect([at, (c.store.get(CHECKS) as Record<string, { sha: string }>)[DOWNLOADED]?.sha]).toEqual([at, SHA])
+      const kept = c.store.get(CHECKS) as Record<string, { sha: string }>
+      expect([at, kept[DOWNLOADED]?.sha, Object.keys(kept).filter(file => !file.endsWith('.exe'))]).toEqual([at, SHA, []])
     }
   })
 

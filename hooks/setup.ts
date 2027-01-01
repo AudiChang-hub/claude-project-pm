@@ -233,7 +233,7 @@ export function jsonOf(stdout: string): Record<string, unknown> | null {
   try {
     const value = JSON.parse(line) as unknown
 
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
   } catch {
     return null
   }
