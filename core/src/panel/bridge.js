@@ -28,10 +28,10 @@
     theme = context.theme
     listeners.theme(theme)
   }
-  /** The project the chat opened the board for (show_board's answer, or the pm tool's: T-229). */
+  /** The project the chat opened the board for (show_board's answer, or the pm tool's: T-229); '' where it has none yet (T-250). */
   function opened(result) {
     const key = result && ((result.structuredContent && result.structuredContent.project) || (result._meta && result._meta['project-pm/project']))
-    if (typeof key !== 'string' || !key) return
+    if (typeof key !== 'string') return
     project = key
     listeners.project(key)
   }
@@ -96,6 +96,7 @@
           down: ['Project PM does not answer', 'It may have just been updated, or have stopped. Try again in a moment; if that does not help, close Antigravity and open it again. Your records are safe.', ''],
           unreadable: ['This project’s data file cannot be read', '', ''],
           noProject: ['Nothing to show yet', 'Open your project in Antigravity, open a new chat and say "Be the PM". Once there is work to track, it shows up here by itself.', ''],
+          unclaimed: ['This project has no board yet', 'It appears here once you answer the question on the left.', ''],
         },
       },
       'zh-TW': {
@@ -108,6 +109,7 @@
           down: ['Project PM 沒有回應', '可能剛更新完，或已經停止。請過一會兒再試；還是不行的話，關掉 Antigravity 再打開。你的紀錄都還在。', ''],
           unreadable: ['讀不到這個專案的資料檔', '', ''],
           noProject: ['還沒有內容可以顯示', '在 Antigravity 打開你的專案，開一個新對話，說「當 PM」。有了要追蹤的工作，就會自己出現在這裡。', ''],
+          unclaimed: ['這個專案還沒有看板', '回答左邊的問題後，就會出現在這裡。', ''],
         },
       },
     },

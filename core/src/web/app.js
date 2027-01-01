@@ -992,6 +992,9 @@
     return fetch(path, { headers, cache: 'no-store' })
   }
 
+  /** In a panel: the chat's project has no board yet (T-250), so no other one is shown in its place. */
+  let isUnclaimed = false
+
   async function loadProjects() {
     const res = await api(`/api/projects?p=${encodeURIComponent(project)}`)
     if (res.status === 401) return 'expired'
@@ -1000,6 +1003,10 @@
     if (data.lang && WORDS[data.lang]) {
       lang = data.lang
       applyWords()
+    }
+    if (isUnclaimed) {
+      $('project').closest('.picker').hidden = true
+      return 'unclaimed'
     }
     // Those whose data cannot be read are listed too, after the others: chosen, the board says why (T-113).
     const listed = [
@@ -1034,6 +1041,8 @@
       }
       const query = `/api/board?p=${encodeURIComponent(project)}${$('done').checked ? '&done=1' : ''}`
       const res = await api(query, !isFirst)
+      // Asked before the chat said there is no board: the answer is another project's.
+      if (isUnclaimed) return
       if (res.status === 401) return showState('expired', true)
       if (res.status === 404) return showState('noProject')
       if (res.status !== 304) {
@@ -1114,6 +1123,8 @@
     document.addEventListener('visibilitychange', back)
     new ResizeObserver(back).observe(document.documentElement)
     host.on('project', key => {
+      isUnclaimed = !key
+      if (isUnclaimed) tellLost(false)
       if (key === project && board) return
       project = key
       etag = ''
