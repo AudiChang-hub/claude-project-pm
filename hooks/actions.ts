@@ -98,6 +98,7 @@ import { t } from './messages'
 import { say, unsay } from './notice'
 import { getThresholds } from './context'
 import { findRepo, isRepoKnown, repoIs } from './repo'
+import { isOnRemote, newerTips } from './trybranch'
 import { gitMissing, mayTakeOver, namePm, pmName, unnameIfReplaced, unnamePm } from './pmrole'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -1059,9 +1060,7 @@ const CI_TIPS = 2
 async function askCommitOrNewer($: EngineInterface, cwd: string, sha: string): Promise<{ target: string; state: CiCheck['state'] }> {
   let best = { target: `commit ${sha.slice(0, 7)}`, state: await askCommit($, cwd, sha) }
   if (best.state === 'success') return best
-  const tips = ((await run($, ['git', 'for-each-ref', '--contains', sha, '--format=%(objectname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '')
-    .split('\n')
-    .filter((tip, i, all) => tip && tip !== sha && all.indexOf(tip) === i)
+  const tips = await newerTips(args => run($, ['git', ...args], cwd, GIT_TIMEOUT_MS), sha)
   for (const tip of tips.slice(0, CI_TIPS)) {
     const state = await askCommit($, cwd, tip)
     if (betterCi(state, best.state) === state && state !== best.state) best = { target: `commit ${tip.slice(0, 7)}`, state }
@@ -1189,7 +1188,7 @@ export async function checkPush($: EngineInterface, id: string, cwd: string, tex
   const sha = own ?? left?.sha ?? null
   // A hash of another repository, or none at all, says nothing here.
   const isHere = !!sha && !!(await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]))
-  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && !!(await git(['branch', '-r', '--contains', 'HEAD']))
+  const isPushed = isHere ? await isPushedContent(git, sha) : !sha && isClean && (await isOnRemote(git, 'HEAD'))
   const check: PushCheck = { words: text, sha: sha ?? '', isPushed, isClean, isOwn: isHere && sha === own, checkedAt: now }
   await update($, pushChecks, all => ({ ...all, [id]: check }))
 

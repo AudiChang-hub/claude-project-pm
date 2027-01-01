@@ -11,6 +11,7 @@ import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
 import type { ContextMark, Thresholds } from './context'
+import { isOnRemote, remoteRefs } from './trybranch'
 
 export type { GoneOwner, GoneSession, Status } from '../types'
 
@@ -1395,13 +1396,16 @@ function isSameContent(a: Map<string, string>, b: Map<string, string>, files: st
 /**
  * The remote branches worth comparing a commit with: the remote's default branch (origin/HEAD) first, then those
  * updated last. A repository may keep dozens of old ones; the commit itself is found on any (`branch -r --contains`).
+ * Those for testing only (try/…) are none of them (T-267).
  */
 async function remotesToTry(git: Git): Promise<string[]> {
   const main = (await git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'])) ?? ''
   const refs = ((await git(['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/remotes'])) ?? '').split('\n')
   const all = [main, ...refs].map(r => r.trim()).filter(r => r && !r.endsWith('/HEAD') && r.includes('/'))
+  if (!all.length) return []
+  const { isLeftOut } = await remoteRefs(git)
 
-  return [...new Set(all)].slice(0, REMOTES_TRIED)
+  return [...new Set(all)].filter(r => !isLeftOut(r)).slice(0, REMOTES_TRIED)
 }
 
 /** The lines a commit adds, by file, trimmed, blank ones left out (`git diff-tree -p`). */
@@ -1475,7 +1479,7 @@ async function isContentOnRemote(git: Git, sha: string, remotes: string[]): Prom
  * while one wrongly delivered disappears from the board.
  */
 export async function isPushedContent(git: Git, sha: string): Promise<boolean> {
-  if (await git(['branch', '-r', '--contains', sha])) return true
+  if (await isOnRemote(git, sha)) return true
   const remotes = await remotesToTry(git)
   if (remotes.length === 0) return false
   if (await isContentOnRemote(git, sha, remotes)) return true
