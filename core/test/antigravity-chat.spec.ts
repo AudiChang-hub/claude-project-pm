@@ -15,6 +15,7 @@ import { BOARD_URI, antigravityApp } from '../src/antigravity/apps'
 import { McpSession } from '../src/mcp'
 import { projectRefOf } from '../src/project'
 import { loadProject } from '../src/store'
+import { boardOf } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, git, hostWith, world } from './helpers'
 
@@ -63,6 +64,13 @@ for (const lang of LANGS)
       assert.equal((await kept()).ledger[0]!.qa?.result, 'pass', answer.content[0]!.text)
       assert.equal((await kept()).pmId, pm)
       assert.equal(pm, `antigravity-client:${A}`)
+    })
+
+    test('the board says the PM is a chat in Antigravity, not a piece of its id', async () => {
+      await (await start())(chat(A), 'pm', { action: 'claim' })
+      const { json } = await boardOf(w.ctx(`antigravity-client:${A}`), projectRefOf(w.repo), false)
+      assert.equal(json.project.pmName, lang === 'en' ? 'an Antigravity chat' : 'Antigravity 的對話')
+      assert.equal(json.project.pmId, `antigravity-client:${A}`)
     })
 
     test('another chat, a subagent of the PM and another project are not the PM', async () => {

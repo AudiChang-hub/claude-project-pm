@@ -667,6 +667,9 @@ export async function boardUrl(ctx: Ctx, ref?: ProjectRef): Promise<string | nul
 
 // ── board ──
 
+/** An Antigravity chat tells no title: words instead of the short id, which says nothing to people (T-224). */
+const pmNamed = (id: string, name: string) => (name === shortId(id) && id.startsWith('antigravity') ? ct('antigravity.aChat') : name)
+
 export type BoardJson = {
   /** pmName: the PM as people read it (T-43); pmId stays for programs. */
   project: { name: string; path: string; key: string; pmId: string | null; pmName: string | null }
@@ -1114,7 +1117,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     },
   }
   const json: BoardJson = {
-    project: { name: ref.name, path: ref.path, key: ref.key, pmId: project.pmId, pmName: project.pmId ? sessionName(pmSession ?? { id: project.pmId, title: pmTrack?.title }, pmTrack) : null },
+    project: { name: ref.name, path: ref.path, key: ref.key, pmId: project.pmId, pmName: project.pmId ? pmNamed(project.pmId, sessionName(pmSession ?? { id: project.pmId, title: pmTrack?.title }, pmTrack)) : null },
     attention: attentionOf(forPeople).map(line => {
       const code = /\bT-(\d+)\b/.exec(line)
 
