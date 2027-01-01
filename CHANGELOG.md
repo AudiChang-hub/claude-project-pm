@@ -21,7 +21,6 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - In Claude Code, a removal that did not finish is called that everywhere. The board's **Work** page and the line above the prompt used to say that the setup did not finish (T-251)
 - A program that cannot be read for a moment, held by an antivirus program for example, is no longer said to differ from the published one, or downloaded again and again: the next try reads what is there first, and the card says what to do when it stays like that. A computer whose kind could not be read for a moment is offered **Try again**, where it used to be told that there is no version for it (T-251)
 - An update you hid says why it could not be had when you show it again, and an automatic update no longer waits for days after the computer's clock was put back (T-251)
-- The checks for GitHub no longer pass, or say that there was nothing to check, when the packages could not be checked: the scanner was not downloaded or failed, or a package list could not be read, in whole or in part (an error page saved as `yarn.lock`, a `requirements.txt` that Windows PowerShell wrote as UTF-16). They fail and say which file was not checked and what to do. Packages in `requirements.txt` without a fixed version are named as not checked, and do not block. A high risk in a package without a version is no longer taken for a low one (T-247)
 
 ## [1.16.0] - 2027-01-01
 
