@@ -628,7 +628,16 @@ ol {
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.2s ease;
 }
+/* In a narrow pane the list of projects gives way, not the buttons beside it. */
+.picker {
+  display: flex;
+  min-width: 0;
+}
+.picker[hidden] {
+  display: none;
+}
 .picker select {
+  min-width: 0;
   max-width: 40vw;
 }
 /* The open list is the browser's own window: it paints each option's background or, where that is transparent, the
@@ -655,8 +664,10 @@ ol {
 /* The motion switch: a hex lamp, lit while the page moves, and the word for its state beside it. */
 .motion {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
 }
 .motion__lamp {
   flex: none;
