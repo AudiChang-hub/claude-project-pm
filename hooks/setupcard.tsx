@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AutoUpdate, Me, Setup } from '../types'
 import { t } from './messages'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, removeSetup, saidIn, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, notesOf, saidIn, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateOn } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import type { PaneInput } from './paneparts'
@@ -23,6 +23,25 @@ const changeText = (change: string) => {
 }
 
 /**
+ * What is said while a release's files are not there (T-206), in one place for the card and for 要你處理, whose rows are
+ * also the words above the input. Null where it is about something else. `needsYou`: nothing goes on by itself any more.
+ */
+export function waitOf(s: Setup, autoNow: AutoUpdate | null): { text: string; more?: string; title: string; sub?: string; needsYou: boolean; isGivenUp: boolean } | null {
+  if (s.phase !== 'failed' || (s.error !== 'notReady' && s.error !== 'notReadyRemove')) return null
+  const { upgrade } = s
+  const version = s.notReady?.version ?? upgrade?.to ?? ''
+  const isGivenUp = !!s.notReady?.isGivenUp
+  if (s.error === 'notReadyRemove')
+    return { text: t(isGivenUp ? 'setup.notReady.removeGivenUp' : 'setup.notReady.remove', { version }), title: t('ask.notReadyRemove'), sub: t(isGivenUp ? 'ask.notReadyRemoveGivenUp' : 'ask.notReadyRemoveText', { version }), needsYou: true, isGivenUp }
+  const own = upgrade && autoNow?.project === s.project && autoNow.to === upgrade.to ? autoNow : null
+  // The automatic update gets it, unless it has given this version up (autoupdate.ts isGotByItself).
+  const isByItself = isAutoUpdateOn() && !!upgrade && !(own && own.tries >= MAX_TRIES)
+  if (!isGivenUp) return { text: t(!upgrade ? 'setup.notReady.first' : isByItself ? 'setup.notReady.auto' : 'setup.notReady.press', { version }), title: t('ask.preparing', { version }), needsYou: false, isGivenUp }
+
+  return { text: t(upgrade ? 'setup.notReady.givenUp' : 'setup.notReady.givenUpFirst', { version }), ...(isByItself ? { more: t('setup.notReady.daily') } : {}), title: t('ask.notReady', { version }), sub: t('ask.notReadyText'), needsYou: !isByItself, isGivenUp }
+}
+
+/**
  * The card that sets this project up: one sentence, init's own list of changes, and 設定; a plain message and 再試一次
  * when it stopped. The list of what would be changed always stands above 設定.
  */
@@ -38,8 +57,9 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   const isAuto = isAutoUpdateOn()
   const isFailed = phase === 'failed'
   // A release that is not there yet (T-206): nothing went wrong, so no red, and nothing to press before it is given up on.
+  const wait = waitOf(setupNow, autoNow)
   const isNotReady = isFailed && setupNow.error === 'notReady'
-  const isCalm = isNotReady || (isFailed && setupNow.error === 'notReadyRemove')
+  if (isNotReady && setupNow.isHidden) return null
   const canRetry = isFailed && setupNow.error !== 'platform' && !isNotReady
   // Set up by an older core (T-74): the card offers 更新 instead, and downloads only once it is pressed.
   const upgrade = setupNow.upgrade
@@ -71,13 +91,6 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
 
     return [{ text: t('auto.failed', { version: own.to }), isBad: true }, ...(why ? [{ text: why }] : []), ...more, { text: next }]
   }
-  const notReadyText = () => {
-    const version = setupNow.notReady?.version ?? ''
-    if (setupNow.notReady?.isGivenUp) return t(upgrade ? 'setup.notReady.givenUp' : 'setup.notReady.givenUpFirst', { version })
-    if (!upgrade) return t('setup.notReady.first', { version })
-
-    return t(isAuto && !(own && own.tries >= MAX_TRIES) ? 'setup.notReady.auto' : 'setup.notReady.press', { version })
-  }
   const autoTexts = () =>
     (isNotReady ? [] : autoLines()).map((line, i) => (
       <Text key={`setup-auto:${i}`} size="caption" color={line.isBad ? 'error' : undefined} wrap="wrap">
@@ -97,7 +110,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   }
 
   return (
-    <Box key="setup" flexDirection="column" rowGap="xs" borderStyle="round" borderColor={isFailed && !isCalm ? 'error' : phase === 'done' ? 'success' : undefined} borderDimColor={(!isFailed || isCalm) && phase !== 'done'} paddingX="sm" paddingY="xs" marginTop="sm">
+    <Box key="setup" flexDirection="column" rowGap="xs" borderStyle="round" borderColor={isFailed && !wait ? 'error' : phase === 'done' ? 'success' : undefined} borderDimColor={(!isFailed || !!wait) && phase !== 'done'} paddingX="sm" paddingY="xs" marginTop="sm">
       <Text size="footnote" bold>
         {t('setup.title')}
       </Text>
@@ -105,9 +118,9 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
         <Text size="footnote" wrap="wrap">
           {upgrade ? t(setupNow.isAuto ? 'auto.upgraded' : 'setup.upgraded', { version: upgrade.to }) : t('setup.done')}
         </Text>
-      ) : isCalm ? (
+      ) : wait ? (
         <Text size="footnote" wrap="wrap">
-          {isNotReady ? notReadyText() : t('setup.notReady.remove', { version: setupNow.notReady?.version ?? upgrade?.to ?? '' })}
+          {wait.text}
         </Text>
       ) : isFailed ? (
         <Text size="footnote" color="error" wrap="wrap">
@@ -120,6 +133,16 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
       ) : (
         <Text size="footnote" wrap="wrap">
           {readyText()}
+        </Text>
+      )}
+      {wait?.more && (
+        <Text key="setup-wait:more" size="caption" wrap="wrap">
+          {wait.more}
+        </Text>
+      )}
+      {wait && setupNow.notReady?.askedAt !== undefined && (
+        <Text key="setup-wait:asked" size="caption" dimColor wrap="wrap">
+          {t('setup.notReady.asked')}
         </Text>
       )}
       {asks?.map((line, i) => (
@@ -161,7 +184,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
         </Text>
       )}
       {isFailed && autoTexts()}
-      {(phase === 'ready' || phase === 'applying' || phase === 'removed' || canRetry || hasNews || setupNow.notReady?.isGivenUp) && (
+      {(phase === 'ready' || phase === 'applying' || phase === 'removed' || canRetry || hasNews || wait?.isGivenUp) && (
         <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
           {(phase === 'ready' || hasNews) && !isApplying && !isNotReady && (
             <Button key="setup:apply" variant="primary" label={asks ? t(upgrade ? 'setup.upgradeAnyway' : 'setup.anyway') : upgrade || hasNews ? t('setup.upgradeButton') : t('setup.button')} onPress={() => applySetup($, path, key, hasNews ? { from: own!.from, to: own!.to } : undefined, listed)} />
@@ -172,9 +195,9 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
             </Text>
           )}
           {phase === 'removed' && <Button key="setup:apply" variant="primary" label={t('setup.button')} onPress={() => checkSetup($, path, key, true)} />}
-          {isNotReady && setupNow.notReady?.isGivenUp && <Button key="setup:check" variant="primary" label={t('setup.notReady.check')} onPress={() => checkRelease($, path, key)} />}
-          {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => (setupNow.error === 'notReadyRemove' ? removeSetup($, path, key) : checkSetup($, path, key, true))} />}
-          {(phase === 'ready' || phase === 'removed' || hasNews) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
+          {isNotReady && wait?.isGivenUp && <Button key="setup:check" variant="primary" label={t('setup.notReady.check')} onPress={() => checkRelease($, path, key)} />}
+          {canRetry && !hasNews && <Button key="setup:retry" variant="primary" label={t('setup.retry')} onPress={() => (setupNow.error === 'notReadyRemove' ? checkRelease($, path, key) : checkSetup($, path, key, true))} />}
+          {(phase === 'ready' || phase === 'removed' || hasNews || (isNotReady && wait?.needsYou)) && <Button key="setup:hide" plain dimColor label={t('setup.hide')} onPress={() => changeCard($, v => (v.phase === 'failed' && v.error !== 'notReady' && own ? { ...NO_SETUP, phase: 'ready' as const, project: key, upgrade: { from: own.from, to: own.to }, isHidden: true } : { ...withoutAsks(v), isHidden: true }))} />}
         </Box>
       )}
     </Box>

@@ -18,7 +18,7 @@ import { say } from './notice'
 import { topicOf } from './options'
 import type { PaneInput, Parts } from './paneparts'
 import { changeCard, modVersion, removeSetup } from './setup'
-import { setupCard } from './setupcard'
+import { setupCard, waitOf } from './setupcard'
 import { openWebBoard } from './webboard'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -78,12 +78,13 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
     </Text>
   )
 
+  const wait = waitOf(setup, auto)
   /** 設定 was put off: it is here when it is wanted after all. */
   const hiddenCard = () =>
-    isHere && setup.isHidden && (setup.phase === 'ready' || setup.phase === 'removed')
+    isHere && setup.isHidden && (setup.phase === 'ready' || setup.phase === 'removed' || setup.error === 'notReady')
       ? setting(
           'setup:hidden',
-          setup.upgrade ? t('ask.update', { to: setup.upgrade.to }) : t('ask.setup'),
+          wait ? wait.title : setup.upgrade ? t('ask.update', { to: setup.upgrade.to }) : t('ask.setup'),
           <Button key="setup:show" label={t('settings.show')} onPress={() => changeCard($, v => ({ ...v, isHidden: false }))} />,
         )
       : null

@@ -440,7 +440,8 @@ export async function placesOf($: EngineInterface): Promise<Places | SetupError>
 // ── A release whose files GitHub does not have yet (T-206) ──
 //
 // main may name a version before its release is out. That is no failure: it is asked again every 10 minutes, 18 times in
-// all (about 3 hours), and then no more by itself. Kept for every window and every later start, by the version.
+// all (about 3 hours). Then it is given up on: the automatic update looks once a day, and without it only a press does.
+// Kept for every window and every later start, each version by itself: two windows may run two of them.
 // Anything else that comes of asking ends the waiting (`trouble`): it is said, and spaced, as it is without one. The
 // count stays, so that files found missing again go on from it.
 
@@ -449,12 +450,56 @@ const NOT_READY_MS = 10 * 60_000
 /** A poll's worth: one due in 10 minutes is not left for the round after it. */
 const NOT_READY_SLACK_MS = 30_000
 const MAX_NOT_READY = 18
+/** How long after that the automatic update looks again. */
+const GIVEN_UP_MS = 24 * 60 * 60_000
+/** How long the card says that a press has just looked. */
+const ASKED_MS = 60_000
+/** How many other versions are kept beside the last one asked for. */
+const MAX_OTHERS = 4
+/** What asking may come to, but for the files not being there. */
+const TROUBLES = ['offline', 'blocked', 'download', 'checksum'] as const
 type NotReady = { version: string; checks: number; nextAt: number; trouble?: SetupError }
+/** As the store has it: the last version asked for, and the others. */
+type KeptNotReady = NotReady & { others?: NotReady[] }
+
+/**
+ * What the store did not take, by version: it holds for this window, in place of what the store had then (`over`), for
+ * as long as the store still has that. Without it GitHub would be asked at every poll.
+ */
+const unsaved = new Map<string, { one: NotReady | null; over: string }>()
+
+/** All that the store has, the last one asked for first; what makes no sense in it is left out. */
+async function keptNotReady($: EngineInterface): Promise<NotReady[]> {
+  const kept = (await $.store.get(NOT_READY_KEY).catch(() => null)) as KeptNotReady | null | undefined
+  if (!kept || typeof kept !== 'object') return []
+  const { others, ...last } = kept
+
+  return [last, ...(Array.isArray(others) ? others : [])].flatMap(one => {
+    if (typeof one?.version !== 'string' || !Number.isInteger(one.checks) || one.checks < 0 || typeof one.nextAt !== 'number') return []
+    const { version, checks, nextAt, trouble } = one
+
+    // A word this version does not know is told as any download that did not finish.
+    return [{ version, checks, nextAt, ...(trouble ? { trouble: TROUBLES.find(known => known === trouble) ?? 'download' } : {}) }]
+  })
+}
+
+const asKept = (one: NotReady | null | undefined) => JSON.stringify(one ?? null)
 
 export async function notReadyOf($: EngineInterface, version: string): Promise<NotReady | null> {
-  const one = (await $.store.get(NOT_READY_KEY).catch(() => null)) as NotReady | null | undefined
+  const one = (await keptNotReady($)).find(each => each.version === version) ?? null
+  const own = unsaved.get(version)
 
-  return one && one.version === version && typeof one.checks === 'number' && typeof one.nextAt === 'number' ? one : null
+  return own && own.over === asKept(one) ? own.one : one
+}
+
+/** Keeps `one` of `version`, or (null) nothing of it any more. */
+async function keepNotReady($: EngineInterface, version: string, one: NotReady | null) {
+  const others = (await keptNotReady($)).filter(each => each.version !== version)
+  const [last, ...more] = one ? [one, ...others] : others
+  await (last ? $.store.set(NOT_READY_KEY, more.length ? { ...last, others: more.slice(0, MAX_OTHERS) } : last) : $.store.delete(NOT_READY_KEY)).catch(() => undefined)
+  const now = (await keptNotReady($)).find(each => each.version === version)
+  if (asKept(now) === asKept(one)) unsaved.delete(version)
+  else unsaved.set(version, { one, over: asKept(now) })
 }
 
 const isGivenUp = (one: NotReady | null) => !!one && one.checks >= MAX_NOT_READY
@@ -462,27 +507,41 @@ const isGivenUp = (one: NotReady | null) => !!one && one.checks >= MAX_NOT_READY
 /** Whether `version`'s files were not there when it was last asked for. */
 export const isAwaited = (one: NotReady | null) => !!one && !one.trouble
 
-/** Whether the release is not to be asked for by itself now: it was a moment ago, or often enough. */
-export const isHeldBack = (one: NotReady | null, now: number) => !!one && isAwaited(one) && (isGivenUp(one) || now < one.nextAt - NOT_READY_SLACK_MS)
+const waitMs = (checks: number) => (checks >= MAX_NOT_READY ? GIVEN_UP_MS : NOT_READY_MS)
+
+/**
+ * Whether the release is not to be asked for by itself now: it was a moment ago, or often enough. `isByItself`: for the
+ * automatic update, which goes on once a day. A time further off than any that is set here (the clock was put back, say)
+ * is none: it is asked now, and the time set anew.
+ */
+export const isHeldBack = (one: NotReady | null, now: number, isByItself = false) => {
+  if (!one || !isAwaited(one)) return false
+  if (isGivenUp(one) && (!isByItself || one.nextAt <= 0)) return true
+
+  return now < one.nextAt - NOT_READY_SLACK_MS && one.nextAt - now <= waitMs(one.checks) + NOT_READY_SLACK_MS
+}
 
 /** One more time the release was asked for and was not there. */
 async function noteNotReady($: EngineInterface, version: string) {
   const checks = ((await notReadyOf($, version))?.checks ?? 0) + 1
-  await $.store.set(NOT_READY_KEY, { version, checks, nextAt: (await $.clock.now()) + NOT_READY_MS }).catch(() => undefined)
+  await keepNotReady($, version, { version, checks, nextAt: (await $.clock.now()) + waitMs(checks) })
+}
+
+/** Given up on with no word of when to look again: a day from now. */
+export async function spaceNotReady($: EngineInterface, one: NotReady | null) {
+  if (one && isAwaited(one) && isGivenUp(one) && one.nextAt <= 0) await keepNotReady($, one.version, { ...one, nextAt: (await $.clock.now()) + GIVEN_UP_MS })
 }
 
 /** Asking for `version` came to something else than its files not being there: it is not waited for any more. */
 async function endWaiting($: EngineInterface, version: string, trouble: SetupError) {
   const one = await notReadyOf($, version)
-  if (one) await $.store.set(NOT_READY_KEY, { ...one, trouble }).catch(() => undefined)
+  if (one) await keepNotReady($, version, { ...one, trouble })
 }
 
-async function forgetNotReady($: EngineInterface) {
-  await $.store.delete(NOT_READY_KEY).catch(() => undefined)
-}
+const forgetNotReady = ($: EngineInterface, version: string) => keepNotReady($, version, null)
 
 /** What a card says of it: `version`'s files are not there (yet). */
-async function notReadyFacts($: EngineInterface, version: string) {
+async function notReadyFacts($: EngineInterface, version: string): Promise<NonNullable<Setup['notReady']>> {
   return { version, isGivenUp: isGivenUp(await notReadyOf($, version)) }
 }
 
@@ -491,15 +550,19 @@ async function notReadyCard($: EngineInterface, project: string, version: string
   return { ...NO_SETUP, phase: 'failed', project, error: 'notReady', notReady: await notReadyFacts($, version), ...(upgrade ? { upgrade } : {}) }
 }
 
+/** A card the person put off stays so, whatever it comes to say. */
+const putOff = (s: Setup): Pick<Setup, 'isHidden'> => (s.isHidden ? { isHidden: true } : {})
+const isSameWait = (a: Setup['notReady'], b: Setup['notReady']) => a?.version === b?.version && a?.isGivenUp === b?.isGivenUp
+
 /** Has the card of an offered update say instead that its files are not there yet (the automatic update's look). */
 export async function showNotReady($: EngineInterface, project: string, upgrade: { from: string; to: string }) {
   const card = await notReadyCard($, project, upgrade.to, upgrade)
-  await changeCard($, s => (s.project !== project || !(s.phase === 'ready' || s.error === 'notReady') || (s.error === 'notReady' && s.notReady?.isGivenUp === card.notReady?.isGivenUp) ? s : card))
+  await changeCard($, s => (s.project !== project || !(s.phase === 'ready' || s.error === 'notReady') || (s.error === 'notReady' && isSameWait(s.notReady, card.notReady)) ? s : { ...card, ...putOff(s) }))
 }
 
-/** The files are there: a card that waited for them offers the update again. */
-export async function endNotReady($: EngineInterface, project: string) {
-  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: s.upgrade } : s))
+/** The files are there: a card that waited for them offers the update again, to `to` where the mod is another version by now. */
+export async function endNotReady($: EngineInterface, project: string, to?: string) {
+  await changeCard($, s => (s.project === project && s.error === 'notReady' && s.upgrade ? { ...NO_SETUP, phase: 'ready', project, upgrade: to ? { ...s.upgrade, to } : s.upgrade, ...putOff(s) } : s))
 }
 
 const releaseUrl = (version: string) => `https://github.com/${REPO}/releases/download/v${version}`
@@ -519,8 +582,10 @@ async function askRelease($: EngineInterface, places: Places): Promise<SetupErro
   return code === '404' ? 'notReady' : /^(200|30[12378])$/.test(code) ? null : 'download'
 }
 
-/** A card that waited says what stands in the way now instead. */
+/** A card that waited says what stands in the way now instead; one that was put off offers the update again, and stays put off. */
 async function showTrouble($: EngineInterface, project: string, trouble: SetupError) {
+  const isPutOff = await read($, setup).then(s => !!s.isHidden && !!s.upgrade)
+  if (isPutOff) return endNotReady($, project)
   await changeCard($, s => (s.project === project && s.error === 'notReady' ? { ...s, error: trouble, notReady: undefined } : s))
 }
 
@@ -530,9 +595,9 @@ async function askAgain($: EngineInterface, project: string) {
   if (typeof places === 'string') return
   const trouble = await askRelease($, places)
   if (!trouble) {
-    await forgetNotReady($)
+    await forgetNotReady($, places.version)
 
-    return endNotReady($, project)
+    return endNotReady($, project, places.version)
   }
   if (trouble !== 'notReady') {
     await endWaiting($, places.version, trouble)
@@ -540,16 +605,33 @@ async function askAgain($: EngineInterface, project: string) {
     return showTrouble($, project, trouble)
   }
   await noteNotReady($, places.version)
-  const notReady = await notReadyFacts($, places.version)
-  await changeCard($, s => (s.project !== project || s.error !== 'notReady' ? s : { ...s, notReady }))
+  await followWait($, project, places.version)
 }
 
-/** 再檢查一次, on a card that was given up on: one look, by the press. */
+/** A card that waits says how it stands by now, whichever window asked last, and of the version the mod is by now. */
+async function followWait($: EngineInterface, project: string, version: string) {
+  const notReady = await notReadyFacts($, version)
+  await changeCard($, s => (s.project !== project || s.error !== 'notReady' || isSameWait(s.notReady, notReady) ? s : { ...s, notReady, ...(s.upgrade ? { upgrade: { ...s.upgrade, to: version } } : {}) }))
+}
+
+/** When a press last looked, on a card that still waits; null takes it off. */
+const markAsked = ($: EngineInterface, project: string, askedAt: number | null) =>
+  changeCard($, s => {
+    if (s.project !== project || !s.notReady || (askedAt ?? undefined) === s.notReady.askedAt) return s
+    const { askedAt: _, ...notReady } = s.notReady
+
+    return { ...s, notReady: askedAt === null ? notReady : { ...notReady, askedAt } }
+  })
+
+/** 再檢查一次, on a card that was given up on, and 重試 on a removal that found no files: one look, by the press, and the card says that it was made. */
 export async function checkRelease($: EngineInterface, projectPath: string, projectKey: string) {
   const card = await read($, setup)
-  if (card.project !== projectKey || card.error !== 'notReady') return
-  if (!card.upgrade) return checkSetup($, projectPath, projectKey, true)
-  await askAgain($, projectKey)
+  if (card.project !== projectKey || (card.error !== 'notReady' && card.error !== 'notReadyRemove')) return
+  await markAsked($, projectKey, null)
+  if (card.error === 'notReadyRemove') await removeSetup($, projectPath, projectKey)
+  else if (!card.upgrade) await checkSetup($, projectPath, projectKey, true)
+  else await askAgain($, projectKey)
+  await markAsked($, projectKey, await $.clock.now())
 }
 
 let isAsking = false
@@ -560,19 +642,30 @@ let isAsking = false
  */
 export async function notReadyRound($: EngineInterface, isByItself: () => Promise<boolean>) {
   const card = await read($, setup)
-  if (isAsking || card.phase !== 'failed' || card.error !== 'notReady') return
+  if (isAsking || card.phase !== 'failed' || !card.notReady) return
   const self = await read($, me)
   const version = await modVersion($)
   if (!self || self.projectKey !== card.project || !version) return
+  const now = await $.clock.now()
+  const { askedAt } = card.notReady
+  if (askedAt !== undefined && Math.abs(now - askedAt) >= ASKED_MS) await markAsked($, card.project, null)
+  // A removal is made again by a press alone.
+  if (card.error !== 'notReady') return
   const one = await notReadyOf($, version)
+  // A first setup is not the automatic update's: it waits for the person's list and press.
+  const isLeft = !!card.upgrade && (await isByItself())
   // Another window, or a download, found something else meanwhile: nothing is asked for from here.
-  if (one?.trouble) return card.upgrade && (await isByItself()) ? endNotReady($, card.project) : showTrouble($, card.project, one.trouble)
-  if (isHeldBack(one, await $.clock.now())) return
+  if (one?.trouble) return isLeft ? endNotReady($, card.project, version) : showTrouble($, card.project, one.trouble)
+  // The mod is another version by now, which was not asked for yet: the automatic update does that next.
+  if (isLeft && !one && card.notReady.version !== version) return endNotReady($, card.project, version)
+  await followWait($, card.project, version)
+  // A first setup that was put off is not got ready behind the person's back.
+  if (isLeft || isHeldBack(one, now) || (card.isHidden && !card.upgrade)) return
   isAsking = true
   try {
     // A first setup: as when it was first looked at, which lists its changes once the program is here.
     if (!card.upgrade) return await checkSetup($, self.projectPath, card.project, true)
-    if (!(await isByItself())) await askAgain($, card.project)
+    await askAgain($, card.project)
   } finally {
     isAsking = false
   }
@@ -606,7 +699,7 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
   // The installed program (init copied it from a download of its own) is taken when it matches; else ours.
   if ((await $.fs.exists(places.installed)) && (await sha256Of($, places.installed).catch(() => '')) === expected) {
     await markChecked($, places.installed, expected)
-    await forgetNotReady($)
+    await forgetNotReady($, places.version)
 
     return places.installed
   }
@@ -633,7 +726,7 @@ export async function programOf($: EngineInterface, places: Places, onDownload: 
     if (made?.exitCode !== 0) return ended('download')
   }
   await markChecked($, places.downloaded, expected)
-  await forgetNotReady($)
+  await forgetNotReady($, places.version)
 
   return places.downloaded
 }
