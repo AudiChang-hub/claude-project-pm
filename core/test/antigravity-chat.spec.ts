@@ -14,7 +14,7 @@ import { projectKey } from '../../hooks/sessions'
 import { BOARD_URI, antigravityApp } from '../src/antigravity/apps'
 import { McpSession } from '../src/mcp'
 import { projectRefOf } from '../src/project'
-import { loadProject } from '../src/store'
+import { loadProject, paths } from '../src/store'
 import { boardOf } from '../src/tools'
 import type { World } from './helpers'
 import { LANGS, git, hostWith, world } from './helpers'
@@ -182,6 +182,23 @@ for (const lang of LANGS)
       assert.equal(named(await call(chat(A), 'pm', { action: 'claim' })), projectKey(w.repo))
       // Another PM, and the question whether to change: the project is there, and shown.
       assert.equal(named(await call(chat(B), 'pm', { action: 'claim' })), projectKey(w.repo))
+    })
+
+    test('a claim that cannot be written, and a subagent\'s, say which board is theirs: never another project\'s (T-250)', async () => {
+      const call = await start()
+      const named = (out: Answer) => out._meta?.['project-pm/project']
+      await call(chat(A), 'pm', { action: 'claim' })
+      const other = join(w.root, 'acme-other')
+      mkdirSync(other)
+      git(other, 'init')
+      // No board yet in this folder: a subagent's claim, and one that cannot be written (the record's place is taken).
+      assert.equal(named(await call(subagent(SUB, A), 'pm', { action: 'claim' }, other)), '')
+      mkdirSync(paths(w.env).project(projectRefOf(other)), { recursive: true })
+      const failed = await call(chat(A), 'pm', { action: 'claim' }, other)
+      assert.equal(failed.isError, true, failed.content[0]!.text)
+      assert.equal(named(failed), '')
+      // A project with a board keeps it.
+      assert.equal(named(await call(subagent(SUB, A), 'pm', { action: 'claim' })), projectKey(w.repo))
     })
 
     test('the PM asked again says so, and nothing is written; only its own chat is told it is the PM (T-230)', async () => {
