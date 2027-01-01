@@ -228,14 +228,33 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
       const today = new Date(ctx.now()).toISOString().slice(0, 10)
       const isAsked = input.asked === true
       if (action === 'check' && !isAsked && choice.checkedOn === today) return say(ct('antigravity.updateNothing'))
+      // With automatic updates, a new version that is not installed yet leaves nothing noted: it is looked up again.
+      const forget = async () => {
+        if (choice.autoUpdate === true) await choose(ctx, { checkedOn: undefined })
+      }
       let latest: string
       try {
         latest = await latestVersion(get)
       } catch {
+        if (action === 'install') await forget()
+
         return say(ct('antigravity.updateOffline'), action === 'install')
       }
-      if (action === 'check') await choose(ctx, { checkedOn: today })
       const now = await versionInPlace()
+      const isAuto = choice.autoUpdate === true && !!now && isOlderVersion(now, latest) && major(now) === major(latest)
+      const note = () => choose(ctx, { checkedOn: today })
+      if (action === 'check' && !isAuto) await note()
+      const installNow = async () => {
+        try {
+          const done = await install(ctx, latest)
+          if (action === 'check') await note()
+
+          return done
+        } catch (err) {
+          if (now && major(now) === major(latest)) await forget()
+          throw err
+        }
+      }
       if (!now) throw new Stop(ct('antigravity.updateUnknown', { path: root }))
       if (!isOlderVersion(now, latest)) return say(ct('antigravity.updateCurrent', { version: now }))
       const isMajor = major(now) !== major(latest)
@@ -244,9 +263,9 @@ export function updateTool({ root, fetch: get = (url, init) => fetch(url, init),
         // What the person said yes to, and nothing newer that came out since.
         if (version !== latest) return say(ct('antigravity.updateOther', { version, latest, notes }), true)
 
-        return await install(ctx, latest)
+        return await installNow()
       }
-      if (choice.autoUpdate === true && !isMajor) return await install(ctx, latest)
+      if (isAuto) return await installNow()
       if (!isAsked && choice.skipVersion === latest) return say(ct('antigravity.updateNothing'))
 
       return say(ct(isMajor ? 'antigravity.updateAskMajor' : 'antigravity.updateAsk', { from: now, to: latest, notes }))

@@ -303,6 +303,30 @@ describe('the plugin\'s update', () => {
     }
   })
 
+  test('with automatic updates, one that failed is not today\'s look: it is looked up and told again (T-208)', async () => {
+    const broken: Fetch = async (url, init) => (url.endsWith(ASSET) ? new Response('', { status: 503 }) : get(url, init))
+    const tool = updateTool({ root, fetch: broken })
+    const ctx = () => w.ctx('antigravity-client:1')
+    for (const earlier of [false, true]) {
+      // `earlier`: looked up today already, then "from now on" and the install it asks for.
+      if (earlier) {
+        await update({ action: 'auto_off' })
+        w.advance(86_400_000)
+        await update({ action: 'check' })
+      }
+      await update({ action: 'auto_on' })
+      const out = await tool(ctx(), earlier ? { action: 'install', version: '1.15.0' } : { action: 'check' })
+      assert.equal(out.isError, true, out.text)
+      assert.match(await tool.news(ctx()), /plugin_update \(action: "check"\)/, String(earlier))
+      assert.equal((await tool(ctx(), { action: 'check' })).isError, true, String(earlier))
+      isUntouched()
+    }
+    assert.match((await update({ action: 'check' })).text, /from v1\.14\.0 to v1\.15\.0/)
+    asked = []
+    assert.match((await update({ action: 'check' })).text, /No update/)
+    assert.deepEqual(asked, [])
+  })
+
   test('the old folder cannot even go back: it is kept whole, and where is said', async () => {
     let n = 0
     const out = await update({ action: 'install', version: '1.15.0' }, async (from, to) => {
