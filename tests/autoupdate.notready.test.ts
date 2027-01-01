@@ -1326,3 +1326,38 @@ test('a removal that worked where no notice can be shown: the card itself tells 
   await removeSetup(a.$, PATH, KEY)
   expect([a.setup().phase, a.setup().notes]).toEqual(['removed', LEFT])
 })
+
+for (const what of ['session.info', 'uname', 'uname, with an exit code'] as const)
+  for (const flow of ALL)
+    test(`${flow}: a computer that does not say what it is (${what}) however often it is asked is not one without a version, and can be tried again`, async () => {
+      const { is, before, act, ends } = FLOWS[flow]
+      const { open } = computer('fine')
+      const a = open(is)
+      onLinux(a)
+      await before(a)
+      let isBroken = true
+      tap(a, (name, call, [argv]) => {
+        const isAsked = what === 'session.info' ? name === what : name === 'process.run' && /uname$/.test((argv as string[])[0]!)
+        if (!isBroken || !isAsked) return call()
+
+        return what === 'uname, with an exit code' ? Promise.resolve({ exitCode: 1, stdout: '', stderr: '' }) : Promise.reject(new Error('EAGAIN'))
+      })
+      await act(a)
+      const said = await a.surfaces()
+      expect([a.setup().error, said.card.includes(t('setup.error.platform')), said.buttons]).toEqual(['download', false, ['setup:retry']])
+      isBroken = false
+      await press(a, 'setup:retry')
+      if (a.setup().phase !== ends) await act(a)
+      expect(a.setup().phase).toBe(ends)
+    })
+
+test('a computer that says what it is, and that there is no program for, still says so', async () => {
+  for (const [platform, machine] of [['linux', 'riscv64'], ['freebsd', 'amd64']]) {
+    const { open } = computer('fine')
+    const a = open('none')
+    onLinux(a)
+    tap(a, async (name, call, [argv]) => (name === 'session.info' ? { platform, isHosted: false } : name === 'process.run' && /uname$/.test((argv as string[])[0]!) ? { exitCode: 0, stdout: machine, stderr: '' } : call()))
+    await a.look()
+    expect([a.setup().error, a.w.downloads]).toEqual(['platform', 0])
+  }
+})

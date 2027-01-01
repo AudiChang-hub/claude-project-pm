@@ -279,25 +279,29 @@ async function curlOf($: EngineInterface, platform: string | undefined): Promise
   return (await $.fs.exists('/usr/bin/curl')) ? '/usr/bin/curl' : null
 }
 
-/** Asks again what gave no answer: once is chance, and what comes of none (no version for this computer) has no button to try again. */
+/** Asks again what gave no answer: once is chance. Null where there is none the second time either. */
 async function askTwice<T>(ask: () => Promise<T>): Promise<T | null> {
   for (let nth = 0; nth < 2; nth++) {
     try {
       return await ask()
     } catch {
-      // A Claude Code without what is asked for throws here both times.
+      // Asked once more, or given up on.
     }
   }
 
   return null
 }
 
-/** This computer's processor, as uname names it (Windows: its program is x64, which ARM runs too). */
-async function machineOf($: EngineInterface, platform: string | undefined): Promise<string> {
+/** This computer's processor, as uname names it (Windows: its program is x64, which ARM runs too); null where uname does not say. */
+async function machineOf($: EngineInterface, platform: string | undefined): Promise<string | null> {
   if (platform === 'windows') return 'x86_64'
-  const ran = await askTwice(() => $.process.run(['/usr/bin/uname', '-m'], { timeoutMs: 10_000 }))
 
-  return ran?.exitCode === 0 ? ran.stdout.trim() : ''
+  return askTwice(async () => {
+    const { exitCode, stdout } = await $.process.run(['/usr/bin/uname', '-m'], { timeoutMs: 10_000 })
+    if (exitCode !== 0 || !stdout.trim()) throw new Error(`uname: exit code ${exitCode}`)
+
+    return stdout.trim()
+  })
 }
 
 /**
@@ -491,13 +495,15 @@ export async function downloadFolder($: EngineInterface): Promise<string> {
 
 export async function placesOf($: EngineInterface): Promise<Places | SetupError> {
   const version = await modVersion($)
-  // That cannot be read: no word of this computer, and it may be tried again.
+  // What cannot be told is no word of this computer, and may be tried again (T-251): the version, its system, its processor.
   if (!version) return 'download'
-  // A Claude Code without `$.session.info` (2.1.317) is then an unknown platform (the manual route) instead of a failed check.
   const info = await askTwice(() => $.session.info())
-  const platform = info?.platform
-  if (info?.isHosted) return 'platform'
-  const asset = assetFor(platform, await machineOf($, platform))
+  if (!info) return 'download'
+  const { platform } = info
+  if (info.isHosted) return 'platform'
+  const machine = await machineOf($, platform)
+  if (machine === null) return 'download'
+  const asset = assetFor(platform, machine)
   if (!asset) return 'platform'
   const ext = platform === 'windows' ? '.exe' : ''
 
