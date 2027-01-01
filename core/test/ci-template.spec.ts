@@ -264,5 +264,36 @@ for (const lang of LANGS) {
       assert.ok(low.summary.includes('acme-pad 1.0.0 (GHSA-acme)'), low.summary)
       failsWith(scan(1, report('3.1', '7.0')), said('ci.deps.failed'), said('ci.deps.fix'))
     })
+    // Each field of a problem stays in its place, the empty ones too (T-247).
+    const problems = (...list: { name?: string; version?: string; severity?: string; ids?: string[] }[]) =>
+      JSON.stringify({ results: [{ packages: list.map(({ name = 'acme-pad', version = '1.0.0', severity = '', ids = ['GHSA-acme'] }) => ({ package: { name, version }, groups: [{ ids, max_severity: severity }] })) }] })
+    const hit = (name: string, version: string, ids: string) => `::error title=${ct('ci.deps.step')}::${[name, version, ids].reduce((text, value) => text.replace('%s', value), ct('ci.deps.hit'))}`
+    const lower = (count: number, list: string) => ct('ci.deps.low').replace('%s', String(count)).replace('%s', list)
+
+    test('packages: a high risk with no version given is still high risk (T-247)', () => {
+      const out = scan(1, problems({ version: '', severity: '9.8' }))
+      failsWith(out, said('ci.deps.failed'))
+      assert.ok(out.stdout.includes(hit('acme-pad', '', 'GHSA-acme')), out.stdout)
+    })
+
+    test('packages: with no severity given, name, version and ids stay in their places (T-247)', () => {
+      const out = scan(1, problems({}))
+      passes(out)
+      assert.ok(out.summary.includes(lower(1, ' acme-pad 1.0.0 (GHSA-acme);')), out.summary)
+    })
+
+    test('packages: a separator or a line break inside a name or version moves nothing (T-247)', () => {
+      const out = scan(1, problems({ name: 'acme\u001fpad\tx', version: '1\u001f0\n0', severity: '9.8' }))
+      failsWith(out, said('ci.deps.failed'))
+      assert.ok(out.stdout.includes(hit('acme pad x', '1 0 0', 'GHSA-acme')), out.stdout)
+    })
+
+    test('packages: what is said of ordinary problems is word for word as it was (T-247)', () => {
+      const out = scan(1, problems({ severity: '9.8', ids: ['GHSA-a', 'CVE-b'] }, { name: '@acme/two words', version: '2.0.0', severity: '5.0' }, { name: 'acme-cup', severity: '3.1' }))
+      assert.equal(out.code, 1, out.all)
+      const note = lower(2, ' @acme/two words 2.0.0 (GHSA-acme); acme-cup 1.0.0 (GHSA-acme);')
+      assert.deepEqual(out.stdout.trimEnd().split('\n'), [hit('acme-pad', '1.0.0', 'GHSA-a, CVE-b'), note])
+      assert.equal(row(out), `| ${ct('ci.deps.step')} | ${ct('ci.fail')} | ${ct('ci.deps.failed')} | ${ct('ci.deps.why')} | ${ct('ci.deps.fix')} ${note} |`)
+    })
   })
 }

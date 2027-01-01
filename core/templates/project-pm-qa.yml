@@ -242,13 +242,14 @@ jobs:
           : > "$found"
           readable=no
           if [ "$code" -ne 128 ] && [ -s "$report" ]; then
-            # One line a problem: name, version, severity, ids. Exit 1 says something was found: the report must name it.
+            # One line a problem: name, version, severity, ids, set apart by \x1f: read runs empty fields between tabs
+            # together, and a high severity behind an empty version would be lost. Exit 1 says something was found: the report must name it.
             if node -e '
               const [file, code] = process.argv.slice(1)
               const { results } = JSON.parse(require("fs").readFileSync(file, "utf8"))
               if (!Array.isArray(results)) process.exit(1)
               const rows = results.flatMap(r => (r.packages || []).flatMap(p => (p.groups || []).map(g =>
-                [p.package.name, p.package.version, g.max_severity, (g.ids || []).join(", ")].map(v => String(v ?? "").replace(/\s/g, " ")).join("\t"))))
+                [p.package.name, p.package.version, g.max_severity, (g.ids || []).join(", ")].map(v => String(v ?? "").replace(/[\s\x00-\x1f]/g, " ")).join("\x1f"))))
               if (code === "1" && !rows.length) process.exit(1)
               process.stdout.write(rows.map(row => row + "\n").join(""))
             ' "$report" "$code" > "$found"; then
@@ -260,7 +261,7 @@ jobs:
           high=0
           low=""
           lows=0
-          while IFS=$'\t' read -r name version severity ids; do
+          while IFS=$'\x1f' read -r name version severity ids; do
             if awk -v s="$severity" 'BEGIN { exit !(s != "" && s + 0 >= 7) }'; then
               high=$((high + 1))
               echo "::error title=$STEP::$(printf "$HIT" "$name" "$version" "$ids")"
