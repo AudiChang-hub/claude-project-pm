@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, reportOf } from './sessions'
+import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf } from './sessions'
 import {
   BOARD_TOOL,
   CLAIM,
@@ -29,12 +29,14 @@ import {
   identify,
   isPmCall,
   isReporter,
+  isSelf,
   keptElsewhere,
   ledger,
   loadRound,
   noteKeyState,
   noticeProject,
   openBoard,
+  openProject,
   pause,
   reason,
   refresh,
@@ -326,6 +328,18 @@ async function claimAsked($: EngineInterface, e: Parameters<typeof promptAfter>[
   if (!asksToBePm(words) && !(isPmAlone(words) && (await isFirstWord($)))) return null
 
   return claimWords($, await claim($))
+}
+
+/** Whether the project's record says already what this claim or release of the pm tool asks for. */
+async function isWritten($: EngineInterface, input: Record<string, unknown>): Promise<boolean> {
+  const self = await read($, me)
+  if (!self) return false
+  const path = str(input.project)?.trim() || self.projectPath
+  const { project, blocked } = await openProject($, projectKey(path), projectName(path), projectPath(path))
+  if (blocked) return false
+  const isMine = !!project.pmId && isSelf(project.pmId, self)
+
+  return input.action === 'claim' ? isMine : !isMine
 }
 
 // ── Hooks ──
@@ -709,7 +723,15 @@ export const register: Register = (on, options) => {
     }
 
     return { result: await claimWords($, await claim($), true) }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    // A claim or release that failed here is not the core's to make: it would take over without asking (T-252). Where the
+    // write was made before the failure, the core only says so; the rest (a status, a hand-over) is the core's anyway.
+    if ((input.action !== 'claim' && input.action !== 'release') || str(input.handover_from)) return next(e)
+    if (await isWritten($, input).catch(() => false)) return next(e)
+
+    return { deny: t('claim.failed') }
+  })
   on('tool.call', { tool: LEDGER_TOOL }, async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     // The PM's agents read the ledger; changing it is the PM's.

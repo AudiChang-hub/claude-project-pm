@@ -46,16 +46,21 @@ export async function isFirstWord($: EngineInterface): Promise<boolean> {
 
 // ── Whom it is taken from, and whether it can be ──
 
-/** A chat's title as the app has it now (`ask`: its id, or `self`), or null where the app does not say. */
-async function titleOf($: EngineInterface, ask: string, id: string): Promise<string | null> {
+/** A chat as the app has it now (`ask`: its id, or `self`), or null where the app does not say. */
+async function chatOf($: EngineInterface, ask: string, id: string): Promise<{ title: string; label: unknown } | null> {
   try {
     const result = await $.mcp.call(MGMT, 'get_session', { session_id: ask })
     const one = result.isError ? null : (JSON.parse(textOf(result)) as Record<string, unknown>)
 
-    return one?.sessionId === id && typeof one.title === 'string' ? one.title : null
+    return one?.sessionId === id && typeof one.title === 'string' ? { title: one.title, label: one.label } : null
   } catch {
     return null
   }
+}
+
+/** A chat's title as the app has it now, or null. */
+async function titleOf($: EngineInterface, ask: string, id: string): Promise<string | null> {
+  return (await chatOf($, ask, id))?.title ?? null
 }
 
 /** Another chat's record, or null. */
@@ -105,6 +110,36 @@ const nameFor = (project: string) => `${project} · PM`
 /** How long the app may take to rename a chat: it may ask the person first. The claim never waits longer. */
 const RENAME_MS = 20_000
 
+/**
+ * Who gave a chat its name, read from the app's label: `"<name>" (title set by an agent), ...`, `(auto-generated title)`,
+ * nothing for the person's own, or `untitled, ...`. Only what follows the name is read: a name may hold any of these.
+ */
+function namedBy(label: unknown, title: string): 'person' | 'notPerson' | 'unknown' {
+  if (typeof label !== 'string') return 'unknown'
+  if (!title && label.startsWith('untitled, ')) return 'notPerson'
+  // The app shows the quotes of a name as single ones: where the name is not there as it is, the next quote closes it.
+  const end = label.startsWith(`"${title}"`) ? title.length + 1 : label.startsWith('"') ? label.indexOf('"', 1) : -1
+  if (end < 1) return 'unknown'
+  const rest = label.slice(end + 1)
+  if (/^ \((?:title set by an agent|auto-generated title)\), /.test(rest)) return 'notPerson'
+
+  return /^, (?:folder|worktree) /.test(rest) ? 'person' : 'unknown'
+}
+
+/**
+ * Whether this chat is in bypass mode, where the app renames a chat the person named without asking them (T-252); in any
+ * other mode it asks by itself. Yes too where this chat cannot be read.
+ */
+async function isBypass($: EngineInterface): Promise<boolean> {
+  try {
+    const result = await $.mcp.call(MGMT, 'get_session', { session_id: 'self' })
+
+    return result.isError === true || (JSON.parse(textOf(result)) as Record<string, unknown>).permissionMode === 'bypassPermissions'
+  } catch {
+    return true
+  }
+}
+
 /** Renames a chat and looks whether it took; false too where the app has not answered in time. */
 async function rename($: EngineInterface, ask: string, id: string, title: string, kept: () => Promise<unknown>): Promise<boolean> {
   const work = (async () => {
@@ -131,8 +166,12 @@ export async function namePm($: EngineInterface, self: Me): Promise<string> {
   const title = nameFor(self.projectName)
   const { id } = self
   if (!id) return t('claim.nameIt', { title })
-  const before = await titleOf($, 'self', id)
-  if (before === title) return ''
+  const chat = await chatOf($, 'self', id)
+  if (chat?.title === title) return ''
+  // A name the person gave is left as it is (T-252); so is one that may be theirs, where the app would not ask them.
+  const by = chat ? namedBy(chat.label, chat.title) : null
+  if (!chat || by === 'person' || (by === 'unknown' && (await isBypass($)))) return t('claim.notNamed', { title })
+  const before = chat.title
   const isNamed = await rename($, 'self', id, title, () => keepName($, title, { set: title, before }))
 
   return isNamed ? t('claim.named', { title }) : t('claim.notNamed', { title })
@@ -146,7 +185,8 @@ export async function unnamePm($: EngineInterface, id: string | null, project: s
   if (!id?.startsWith('local_')) return ''
   const ask = isMine ? 'self' : id
   const given = (isMine ? getMine() : await trackOf($, id))?.pmTitle
-  const now = await titleOf($, ask, id)
+  const chat = await chatOf($, ask, id)
+  const now = chat?.title ?? null
   const isGiven = now !== null && now === given?.set
   const isDone = () => (isMine && given ? changeMine($, one => ({ ...one, pmTitle: null })) : Promise.resolve())
   // One the mod started as the PM was given the name at its start, which no record says.
@@ -155,6 +195,14 @@ export async function unnamePm($: EngineInterface, id: string | null, project: s
 
     return ''
   }
+  // The person may have given it this very name themselves (T-252).
+  const by = namedBy(chat!.label, now)
+  if (by === 'person') {
+    await isDone()
+
+    return ''
+  }
+  if (by === 'unknown' && (await isBypass($))) return t('claim.keptName', { title: now })
   const title = isGiven && given?.before && given.before !== now ? given.before : project
   const isBack = await rename($, ask, id, title, () => (isMine ? keepName($, title, null) : Promise.resolve()))
 

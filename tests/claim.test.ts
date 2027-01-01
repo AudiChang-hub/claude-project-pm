@@ -45,6 +45,10 @@ type Want = {
   /** The app renames nothing. */
   isNameFixed?: boolean
   titles?: Record<string, string>
+  /** Who named each chat, as the app's label says it: 'user', 'tool', 'auto', 'untitled', or a wording of its own. None: no label, as before. */
+  sources?: Record<string, string>
+  /** This chat's permission mode: the app reports it for the calling session only. */
+  mode?: string
   said?: { role: string; text: string }[]
   self?: string
 }
@@ -55,6 +59,9 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   const files = new Map<string, string>()
   const titles: Record<string, string> = { local_me: '列表頁', local_old: '規劃週會', ...want.titles }
   const [asked, toasts, renames, writes, coreCalls, contexts, tools]: [string[], string[], string[], string[], string[], string[][], string[]] = [[], [], [], [], [], [], want.core ? ['pm'] : []]
+  const sources: Record<string, string> = { ...want.sources }
+  const coreTakes: string[] = []
+  const broken = { app: false, write: false, open: false, core: false }
   const panes: { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }[] = []
   const project = (pmId: string | null) => JSON.stringify({ key: projectKey(PROJECT), name: 'Acme Storefront', path: PROJECT, pmId, isDismissed: false, ledger: [], nextId: 1 })
   if (want.pm !== undefined) files.set(FILE, project(want.pm))
@@ -62,6 +69,15 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   files.set(`${DIR}/sessions/local_old.json`, track('local_old', { title: titles.local_old }))
   const state = { answer: want.answer ?? null, onAsk: () => {} }
   const clock = mock.clock(on, { now: NOW })
+  /** The app's label (its own code: quotes in a name are shown single, and nothing says so where the person named it). */
+  const labelOf = (id: string) => {
+    const by = sources[id]
+    if (by === undefined) return undefined
+    const said: Record<string, string> = { user: '', tool: ' (title set by an agent)', auto: ' (auto-generated title)' }
+    const name = by === 'untitled' ? 'untitled' : `"${titles[id]!.replace(/["\u201c\u201d]/g, "'")}"${said[by] ?? by}`
+
+    return `${name}, folder ${PROJECT}, last active 2026-10-17 (${id})`
+  }
   const text = (value: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text: value }], isError } })
 
   mock.env(on, { USERPROFILE: 'C:\\home' })
@@ -83,6 +99,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   })
   on('tool.list', () => ({ value: tools.map(name => ({ name: `mcp__project-pm__${name}`, description: name, mcp: true })) }))
   on('ui.open', ($, e) => {
+    if (broken.open) return { deny: 'no room' }
     if (!panes.some(pane => pane.id === e.id)) panes.push({ id: e.id, title: e.title ?? e.id, isShown: true, isFocused: false, isPlaced: true })
 
     return { value: { isPlaced: true } }
@@ -106,6 +123,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     return { value: found }
   })
   on('fs.write', ($, e) => {
+    if (broken.write && norm(e.path).includes('/projects/')) return { deny: 'disk full' }
     if (norm(e.path).includes('/projects/')) writes.push(norm(e.path))
     files.set(norm(e.path), e.text)
 
@@ -125,6 +143,7 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   on('mcp.call', ($, e) => {
     const args = (e.args ?? {}) as Record<string, string>
     if (e.server === 'project-pm') {
+      if (broken.core) return { deny: 'server gone' }
       if (!want.core) return text('not connected', true)
       coreCalls.push(`${e.tool} ${args.action}`)
       const now = JSON.parse(files.get(CORE_FILE) ?? files.get(FILE) ?? project(null))
@@ -137,11 +156,16 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     }
     if (want.isTerminal) return text('not connected', true)
     const id = args.session_id === 'self' ? self : args.session_id!
-    if (e.tool === 'get_session') return titles[id] === undefined ? text('no such session', true) : text(JSON.stringify({ sessionId: id, title: titles[id], cwd: want.cwd ?? PROJECT }))
+    if (e.tool === 'get_session') {
+      if (broken.app || titles[id] === undefined) return text('no such session', true)
+
+      return text(JSON.stringify({ sessionId: id, title: titles[id], label: labelOf(id), cwd: want.cwd ?? PROJECT, permissionMode: args.session_id === 'self' ? want.mode : undefined }))
+    }
     if (e.tool === 'set_session_title') {
       renames.push(`${args.session_id}: ${args.title}`)
       if (want.isNameFixed) return text('The user declined.', true)
       titles[id] = args.title!
+      if (sources[id] !== undefined) sources[id] = 'tool'
 
       return text('Renamed.')
     }
@@ -163,6 +187,12 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
     return { text: e.text } as never
   })
   on('prompt.compose', () => ({ sections: [] }))
+  // The core's own pm tool: what the mod passes on ends here.
+  on('tool.call', { tool: PM_TOOL }, ($, e) => {
+    coreTakes.push(String((e as unknown as { action?: string }).action))
+
+    return { result: 'core' } as never
+  })
 
   /** `work`, with the clock moved on: a file that does not read is looked at again after a wait. */
   const during = async <T>(work: Promise<T>): Promise<T> => {
@@ -178,6 +208,8 @@ function world($: Parameters<TestBody>[0], on: On, want: Want = {}) {
   return {
     files,
     titles,
+    broken,
+    coreTakes,
     asked,
     toasts,
     renames,
@@ -476,4 +508,100 @@ test('the board the claim opened stays closed once the person closed it', ZH, as
   await w.say('繼續')
   await w.clock.advance(6 * 60_000)
   expect(w.panes).toEqual([])
+})
+
+// ── A name the person gave (T-252) ──
+
+const LEFT = '這個對話的名稱沒有改成'
+const BYPASS = 'bypassPermissions'
+
+for (const [name, source, mode, title, isRenamed] of [
+  ['the person named it, in bypass mode', 'user', BYPASS, '我的總管', false],
+  ['the person named it, in the normal mode', 'user', 'default', '我的總管', false],
+  ['the person named it like an agent would', 'user', BYPASS, '週會 (title set by an agent)', false],
+  ['the person put quotes and a folder in the name', 'user', BYPASS, 'A" (title set by an agent), folder x', false],
+  ['a wording not known here, in bypass mode', ' (named by someone)', BYPASS, '列表頁', false],
+  ['a wording not known here, in the normal mode', ' (named by someone)', 'default', '列表頁', true],
+  ['no label at all, in bypass mode', undefined, BYPASS, '列表頁', false],
+  ['no label at all, in the normal mode', undefined, 'default', '列表頁', true],
+  ['an agent named it', 'tool', BYPASS, '列表頁', true],
+  ['an agent named it, with quotes and a folder in the name', 'tool', BYPASS, 'A", folder x', true],
+  ['the app named it', 'auto', BYPASS, '列表頁', true],
+  ['it has no name yet', 'untitled', BYPASS, '', true],
+] as const)
+  test(`a claim and the name: ${name}`, ZH, async ($, on) => {
+    const w = world($, on, { pm: null, mode, titles: { local_me: title }, sources: source === undefined ? {} : { local_me: source } })
+    await w.start()
+    const said = await w.pm()
+    expect(w.pmOf()).toBe('local_me')
+    expect(w.asked).toEqual([])
+    expect(w.renames).toEqual(isRenamed ? [`self: ${TITLE}`] : [])
+    expect(w.titles.local_me).toBe(isRenamed ? TITLE : title)
+    expect(said.split('# ')[0]).toContain(isRenamed ? `這個對話已改名為「${TITLE}」` : LEFT)
+  })
+
+test('a claim while the app does not say who named the chat renames nothing', ZH, async ($, on) => {
+  const w = world($, on, { pm: null, mode: 'default', sources: { local_me: 'tool' } })
+  await w.start()
+  w.broken.app = true
+  expect(await w.pm()).toContain(LEFT)
+  expect(w.pmOf()).toBe('local_me')
+  expect(w.renames).toEqual([])
+})
+
+for (const [name, source, mode, isBack] of [
+  ['the person gave it the PM name', 'user', BYPASS, false],
+  ['the person gave it the PM name, normal mode', 'user', 'default', false],
+  ['who named it cannot be told, in bypass mode', undefined, BYPASS, false],
+  ['who named it cannot be told, in the normal mode', undefined, 'default', true],
+  ['an agent gave it the PM name', 'tool', BYPASS, true],
+] as const) {
+  const sources: Record<string, string> = source === undefined ? {} : { local_me: source, local_old: source }
+
+  test(`stepping down: ${name}`, ZH, async ($, on) => {
+    const w = world($, on, { pm: 'local_me', mode, sources, titles: { local_me: TITLE } })
+    await w.start()
+    await w.pm('off')
+    expect(w.titles.local_me).toBe(isBack ? 'Acme Storefront' : TITLE)
+    expect(w.renames.length).toBe(isBack ? 1 : 0)
+  })
+
+  test(`a chat that is replaced: ${name}`, ZH, async ($, on) => {
+    const w = world($, on, { pm: 'local_old', answer: YES['zh-TW'], mode, sources, titles: { local_old: TITLE } })
+    await w.start()
+    await w.pm()
+    expect(w.titles.local_old).toBe(isBack ? 'Acme Storefront' : TITLE)
+  })
+}
+
+// ── The core's pm tool when the mod's own way fails (T-252) ──
+
+const FAILED = '什麼都沒有改'
+
+test('a claim by the tool that fails is refused: the core does not take over unasked', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: null })
+  await w.start()
+  w.broken.core = true
+  w.broken.write = true
+  const made = (await $.tool.call({ tool: PM_TOOL, action: 'claim' } as never)) as { deny?: string }
+  expect(made.deny).toContain(FAILED)
+  expect(made.deny).not.toMatch(CODES)
+  expect(w.coreTakes).toEqual([])
+  expect(w.pmOf()).toBe(null)
+})
+
+test('a claim by the tool that fails after the chat is the PM is not said to have changed nothing', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: null })
+  await w.start()
+  w.broken.open = true
+  expect(await w.tool()).toBe('core')
+  expect(w.pmOf()).toBe('local_me')
+})
+
+test('what the core does itself still reaches it: status, and a hand-over', ZH, async ($, on) => {
+  const w = world($, on, { core: true, pm: 'local_old' })
+  await w.start()
+  await w.tool({ action: 'status' })
+  await w.tool({ handover_from: 'local_old' })
+  expect(w.coreTakes).toEqual(['status', 'claim'])
 })
