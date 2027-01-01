@@ -1254,3 +1254,75 @@ test('on, a program that could not be read once is updated to at the next try, w
   await pass(25 * HOUR, [a], 5 * MINUTE)
   expect([a.w.updates, a.w.downloads, a.setup().phase]).toEqual([1, 1, 'done'])
 })
+
+// What fails is any call of the engine, and then the next write or two of its state: how the card is told that it failed.
+for (const flow of ALL)
+  for (const more of [1, 2])
+    test(`${flow}: whichever call fails, and then the ${more === 1 ? 'next write' : 'next two writes'} of the card too, it does not stay as if it went on`, async () => {
+      const { is, before, act, ends } = FLOWS[flow]
+      for (let nth = 0, isOver = false; !isOver; nth++) {
+        const { open } = computer('fine')
+        const a = open(is)
+        await before(a)
+        const rest = a.setup().phase
+        let count = 0
+        let failed = ''
+        let left = more
+        tap(a, (name, call, [atom]) => {
+          if (!failed && count++ === nth) failed = name
+          else if (!failed || left < 1 || name !== 'state.set' || (atom as { key: string }).key !== 'setup') return call()
+          else left--
+
+          return Promise.reject(new Error('EIO'))
+        })
+        await act(a).catch(() => undefined)
+        isOver = !failed
+        expect([nth, failed, [rest, 'failed', ends].includes(a.setup().phase)]).toEqual([nth, failed, true])
+      }
+    })
+
+const LEFT = ['Acme: SKILL.md was kept, for you changed it', 'Acme: delete it yourself when you do not need it']
+test('a removal that worked, and whatever small step after it fails: what was not put back, and what to do about it, is still told', async () => {
+  let fails = 0
+  for (let nth = 0, isOver = false; !isOver; nth++) {
+    const { open } = computer('fine')
+    const a = open('current')
+    await a.look()
+    let isRemoved = false
+    let count = 0
+    let failed = ''
+    tap(a, async (name, call, [argv]) => {
+      if (isRemoved && !failed && count++ === nth) {
+        failed = name
+        throw new Error('EIO')
+      }
+      if (name !== 'process.run' || (argv as string[])[1] !== 'uninstall') return call()
+      await call()
+      isRemoved = true
+
+      return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: LEFT, failed: [] }), stderr: '' }
+    })
+    await removeSetup(a.$, PATH, KEY)
+    isRemoved = false
+    isOver = !failed
+    if (failed) fails++
+    const { settings } = await a.surfaces()
+    expect([nth, failed, a.setup().phase, LEFT.map(line => settings.words().includes(line))]).toEqual([nth, failed, 'removed', [true, true]])
+  }
+  expect(fails).toBeGreaterThan(5)
+})
+
+test('a removal that worked where no notice can be shown: the card itself tells what was not put back', async () => {
+  const { open } = computer('fine')
+  const a = open('current')
+  await a.look()
+  tap(a, async (name, call, [first]) => {
+    if (name.startsWith('state.') && (first as { key: string }).key === 'notice') throw new Error('EIO')
+    if (name !== 'process.run' || (first as string[])[1] !== 'uninstall') return call()
+    await call()
+
+    return { exitCode: 0, stdout: JSON.stringify({ undone: 6, notes: LEFT, failed: [] }), stderr: '' }
+  })
+  await removeSetup(a.$, PATH, KEY)
+  expect([a.setup().phase, a.setup().notes]).toEqual(['removed', LEFT])
+})

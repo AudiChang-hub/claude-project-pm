@@ -926,12 +926,22 @@ async function begin($: EngineInterface, projectKey: string, start: (s: Setup) =
 }
 type Begun = Awaited<ReturnType<typeof begin>>
 
-/** Goes through the steps of what `begin` put on the card. What fails there and no step foresees (the disk or the engine gives no answer, say) ends it too: the card never stays as if it went on (T-206). */
+/** How often the card is told how it ended, where the telling fails too. */
+const END_TRIES = 3
+
+/** Goes through the steps of what `begin` put on the card. What fails there and no step foresees (the disk or the engine gives no answer, say) ends it too: the card never stays as if it went on (T-206), not even where saying so fails at first (T-251). */
 async function seeThrough($: EngineInterface, { stop, at }: Begun, steps: () => Promise<void>) {
   try {
     await steps()
   } catch (error) {
-    await (at.finish ? at.finish() : stop(at.error, at.failed))
+    for (let nth = 0; nth < END_TRIES; nth++) {
+      try {
+        await (at.finish ? at.finish() : stop(at.error, at.failed))
+        break
+      } catch {
+        // Tried again.
+      }
+    }
     $.ui.log(`project-pm: setup: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -1312,8 +1322,16 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
   // The core's notes say why something was not undone and what to do, or what else there is to know (T-126).
   const notes = texts(out?.notes)
   if (!out || left.length) return stop('remove', notes.length ? notes : left)
-  // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167).
-  const finish = () => mine(() => removedCard(projectKey))
+  // Not set up any more. Nothing is got ready, or downloaded, before the person presses 設定 (T-167). What the core said
+  // of it is told whatever comes in between (T-251): on the card itself where the notice cannot be shown.
+  const finish = async () => {
+    if (!(await isMine())) return
+    const isSaid = await say($, 'setup', 'good', notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed')).then(
+      () => true,
+      () => false,
+    )
+    await mine(() => ({ ...removedCard(projectKey), notes: isSaid ? [] : notes }))
+  }
   at.finish = finish
   await markWasSetUp($, projectKey)
   await forgetAuto($, projectKey)
@@ -1324,8 +1342,6 @@ async function removeSteps($: EngineInterface, projectPath: string, projectKey: 
     await $.store.set(PROGRAM_LEFT_KEY, true).catch(() => undefined)
     notes.push(t('setup.programLater', { folder: folder.replace(/\//g, '\\') }))
   }
-  if (!(await isMine())) return
-  await say($, 'setup', 'good', notes.length ? [t('setup.removedBut'), ...notes].join('\n') : t('setup.removed'))
   await finish()
 }
 
