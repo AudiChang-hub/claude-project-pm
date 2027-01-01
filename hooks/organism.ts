@@ -945,12 +945,15 @@ export function overlapsOf(boxes: readonly LaidBox[]): string[] {
   const out: string[] = []
   for (let i = 0; i < boxes.length; i++)
     for (let j = i + 1; j < boxes.length; j++) {
-      const [a0, b0, a1, b1, wa, ta] = boxes[i]!
-      const [c0, d0, c1, d1, wb, tb] = boxes[j]!
+      // By index, not destructured: every pair is looked at, and taking a box apart is slow on the engine of Claude Code 2.1.358.
+      const a = boxes[i]!
+      const b = boxes[j]!
+      const ta = a[5]
+      const tb = b[5]
       if (!ta && !tb) continue
       const gx = ta && tb ? 3 : 1
       const gy = ta && tb ? 2 : 1
-      if (a0 < c1 + gx && c0 < a1 + gx && b0 < d1 + gy && d0 < b1 + gy) out.push(`${wa} × ${wb}`)
+      if (a[0] < b[2] + gx && b[0] < a[2] + gx && a[1] < b[3] + gy && b[1] < a[3] + gy) out.push(`${a[4]} × ${b[4]}`)
     }
 
   return out
@@ -1058,7 +1061,16 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     return `<text x="${n2(x)}" y="${n2(y)}" ${FONT} font-size="${size}" fill="${fill}"${op.bold ? ' font-weight="700"' : ''}${op.anchor ? ` text-anchor="${op.anchor}"` : ''} paint-order="stroke" stroke="${SPACE}" stroke-width="3" stroke-linejoin="round">${escapeText(words)}</text>`
   }
   const mark = (x0: number, y0: number, x1: number, y1: number, what: string) => boxes.push([x0, y0, x1, y1, what, false])
-  const hit = (b: readonly number[]) => boxes.some(([a0, b0, a1, b1, , isText]) => b[0]! < a1 + (isText ? 3 : 1) && a0 < b[2]! + (isText ? 3 : 1) && b[1]! < b1 + (isText ? 2 : 1) && b0 < b[3]! + (isText ? 2 : 1))
+  function hit(b: readonly number[]): boolean {
+    for (let i = 0; i < boxes.length; i++) {
+      const a = boxes[i]!
+      const gx = a[5] ? 3 : 1
+      const gy = a[5] ? 2 : 1
+      if (b[0]! < a[2] + gx && a[0] < b[2]! + gx && b[1]! < a[3] + gy && a[1] < b[3]! + gy) return true
+    }
+
+    return false
+  }
 
   // ── Where things go ──
   const panelA = isWide ? 188 : 0
@@ -1132,8 +1144,11 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     const each = everyNode.filter(n => nodes.includes(n))
     // Organs pushed apart where two would touch, and off the body.
     for (let pass = 0; pass < 40; pass++)
-      for (const p of each) {
-        for (const q of each) {
+      for (let i = 0; i < each.length; i++) {
+        // By index: for…of is slow on the engine of Claude Code 2.1.358, and this is looked at 40 times over.
+        const p = each[i]!
+        for (let j = 0; j < each.length; j++) {
+          const q = each[j]!
           if (p === q) continue
           const need = (p.art.wide ?? p.art.half) + (q.art.wide ?? q.art.half) + 10 + (p.items.length + q.items.length) * 6
           const dx = q.x - p.x
@@ -1232,7 +1247,12 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     for (const dy of [-6, 6, -12, 12]) more.push([x + half + 5, sideY + dy, 'start'], [x - half - 5, sideY + dy, 'end'])
     more.push([x, up - 8, 'middle'], [x, dn + 8, 'middle'])
     more.sort((p, q) => Math.abs(p[0] - x) + Math.abs(p[1] - y) - (Math.abs(q[0] - x) + Math.abs(q[1] - y)))
-    for (const [lx, ly, anchor] of [...cand, ...more]) {
+    const tries = cand.concat(more)
+    for (let i = 0; i < tries.length; i++) {
+      const one = tries[i]!
+      const lx = one[0]
+      const ly = one[1]
+      const anchor = one[2]
       const x0 = anchor === 'middle' ? lx - tw / 2 : anchor === 'end' ? lx - tw : lx
       const bx = [x0 - 1, ly - ASC * 11, x0 + tw + 1, ly + DESC * 11]
       if (bx[0]! < fx0 || bx[2]! > fx1 || bx[1]! < fy0 || bx[3]! > fy1 || hit(bx)) continue
