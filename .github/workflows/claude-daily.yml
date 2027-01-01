@@ -75,3 +75,7 @@ jobs:
     uses: ./.github/workflows/claude-version.yml
     with:
       version: ${{ matrix.version }}
+
+  # Every day, new version or not: an advisory can appear while nothing changes here (T-234).
+  packages:
+    uses: ./.github/workflows/packages.yml
