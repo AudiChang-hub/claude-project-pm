@@ -90,5 +90,39 @@ for (const lang of LANGS) {
       assert.match(words.stdout, /::error file=customers\.md,line=2,/)
       assert.ok(!/acme vip client|acme partner zeta/i.test(words.stdout + words.summary))
     })
+
+    test('packages: a broken lockfile is named and fails; a project with none is skipped (T-247)', { timeout: 600_000 }, () => {
+      const flow = parse(ciTemplate()) as { jobs: Record<string, Job> }
+      const step = Object.values(flow.jobs).flatMap(job => job.steps.map(s => ({ ...s, env: { ...job.env, ...s.env } }))).find(s => s.name === ct('ci.deps.step'))!
+      const scan = () => {
+        const temp = mkdtempSync(join(root, 'runner-'))
+        const summary = join(temp, 'summary.md')
+        writeFileSync(summary, '')
+        writeFileSync(join(temp, 'step.sh'), step.run!)
+        const out = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', join(temp, 'step.sh')], { cwd: repo, env: { ...process.env, ...step.env, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: temp }, encoding: 'utf8', timeout: 300_000 })
+
+        return { code: out.status, stdout: out.stdout + out.stderr, summary: readFileSync(summary, 'utf8') }
+      }
+      // A good list beside two broken ones: the good one is judged, the broken ones are named.
+      for (const dir of ['api', 'web app']) {
+        mkdirSync(join(repo, dir))
+        writeFileSync(join(repo, dir, 'package-lock.json'), '{oops')
+      }
+      git(repo, 'add', '-A')
+      git(repo, 'commit', '-q', '-m', 'Acme broken lists')
+      const mixed = scan()
+      assert.equal(mixed.code, 1, mixed.stdout)
+      assert.ok(mixed.stdout.includes('lodash'), mixed.stdout)
+      assert.ok(mixed.summary.includes(ct('ci.deps.broken').replace('%s', 'api/package-lock.json, web app/package-lock.json')), mixed.summary)
+      // The broken ones alone.
+      git(repo, 'rm', '-q', 'package-lock.json')
+      const broken = scan()
+      assert.equal(broken.code, 1, broken.stdout)
+      assert.ok(broken.summary.includes(ct('ci.deps.broken').replace('%s', 'api/package-lock.json, web app/package-lock.json')), broken.summary)
+      git(repo, 'rm', '-q', '-r', 'api', 'web app')
+      const none = scan()
+      assert.equal(none.code, 0, none.stdout)
+      assert.ok(none.summary.includes(`| ${ct('ci.skip')} | ${ct('ci.deps.none')} |`), none.summary)
+    })
   })
 }

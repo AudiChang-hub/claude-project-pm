@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -168,6 +168,132 @@ for (const lang of LANGS) {
       const unset = runStep(step(ct('ci.terms.step')), dir, { BLOCKED_TERMS: '' })
       assert.equal(unset.code, 0, unset.stderr)
       assert.ok(unset.summary.includes(`| ${ct('ci.skip')} | ${ct('ci.terms.none')} |`), unset.summary)
+    })
+
+    // Step 3, with programs in the places of curl, sha256sum and osv-scanner (T-247). What the scanner says on
+    // stderr is what osv-scanner 2.8.1 says: a list it cannot read does not show in its exit code.
+    const report = (...severities: string[]) => JSON.stringify({ results: severities.map(max_severity => ({ packages: [{ package: { name: 'acme-pad', version: '1.0.0' }, groups: [{ ids: ['GHSA-acme'], max_severity }] }] })) })
+    const CLEAN = '{"results":[]}'
+    const unread = (file: string) => `Error running javascript/packagelockjson extractor: @/${file}: could not extract: unexpected end of JSON input`
+    /** Runs the package step: the scanner prints `said`, then `log` on stderr (@ is the project's path), and ends with `code`. */
+    const scan = (code: number, said = '', log: string[] = [], { curl = '', sha256sum = 'exit 0', files = {} as Record<string, string>, untracked = {} as Record<string, string> } = {}) => {
+      rmSync(join(root, 'acme-shop'), { recursive: true, force: true })
+      const dir = project({ 'README.md': '# Acme\n', ...files })
+      for (const [file, text] of Object.entries(untracked)) {
+        mkdirSync(dirname(join(dir, file)), { recursive: true })
+        writeFileSync(join(dir, file), text)
+      }
+      const bin = mkdtempSync(join(root, 'bin-'))
+      const program = (name: string, script: string) => {
+        writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${script}\n`)
+        chmodSync(join(bin, name), 0o755)
+      }
+      writeFileSync(join(bin, 'said'), said)
+      writeFileSync(join(bin, 'log'), log.map(line => `${line}\n`).join(''))
+      writeFileSync(join(bin, 'scanner'), `#!/usr/bin/env bash\ncat "$FAKE/said"\nhere="$(pwd -P)"\nsed "s|@|\${here#/}|g" "$FAKE/log" >&2\nexit ${code}\n`)
+      program('curl', curl || 'while [ "$1" != -o ]; do shift; done\ncp "$FAKE/scanner" "$2"')
+      program('sha256sum', sha256sum)
+      const s = step(ct('ci.deps.step'))
+      // The stand-ins go first in PATH inside the shell: git's bash on Windows puts its own curl before what it is given.
+      const script = s.run!
+      s.run = `export FAKE="$(cd '${bin.replaceAll('\\', '/')}' && pwd)"\nPATH="$FAKE:$PATH"\n${script}`
+      const out = runStep(s, dir)
+      s.run = script
+
+      return { ...out, all: out.stdout + out.stderr }
+    }
+    const row = (out: { summary: string }) => out.summary.trim()
+    const failsWith = (out: ReturnType<typeof scan>, ...said: string[]) => {
+      assert.equal(out.code, 1, out.all + out.summary)
+      for (const one of said) assert.ok(row(out).includes(one), `${one}\n${out.summary}`)
+    }
+    const passes = (out: ReturnType<typeof scan>) => {
+      assert.equal(out.code, 0, out.all + out.summary)
+    }
+    const said = (key: Parameters<typeof ct>[0], value = '') => ct(key).replace('%s', value)
+
+    test('packages: a scanner that cannot be fetched or is not the one pinned says nothing was checked (T-247)', () => {
+      for (const how of [{ curl: 'exit 22' }, { sha256sum: 'exit 1' }]) failsWith(scan(0, CLEAN, [], how), said('ci.deps.download'), said('ci.deps.rerun'))
+    })
+
+    test('packages: a scanner that breaks off says so, with or without a report (T-247)', () => {
+      for (const [code, text] of [[139, ''], [2, CLEAN], [127, CLEAN], [130, CLEAN]] as const) failsWith(scan(code, text), said('ci.deps.stopped', String(code)), said('ci.deps.rerun'))
+    })
+
+    test('packages: no report, or one that cannot be read, says nothing was checked (T-247)', () => {
+      for (const text of ['', 'panic', '{}', '{"results":null}', '{"results":[']) failsWith(scan(0, text), said('ci.deps.unreadable'), said('ci.deps.rerun'))
+      failsWith(scan(1, CLEAN), said('ci.deps.unreadable'))
+    })
+
+    test('packages: a lockfile that cannot be read is named and fails, alone or beside good ones (T-247)', () => {
+      const files = { 'package-lock.json': '{}', 'web app/package-lock.json': '{', 'api/package-lock.json': '{' }
+      // Alone: the scanner ends with 128, as for a project with no list at all.
+      const alone = scan(128, '', [unread('web app/package-lock.json')], { files })
+      failsWith(alone, said('ci.deps.broken', 'web app/package-lock.json'), said('ci.deps.brokenFix'))
+      assert.ok(alone.stdout.includes(`::error file=web app/package-lock.json,title=${ct('ci.deps.step')}::${ct('ci.deps.brokenHit')}`), alone.stdout)
+      // Several of one kind come as indented lines, an error may run over more than one.
+      const several = scan(0, CLEAN, ['Error running javascript/pnpmlock extractor: ', '\t@/api/package-lock.json: could not extract: yaml: unmarshal errors:', '  line 1: cannot unmarshal', '\t@/web app/package-lock.json: could not extract: x'], { files })
+      failsWith(several, said('ci.deps.broken', 'api/package-lock.json, web app/package-lock.json'))
+      // A list another one asks for, which is not there.
+      failsWith(scan(128, '', ['openAndExtractFromFile("@/missing.txt"): open @/missing.txt: no such file or directory'], { files }), said('ci.deps.broken', 'missing.txt'))
+    })
+
+    test('packages: the lists that were read are still judged beside a broken one (T-247)', () => {
+      const files = { 'sub/package-lock.json': '{' }
+      const high = scan(1, report('9.8'), [unread('sub/package-lock.json')], { files })
+      failsWith(high, said('ci.deps.failed'), said('ci.deps.broken', 'sub/package-lock.json'), said('ci.deps.fix'), said('ci.deps.brokenFix'))
+      assert.ok(high.stdout.includes('acme-pad'), high.stdout)
+      failsWith(scan(1, report('3.1'), [unread('sub/package-lock.json')], { files }), said('ci.deps.broken', 'sub/package-lock.json'), 'acme-pad')
+    })
+
+    test('packages: no list, a list with no packages, or a broken file that is not the project\'s passes as before (T-247)', () => {
+      for (const out of [
+        scan(128, '', ['No package sources found, --help for usage information.']),
+        scan(128, '', ['Scanned @/package-lock.json file and found 0 packages'], { files: { 'package-lock.json': '{}' } }),
+        scan(128, '', [unread('node_modules/acme/pom.xml')], { untracked: { 'node_modules/acme/pom.xml': '<p' } }),
+      ]) {
+        passes(out)
+        assert.ok(out.summary.includes(`| ${ct('ci.skip')} | ${ct('ci.deps.none')} |`), out.summary)
+      }
+    })
+
+    test('packages: only CVSS 7 or more fails, as before (T-247)', () => {
+      passes(scan(0, CLEAN))
+      const low = scan(1, report('6.9'))
+      passes(low)
+      assert.ok(low.summary.includes('acme-pad 1.0.0 (GHSA-acme)'), low.summary)
+      failsWith(scan(1, report('3.1', '7.0')), said('ci.deps.failed'), said('ci.deps.fix'))
+    })
+    // Each field of a problem stays in its place, the empty ones too (T-247).
+    const problems = (...list: { name?: string; version?: string; severity?: string; ids?: string[] }[]) =>
+      JSON.stringify({ results: [{ packages: list.map(({ name = 'acme-pad', version = '1.0.0', severity = '', ids = ['GHSA-acme'] }) => ({ package: { name, version }, groups: [{ ids, max_severity: severity }] })) }] })
+    const hit = (name: string, version: string, ids: string) => `::error title=${ct('ci.deps.step')}::${[name, version, ids].reduce((text, value) => text.replace('%s', value), ct('ci.deps.hit'))}`
+    const lower = (count: number, list: string) => ct('ci.deps.low').replace('%s', String(count)).replace('%s', list)
+
+    test('packages: a high risk with no version given is still high risk (T-247)', () => {
+      const out = scan(1, problems({ version: '', severity: '9.8' }))
+      failsWith(out, said('ci.deps.failed'))
+      assert.ok(out.stdout.includes(hit('acme-pad', '', 'GHSA-acme')), out.stdout)
+    })
+
+    test('packages: with no severity given, name, version and ids stay in their places (T-247)', () => {
+      const out = scan(1, problems({}))
+      passes(out)
+      assert.ok(out.summary.includes(lower(1, ' acme-pad 1.0.0 (GHSA-acme);')), out.summary)
+    })
+
+    test('packages: a separator or a line break inside a name or version moves nothing (T-247)', () => {
+      const out = scan(1, problems({ name: 'acme\u001fpad\tx', version: '1\u001f0\n0', severity: '9.8' }))
+      failsWith(out, said('ci.deps.failed'))
+      assert.ok(out.stdout.includes(hit('acme pad x', '1 0 0', 'GHSA-acme')), out.stdout)
+    })
+
+    test('packages: what is said of ordinary problems is word for word as it was (T-247)', () => {
+      const out = scan(1, problems({ severity: '9.8', ids: ['GHSA-a', 'CVE-b'] }, { name: '@acme/two words', version: '2.0.0', severity: '5.0' }, { name: 'acme-cup', severity: '3.1' }))
+      assert.equal(out.code, 1, out.all)
+      const note = lower(2, ' @acme/two words 2.0.0 (GHSA-acme); acme-cup 1.0.0 (GHSA-acme);')
+      assert.deepEqual(out.stdout.trimEnd().split('\n'), [hit('acme-pad', '1.0.0', 'GHSA-a, CVE-b'), note])
+      assert.equal(row(out), `| ${ct('ci.deps.step')} | ${ct('ci.fail')} | ${ct('ci.deps.failed')} | ${ct('ci.deps.why')} | ${ct('ci.deps.fix')} ${note} |`)
     })
   })
 }
