@@ -51,7 +51,7 @@ It first shows what waits for you, then the work, and keeps itself up to date. W
 
 ## Updates
 
-When it takes the role, the PM is told of a new version and **asks before it updates**. It looks once a day; if GitHub cannot be reached, or automatic updates are on and the new version is not installed yet, it looks again each time it takes the role. You can also ask it to check at any time. Answer "update", "not now", or "update automatically from now on". Even then, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
+When it takes the role, the PM is told of a new version and **asks before it updates**. It looks once a day; if GitHub is unreachable, or automatic updates are on and the new version is not in yet (major ones aside), it looks again each time it takes the role. You can ask it to check any time. Answer "update", "not now", or "update automatically from now on". Still, a major new version is asked about first. "Turn off automatic updates" goes back to asking.
 
 An update replaces only the plugin's folder. If a step fails, the version you had stays. If you changed one of the plugin's own files, the update stops and tells you which.
 
