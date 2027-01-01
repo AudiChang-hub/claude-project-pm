@@ -8,7 +8,6 @@ import type { EngineInterface, On } from 'claude-code'
 import { isAutoUpdateOn, setAutoUpdate } from '../hooks/autoupdate'
 import { keyFile, projectKey } from '../hooks/sessions'
 import { sumsByHost } from '../hooks/setup'
-import { t } from '../hooks/messages'
 import { Sha256 } from '../hooks/sha256'
 
 const NOW = Date.parse('2026-10-17T12:00:00.000Z')
@@ -761,6 +760,13 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   // ── What the acceptance of T-257 found ──
 
+  const passing = isEn ? /^The new version is downloaded and checked, but .+ Once that is over, it is applied by itself, with nothing to press\.$/ : /^新版已下載並核對好，但是.+等它結束後就會自動更新，不用按任何東西。$/
+  const seenTo = isEn ? /Once that is seen to/ : /處理好之後/
+  const otherWindow = isEn ? /^Another window is setting up, updating or removing Project PM right now, so nothing was touched\.$/ : /^另一個視窗正在設定、更新或移除 Project PM，這次先不動任何東西。$/
+  const isOnCard = async (ui: Awaited<ReturnType<typeof paneOf>>, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
+  /** The core says that it cannot do it now, by what ends by itself. */
+  const isLater = (lines: string[], notes: string[]) => (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'update' ? JSON.stringify({ state: 'busy', lines, notes, isLocked: true }) : '' })
+
   for (const how of ['in another window', 'here']) {
     test(`T-257: off ${how} and on again in a later turn, it waits for that turn to end, as its card says`, true, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
@@ -774,7 +780,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
       await pass(clock, MINUTE)
       await turn(true)
       await pass(clock, 12 * MINUTE)
-      expect([updates(w), await isShown(ui, words.waiting)]).toEqual([0, true])
+      expect([updates(w), await isOnCard(ui, words.waiting)]).toEqual([0, true])
       w.sessions = [row('local_a')]
       await $.turn.complete(ended)
       await pass(clock, MINUTE)
@@ -785,12 +791,12 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   test('T-257: a push that holds the core up is no try and no news: every few minutes for an hour, then once an hour', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { option: true, core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: a push is running'], notes: ['Acme: wait for it'], isLocked: true }) : done(w)) })
+    const w = world(on, { option: true, core: isLater(['Acme: a push is running'], ['Acme: wait for it']) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 4 * MINUTE)
     expect(updates(w)).toBe(2)
-    expect([await isShown(ui, t('auto.passing')), await isShown(ui, 'Acme: a push is running'), await isShown(ui, 'Acme: wait for it'), await isShown(ui, t('auto.held')), w.toasts]).toEqual([true, true, true, false, []])
+    expect([await isOnCard(ui, passing), await isOnCard(ui, 'Acme: a push is running'), await isOnCard(ui, 'Acme: wait for it'), await isOnCard(ui, seenTo), w.toasts]).toEqual([true, true, true, false, []])
     await pass(clock, HOUR)
     const inFirstHour = updates(w)
     await pass(clock, 6 * HOUR)
@@ -804,11 +810,11 @@ for (const lang of ['zh-TW', 'en'] as const) {
 
   test('T-257: another window at the setup is waited for, and nobody is told to press or to see to it', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    const w = world(on, { option: true, core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: wait, then try again'], notes: [], isLocked: true }) : done(w)) })
+    const w = world(on, { option: true, core: isLater(['Acme: wait, then try again'], []) })
     await $.session.start(START)
     const ui = await paneOf($)
     await pass(clock, 2 * MINUTE)
-    expect([await isShown(ui, t('auto.passing')), await isShown(ui, t('auto.otherWindow')), await isShown(ui, 'Acme: wait, then try again'), await isShown(ui, t('auto.held'))]).toEqual([true, true, false, false])
+    expect([await isOnCard(ui, passing), await isOnCard(ui, otherWindow), await isOnCard(ui, 'Acme: wait, then try again'), await isOnCard(ui, seenTo)]).toEqual([true, true, false, false])
     await ui.unmount()
   })
 
@@ -1912,6 +1918,17 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, MINUTE)
     await ui.press({ key: 'setup:apply' })
     expect([verbs(w), await isShown(ui, 'Acme: another window is updating'), await isShown(ui, third.left), !!(await ui.find({ key: 'setup:retry' }))]).toEqual([[CHECK], true, true, true])
+    await ui.unmount()
+  })
+
+  asking('T-257: a push that holds the core up at a press: nothing is written, and the card says why and what to do', false, async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { core: argv => (argv[0] === 'update' ? said({ state: 'busy', lines: ['Acme: a push is running'], notes: ['Acme: press again after it'], isLocked: true }) : done(w)) })
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    await ui.press({ key: 'setup:apply' })
+    expect([verbs(w), await isShown(ui, 'Acme: a push is running'), await isShown(ui, 'Acme: press again after it'), !!(await ui.find({ key: 'setup:retry' }))]).toEqual([[CHECK], true, true, true])
     await ui.unmount()
   })
 
