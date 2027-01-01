@@ -133,7 +133,7 @@ for (const lang of LANGS)
       const old = await start()
       await old(undefined, 'pm', { action: 'claim' })
       await old(undefined, 'ledger', { action: 'add', text: 'Add the Acme coupon field' })
-      await (await start())(chat(A), 'pm', { action: 'claim' })
+      await (await start())(chat(A), 'pm', { action: 'claim', takeOver: true })
       for (let run = 0; run < 3; run++) {
         await (await start())(chat(A), 'ledger', { ...QA, qa: run % 2 ? 'fail' : 'pass' })
         assert.equal((await kept()).ledger[0]!.qa?.result, run % 2 ? 'fail' : 'pass')
@@ -171,9 +171,78 @@ for (const lang of LANGS)
       assert.deepEqual(await kept(), before)
       for (const meta of [chat(B), subagent(SUB, A)]) {
         const told = (await call(meta, 'pm', { action: 'status' })).content[0]!.text
-        assert.ok(!isMine.test(told) && told.includes(A), told)
+        assert.ok(!isMine.test(told) && told.includes(SAYS.other) && !told.includes(A), told)
       }
       assert.deepEqual(await kept(), before)
+    })
+
+    const SAYS = lang === 'en' ? { other: 'another Antigravity chat', claude: 'a chat in Claude Code', nothing: /Nothing was (changed|done)/ } : { other: '另一個 Antigravity 對話', claude: 'Claude Code 裡的一個對話', nothing: /什麼都(沒有改|沒做)/ }
+
+    test('who the PM is reads as plain words, never an id: status, claim, release and after a takeover (T-224)', async () => {
+      const call = await start()
+      await call(chat(A), 'pm', { action: 'claim' })
+      for (const args of [{ action: 'status' }, { action: 'claim' }, { action: 'release' }, { action: 'claim', takeOver: true }]) {
+        const told = (await call(chat(B), 'pm', args)).content[0]!.text
+        assert.ok(told.includes(SAYS.other) && !told.includes(A) && !told.includes(B), told)
+      }
+      const old = await call(chat(A), 'pm', { action: 'status' })
+      assert.ok(old.content[0]!.text.includes(SAYS.other) && !old.content[0]!.text.includes(B))
+      assert.equal((await kept()).pmId, `antigravity-client:${B}`)
+      const desk = new McpSession({ cwd: w.repo, env: { ...w.env, PROJECT_PM_LANG: lang, CLAUDE_CODE_SESSION_ID: 'acme-session-1' }, run: hostWith() })
+      await desk.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } })
+      await desk.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim' } } })
+      setLang(lang)
+      for (const args of [{ action: 'status' }, { action: 'claim' }, { action: 'claim', takeOver: true }]) {
+        const told = (await call(chat(A), 'pm', args)).content[0]!.text
+        assert.ok(told.includes(SAYS.claude) && !told.includes('acme-session-1') && !told.includes(A), told)
+      }
+    })
+
+    test('no Git yet, no Git at all and no folder named are questions, not errors; a folder that is not there is one (T-230)', async () => {
+      const call = await start()
+      const asked = async (answer: Answer) => {
+        assert.equal(answer.isError, false, answer.content[0]!.text)
+        assert.match(answer.content[0]!.text, SAYS.nothing)
+      }
+      for (const [name, args] of [['pm', { action: 'claim' }], ['board', {}], ['ledger', { action: 'add', text: 'Acme' }]] as const) {
+        await asked(await call(chat(A), name, args, w.home))
+        await asked(await call(chat(A), name, args, ''))
+      }
+      const gone = await call(chat(A), 'pm', { action: 'claim' }, join(w.root, 'acme-not-there'))
+      assert.equal(gone.isError, true)
+      const session = new McpSession({ cwd: w.home, env: { ...w.env, PROJECT_PM_LANG: lang }, run: async () => null, app: 'antigravity' }, antigravityApp())
+      await asked((await session.handle({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'pm', arguments: { action: 'claim', project: w.repo } } }))!.result as Answer)
+    })
+
+    test('one claim call is enough: another PM stays until the claim says takeOver: true (T-230)', async () => {
+      const call = await start()
+      // No PM: takeOver changes nothing about it, the chat just takes the role.
+      await call(chat(A), 'pm', { action: 'claim', takeOver: true })
+      assert.equal((await kept()).pmId, `antigravity-client:${A}`)
+      const before = await kept()
+      for (const takeOver of [undefined, false, 'true', 1, null]) {
+        const told = await call(chat(B), 'pm', { action: 'claim', takeOver })
+        assert.equal(told.isError, false, told.content[0]!.text)
+        assert.match(told.content[0]!.text, /takeOver: true/)
+        assert.match(told.content[0]!.text, SAYS.nothing)
+        assert.deepEqual(await kept(), before, String(takeOver))
+      }
+      const sub = await call(subagent(SUB, A), 'pm', { action: 'claim', takeOver: true })
+      assert.equal(sub.isError, true)
+      assert.deepEqual(await kept(), before)
+      await call(chat(B), 'pm', { action: 'claim', takeOver: true })
+      assert.equal((await kept()).pmId, `antigravity-client:${B}`)
+    })
+
+    test('two chats claim at the same moment: one wins and the other is told, through one process or two (T-230)', async () => {
+      for (const [one, two] of [[await start(), null], [await start(), await start()]] as const) {
+        const answers = await Promise.all([one(chat(A), 'pm', { action: 'claim' }), (two ?? one)(chat(B), 'pm', { action: 'claim' })])
+        const { pmId } = await kept()
+        const winner = pmId!.endsWith(A) ? 0 : 1
+        assert.match(answers[1 - winner]!.content[0]!.text, /takeOver: true/)
+        assert.doesNotMatch(answers[winner]!.content[0]!.text, /takeOver: true/)
+        await one(chat(winner ? B : A), 'pm', { action: 'release' })
+      }
     })
 
     test('outside Git: the words for the user name no command (T-230)', async () => {
@@ -234,4 +303,12 @@ test('a client that is not the plugin: what it says of a chat changes nothing', 
   } finally {
     w.done()
   }
+})
+
+test('takeOver is the plugin\'s alone: Claude Code\'s server has no such field (T-230)', async () => {
+  const named = async (session: McpSession) => {
+    const { tools } = (await session.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))!.result as { tools: { name: string; inputSchema: { properties: Record<string, { type: string }> } }[] }
+    return tools.find(tool => tool.name === 'pm')!.inputSchema.properties.takeOver?.type
+  }
+  assert.deepEqual([await named(new McpSession({ app: 'antigravity' }, antigravityApp())), await named(new McpSession())], ['boolean', undefined])
 })
