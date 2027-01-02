@@ -117,6 +117,10 @@ test('a code that is looked at to be fixed is worked on, one that is only compar
   for (const text of ['Look at T-9 and fix it', 'Look at T-9, then fix it', 'Look at T-9 and correct the cart', 'Take a look at T-9 and repair it', 'look at T-9 & fix', 'Help with T-9']) expect(codes(text)).toBe(`${text}: 9`)
   for (const text of ['Look at T-9 and T-10 and fix both', 'Look at T-9, T-10, then fix them']) expect(codes(text)).toBe(`${text}: 9,10`)
   for (const text of ['Look at T-9', 'Look at T-9 and T-10', 'Look at T-9 to see how the cart was done', 'Look at T-9 and do the same for the cart', 'same as T-9', 'The same as T-9 and fix it', 'like T-9', 'Cart like T-9 and fix it', 'compare with T-9', 'Compare the cart with T-9', 'Compared to T-9', '跟 T-9 一樣']) expect(codes(text)).toBe(`${text}: `)
+  // Behind a comma after a comparison stands what it is about; what is looked at is looked at together.
+  for (const text of ['After T-9, T-10 cart', 'Since T-9, T-10 fix', 'after T-8 and T-9, T-10 fix', '比照 T-9、T-10 改', '依 T-9，T-10 改']) expect(codes(text)).toBe(`${text}: 10`)
+  expect(codes('After T-9, T-10 and T-11 fix')).toBe('After T-9, T-10 and T-11 fix: 10,11')
+  for (const text of ['Look at T-9, T-10', 'Look at T-9、T-10 and T-11', 'After T-9 and T-10']) expect(codes(text)).toBe(`${text}: `)
   for (const text of ['Look at T-9 and fix T-10', 'Look at T-9 and do T-10 the same way', 'Compare with T-9, then do T-10']) expect(codes(text)).toBe(`${text}: 10`)
 })
 
@@ -296,6 +300,20 @@ for (const lang of LANGS)
 test('the terminal is as it was (T-286)', async () => {
   const band = await scene().band({ surface: 'terminal' })
   expect(band.has('band:continue')).toBe(false)
+})
+
+test('what is not known of the agents is not said of the chats, nor the other way round (T-286)', async () => {
+  setLang('zh-TW')
+  const ran = { list: [chat('local_pm', 10), chat('s1', 1, true)], fetchedAt: NOW, error: null, isOld: true }
+  const of = (o: Scene) => scene(o).draw().then(said => [said.lead, said.button])
+  const [nine, ten] = [item(9, 'shop', 's1'), item(10, 'cart', null)]
+  // The agents are not known, a chat is at work; the chats are not known, an agent is.
+  expect(await of({ ledger: [nine, ten], chats: [chat('s1', 0, true)], agents: [agent('a', 'T-10 cart', 10)], more: { isAgentsUnsure: true } })).toEqual([t('band.doing', { n: 1 }), false])
+  expect(await of({ ledger: [nine, ten], agents: [agent('a', 'T-10 cart', 10)], more: { sessions: ran } })).toEqual([t('band.doing', { n: 1 }), false])
+  // Nothing known to be at work, and either, or both, not known.
+  for (const more of [{ isAgentsUnsure: true }, { sessions: ran }, { sessions: ran, isAgentsUnsure: true }]) expect(await of({ ledger: [nine, ten], more })).toEqual([t('band.unsure'), false])
+  // An error is an answer: what is known is gone by.
+  expect(await of({ ledger: [nine, ten], more: { sessions: { ...ran, error: 'Acme' } } })).toEqual([t('band.stalled', { n: 2 }), true])
 })
 
 test('only a process that starts anew holds the records for unsure, not a reload (T-286)', async () => {

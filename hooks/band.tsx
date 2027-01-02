@@ -22,6 +22,7 @@ export { forgetPmSeen } from './boardmodel'
 import { bandLines, bodyRows, clipCells } from './bandwords'
 import type { Said } from './bandwords'
 import { FILL, barSvg, partsOf } from './paneparts'
+import { hearApp } from './turns'
 import { readWorkFacts, workPage } from './workpage'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -98,7 +99,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
 
     return condition ? bodyWords($, e, condition) : pass()
   }
-  const inputs = await readPaneInputs($, e.props.isWorking)
+  const inputs = await readPaneInputs($)
   if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
   const model = paneModel(inputs, 'project')
   const { cosmosInput } = model
@@ -288,6 +289,8 @@ function bodyWords($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSur
 }
 
 export async function renderBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
+  // Before anything else: the board goes by it too, whatever is drawn here, or nothing (T-286).
+  await hearApp($, e.props.isWorking)
   const self = await read($, me)
   // A project that cannot be read (T-113): said, to the PM too, never drawn as one without a PM or without work.
   const blocked = self && !self.isScratch ? (await read($, troubles))[self.projectKey]?.blocked : null

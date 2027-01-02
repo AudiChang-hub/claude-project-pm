@@ -47,8 +47,8 @@ export function forgetPmSeen() {
   forgetAppWord()
 }
 
-/** What the pane and the band read to draw the board and its galaxy; `isWorking` is the app's word on this chat's own turn, where it gives one. */
-export async function readPaneInputs($: EngineInterface, isWorking?: boolean) {
+/** What the pane and the band read to draw the board and its galaxy. */
+export async function readPaneInputs($: EngineInterface) {
   const self = await read($, me)
   const state = await read($, sessions)
   const words = await read($, lastWords)
@@ -66,16 +66,16 @@ export async function readPaneInputs($: EngineInterface, isWorking?: boolean) {
   const now = await $.clock.now()
 
   // Whose turn runs (T-286): asked of turns.ts alone, for the PM and every other chat, whichever surface draws.
-  const isInTurn = await readTurns($, isWorking)
+  const isInTurn = await readTurns($)
   const isLeftRunning = await readLeft($)
   const pmId = (self && files[self.projectKey]?.pmId) ?? (self?.isPm ? self.id : null)
   const pmTrack = await turnsOf($, pmId)
   const isPmInTurn = isInTurn(pmId)
   if (isPmInTurn) pmSeenAt = now
-  // Who ran when Claude was closed is known, and not yet who does now.
-  const isListUnsure = !!state.isOld && !state.error && state.list.some(one => one.isRunning && one.id !== self?.id)
+  // Who ran when Claude was closed is known, and not yet who does now: of the chats, and of the agents, each by itself.
+  const isChatsUnsure = !!state.isOld && !state.error && state.list.some(one => one.isRunning && one.id !== self?.id)
 
-  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now, pmId, pmTrack, isInTurn, isLeftRunning, isPmInTurn, isUnsure: isListUnsure || (!!self?.isPm && (await read($, isAgentsUnsure))), usage: await read($, meter), askedAt: await read($, continueAt) }
+  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now, pmId, pmTrack, isInTurn, isLeftRunning, isPmInTurn, isChatsUnsure, isAgentsUnsure: !!self?.isPm && (await read($, isAgentsUnsure)), usage: await read($, meter), askedAt: await read($, continueAt) }
 }
 export type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -210,7 +210,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
       }
     }),
     // While it is not known whether they still run, those that did are left out.
-    agents: shownAgents(myAgents, now, false).filter(one => !d.isUnsure || one.state !== 'running').map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    agents: shownAgents(myAgents, now, false).filter(one => !d.isAgentsUnsure || one.state !== 'running').map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
     items: ledgers.map(({ project, item }) => {
       const qa = qaOfItem(item, project)
       const one = sessionOwner(item.owner)
@@ -227,22 +227,23 @@ export function paneModel(d: PaneInputs, view: Scope) {
 
   // ── Who is at work (T-286, whodoes.ts): the strip, the list and the creature all go by it ──
   /** Whether a command it left running is young enough to be its work (a test run): a server left on for hours is not. */
-  const isBackgroundFresh = (track: Track | undefined) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000 && d.isLeftRunning(track, one.at))
+  const isBackgroundFresh = (id: string | null, track: Track | undefined) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000 && d.isLeftRunning(id, one.at))
   const pm = sessionOwner(pmId)
   const pmStatus = pm && statusOfOne(pm)
   const facts: WorkFacts = {
     items: cosmosInput.items,
     agents: myAgents,
     scope: `${self?.projectKey}:`,
-    isUnsure: d.isUnsure,
+    isAgentsUnsure: d.isAgentsUnsure,
     chats: state.list
       .filter(one => isOwner(one) ? one.id !== pmId : everyone.includes(one) && !Object.values(files).some(file => file.pmId === one.id))
-      .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: d.isInTurn(one.id) || isBackgroundFresh(all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
+      .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: d.isInTurn(one.id) || isBackgroundFresh(one.id, all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
   }
   const hands = handsOf(
     {
       ...facts,
-      isPmWorking: d.isPmInTurn || isBackgroundFresh(pmTrack),
+      isChatsUnsure: d.isChatsUnsure,
+      isPmWorking: d.isPmInTurn || isBackgroundFresh(pmId, pmTrack),
       pmEndedAt: Math.max(pmTrack?.turnAt ?? 0, pmSeenAt),
       isCi: everyone.some(one => statusOfOne(one) === 'ci'),
       isOut: quotaOutNow(d.usage, now) !== null,

@@ -100,6 +100,7 @@ import { say, unsay } from './notice'
 import { getThresholds } from './context'
 import { findRepo, isRepoKnown, repoIs } from './repo'
 import { isOnRemote, newerTips } from './trybranch'
+import { noteListAsked } from './turns'
 import { gitMissing, mayTakeOver, namePm, pmName, unnameIfReplaced, unnamePm } from './pmrole'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -1511,6 +1512,11 @@ export async function refresh($: EngineInterface, isForced = false, isWide = fal
   return mine.ended
 }
 
+/** The app did not answer since this process began: as where it answers with an error. */
+async function noteUnanswered($: EngineInterface) {
+  await update($, sessions, s => (s.isOld && !s.error ? { ...s, error: t('error.listFailed') } : s))
+}
+
 /**
  * One round: the sessions the app lists, their files and last words, and what git and GitHub say about the
  * work their words left. Only this session's project is asked about, unless `isWide` (the board tool's every
@@ -1528,8 +1534,11 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
   const pane = (await $.ui.panes()).find(open => open.id === PANE)
   const isPaneOpen = pane !== undefined
   const started = Date.now()
+  const askedAt = await $.clock.now()
+  // No answer for as long as a round waits for one: who ran when Claude was closed is held for unknown no longer (T-286).
+  const timer = (await read($, sessions)).isOld ? $.clock.after(STUCK_MS, () => void noteUnanswered($).catch(() => undefined)) : null
   try {
-    const result = await $.mcp.call(MGMT, 'list_sessions', { limit: 100 })
+    const result = await $.mcp.call(MGMT, 'list_sessions', { limit: 100 }).finally(() => timer?.cancel())
     if (!(await goesOn())) return
     const text = textOf(result)
     if (result.isError) throw new Error(text || t('error.listFailed'))
@@ -1544,6 +1553,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
     // What the boards last showed is held before the list says a session stopped (T-100): see holdActed.
     if (isNews) await holdActed($, held.list, asked)
     if (isNews || (pane?.isShown && pane.isPlaced)) await update($, sessions, () => ({ list, fetchedAt: started, error: null }))
+    noteListAsked(askedAt)
     const steps = [
       () => readTracks($, list),
       () => readProjects($, list),

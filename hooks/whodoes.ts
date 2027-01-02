@@ -35,8 +35,10 @@ export type Hands = {
   /** A usage limit is used up; `limitText` says so where the PM's own last turn ended on it. */
   isOut: boolean
   limitText: string | null
-  /** The agents' records are an earlier process's and were not looked at yet: neither "at work" nor "nobody" is known. */
+  /** Not all is known yet: of the agents, or of the chats. Who is known to be at work is; "nobody" is not. */
   isUnsure: boolean
+  /** The agents' records are an earlier process's and were not looked at yet: not known of them, whatever is of the chats. */
+  isAgentsUnsure: boolean
   /** The person asked the PM to carry on, and it has not started yet. */
   isAsked: boolean
 }
@@ -53,12 +55,16 @@ const COMPARED = /(?:\b(?:as|at|like|unlike|than|after|before|since|from|see)|\b
 const LOOKED_AT = /\blook(?:ing)?\s+at\s*$/i
 const THEN_WORKED_ON = /^\s*,?\s*(?:(?:and|then|&)\s+)+(?:fix|repair|correct|redo|finish|complete|solve|resolve|improve|update|change|rework)\b(?!.*\bT-\d)/i
 
+const NEXT_CODE = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i
+/** The same, but for a comma. */
+const NEXT_BESIDE = /^(?:\s*[/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i
+
 /** The further codes right after one: `、T-13`, ` and T-14`; `rest` is what follows them. */
-function codesAfter(text: string): { codes: number[]; rest: string } {
+function codesAfter(text: string, join = NEXT_CODE): { codes: number[]; rest: string } {
   const codes: number[] = []
   let rest = text
   for (;;) {
-    const next = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i.exec(rest)
+    const next = join.exec(rest)
     if (!next) return { codes, rest }
     codes.push(Number(next[1]))
     rest = rest.slice(next[0].length)
@@ -94,15 +100,17 @@ function isCheck(before: string, rest: string): boolean {
  * else the first it names (`QA T-12`, `Fix for T-12`).
  */
 export function readDescription(description: string): { codes: number[]; isQa: boolean } {
-  // Codes named together are looked at, or compared with, together: none of them is what it is about.
+  // Codes named together are looked at, or compared with, together: none of them is what it is about. Behind a comma
+  // after a comparison stands what it is about (`After T-9, T-10 fix`).
   let past = 0
   const first = [...description.matchAll(/(?<![\w-])T-(\d+)\b/gi)].find(one => {
     const before = description.slice(0, one.index)
     const end = one.index + one[0].length
     if (one.index < past) return false
     if (!COMPARED.test(before)) return true
-    const { rest } = codesAfter(description.slice(end))
-    if (LOOKED_AT.test(before) && THEN_WORKED_ON.test(rest)) return true
+    const isLookedAt = LOOKED_AT.test(before)
+    const { rest } = codesAfter(description.slice(end), isLookedAt ? NEXT_CODE : NEXT_BESIDE)
+    if (isLookedAt && THEN_WORKED_ON.test(rest)) return true
     past = description.length - rest.length
 
     return false
@@ -142,10 +150,12 @@ export type WorkFacts = {
   /** The PM's agents, as its records hold them, and how its project's items' uids begin: their codes are its own. */
   agents: readonly AgentRecord[]
   scope: string
-  isUnsure: boolean
+  isAgentsUnsure: boolean
   chats: readonly ChatAtWork[]
 }
 export type HandsFacts = WorkFacts & {
+  /** Which chats ran is known of an earlier process only. */
+  isChatsUnsure: boolean
   isPmWorking: boolean
   /** When the PM's own last turn ended, as far as is known. */
   pmEndedAt: number
@@ -172,7 +182,7 @@ export function worksOf(f: WorkFacts, now: number): Work[] {
     kind: isQa ? 'qa' : mine.some(isFailed) ? 'redo' : 'plain',
     since,
   })
-  const ofAgents = (f.isUnsure ? [] : f.agents.filter(one => one.state === 'running')).map(one => {
+  const ofAgents = (f.isAgentsUnsure ? [] : f.agents.filter(one => one.state === 'running')).map(one => {
     const { codes, isQa } = readDescription(one.description)
     const named = codes.map(itemCode)
     const ref = `agent:${one.id}`
@@ -216,7 +226,8 @@ export function handsOf(f: HandsFacts, works: Work[], now: number): Hands {
     isCi: f.isCi,
     isOut: f.isOut || f.limitText !== null,
     limitText: f.limitText,
-    isUnsure: f.isUnsure,
+    isUnsure: f.isAgentsUnsure || f.isChatsUnsure,
+    isAgentsUnsure: f.isAgentsUnsure,
     isAsked: isStillAsked(f.askedAt, f.pmTurnAt, now),
   }
 }

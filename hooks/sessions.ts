@@ -251,7 +251,7 @@ export function itemCode(id: number): string {
 const WAITING_MINUTES = 45
 const STALE_DAYS = 3
 /** How far the app's last activity may run ahead of a track's last write before the track has missed a turn. */
-const BEHIND_MS = 2 * 60000
+export const BEHIND_MS = 2 * 60000
 /** How long a background command counts as running without its notification: a session whose process ended never gets one. */
 const BACKGROUND_HOURS = 6
 
