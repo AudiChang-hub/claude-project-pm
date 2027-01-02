@@ -24,16 +24,18 @@ export const OPTION_MAX = 40
 export const FOLLOWS_MAX = 120
 const OPTIONS_MAX = 5
 /**
- * Far over what a line of a question may be. A longer one is cut to about this before any expression runs on it but the
- * two in `cut`, which go over it once: none takes long on any text. As a part of a question it makes none.
+ * Far over what a line of a question may be. A longer one is cut to about this before any expression runs on it but those
+ * in `cut`, which go over it once: none takes long on any text. As a part of a question it makes none.
  */
 const LINE_MAX = 4 * QUESTION_MAX
 
-// As the form says, or with the marks of a heading, of bold words and of any list: what is meant is plain.
-const ASKS = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)?(?:QUESTION|問題|问题)\s*(?:(?=[*_])\1\s*[:：]|[:：]\s*\1)(.*)$/i
-const ASKS_BOLD = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)(?:QUESTION|問題|问题)\s*[:：](.*)\1\s*$/i
-/** The start of a line that asks, in any of those ways: all that is read of one too long for a card. */
-const ASKS_LONG = /^ {0,3}(?:#{1,6}\s+)?(?:\*\*|__)?(QUESTION|問題|问题)\s*(?:(?:\*\*|__)\s*)?[:：]/i
+/**
+ * How a line that asks opens: as the form says, or with the marks of a heading, of bold words and of any list: what is
+ * meant is plain. The first is such a line whatever follows; the second only where its bold ends with the line (`asks`).
+ * Each is read from the line's start alone, so that it takes no time on a long one and says the same of it as of a short one.
+ */
+const ASKS = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)?(?:QUESTION|問題|问题)\s*(?:(?=[*_])\1\s*[:：]|[:：]\s*\1)/i
+const ASKS_BOLD = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)(?:QUESTION|問題|问题)\s*[:：]/i
 const OPTION = /^ {0,3}(?:[-*+•]|\d{1,2}[.)、])\s([\s\S]*)$/
 const RISK = /^ {0,3}(?:[-*+•]\s+)?(?:\*\*|__)?(?:RISK|風險|风险)(?:\*\*|__)?\s*[:：](.*)$/i
 const NO_RISK = /^(?:\*\*|__)?\s*(?:none|無|无|沒有|没有)\s*(?:[.。]\s*)?(?:\*\*|__)?$/i
@@ -128,18 +130,27 @@ function questionOf(text: string, options: Option[], isHarmless: boolean, writte
   return { text, options, isRisky: !isHarmless || isRiskyText([...written, text, ...options.flatMap(one => [one.label, one.follows])].join('\n')) }
 }
 
-const asks = (line: string) => ASKS.exec(line)?.[2] ?? ASKS_BOLD.exec(line)?.[2]
+/** What a line asks, or undefined for one that does not: the one rule for it, whatever its length. Without blanks at its end (linesOf). */
+function asks(line: string): string | undefined {
+  const open = ASKS.exec(line)
+  if (open) return line.slice(open[0].length)
+  const bold = ASKS_BOLD.exec(line)
+  const rest = bold && line.slice(bold[0].length)
+
+  return rest?.endsWith(bold![1]!) ? rest.slice(0, -2) : undefined
+}
 
 /**
- * A line without the blanks at its end; of a long one its start and end, and that it had an option's marks: all that is
- * asked of one, and still too long. One that starts as a question does stays one, whatever its words are.
+ * A line without the blanks at its end; of a long one all that is asked of it, and still too long: that it asks, with the
+ * word it does so with; else its start and end, and that it had an option's marks. The "…" keeps what is put together from
+ * reading as a question the line is not.
  */
 function cut(whole: string): string {
   const line = whole.trimEnd()
   if (line.length <= LINE_MAX) return line
-  const asked = ASKS_LONG.exec(line)?.[1]
+  if (asks(line) !== undefined) return `${NAMED.exec(line)![0]}: ${'.'.repeat(LINE_MAX)}`
 
-  return asked ? `${asked}: ${'.'.repeat(LINE_MAX)}` : line.slice(0, LINE_MAX) + (/::|：：/.test(line) ? '::' : '') + line.slice(-2)
+  return `${line.slice(0, LINE_MAX)}…${/::|：：/.test(line) ? '::' : ''}${line.slice(-2)}`
 }
 
 /** A reply's lines, a long one cut, those of a code fence as a mere "`": a block in there is quoted. */

@@ -257,6 +257,36 @@ describe('a second question in a line too long for a card', () => {
   test('a character that ends a line for an expression does not hide it', () => {
     for (const sign of ['\r', '\u2028', '\u2029']) assert.equal(parseQuestion(`${GOOD}\n\n**QUESTION: a${sign}${words}**`), null)
   })
+  test('what a line that asks looks like is one rule, however long the line is', () => {
+    const marks = ['**', '__']
+    const openings = [
+      '@Q: a. #',
+      ...marks.flatMap(mark => [
+        `@${mark}Q${mark}@: a. #`, `@${mark}Q@:${mark} a. #`, `@${mark}Q:@${mark} a. #`, `@${mark}Q: a.${mark} #`, `@${mark}Q: a. #${mark}`,
+        `@${mark}Q: a. #`, `@${mark}Q: a.${mark} # ${mark}b${mark}`, `@${mark}Q: a. # b${mark}.`, `@Q${mark}: a. #`, `@Q: ${mark}a. #${mark}`, `@${mark}Q a: #${mark}`, `@${mark}Q @x: #${mark}`,
+      ]),
+      '@**Q__: a. #', '@**Q:__ a. #', '@**Q: a. #__', '@__Q: a. #**', '@*Q: a. #*', '@***Q: a. #***', '@Q @x a: b #', '@Q @x :: #', '@a Q: #', '@- Q: #', '@> Q: #',
+    ]
+    const DOUBLE = '- All :: every row\n- None :: no row'
+    let asking = 0
+    for (const opening of openings)
+      for (const word of ['QUESTION', '問題'])
+        for (const front of ['', '# ', '###  ', '   ', '   ## ', '    ', '#']) {
+          const line = (words: string, gap: string) => front + opening.replace('@', '').replaceAll('@', gap).replace('Q', word).replace('#', () => words)
+          /** Whether it is taken for a question, before a right form and as a second one. */
+          const seen = (written: string) => [`${HEAD}\n\n${written}\n\n${ASKED}\n${DAY}\n${MONTH}\n${SAFE}`, `${GOOD}\n\n${written}\n${DOUBLE}`].map(reply => [parseQuestion(reply) === null, isFormOff(reply)])
+          const short = seen(line('words', ''))
+          for (const words of ['words', 'words '.repeat(150).trim(), 'wor\u2028ds', `wor\rds ${'words '.repeat(150)}end`])
+            for (const gap of ['', ' ', ' '.repeat(700)])
+              for (const behind of ['', ' '.repeat(700)]) assert.deepEqual(seen(line(words, gap) + behind), short, JSON.stringify([line('#', gap.slice(0, 1)), words.slice(0, 7), words.length, gap.length, behind.length]))
+          if (short[1]![0]) asking += 1
+        }
+    assert.ok(asking > 100 && asking < 200, `${asking} ask`)
+  })
+  test('a long paragraph that opens with a bold lead-in hides no right form', () => {
+    for (const lead of ['**問題：選單蓋住內文。** ', '**Question: why is the menu over the text?** ', '### **問題：選單蓋住內文。** ', '__Question: why?__ ', '**問題：選單蓋住內文 '])
+      for (const words of ['我在小螢幕的手機上看了', '我在小螢幕的手機上看了'.repeat(70)]) assert.ok(parseQuestion(`${HEAD}\n\n${lead}${words}\n\n${ASKED}\n${DAY}\n${MONTH}\n${SAFE}`), lead)
+  })
   test('any other long line changes nothing, and a long sentence that opens like one tells nobody', () => {
     for (const line of [words, `**${words}**`, `The QUESTION: ${words}`, `> QUESTION: ${words}`]) assert.ok(parseQuestion(`${GOOD}\n\n${line}`), line.slice(0, 20))
     assert.equal(isFormOff(`問題：${words}\n- 已修好`), false)
