@@ -57,7 +57,7 @@ import {
   updateOf,
   usesCore,
 } from './actions'
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, looksLikeGuidelines, promptAfter, readGuidelines } from './guidelines'
 import { CORE_PM_TOOL } from './core'
 import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
@@ -68,7 +68,7 @@ import { autoUpdateRound, turnEnded, changeAutoUpdate, isGotByItself, isAutoUpda
 import { changeNewVersionNotice, isNewVersionNoticeOn, isNoticeNowOn, newVersionRound, setNewVersionNotice } from './newversion'
 import { takeOverNotice, unsay } from './notice'
 import { isNewYearNowOn, isNewYearOn, setNewYear } from './newyearswitch'
-import { OPTIONS, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
+import { OPTIONS, isUnanswered, keepsOptions, menuSaves, newlyKept, rowOf, saveOption, topicOf } from './options'
 import type { OptionName } from './options'
 import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
@@ -766,7 +766,10 @@ export const register: Register = (on, options) => {
     const field = WRITING_TOOLS[e.tool]
     const target = field ? (e as unknown as Record<string, unknown>)[field] : undefined
     if (field) await readOptions($)
-    if (typeof target !== 'string' || !guidelinesOption.trim() || asksForGuidelines(lastOwnPrompt)) return next(e)
+    // The store did not say which file it is (T-280): asked again now, and only then.
+    if (field && isUnanswered('guidelines')) for (const [name, value] of await newlyKept($, ['guidelines'])) await goBy($, name, value)
+    if (typeof target !== 'string' || asksForGuidelines(lastOwnPrompt)) return next(e)
+    if (!guidelinesOption.trim()) return isUnanswered('guidelines') && looksLikeGuidelines(target) ? { deny: t('guidelines.unreadOption', { path: target }) } : next(e)
     const self = await read($, me).catch(() => null)
     const project = self?.projectPath ?? (await $.session.cwd().then(projectPath, () => null))
     const home = await Promise.resolve($.env.get('USERPROFILE')).then(async found => found ?? (await $.env.get('HOME')) ?? null).catch(() => null)

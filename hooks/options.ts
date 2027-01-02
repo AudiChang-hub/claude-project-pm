@@ -31,6 +31,19 @@ export async function keptOption($: EngineInterface, name: OptionName): Promise<
   return typeof kept === 'string' ? kept : undefined
 }
 
+/** What the store says of an option (T-280): a value, that it keeps none, or no answer, which is not the same. */
+export type Kept = { is: 'value'; value: OptionValue } | { is: 'none' } | { is: 'unknown'; why: unknown }
+
+async function askKept($: EngineInterface, name: OptionName): Promise<Kept> {
+  try {
+    const value = await keptOption($, name)
+
+    return value === undefined ? { is: 'none' } : { is: 'value', value }
+  } catch (why) {
+    return { is: 'unknown', why }
+  }
+}
+
 /** Whether the store keeps any option at all: one question for all of them. Yes, where that cannot be told. */
 export async function keepsOptions($: EngineInterface): Promise<boolean> {
   return (await $.store.keys().catch(() => [keyOf('language')])).some(key => key.startsWith('option.'))
@@ -334,6 +347,10 @@ export async function menuSaves<T extends Answer>($: EngineInterface, name: Opti
 /** What this copy of the module last saw in the store. */
 const seen = new Map<OptionName, OptionValue>()
 
+/** The options the store gave no answer about when it was last asked: what this copy goes by may be out of date, or nothing (T-280). */
+const unanswered = new Set<OptionName>()
+export const isUnanswered = (name: OptionName) => unanswered.has(name)
+
 /**
  * What the store keeps of `names` and this copy has not seen yet: at the start, all of it; then what another window
  * saved. One an organization holds is as its row says.
@@ -343,10 +360,12 @@ export async function newlyKept($: EngineInterface, names: readonly OptionName[]
   const rows = await $.config.list().catch(() => [])
   for (const name of names) {
     const lock = rows.find(one => one.key === rowOf(name) && one.isLocked)
-    const kept = lock ? (typeof lock.value === 'string' ? lock.value : undefined) : await keptOption($, name).catch(() => undefined)
-    if (kept === undefined || seen.get(name) === kept) continue
-    seen.set(name, kept)
-    found.push([name, kept])
+    const kept: Kept = !lock ? await askKept($, name) : typeof lock.value === 'string' ? { is: 'value', value: lock.value } : { is: 'none' }
+    if (kept.is === 'unknown') unanswered.add(name)
+    else unanswered.delete(name)
+    if (kept.is !== 'value' || seen.get(name) === kept.value) continue
+    seen.set(name, kept.value)
+    found.push([name, kept.value])
   }
 
   return found

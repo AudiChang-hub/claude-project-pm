@@ -555,6 +555,40 @@ for (const [name, option, held] of [['its home folder', '~/Documents/dev.md', 'D
   })
 }
 
+for (const isKnown of [false, true]) {
+  test(`the store cannot be read, and the guidelines it names were ${isKnown ? 'read before: they stay locked' : 'never read: what looks like them is held, and nothing else'} (T-280)`, {}, async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const w = world(on, { store: new Map([['option.guidelines', RULES]]), isStoreShut: { read: !isKnown } })
+    on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
+    const edit = async (path: string) => JSON.stringify(await $.tool.call({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b' } as never))
+    if (isKnown) expect(await edit(RULES)).toMatch(/development guidelines file/)
+    w.isStoreShut.read = true
+    expect(await edit(RULES)).toMatch(isKnown ? /development guidelines file/ : /cannot read its own guidelines setting/)
+    for (const other of ['C:/work/acme/coupon.js', 'C:/work/acme/README.md', 'C:/work/acme/rules/coupon.ts']) expect(await edit(other)).toContain('ok')
+    // The very next edit goes by the store again, with no poll in between.
+    w.isStoreShut.read = false
+    expect(await edit(RULES)).toMatch(/development guidelines file/)
+    expect(await edit('C:/rules/other.md')).toContain('ok')
+  })
+}
+
+test('no guidelines set: once that is known, an edit asks the store nothing, and what looks like guidelines goes through (T-280)', {}, async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const w = world(on, { store: new Map([['option.language', 'en']]) })
+  let asked = 0
+  // The world looks at it at each question to the store.
+  Object.defineProperty(w, 'until', { get: () => void asked++ })
+  on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
+  const costs: number[] = []
+  for (const path of [RULES, 'C:/work/acme/coupon.js', RULES]) {
+    const before = asked
+    expect(JSON.stringify(await $.tool.call({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b' } as never))).toContain('ok')
+    costs.push(asked - before)
+  }
+  expect(costs[0]).toBeGreaterThan(0)
+  expect(costs.slice(1)).toEqual([0, 0])
+})
+
 test('a value of the wrong kind in the store turns nothing on', { newVersionNotice: false }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const w = world(on, { platform: 'linux', store: new Map<string, unknown>([['option.autoUpdate', 'yes'], ['option.newVersionNotice', 1], ['option.powerSaving', {}], ['option.context', 7], ['option.guidelines', false]]) })

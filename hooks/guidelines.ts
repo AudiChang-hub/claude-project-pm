@@ -50,6 +50,14 @@ export function endsLike(path: string, target: string): boolean {
   return norm(target).endsWith(norm(path))
 }
 
+const GUIDELINE_WORDS = /guideline|principle|convention|standard|(?:^|[^a-z])rules?(?![a-z])|polic(?:y|ies)|準則|准则|規範|规范|規則|规则|守則|守则|原則|原则/i
+
+/**
+ * Whether a file looks like guidelines by its name, or is a text document in a folder that does: all there is to go by
+ * while the setting that says which file they are cannot be read, and never was (T-280).
+ */
+export const looksLikeGuidelines = (path: string) => GUIDELINE_WORDS.test(path.split(/[\\/]/).at(-1) ?? '') || (/\.(?:mdx?|markdown|txt|rst|adoc)$/i.test(path.trim()) && GUIDELINE_WORDS.test(path))
+
 /** The tools that write a file, and the input field naming it. */
 export const WRITING_TOOLS: Readonly<Record<string, string>> = { Edit: 'file_path', MultiEdit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path' }
 

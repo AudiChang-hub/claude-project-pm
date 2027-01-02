@@ -1,12 +1,12 @@
 /** The commands beyond the MCP server, the board and the hooks: serve and open (the web board), init and uninstall, and the git checks. */
-import type { Answer } from './asked'
-import { NoAnswerError, gitSays } from './asked'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
+import type { Answer } from './asked'
+import { NoAnswerError, gitSays } from './asked'
 import { COMMANDS, DOUBLE_CLICK } from './cli'
 import type { Run } from './host'
 import { run, systemProgram } from './host'
