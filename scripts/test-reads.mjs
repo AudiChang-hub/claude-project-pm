@@ -2,7 +2,7 @@
 // how long each of its tests may take. What cannot be worked out is said so, never left out. Pure, as test-changes.mjs.
 import { posix } from 'node:path'
 
-import { parsed } from './test-changes.mjs'
+import { hasBody, parsed } from './test-changes.mjs'
 
 const walk = (ts, node, see) => {
   see(node)
@@ -183,7 +183,7 @@ export function limitsOf(ts, texts, usual) {
     }
   })
   const out = { titled: [], others: [], suites: [], unclear: [] }
-  const isTest = node => ts.isCallExpression(node) && (['test', 'it', 'kitTest'].includes(rootOf(ts, node)) || calledName(ts, node) === 'test' || (ts.isIdentifier(node.expression) && wrappers.some(one => one.name === node.expression.text)))
+  const isTest = node => ts.isCallExpression(node) && (['test', 'it', 'kitTest'].includes(rootOf(ts, node)) || (calledName(ts, node) === 'test' && hasBody(ts, node)) || (ts.isIdentifier(node.expression) && wrappers.some(one => one.name === node.expression.text)))
   const isSuite = node => ts.isCallExpression(node) && ['describe', 'suite'].includes(rootOf(ts, node))
   const written = (source, node) => {
     for (const given of node.arguments) {

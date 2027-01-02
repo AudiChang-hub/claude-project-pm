@@ -467,6 +467,16 @@ describe('whatever cannot be shown to leave the tests as strong is listed (T-305
   ]
   for (const [name, files, moved] of LISTED) test(`listed: ${name}`, () => assert.notDeepEqual(itemsOf(files, undefined, moved), []))
 
+  test('a pattern is no test: a call of a function that matches one is listed, and an order only where steps moved', () => {
+    const old = `${BODY}const isText = (text: string) => /x/.test(text)\n`
+    assert.equal(itemsOf({ [SPEC]: `${old}isText('x')\n` }, { [SPEC]: old }).length, 1)
+    const file = '.github/workflows/core.yml'
+    const checkout = '      - uses: actions/checkout@v4\n'
+    assert.match(itemsOf({ [file]: FLOW.replace(checkout, '') + checkout }).map(one => one.head).join(), /^工作 core 的步驟換了順序$/)
+    const old3 = `${FLOW}      - run: npm run last\n`
+    assert.deepEqual(itemsOf({ [file]: old3.replace('npm test', 'npm test -- x') }, { [SPEC]: BODY, [file]: old3 }).map(one => one.head), ['工作 core 的步驟「Test」 的 run 改了'])
+  })
+
   const NOT: [string, Record<string, string | null>, Record<string, string>?][] = [
     ['a new test', { [SPEC]: `${BODY}test('new', () => assert.match(say(), /skip: only/))\n` }],
     ['a new test through a function of the file', { [SPEC]: `${BODY}two('new', () => assert.ok(1))\n` }],

@@ -70,11 +70,13 @@ function calleeOf(ts, call) {
 
   return []
 }
+/** `t.test('title', …)` is given what to do; `/x/.test(text)` of a pattern is given one text, and is no test. */
+export const hasBody = (ts, call) => call.arguments.length > 1 || call.arguments.some(one => ts.isArrowFunction(one) || ts.isFunctionExpression(one) || ts.isSpreadElement(one))
 const isTestCall = (ts, node, wrappers = []) => {
   if (!ts.isCallExpression(node)) return false
   const [root, ...rest] = calleeOf(ts, node)
 
-  return TEST.has(root) || (!rest.length && wrappers.some(one => one.name === root)) || (rest.length > 0 && rest.at(-1) === 'test')
+  return TEST.has(root) || (!rest.length && wrappers.some(one => one.name === root)) || (rest.at(-1) === 'test' && hasBody(ts, node))
 }
 const isSuiteCall = (ts, node) => ts.isCallExpression(node) && SUITE.has(calleeOf(ts, node)[0])
 
@@ -583,7 +585,7 @@ function workflowItems(yaml, file, old, now) {
       else items.push(item(file, `工作 ${name} 的步驟「${called(step)}」拿掉了`, [oneLine(said(step))], said(step)))
     }
     for (const step of to) if (![...pairs.values()].includes(step)) items.push(item(file, `工作 ${name} 的步驟「${called(step)}」是新加的`, [oneLine(said(step))], said(step)))
-    const places = [...pairs.values()].map(step => to.indexOf(step))
+    const places = from.filter(step => pairs.has(step)).map(step => to.indexOf(pairs.get(step)))
     if (places.some((place, i) => i && place < places[i - 1])) items.push(item(file, `工作 ${name} 的步驟換了順序`, [to.map(called).join(' → ')]))
   }
 
