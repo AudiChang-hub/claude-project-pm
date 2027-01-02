@@ -18,7 +18,7 @@ import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { RemovedProject } from '../../hooks/pushhook'
 import { isTakenOut } from '../../hooks/pushhook'
 import type { Answer, NoAnswer } from './asked'
-import { NoAnswerError, ask, gitConfigFile, gitSays, isBusy, isGitHeld, isThere, untilAnswered } from './asked'
+import { ask, gitConfigFile, gitSays, isBusy, isGitHeld, isThere, untilAnswered } from './asked'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
@@ -27,7 +27,7 @@ import { ct } from './messages'
 import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { askGitFolder } from './project'
-import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
+import { NoAnswerError, STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -849,7 +849,13 @@ async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], {
 
     return !!file && !(await isThere(file))
   }
-  const answer = await untilAnswered(() => ask(run, ['git', 'config', '--local', ...args], repo, isNotSet), {
+  const once = async (): Promise<Answer> => {
+    const said = await ask(run, ['git', 'config', '--local', ...args], repo, isNotSet)
+
+    // A change that did not come about is never "nothing to do", with or without a word why.
+    return said.is === 'none' && !isReading ? { is: 'unknown', said: '', code: 1 } : said
+  }
+  const answer = await untilAnswered(once, {
     isHeld: async () => isGitHeld(await gitConfigFile(repo)),
     isOnce,
     settled: async () => ((await isSettled()) ? { is: 'value', value: '' } : null),

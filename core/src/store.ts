@@ -42,6 +42,9 @@ const TURN_MS = 50
 /** The data could not be read (not JSON) or written: the core itself failed, not the caller (isError). */
 export class StoreError extends Error {}
 
+/** git or Claude Code gave no answer that was needed (asked.ts, T-278): why, in words for the person. */
+export class NoAnswerError extends StoreError {}
+
 /** The write would have put another chat in the place of the PM `pmId` without naming it: nothing was written (T-252). */
 export class PmKeptError extends StoreError {
   constructor(

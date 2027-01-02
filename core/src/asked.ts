@@ -10,14 +10,11 @@ import type { Run } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import { gitDirsOf } from './releases'
-import { StoreError, sleep } from './store'
+import { sleep } from './store'
 
 /** Why there is no answer: what the program said and its exit code, null for one that took too long or did not start; `isMissing` where there is no such program; `isHeld` where another program was seen to have the file. */
 export type NoAnswer = { is: 'unknown'; said: string; code: number | null; isMissing?: boolean; isHeld?: boolean }
 export type Answer<T = string> = { is: 'value'; value: T } | { is: 'none' } | NoAnswer
-
-/** What a question came to that had to have an answer, in words for the person. */
-export class NoAnswerError extends StoreError {}
 
 /** Asks once. `isNone` tells from what was said whether that is "there is none". A runner that never tells why (a test's) is taken at its word, as every null was before. */
 export async function ask(run: Run, argv: string[], cwd: string, isNone: (why: NoAnswer) => boolean | Promise<boolean>, timeoutMs?: number): Promise<Answer> {
