@@ -15,11 +15,12 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 
 ### Fixed
 - When git gives no answer, a push is held for that moment, with the reason and what to do next. It used to go through without the QA check, as if the folder were no project (T-287)
-- Removing Project PM's setup leaves a server named project-pm that you put in or changed yourself, and says how to take it out. If another program changes that setting between the list you see and the moment it is written, nothing is written over, and you are asked to try again (T-291)
+- Removing Project PM's setup leaves a server named project-pm that you put in or changed yourself, and says how to take it out. If another program changes that setting between the list you see and the moment it is written, nothing is written over, and you are asked to try again. The same goes for the git shortcut `git pm` (T-291)
 - When Claude Code never answers during an update, you are told within about 30 seconds, and what was changed is put back. It could take more than three minutes (T-291)
 - With automatic updates on, a turn that was cut off because Claude was closed no longer holds the update up for as much as a day (T-293)
 - The PM sees an agent's own first line ("passed", "done") also where Claude Code puts a note of its own in front of the reply. The PM no longer has to open the agent's record for it (T-295)
-- While a setting cannot be read, the program and the desktop app now go by the same names for guidelines files, in English and Chinese. Files such as `rules.json` or `policy.py` are no longer held back in the desktop app (T-291)
+- While a setting cannot be read, the program and the desktop app now go by the same names for guidelines files, in English and Chinese. Files such as `rules.json` or `policy.py` are no longer held back in the desktop app, and documents such as `rules.docx` or `standard.pdf` now are, in both (T-291)
+- On a computer without git, the AI is told that git has to be installed. It used to suggest turning git on for the project (T-291)
 
 ## [1.18.1] - 2027-01-02
 
