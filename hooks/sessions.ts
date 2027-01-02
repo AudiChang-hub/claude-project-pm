@@ -7,7 +7,8 @@ import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
 import { damagedText } from './projectfile'
 import { lostCheckText } from './pushhook'
-import { keptQuestion, parseQuestion, withQuestion, withoutQuestion } from '../core/src/question'
+import { keptQuestion, parseQuestion, questionText, withQuestion, withoutQuestion } from '../core/src/question'
+import type { Kept } from '../core/src/question'
 import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
@@ -1347,6 +1348,37 @@ function keepWords(text: string, max: number): string {
   return [before, line.text, quiet(after)].filter(Boolean).join('\n\n')
 }
 
+/** The question a session puts to the person in the form a card can show, answered or not: its report's, else its last answer's (T-256). */
+export function askedOf(track: Track | undefined): Kept | null {
+  return (track?.report?.status === 'waiting_user' && keptQuestion(track.report.summary)) || keptQuestion(track?.lastAnswer)
+}
+
+/** The words of that question while nobody answered it, or null. */
+export function openQuestionOf(track: Track | undefined): string | null {
+  const asked = askedOf(track)
+
+  return asked && !asked.answered ? asked.question.text : null
+}
+
+/**
+ * The PM's last answer as it is kept (T-256): with the question this turn asks, else with the one still open before it. Most
+ * turns are not the person's (an agent's end, a schedule), and none of those answers what the person was asked.
+ */
+export function answerKept(was: Track, answer: string): string {
+  const kept = keepAnswer(answer, ANSWER_KEPT)
+  const before = askedOf(was)
+
+  return before && !before.answered && !keptQuestion(kept) ? withQuestion(kept, before.question) : kept
+}
+
+/** A record once the person wrote in the chat: `asked`, the question that stood then, is over. One asked since is not. */
+export function withoutAsked(track: Track, asked: string): Track {
+  const now = askedOf(track)
+  if (!now || questionText(now.question) !== asked) return track
+
+  return { ...track, lastAnswer: withoutQuestion(track.lastAnswer), ...(track.report ? { report: { ...track.report, summary: withoutQuestion(track.report.summary) } } : {}) }
+}
+
 /** Whether a last answer asks something: its question for a card while nobody answered it, or its words end on one. */
 function isAnswerAsking(answer: string): boolean {
   const asked = keptQuestion(answer)
@@ -2440,7 +2472,7 @@ export function boardText(input: BoardInput): string {
     // One line each: the quote is a pointer to the session's own report, which the Sessions section and its detail file hold.
     if (r.status === 'asking') {
       const reported = r.track?.report?.status === 'waiting_user' ? withoutQuestion(r.track.report.summary) || undefined : undefined
-      attention.push(t('board.attention.asking', { name, said: clip(r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
+      attention.push(t('board.attention.asking', { name, said: clip(openQuestionOf(r.track) ?? r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
     }
     // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
     // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).

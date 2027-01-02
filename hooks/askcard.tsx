@@ -13,8 +13,8 @@ import { cellsOf } from './bandwords'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import type { Parts } from './paneparts'
-import { itemCode } from './sessions'
-import { keptQuestion, questionText } from '../core/src/question'
+import { askedOf, itemCode } from './sessions'
+import { questionText } from '../core/src/question'
 import type { Kept, Question } from '../core/src/question'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -38,12 +38,20 @@ export function openOfAgent(one: AgentRecord): Open | null {
   return kept && { ...kept, agent: one, drawn: drawnAs(one.id, one.endedAt ?? 0, kept.question) }
 }
 
-/** The PM's own question: in its report of the last turn, else in its last reply; none once its next turn began. */
+/**
+ * The PM's own question (sessions.ts askedOf), its chat at work or not: the same card for as long as it stands, so a board
+ * drawn some turns ago, or a press on its way, still counts.
+ */
 export function openOfPm(track: Track | undefined): Open | null {
-  if (!track || (track.turnStartedAt ?? 0) > track.turnAt) return null
-  const kept = (track.report?.status === 'waiting_user' && keptQuestion(track.report.summary)) || keptQuestion(track.lastAnswer)
+  const kept = askedOf(track)
 
-  return kept && { ...kept, agent: null, drawn: drawnAs('pm', track.turnAt, kept.question) }
+  return kept && { ...kept, agent: null, drawn: drawnAs('pm', 0, kept.question) }
+}
+
+/** A turn of the PM's asked this anew: what was pressed on the same words before is no answer to it. One on its way is. */
+export async function forgetPress($: EngineInterface, asked: Open) {
+  if (pressing.has(asked.drawn) || !(asked.drawn in (await read($, presses)))) return
+  await update($, presses, ({ [asked.drawn]: _was, ...rest }) => rest)
 }
 
 /** What was pressed on the cards, for a board to draw. */

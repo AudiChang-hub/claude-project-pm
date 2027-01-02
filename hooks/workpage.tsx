@@ -7,7 +7,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, AutoUpdate, LedgerItem, Meter, NewVersion, Session, Setup, Track, UpdateSteps } from '../types'
 import { agentName, agentStateText, agentLine } from './agents'
-import { STATUS, agentStatus, agentTime, ago, backgroundText, cardSummary, clip, goneOf, goneStatusText, isGoneOpen, itemCode, openSteps, projectKey, sessionName, shownAgents } from './sessions'
+import { STATUS, agentStatus, agentTime, ago, backgroundText, cardSummary, clip, goneOf, goneStatusText, isGoneOpen, itemCode, openQuestionOf, openSteps, projectKey, sessionName, shownAgents } from './sessions'
 import { isAgentId, isSameId, qaText } from './qa'
 import type { QaShown } from './qa'
 import type { Project } from './sessions'
@@ -508,18 +508,20 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
 
       return { key: `ask:${key}`, title: one.question.text, sub: about, body: cardBody($, parts, one, press, own), isQuiet: one.answered !== null || (!!press && !press.isFailed) }
     }
-    const fromSessions = everyone.filter(one => statusOfOne(one) === 'asking').map((one): Ask => {
+    const fromSessions = everyone.flatMap((one): Ask[] => {
       const name = sessionName(one, all[one.id])
       const isHere = one.id === self?.id
+      // The PM's own stays while it works, and so does what was answered until the PM took it.
       const own = isHere && self?.isPm ? openOfPm(getMine() ?? all[one.id]) : null
-      if (own) return card(own, one.id, '', null)
+      if (own) return [card(own, one.id, '', null)]
+      if (statusOfOne(one) !== 'asking') return []
 
-      return {
+      return [{
         key: `ask:${one.id}`,
-        title: clip(all[one.id]?.ask || cardSummary(all[one.id], words[one.id]), QUESTION_SHOWN) || t('ask.noQuestion', { name }),
+        title: clip(openQuestionOf(all[one.id]) || all[one.id]?.ask || cardSummary(all[one.id], words[one.id]), QUESTION_SHOWN) || t('ask.noQuestion', { name }),
         sub: [aboutOf(one.id, name), isHere ? t('ask.replyHere') : ''].filter(Boolean).join('\n'),
         actions: isHere ? [] : [<Button key={`reply:${one.id}`} variant="primary" label={t('ask.reply')} onPress={() => openChat($, one.id, name)} />],
-      }
+      }]
     })
     // One that waits with no question a card can show is the PM's to handle (agents.ts isPmsToHandle).
     const fromAgents = listedAgents.flatMap(one => {

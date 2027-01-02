@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf } from './sessions'
+import { ANSWER_KEPT, answerKept, applyPlan, askedOf, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withoutAsked } from './sessions'
+import { parseQuestion, questionText } from '../core/src/question'
 import {
   BOARD_TOOL,
   CLAIM,
@@ -58,7 +59,7 @@ import {
   updateOf,
   usesCore,
 } from './actions'
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, looksLikeGuidelines, promptAfter, readGuidelines } from './guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, isSurelyPersons, looksLikeGuidelines, promptAfter, readGuidelines } from './guidelines'
 import { CORE_PM_TOOL } from './core'
 import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
@@ -75,7 +76,7 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { waitingLine } from './askcard'
+import { forgetPress, openOfPm, waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { renderBand } from './band'
@@ -413,9 +414,12 @@ export const register: Register = (on, options) => {
     const reminder = e.isMeta || e.command ? null : await takeReminder($).catch(() => null)
     const waiting = e.isMeta || e.command ? null : (await waitingLine($).catch(() => '')) || null
     const added = [claimed, reminder, waiting].filter(one => typeof one === 'string')
-    if (!added.length) return next(input)
-    const result = await next({ ...input, context: [...(e.context ?? []), ...added] })
+    // What the PM asked the person, where this is the person's own message: over once it got in (T-256).
+    const asked = isSurelyPersons(e) && (await read($, me))?.isPm ? askedOf(getMine() ?? undefined) : null
+    if (!added.length && !asked) return next(input)
+    const result = await next(added.length ? { ...input, context: [...(e.context ?? []), ...added] } : input)
     if (reminder && result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
+    if (asked && result.drop === undefined) await changeMine($, t => withoutAsked(t, questionText(asked.question))).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
 
     return result
   }).catch(($, e, next) => next(e))
@@ -550,10 +554,14 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       await noteTurn($, e.turnId, false).catch(() => undefined)
       const now = await $.clock.now()
+      const isPm = !!(await read($, me).catch(() => null))?.isPm
+      // A question of this very turn, in its words or its report: one asked anew is a card of its own (T-256).
+      const before = getMine()
+      const isAsking = isPm && (!!parseQuestion(e.answer) || (before?.report?.status === 'waiting_user' && (before.reportAt ?? 0) > before.turnAt))
       // A turn that ended without its own wrap_up leaves no recap: the one there is an older turn's.
       await changeMine($, t => ({
         ...t,
-        lastAnswer: keepAnswer(e.answer, ANSWER_KEPT),
+        lastAnswer: isPm ? answerKept(t, e.answer) : keepAnswer(e.answer, ANSWER_KEPT),
         turnAt: now,
         turnStartedAt: undefined,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
@@ -564,6 +572,8 @@ export const register: Register = (on, options) => {
         // stays: steps lost before it hold nothing any more (modStepsLost, T-134).
         ...((t.reportAt ?? 0) > t.turnAt ? {} : { report: undefined }),
       }))
+      const asked = isAsking ? openOfPm(getMine() ?? undefined) : null
+      if (asked && !asked.answered) await forgetPress($, asked).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
       // An update that waited for this turn (T-257), not waited for: it takes a while.
       void turnEnded($).catch(err => $.ui.log(`project-pm: auto-update: ${reason(err)}`))
       // The title is often given after the first turn.

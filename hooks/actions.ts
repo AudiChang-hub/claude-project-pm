@@ -84,6 +84,7 @@ import {
   reportOf,
   sessionName,
   shortId,
+  openQuestionOf,
   statusOf,
   undeliveredOf,
   withOrigin,
@@ -731,6 +732,8 @@ async function noteAnswer($: EngineInterface) {
 }
 
 const trackSeen = new Map<string, string>()
+/** The question each chat was last said to wait with (T-256): it outlasts many turns, and is told of once. */
+const toldQuestions = new Map<string, string>()
 /** Each session's status at the last refresh, so the PM hears about a change once. */
 let statusesBefore: Map<string, Status> | null = null
 
@@ -1357,6 +1360,7 @@ export async function announce($: EngineInterface) {
       if (held !== undefined) now_.set(one.id, held)
       continue
     }
+    if (!openQuestionOf(all[one.id])) toldQuestions.delete(one.id)
     now_.set(one.id, statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settledAt(one.id, items), isHandedOff(one.id, items), closedAt(one.id, all[one.id], items, own)))
   }
   statusesBefore = now_
@@ -1365,7 +1369,9 @@ export async function announce($: EngineInterface) {
     if (before.get(id) === status) continue
     const one = state.list.find(s => s.id === id)
     const title = one ? sessionName(one, all[id]) : shortId(id)
-    if (status === 'asking') $.ui.toast(t('toast.asking', { title }))
+    const asked = openQuestionOf(all[id])
+    if (status === 'asking' && (asked === null || toldQuestions.get(id) !== asked)) $.ui.toast(t('toast.asking', { title }))
+    if (status === 'asking' && asked !== null) toldQuestions.set(id, asked)
     if (status === 'failed') $.ui.toast(t('toast.failed', { title }))
     if (status === 'limit') {
       // When it can go on, as the limit's own words give it (T-96).

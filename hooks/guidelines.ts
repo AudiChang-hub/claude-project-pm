@@ -100,6 +100,21 @@ export function promptAfter(last: string, e: { text: string; command?: unknown; 
   return e.turnId === undefined ? '' : last
 }
 
+/** Where the person's own words come from, as the app says it: no other way a turn begins is one of them, nor one it cannot name. */
+const THE_PERSON: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk', 'slack-ping'])
+/** How a message of the desktop app's own begins, which comes as the person's do: `<side-sessions-event>`. */
+const APP_TAG = /^<[a-z]+(?:-[a-z]+)+[\s>]/
+
+/**
+ * Whether the person surely wrote this in the chat (T-256): a question that waits for them is over then. In doubt, no: the
+ * question stays, where promptAfter in doubt takes the words for theirs.
+ */
+export function isSurelyPersons(e: { text: string; command?: unknown; isMeta?: boolean; origin?: { kind?: string } }): boolean {
+  const words = e.command || e.isMeta || !THE_PERSON.has(e.origin?.kind ?? '') ? null : ownWords(e.text)
+
+  return words !== null && !APP_TAG.test(words)
+}
+
 /** The guidelines the option names, read now; null when none is set. */
 export async function readGuidelines($: EngineInterface, path: string, projectPath: string): Promise<Guidelines | null> {
   if (!path.trim()) return null
