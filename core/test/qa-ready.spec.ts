@@ -363,6 +363,25 @@ describe('the gates before an acceptance round (T-305)', () => {
     for (const text of ['tests/a:c.json: No such file.', `${names[1]}:`, `${names[1]} without one`]) assert.equal(ask(text).code, 2, text)
   })
 
+  test('a forbidden file that a merge commit brought in itself stops; what it only merged from outside does not', () => {
+    git('checkout', '-qf', base)
+    put({ 'docs/side.md': 'Side\n' })
+    const side = git('rev-parse', 'HEAD')
+    // `.env` is on a side that the range starts after: the merge takes it over and adds nothing.
+    git('checkout', '-qf', base)
+    put({ '.env': 'A=1\n' })
+    const from = git('rev-parse', 'HEAD')
+    const merge = (more: Record<string, string>) => {
+      git('checkout', '-qf', from)
+      git('merge', '-q', '--no-ff', '--no-commit', side)
+      put(more)
+
+      return since(from)
+    }
+    assert.match(merge({}).said, /\[通過\] 產生的檔案/)
+    assert.match(merge({ '.env.local': 'A=1\n' }).said, /\[擋下\] 產生的檔案、快取和暫存檔\n {2}- \.env\.local：環境設定（可能有密碼）進了 commit\n\n/)
+  })
+
   test('without a ledger that says the criteria there is no brief', () => {
     const sha = change({ 'hooks/view.ts': 'export const view = 5\n' })
     let said = ''

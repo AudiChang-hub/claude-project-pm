@@ -117,8 +117,9 @@ function stale(after, changed) {
 
 /** What the range's files give away. `stop`: no reason lets it through. `items`: each let through by a reason of its own. */
 function fileGate(git, after, changed, base, sha) {
-  // Every commit of the range, not only its two ends: what one adds and the next takes out stays in the history.
-  const added = new Set(git(['log', '--format=', '--name-only', '--no-renames', '--diff-filter=AM', '-z', `${base}..${sha}`]).split('\0').map(file => file.replace(/^\n+/, '')).filter(Boolean))
+  // Every commit of the range, not only its two ends: what one adds and the next takes out stays in the history. Of a
+  // merge, what it brought in itself: what differs from each of its parents.
+  const added = new Set(git(['log', '--format=', '--name-only', '--no-renames', '--diff-merges=combined', '--diff-filter=AM', '-z', `${base}..${sha}`]).split('\0').map(file => file.replace(/^\n+/, '')).filter(Boolean))
   const own = stale(after, changed)
 
   return { stop: [...leftovers([...added], OWN_LEFTOVERS), ...own.stop], items: own.items }
