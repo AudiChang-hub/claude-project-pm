@@ -5,27 +5,28 @@
  * on UserPromptSubmit it hands the turn the PM's delivery ask and the development guidelines; on PreToolUse it keeps
  * the guidelines file from being edited unless the person asked about the guidelines this turn, and after a tool that
  * can write it warns when the file changed anyway (guard.ts: it never puts anything back). A hook never fails
- * the tool's turn: whatever goes wrong, it exits 0 and says nothing.
+ * the tool's turn: whatever goes wrong, it exits 0 and says nothing. The lock alone does not take a look that failed
+ * for a no (T-280): what is, or may be, the guidelines file is refused then, with why; any other file never is.
  */
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, ownWords } from '../../hooks/guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, maybeSameFile, ownWords } from '../../hooks/guidelines'
 import { t } from '../../hooks/messages'
 import { ANSWER_KEPT, clip, finishedTasks, keepAnswer, planFromTodos } from '../../hooks/sessions'
 import { hasWholeList } from '../../hooks/projectfile'
 import type { BackgroundTask, Step } from '../../types'
 import type { Run } from './host'
 import type { GuidelinesSetting } from './guard'
-import { GUARDED_TOOLS, alertText, lastPromptAt, markPrompt, watchGuidelines } from './guard'
+import { GUARDED_TOOLS, alertText, knownSetting, lastPromptAt, markPrompt, rememberSetting, watchGuidelines } from './guard'
 import { dataHome, homeOf, run as hostRun } from './host'
 import { hostSessionId, isModInstalled } from './mod'
-import { NotPlainPathError, localRealpath, plainLocalPath } from './localpath'
+import { NotPlainPathError, NotSeenError, localRealpath, plainLocalPath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { gitPath, resolveProject } from './project'
-import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile } from './store'
+import { gitPath, projectByFolders, resolveProject } from './project'
+import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile, sleep } from './store'
 import type { Actor, CoreProject } from './types'
 import { PM_TOOL, REPORT_TOOL, localMinute } from './tools'
 import { coreThresholds, transcriptContext } from './quota'
@@ -92,7 +93,7 @@ export async function runHook(tool: string, event: string, input: HookInput, env
   // In the desktop app the session's own id (local_…), as the mod and the core's MCP server name it.
   const id = desktop ?? `${tool}:${session}`
   const cwd = input.cwd || process.cwd()
-  const ref = await resolveProject(cwd, run)
+  const ref = event === 'PreToolUse' ? await projectToLock(cwd, run) : await resolveProject(cwd, run)
   // A folder outside git has no ledger and no board: nothing to keep.
   if (!ref) return null
   const base = (old: Actor | null): HookActor => ({ ...(old ?? { id, tool, title: '', cwd, lastSeenAt: now }), id, tool, cwd: old?.cwd ?? cwd, projectKey: ref.key, lastSeenAt: now })
@@ -188,7 +189,11 @@ async function promptSubmit(id: string, ref: ProjectRef, input: HookInput, env: 
   // notification waking the turn is not the person: what changed since the session's last look is judged first, as of
   // the person's last word.
   const alert = await guidelinesSetting(ref, env, run)
-    .then(setting => watchGuidelines(ref, id, setting, words !== null, isAskedNow(me, input), env, now))
+    .then(async setting => {
+      if (words !== null) await rememberSetting(ref, setting, env)
+
+      return watchGuidelines(ref, id, setting, words !== null, isAskedNow(me, input), env, now)
+    })
     .catch(() => null)
   if (alert) parts.push(warningText(alert))
   const isPm = project?.pmId === id
@@ -343,13 +348,181 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   // Asked about this turn: the lock stands aside, and nothing about the target need be looked up.
   const actor = (await loadActor(id, env).catch(() => null)) as HookActor | null
   if (await isAgreedNow(id, actor, input, env)) return null
-  const found = await readGuidelines(ref, env, run)
-  if (!found) return null
-  const which = await isGuidelinesFile(found.file, target, input.cwd || ref.cwd)
-  if (which === 'other') return null
-  const reason = which === 'unplain' ? t('guidelines.remote', { path: target, file: found.file }) : t('guidelines.locked', { file: found.file })
+  const reason = await whyLocked(ref, target, input.cwd || ref.cwd, env, run)
+  if (!reason) return null
 
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why ? `${reason}\n\n${ct('hook.projectUnreadable', { why })}` : reason } }
+}
+
+/** The project the lock goes by: as git tells it, and where git did not answer, as the folders themselves do (T-280). */
+async function projectToLock(cwd: string, run: Run): Promise<ProjectRef | null> {
+  let isUnanswered = false
+  const ref = await resolveProject(cwd, async (argv, folder, timeoutMs) => {
+    const said = await run(argv, folder, timeoutMs)
+    if (said === null) isUnanswered = true
+
+    return said
+  })
+
+  return isUnanswered ? ((await projectByFolders(cwd)) ?? ref) : ref
+}
+
+/** How long the lock waits before each further look at what could not be read: a program holds a file for a moment. */
+const LOOK_WAITS_MS: readonly number[] = [20, 80]
+
+/**
+ * The files one of the two settings (the project's, the person's) names as the guidelines. `unread` is its settings file
+ * where that cannot be read: `files` are then those it may name, and with `isAnyName` nothing at all is known of them.
+ */
+type Named = { files: string[]; unread: string | null; isAnyName: boolean }
+
+/**
+ * Why a write to `target` is refused, or null when it is not the guidelines file. Only the settings are read for every
+ * write, and git is asked only about a target that one of them names: however slow or broken git or a settings file is,
+ * any other file is written as ever, with no more wait (T-280).
+ */
+async function whyLocked(ref: ProjectRef, target: string, cwd: string, env: NodeJS.ProcessEnv, run: Run): Promise<string | null> {
+  const [project, mine] = await Promise.all([projectNames(ref, env), userNames(ref, env)])
+  const where = onceSeen(target, cwd)
+  const inProject = await matchOf(project, target, where)
+  const inMine = await matchOf(mine, target, where)
+  if (!inProject && !inMine) return null
+  const why = ({ file, which }: Match, unread: string | null) => {
+    if (which === 'unplain') return t('guidelines.remote', { path: target, file })
+    if (unread) return t('guidelines.unsureSetting', { setting: unread, file: target })
+
+    return which === 'maybe' ? t('guidelines.unsureFile', { path: target, file }) : t('guidelines.locked', { file })
+  }
+  if (project.unread) {
+    if (inProject) return why(inProject, project.unread)
+  } else if (project.files[0]) {
+    // The project's file is the guidelines only when git tracks it; else the person's own is.
+    const own = await isProjectsOwn(project.files[0], ref, run)
+    if (own === 'yes') return inProject && why(inProject, null)
+    if (own !== 'no') {
+      const hit = (inProject ?? inMine)!
+
+      return hit.which === 'unplain' ? why(hit, null) : own === 'unanswered' ? t('guidelines.unsureGit', { file: target }) : t('guidelines.unsureFile', { path: target, file: hit.file })
+    }
+  }
+
+  return inMine && why(inMine, mine.unread)
+}
+
+/** A settings file's JSON (null: there is none), or its text, as far as it can be read, where it is not JSON. */
+async function readSettings(file: string): Promise<{ value: { guidelines?: unknown } | null } | { text: string }> {
+  for (let look = 0; ; look++) {
+    let text = ''
+    try {
+      text = await readFile(file, 'utf8')
+
+      return { value: JSON.parse(text.replace(/^\uFEFF/, '')) as { guidelines?: unknown } | null }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { value: null }
+      if (look === LOOK_WAITS_MS.length) return { text }
+    }
+    await sleep(LOOK_WAITS_MS[look]!)
+  }
+}
+
+/** localRealpath for the lock: strict, and looked at again a moment later where it could not be told. */
+async function seenPath(path: string, cwd?: string): Promise<string | null> {
+  for (let look = 0; ; look++) {
+    try {
+      return await localRealpath(path, cwd, true)
+    } catch (err) {
+      if (!(err instanceof NotSeenError) || look === LOOK_WAITS_MS.length) throw err
+    }
+    await sleep(LOOK_WAITS_MS[look]!)
+  }
+}
+
+/** What a setting's `guidelines` names, as `toFile` reads it; nothing where it names none. */
+const namedIn = (value: unknown, toFile: (path: string) => string | null): string[] => {
+  const file = typeof value === 'string' && value.trim() ? toFile(value) : null
+
+  return file ? [file] : []
+}
+
+/** The files a settings file that is not JSON may name: what its text still says, and the setting known last. */
+async function maybeNamed(file: string, text: string, from: 'project' | 'user', ref: ProjectRef, env: NodeJS.ProcessEnv, toFile: (path: string) => string | null): Promise<Named> {
+  const known = await knownSetting(ref, env)
+  const files = [...text.matchAll(/"guidelines"\s*:\s*("(?:[^"\\\r\n]|\\.)*")/g)].flatMap(([, value]) => {
+    try {
+      return namedIn(JSON.parse(value!), toFile)
+    } catch {
+      return []
+    }
+  })
+  if (known?.from === from) files.push(known.file)
+
+  return { files, unread: file, isAnyName: !files.length && !known }
+}
+
+/** What the project's .project-pm.json names (projectNamed), whether or not git tracks it. */
+async function projectNames(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<Named> {
+  const file = join(ref.path, '.project-pm.json')
+  const toFile = (path: string) => projectGuidelinesFile(path, ref.path)
+  // The repository's own file: a link there may lead to another machine, and is not followed then.
+  const settings = await seenPath(file).then(
+    async real => (real ? readSettings(real) : { value: null }),
+    () => ({ text: '' }),
+  )
+
+  return 'text' in settings ? maybeNamed(file, settings.text, 'project', ref, env, toFile) : { files: namedIn(settings.value?.guidelines, toFile), unread: null, isAnyName: false }
+}
+
+/** What the person's own config.json names (userNamed). */
+async function userNames(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<Named> {
+  const file = join(dataHome(env), 'config.json')
+  const toFile = (path: string) => guidelinesPath(path, homeOf(env).replace(/\\/g, '/'), ref.path.replace(/\\/g, '/'))
+  const settings = await readSettings(file)
+
+  return 'text' in settings ? maybeNamed(file, settings.text, 'user', ref, env, toFile) : { files: namedIn(settings.value?.guidelines, toFile), unread: null, isAnyName: false }
+}
+
+/**
+ * Whether the file a project names is its guidelines, by projectNamed's and readGuidelines' test: tracked, really inside
+ * the repository, not in .git. Where that cannot be told now: git did not answer, or the file could not be looked up.
+ */
+async function isProjectsOwn(named: string, ref: ProjectRef, run: Run): Promise<'yes' | 'no' | 'unanswered' | 'unseen'> {
+  const said = (tracked: boolean | null) => (tracked === null ? 'unanswered' : tracked ? 'yes' : 'no')
+  const tracked = said(await trackedBy(named, ref.path, run))
+  if (tracked !== 'yes') return tracked
+  let real: string
+  let repo: string
+  try {
+    real = (await seenPath(named)) ?? named
+    repo = (await seenPath(ref.path)) ?? ref.path
+  } catch (err) {
+    return err instanceof NotPlainPathError ? 'no' : 'unseen'
+  }
+  if (!isInside(real, repo) || isInGit(real, repo)) return 'no'
+
+  return gitPath(repo, real) === gitPath(ref.path, named) ? 'yes' : said(await trackedBy(real, repo, run))
+}
+
+/** Which of a setting's files a target is, and how sure that is; `file` is the target itself where no file is known. */
+type Match = { file: string; which: 'same' | 'unplain' | 'maybe' }
+
+type Seen = { at: string | null; real: () => Promise<string | null> }
+
+/** Where a tool's target is (plainLocalPath), and where that really is, looked up once and only when asked. */
+function onceSeen(target: string, cwd: string): Seen {
+  const at = plainLocalPath(target, cwd)
+  let real: Promise<string | null> | null = null
+
+  return { at, real: () => (real ??= seenPath(at!)) }
+}
+
+async function matchOf(named: Named, target: string, where: Seen): Promise<Match | null> {
+  for (const file of named.files) {
+    const which = await isGuidelinesFile(file, target, where)
+    if (which !== 'other') return { file, which }
+  }
+
+  // Nothing is known of what the setting names: a file called guidelines may well be it.
+  return named.isAnyName && asksForGuidelines(target.split(/[\\/]/).pop()!) ? { file: target, which: 'maybe' } : null
 }
 
 /**
@@ -361,18 +534,32 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
  * name, C:x, a stream) or a link on the way leads to one: looking it up could connect to another host before the
  * person allowed anything (localpath.ts), so it is never looked up, and since it cannot be told apart from the
  * guidelines file (\\localhost\C$\… is this machine's own disk), the lock refuses it.
+ *
+ * `maybe` when where one of the two really is cannot be told now (T-280) and it may be the guidelines file: the target
+ * goes through a link that cannot be checked, or its name is that file's, or a short one. Another name is another file.
  */
-async function isGuidelinesFile(guidelines: string, target: string, cwd: string): Promise<'same' | 'other' | 'unplain'> {
+async function isGuidelinesFile(guidelines: string, target: string, where: Seen): Promise<'same' | 'other' | 'unplain' | 'maybe'> {
   if (isSameFile(guidelines, target.replace(/\\/g, '/'))) return 'same'
-  const where = plainLocalPath(target, cwd)
-  if (where === null) return 'unplain'
-  if (isSameFile(guidelines, where.replace(/\\/g, '/'))) return 'same'
-  // Where each really is. The guidelines file is the person's or the repository's: one that is not a plain local path
-  // is matched by its name alone, above.
-  const [a, b] = await Promise.all([localRealpath(guidelines).catch(() => null), localRealpath(where).catch((err: unknown) => (err instanceof NotPlainPathError ? err : null))])
-  if (b instanceof NotPlainPathError) return 'unplain'
+  if (where.at === null) return 'unplain'
+  if (isSameFile(guidelines, where.at.replace(/\\/g, '/'))) return 'same'
+  const unsure = (path: string) => (maybeSameFile(guidelines, path) ? 'maybe' : 'other')
+  let real: string | null
+  try {
+    real = await where.real()
+  } catch (err) {
+    if (err instanceof NotPlainPathError) return 'unplain'
 
-  return !!a && !!b && isSameFile(a, b) ? 'same' : 'other'
+    return err instanceof NotSeenError && err.isLink ? 'maybe' : unsure(where.at)
+  }
+  try {
+    const own = await seenPath(guidelines)
+
+    return !!own && !!real && isSameFile(own, real) ? 'same' : 'other'
+  } catch (err) {
+    // The guidelines file is the person's or the repository's: one that is not a plain local path is matched by its name
+    // alone, above.
+    return err instanceof NotPlainPathError ? 'other' : unsure(real ?? where.at)
+  }
 }
 
 /**

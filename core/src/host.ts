@@ -4,6 +4,7 @@
  * keeps its data under.
  */
 import { execFile } from 'node:child_process'
+import type { ExecFileOptionsWithStringEncoding } from 'node:child_process'
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
@@ -17,6 +18,15 @@ export const GH_TIMEOUT_MS = 8_000
 export type Run = (argv: string[], cwd: string, timeoutMs?: number) => Promise<string | null>
 
 const MAX_BUFFER = 16 * 1024 * 1024
+
+/**
+ * execFile, its answer a command's output or null. At its time limit Node lets go of the output at once, and where the
+ * command had ended well by then (a busy computer reads it late), it reports no error and what it had read, often
+ * nothing. "git lists no such file" is not what was said then (T-280): only output read to its end is an answer.
+ */
+function start(file: string, args: string[], options: ExecFileOptionsWithStringEncoding, resolve: (said: string | null) => void): void {
+  const child = execFile(file, args, { windowsHide: true, maxBuffer: MAX_BUFFER, ...options }, (err, stdout) => resolve(err || !child.stdout?.readableEnded ? null : String(stdout).trim()))
+}
 
 /**
  * Windows looks for a program named without a folder (git, gh, claude, and inside a batch file node, ping) in the
@@ -50,10 +60,9 @@ export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS) =>
   new Promise(resolve => {
     const [command, ...args] = argv
     if (!command) return resolve(null)
-    const done = (err: Error | null, stdout: string) => resolve(err ? null : String(stdout).trim())
     try {
       if (process.platform !== 'win32') {
-        execFile(command, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(command, args, { cwd, timeout: timeoutMs, encoding: 'utf8' }, resolve)
 
         return
       }
@@ -63,14 +72,14 @@ export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS) =>
       noProgramsFromCurrentFolder()
       const env = childEnv()
       if (!isBare(command)) {
-        execFile(command, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(command, args, { cwd, env, timeout: timeoutMs, encoding: 'utf8' }, resolve)
 
         return
       }
       const hasExt = /\.(exe|com)$/i.test(command)
       const exe = onPath(command, hasExt ? [''] : ['.com', '.exe'])
       if (exe) {
-        execFile(exe, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(exe, args, { cwd, env, timeout: timeoutMs, encoding: 'utf8' }, resolve)
 
         return
       }
@@ -153,9 +162,7 @@ function runBatch(file: string, args: string[], timeoutMs: number): Promise<stri
   return new Promise(resolve => {
     // /d: no AutoRun commands; /v:off: no delayed expansion; /s /c "…": the outer quotes are taken off, the rest kept.
     noProgramsFromCurrentFolder()
-    execFile(systemCmd(), ['/d', '/v:off', '/s', '/c', `"${line}"`], { cwd: dirname(file), env: childEnv(), timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, (err, stdout) =>
-      resolve(err ? null : String(stdout).trim()),
-    )
+    start(systemCmd(), ['/d', '/v:off', '/s', '/c', `"${line}"`], { cwd: dirname(file), env: childEnv(), timeout: timeoutMs, windowsVerbatimArguments: true, encoding: 'utf8' }, resolve)
   })
 }
 

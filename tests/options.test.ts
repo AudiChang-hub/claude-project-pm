@@ -64,6 +64,8 @@ type World = {
   isStoreShut: { read?: boolean; write?: boolean }
   /** Holds the store's answers back until it resolves. */
   until?: Promise<void>
+  /** While `is`, neither the person's folder nor the session's can be told. */
+  lost?: { is: boolean }
   /** The core's program, downloaded before: its name. */
   download?: string
   emptied: string[]
@@ -91,9 +93,20 @@ function world(on: On, given: Partial<World> = {}): World {
 
     return text
   }
-  mock.env(on, { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows' })
+  const env: Record<string, string> = { USERPROFILE: 'C:\\home', SystemRoot: 'C:\\Windows' }
+  if (w.lost) {
+    on('env.get', ($, e) => {
+      if (w.lost!.is && /^(USERPROFILE|HOME)$/.test(e.name)) throw new Error('the environment cannot be read')
+
+      return { value: env[e.name] }
+    })
+  } else mock.env(on, env)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: PROJECT }))
+  on('session.cwd', () => {
+    if (w.lost?.is) throw new Error('no folder yet')
+
+    return { value: PROJECT }
+  })
   on('session.id', () => ({ value: 'transcript-local_pm' }))
   on('session.info', () => ({ value: { platform: w.platform, isHosted: false, transcriptPath: '' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: {}, rateLimits: [] } }) as never)
@@ -526,6 +539,21 @@ test('the guidelines kept by the store alone are locked from the first turn on',
   expect(await edit(RULES)).toMatch(/guidelines/)
   expect(await edit('C:/rules/other.md')).not.toMatch(/guidelines/)
 })
+
+for (const [name, option, held] of [['its home folder', '~/Documents/dev.md', 'D:\\home\\Documents\\dev.md'], ['its project', 'docs/RULES.md', 'C:/work/acme/docs/rules.md']] as const) {
+  test(`guidelines named from ${name}, which cannot be told: the file that may be them is held, no other (T-280)`, {}, async ($, on) => {
+    mock.clock(on, { now: NOW })
+    const lost = { is: true }
+    world(on, { store: new Map([['option.guidelines', option]]), lost })
+    on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
+    const edit = async (path: string) => JSON.stringify(await $.tool.call({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b' } as never))
+    expect(await edit(held)).toMatch(/it cannot be told right now which file/)
+    for (const other of ['C:/work/acme/coupon.js', 'C:/work/acme/RULES-old.md', 'C:/work/acme/mydev.md']) expect(await edit(other)).toContain('ok')
+    // It can be told again: another folder's file of that name is another file.
+    lost.is = false
+    expect(await edit(held.replace(/^[A-Z]:/, 'E:'))).toContain('ok')
+  })
+}
 
 test('a value of the wrong kind in the store turns nothing on', { newVersionNotice: false }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
