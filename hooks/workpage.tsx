@@ -523,7 +523,8 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const wait = waitOf(now, facts.auto)
     if (wait) return wait.needsYou && !now.isHidden ? row(wait.title, wait.sub) : []
     if (now.phase === 'failed') return row(now.isRemoval || now.error === 'remove' ? t('ask.removeFailed') : now.upgrade ? t('ask.updateFailed', { to }) : t('ask.setupFailed'))
-    if (now.phase === 'done') return row(now.upgrade ? t('ask.updateDone', { to }) : t('ask.setupDone'))
+    // An update that is done asks for nothing (T-285); a first setup's tools take a restart of Claude.
+    if (now.phase === 'done') return now.needsRestart ? row(t('ask.setupDone')) : []
     if (now.phase !== 'ready' || now.isHidden) return []
     if (!now.upgrade) return row(t('ask.setup'), t('ask.setupText'))
     if (now.asks) return row(t('ask.updateAsk', { to }))

@@ -384,6 +384,8 @@ export type Setup = {
   download?: { version: string; bytes: number | null }
   /** Once ready: the checked program's version and size. */
   checked?: { version: string; bytes: number | null }
+  /** A first setup is done in this window: its tools are there once Claude was quit and opened again (T-285). */
+  needsRestart?: boolean
   /** Set up by an older core than this mod (T-74): 更新 gets `to`'s program and runs its init. */
   upgrade?: { from: string; to: string }
   /** What stood in the way of `upgrade` when it was last asked for, while the card was put off (T-251): said once it is called back. */

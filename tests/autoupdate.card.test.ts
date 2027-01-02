@@ -52,7 +52,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
     })
   }
   const LOCK = `${LOG}.lock`
-  const [updating, offered, upgraded] = lang === 'en' ? ['Updating…', 'Update', /^Updated to v1\.2\.0\./] : ['更新中…', '更新', /^已更新到 v1\.2\.0。/]
+  const [updating, offered, upgraded] = lang === 'en' ? ['Updating…', 'Update', /^Updated to v1\.2\.0$/] : ['更新中…', '更新', /^已更新到 v1\.2\.0$/]
   const applying = (run?: object) => ({ phase: 'applying', project: KEY, changes: [], notes: [], error: null, failed: [], upgrade: { from: '1.1.0', to: '1.2.0' }, ...(run ? { run } : {}) })
   type Ui = Awaited<ReturnType<typeof paneOf>>
   const cardOf = async (ui: Ui) => ({ isUpdating: !!(await ui.find({ type: 'Text', text: updating })), button: (await ui.find({ key: 'setup:apply' }))?.props.label })
@@ -346,8 +346,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   // The automatic update's own connections alone, as above: without the notice of new versions (T-169).
   const again = (name: string, autoUpdate: boolean, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, autoUpdate } }, body)
   const texts = isEn
-    ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated by itself to v1\.2\.0\. No hurry/, notes: 'Good to know:' }
-    : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已自動更新到 v1\.2\.0。不用急/, notes: '要注意：' }
+    ? { ask: /^This update stopped to ask you first/, failed: /^The automatic update to v1\.2\.0 didn’t work/, soon: /^Automatic updates are on: it is downloaded/, done: /^Updated to v1\.2\.0$/, notes: 'Good to know:' }
+    : { ask: /^這次更新先停下來問你/, failed: /^自動更新到 v1\.2\.0 沒有成功/, soon: /^自動更新已開啟：會在背景下載/, done: /^已更新到 v1\.2\.0$/, notes: '要注意：' }
   const isShown = async (ui: Ui, text: string | RegExp) => !!(await ui.find({ type: 'Text', text }))
   const base = { project: KEY, changes: [], notes: [], error: null, failed: [] }
   /** What the card may still say when the mod is loaded anew, by a newer version of itself. */

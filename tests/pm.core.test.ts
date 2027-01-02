@@ -1464,8 +1464,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const olderLog = { version: '1.1.0', entries: [{ kind: 'mcp', command: ['C:\\home\\.project-pm\\bin\\project-pm-1.1.0.exe', 'mcp'] }, { kind: 'text', project: projectKey(PROJECT) }, { kind: 'prepush', project: projectKey(PROJECT), command: '"C:/home/.project-pm/bin/project-pm-1.1.0.exe"' }] }
   const upgradeWords =
     lang === 'en'
-      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Updated to v1.2.0. No hurry. Once the work under way is finished, switch to it:\n1. Quit Claude completely. Closing the window is not enough: on Windows quit from the Claude icon in the system tray, at the bottom right; on a Mac quit from the menu.\n2. Open Claude again and click back into the same chat. Everything in it is still there.', failed: /^The update didn’t finish\. Every change it made was put back/ }
-      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '已更新到 v1.2.0。不用急，等進行中的工作做完再換成新版：\n1. 完全結束 Claude。只關視窗不算：Windows 從右下角系統匣的 Claude 圖示結束，Mac 從選單結束。\n2. 再打開 Claude，點回同一個對話，紀錄都還在。', failed: /^更新沒有完成，這次的改動都已還原/ }
+      ? { intro: /^This project’s Project PM core is v1\.1\.0, older than this mod \(v1\.2\.0\)/, button: 'Update', done: 'Nothing to do. This window switches to the new version the next time Claude is opened; no hurry.', failed: /^The update didn’t finish\. Every change it made was put back/ }
+      : { intro: /^這個專案的 Project PM 核心是 v1\.1\.0，比這個 mod（v1\.2\.0）舊/, button: '更新', done: '不用做任何事。這個視窗下次打開 Claude 時會換成新版，不急。', failed: /^更新沒有完成，這次的改動都已還原/ }
 
   test(`T-74 (${lang}): set up by an older core, the card offers Update and downloads nothing until it is pressed; one press gets, checks and runs this version's update`, options, async ($, on) => {
     const { ui, world: w } = await setupPane($, on, 'fine', undefined, olderLog)

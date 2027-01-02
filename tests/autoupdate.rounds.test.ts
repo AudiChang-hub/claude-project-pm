@@ -224,7 +224,7 @@ async function live(c: Case) {
   /** A person's press of a first Set up did not work: the card says that. */
   let isFirstFailed = false
   const gotSoFar = () => [w.fetched, w.curls, w.runs]
-  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), again: t('setup.again'), notMade: t('setup.error.init'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), autoDone: t('auto.upgraded', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), held: t('auto.held'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
+  const say = { up: t('setup.upgradeIntro', { from: OLD, to: NEW }), notUp: t('setup.intro'), again: t('setup.again'), notMade: t('setup.error.init'), set: t('setup.set'), autoSet: t('auto.set', { version: NEW }), done: t('setup.upgraded', { version: NEW }), soon: t('auto.soon'), waiting: t('auto.waiting'), held: t('auto.held'), ask: t('auto.askFirst'), failed: t('auto.failed', { version: NEW }), still: t('auto.stillOlder', { from: OLD, version: NEW }), upFailed: t('setup.error.upgradeLeft') }
   /** A person acts, or the project is set up anew: what was said or done before is another matter. */
   const anew = (isUpdated: boolean) => {
     Object.assign(w, { updates: 0, done: 0, toasts: [] })
@@ -255,7 +255,7 @@ async function live(c: Case) {
       const isWaiting = !!record && now >= record.nextAt && !!has(say.waiting, say.held).length
       const none = (...lines: string[]) => hold(!has(...lines).length, `says "${has(...lines).join('" and "')}" while ${stands}`)
       if (stands === 'none') {
-        none(say.up, say.set, say.autoSet, say.autoDone, say.done, say.soon, say.ask, say.failed, say.still, say.upFailed)
+        none(say.up, say.set, say.autoSet, say.done, say.soon, say.ask, say.failed, say.still, say.upFailed)
         // One of them, and the right one: a setup that was removed is not said to be a first one (T-167).
         const right = removedWith ? say.again : isFirstFailed ? say.notMade : say.notUp
         hold(JSON.stringify(has(say.notUp, say.notMade, say.again)) === JSON.stringify([right]), `does not say "${right}", and that alone, of a project that is not set up`)
@@ -263,8 +263,7 @@ async function live(c: Case) {
         hold(!record, 'a record is left of a project that is not set up')
       } else if (stands === 'current') {
         none(say.up, say.notUp, say.again, say.soon, say.ask, say.failed, say.still, say.upFailed)
-        hold(has(say.set, say.autoSet, say.autoDone, say.done, t('setup.done')).length === 1, 'does not say that it is set up')
-        hold(!has(say.autoDone).length || mayBeAuto, 'calls a person\'s own update automatic')
+        hold(has(say.set, say.autoSet, say.done, t('setup.done')).length === 1, 'does not say that it is set up')
         hold(!record, 'a record is left of what is done')
       } else {
         none(say.notUp, say.again, say.set, say.autoSet, say.autoDone, say.done)

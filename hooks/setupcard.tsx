@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AutoUpdate, Me, Setup } from '../types'
 import { t } from './messages'
-import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, isWithin, notesOf, saidIn, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, REPO, applySetup, changeCard, checkRelease, checkSetup, isWithin, notesOf, saidIn, seeUpdate, withoutAsks } from './setup'
 import { MAX_TRIES, isAutoUpdateAtWork } from './autoupdate'
 import { isAllPutBack } from './coreversion'
 import type { PaneInput } from './paneparts'
@@ -114,7 +114,7 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
   return (
     <Box key="setup" flexDirection="column" rowGap="xs" borderStyle="round" borderColor={isFailed && !wait ? 'error' : phase === 'done' ? 'success' : undefined} borderDimColor={(!isFailed || !!wait) && phase !== 'done'} paddingX="sm" paddingY="xs" marginTop="sm">
       <Text size="footnote" bold>
-        {t('setup.title')}
+        {phase === 'done' && upgrade ? t('setup.upgraded', { version: upgrade.to }) : t('setup.title')}
       </Text>
       {isFailed && !wait && setupNow.isRemoval && setupNow.error !== 'remove' && (
         <Text key="setup-removal" size="footnote" color="error" wrap="wrap">
@@ -122,9 +122,12 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
         </Text>
       )}
       {phase === 'done' ? (
-        <Text size="footnote" wrap="wrap">
-          {upgrade ? t(setupNow.isAuto ? 'auto.upgraded' : 'setup.upgraded', { version: upgrade.to }) : t('setup.done')}
-        </Text>
+        // Of what an earlier update left, the notes below are all there is to say (T-285).
+        (upgrade || setupNow.needsRestart) && (
+          <Text size="footnote" wrap="wrap">
+            {t(upgrade ? 'setup.upgradedText' : 'setup.done')}
+          </Text>
+        )
       ) : wait ? (
         <Text size="footnote" wrap="wrap">
           {wait.text}
@@ -196,6 +199,11 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
         </Text>
       )}
       {isFailed && autoTexts()}
+      {phase === 'done' && !setupNow.needsRestart && (
+        <Box flexDirection="row">
+          <Button key="setup:seen" variant="secondary" label={t('setup.seen')} onPress={() => seeUpdate($, key)} />
+        </Box>
+      )}
       {(phase === 'ready' || phase === 'applying' || phase === 'removed' || canRetry || hasNews || wait?.isGivenUp) && (
         <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
           {(phase === 'ready' || hasNews) && !isApplying && !isNotReady && (
