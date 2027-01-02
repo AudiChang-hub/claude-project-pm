@@ -2,6 +2,8 @@
  * Windows PowerShell loads a command's module from wherever PSModulePath names, also a folder written from where it
  * stands, which is the project's (T-279). Each PowerShell of ours takes Windows' own modules alone. The modules here are
  * made up, in a folder of this file's own: one that is loaded leaves a mark and answers with a start long ago.
+ * And none of ours needs a module at all: where PowerShell has no list of them yet, looking for a command through every
+ * one takes longer than an answer may.
  */
 import assert from 'node:assert/strict'
 import childProcess, { spawn, spawnSync } from 'node:child_process'
@@ -225,8 +227,9 @@ describe('what Windows’ PowerShell is asked needs no module', () => {
     const second = asked(question, withoutModules(question.command.replace(`GetProcessById(${other.pid})`, 'GetProcessById(-1)')), NOWHERE())
     assert.ok(Math.abs(Number(second.out) - Number(first.out)) <= 1, `${second.out} ${second.err}`)
     // No program has this number: Windows' are multiples of four.
-    const none = await startQuestion(2_147_483_001)
-    assert.doesNotMatch(asked(none, none.command).out, /^\d+$/)
+    const none = question.command.replace(`GetProcessById(${other.pid})`, 'GetProcessById(2147483001)').replace(`Handle='${other.pid}'`, "Handle='2147483001'")
+    assert.ok(!none.includes(String(other.pid)), none)
+    assert.doesNotMatch(asked(question, none).out, /^\d+$/)
   })
 
   test('the look at the computer', { skip }, () => {
@@ -241,7 +244,8 @@ describe('what Windows’ PowerShell is asked needs no module', () => {
 
   test('and no module can be loaded by a name in either', { skip }, async () => {
     for (const question of [await startQuestion(other.pid!), lookQuestion()]) {
-      const { out, err } = asked(question, `${question.command};Get-Date -Format 'yyyy-marker'`)
+      // A failure that the command passes over is to be seen here.
+      const { out, err } = asked(question, `${question.command.replace("$ErrorActionPreference='SilentlyContinue'", "$ErrorActionPreference='Continue'")};Get-Date -Format 'yyyy-marker'`)
       assert.doesNotMatch(out, /-marker/)
       assert.match(err, /Get-Date/)
     }
