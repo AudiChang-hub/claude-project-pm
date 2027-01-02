@@ -15,7 +15,7 @@ import type { World } from './autoupdate.shared'
 for (const lang of ['zh-TW', 'en'] as const) {
   const isEn = lang === 'en'
   // These count the automatic update's own connections: the notice of new versions (T-169), one more a day, is off.
-  const test = (name: string, isOn: boolean | undefined, body: TestBody) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs: 30_000, options: { language: lang, newVersionNotice: false, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
+  const test = (name: string, isOn: boolean | undefined, body: TestBody, timeoutMs = 30_000) => kitTest(`T-125 (${lang}): ${name}`, { timeoutMs, options: { language: lang, newVersionNotice: false, ...(isOn === undefined ? {} : { autoUpdate: isOn }) } }, body)
   const words = isEn
     ? {
         upgraded: 'Nothing to do. This window switches to the new version the next time Claude is opened; no hurry.',
@@ -555,7 +555,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
     await pass(clock, HOUR + 6 * MINUTE)
     expect([updates(w) - inFirstHour - later, w.toasts.length]).toEqual([1, 1])
     await ui.unmount()
-  })
+    // Eight hours, a minute at a time: 12 to 33 s of work, by how fast the computer is.
+  }, 120_000)
 
   test('T-257: another window at the setup is waited for, and nobody is told to press or to see to it', true, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
