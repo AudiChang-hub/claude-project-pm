@@ -203,3 +203,14 @@ test('the mod cannot read what an answer cost: the answer is whole, and no comma
   expect(await message([long(), long()], { usage: { ephemeral_5m_input_tokens: NO_NUMBER } })).toEqual(['ran', 'ran'])
   expect(await request()).toEqual({ asked: 1, got: ['one ', 'two'], answer: 'one two' })
 })
+
+test('whose chat this is cannot be read: the guidelines stay locked for an agent', { options: { language: 'zh-TW', guidelines: RULES } }, async ($, on) => {
+  const { ran, broken, message } = await made($, on)
+  const write = { tool: 'Write', file_path: RULES, content: 'x' }
+  const locked = [t('guidelines.locked', { file: RULES })]
+  expect(await message([write])).toEqual(locked)
+  broken.me = true
+  expect(await message([write])).toEqual(locked)
+  expect(ran).toEqual([])
+  expect(await message([long()])).toEqual(['ran'])
+})
