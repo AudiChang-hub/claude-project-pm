@@ -75,6 +75,8 @@ export type World = {
   links: string[]
   /** Off Windows: whether a file may be executed, as the shell says it (T-150). */
   isExecutable?: boolean
+  /** This chat's own record is read as it is, whatever the list says of it (T-293): no turn without end is put into it. */
+  isTrackAsIs?: boolean
 }
 
 export const OWN_TRACK = `${DIR}/sessions/local_pm.json`
@@ -148,7 +150,7 @@ export function world(on: On, given: Partial<World> = {}): World {
   on('fs.read', ($, e) => {
     w.looks.push(e.path)
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
-    const text = norm(e.path) === OWN_TRACK ? ownTrack(w) : files.get(norm(e.path))
+    const text = norm(e.path) === OWN_TRACK && !w.isTrackAsIs ? ownTrack(w) : files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     const { as, offset = 0, length = text.length } = e as { as?: string; offset?: number; length?: number }
     if (as === 'bytes') w.reads++

@@ -18,19 +18,21 @@ import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { Actor } from '../core/src/types'
-import type { AutoUpdate, Me, Setup, SetupError, Track } from '../types'
+import type { AutoUpdate, Me, Sessions, Setup, SetupError, Track } from '../types'
 import { MGMT, PANE, dataDir, readCopy, reason, textOf } from './actions'
 import { coreHome, forgetCore, markSetUpHere } from './core'
 import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
-import { GONE_MS, parseSessions, projectKey } from './sessions'
+import { BEHIND_MS, GONE_MS, parseSessions, projectKey } from './sessions'
 import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isSeen, isStillChecked, isWithin, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, unreadHow, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
+import { readLeft, readTurns } from './turns'
 
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
+const sessions = atom({ plugin: 'project-pm', key: 'sessions' } as const, { list: [], fetchedAt: 0, error: null } as Sessions)
 const setup = atom({ plugin: 'project-pm', key: 'setup' } as const, NO_SETUP)
 const auto = atom({ plugin: 'project-pm', key: 'autoUpdate' } as const, null as AutoUpdate | null)
 
@@ -204,12 +206,27 @@ export async function turnEnded($: EngineInterface): Promise<void> {
   await autoUpdateRound($)
 }
 
-/** Whether a turn of this chat goes on, by its own record. One without an end for a day ended with its process. */
+/** Since when it is not known whether a turn of this chat runs, as the app has not listed its chats to this process yet; null while it is. */
+let unlistedAt: number | null = null
+
+/**
+ * Whether a turn of this chat goes on (turns.ts), or may. Its record alone is no proof: a turn cut off with its process
+ * leaves its start there (T-293). It counts where the app's list says the same, also of a start this process did not
+ * hear; and while nobody can tell: right after its start, which that list may be older than; until the app has listed
+ * its chats, for BEHIND_MS at most; and after that only where this process may have begun it, for a day.
+ */
 async function isInTurn($: EngineInterface, self: Me, now: number): Promise<boolean> {
+  const { isOld, fetchedAt, list } = await read($, sessions)
+  const isListed = !isOld && fetchedAt !== 0
+  unlistedAt = isListed ? null : (unlistedAt ?? now)
+  if ((await readTurns($))(self.id)) return true
   const copy = await readCopy($, `${await dataDir($)}/sessions/${self.id}.json`, isTrack)
   const at = copy.state === 'sound' ? (copy.file as Track).turnStartedAt : undefined
+  if (at === undefined) return false
+  if (isWithin(now, at, BEHIND_MS)) return true
+  if (unlistedAt === null) return list.some(one => one.id === self.id && one.isRunning)
 
-  return at !== undefined && now - at < GONE_MS
+  return isWithin(now, unlistedAt, BEHIND_MS) || (isWithin(now, at, GONE_MS) && (await readLeft($))(self.id, at))
 }
 
 /** The core's records of sessions that were looked at, by file: one is read again only once it is written anew (T-138). */
