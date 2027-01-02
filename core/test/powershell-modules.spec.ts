@@ -99,8 +99,9 @@ describe('made-up PowerShell modules that PSModulePath names', () => {
       const other = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 120000)'], { stdio: 'ignore' })
       const ended = new Promise(done => other.on('exit', done))
       try {
-        // Noted after it started: it is the one at work, and its folder stays as it is.
-        const busy = cutOff(other.pid!, Date.now())
+        // Noted after it started: it is the one at work, and its folder stays as it is. A program writes its note once it
+        // runs: taken here at once, Node's clock can be some milliseconds behind the start Windows has noted.
+        const busy = cutOff(other.pid!, Date.now() + 1_000)
         const was = treeOf(busy.dir)
         rmSync(marker, { force: true })
         assert.equal(await poisoned(name, value(), () => recoverUpdate(busy.root)), 'busy')
