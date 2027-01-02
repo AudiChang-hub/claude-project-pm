@@ -2,7 +2,7 @@
 // (T-182). Made-up Acme data only.
 import { expect, mock } from 'claude-code/testing'
 
-import { callBegan, callEnded, levelOf, modelChange, writerLevel } from '../hooks/lean'
+import { callBegan, callEnded, levelOf, modelChange, nextRoundLine, noteMissingModels, writerLevel } from '../hooks/lean'
 import { setLang, t } from '../hooks/messages'
 import { boardText, projectKey } from '../hooks/sessions'
 import { NOW, PANE_PROPS, PROJECT, PROJECT_FILE, START, test, world } from './pm.shared'
@@ -12,6 +12,9 @@ const EN = { options: { language: 'en' } } as const
 type Spec = { name: string; prompt: string; description: string; tools: string[]; omitClaudeMd?: true; model?: string }
 type Sent = { type?: string; description?: string; own?: boolean; input?: Record<string, unknown> }
 const ENGINE = { plugin: 'engine', tier: 'core' }
+/** As the engine names a type from the project's own folder (measured on 2.1.358). */
+const PROJECTS = { plugin: 'project', tier: 'user' }
+const ORDER = ['haiku', 'sonnet', 'opus', 'fable']
 
 /**
  * The mod in the PM's chat (or another's) and an engine with the Agent tool: it starts an agent of the type the hooks
@@ -59,7 +62,7 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
     // `acme-sonnet` is a type of the person's own with a model in it.
     const model = e.model ?? (e.subagentType === 'acme-sonnet' ? 'sonnet' : env.CLAUDE_CODE_SUBAGENT_MODEL || parent)
 
-    return { model: model.startsWith('claude-') ? model : `claude-${model}-5-5`, agentId: `a${started.length}` }
+    return { model: ORDER.includes(model) ? `claude-${model}-5-5` : model, agentId: `a${started.length}` }
   })
   let provider = ENGINE
   on('tool.call', { tool: 'Agent' }, async (_$: unknown, e: any) => {
@@ -71,7 +74,7 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
   await $.session.start(START)
   let n = 0
   const send = async ({ type, description = 'T-12 Coupon field', own = false, input = {} }: Sent = {}) => {
-    provider = own ? { plugin: 'projectSettings', tier: 'user' } : ENGINE
+    provider = own || type?.startsWith('acme-') ? PROJECTS : ENGINE
     n += 1
     const before = started.length
     const answer = (await $.tool.call({ tool: 'Agent', tool_use_id: `call-${n}`, description, prompt: 'Do it', ...(type ? { subagent_type: type } : {}), ...input })) as { context?: string[]; isError?: boolean; deny?: string }
@@ -239,7 +242,7 @@ for (const { main, asked, runs } of CAPS) {
     const { send, records } = await made($, on, { main })
     for (const type of ['general-purpose', 'claude', 'Explore', 'acme-writer']) {
       const { context } = await send({ type, input: { model: asked } })
-      expect(context).toContain(t('lean.model', { model: runs, asked }))
+      expect(context).toContain(t('lean.otherModel', { model: runs, asked }))
     }
     expect(records().map(one => one.model)).toEqual([runs, runs, runs, runs])
   })
@@ -249,7 +252,7 @@ test('a model the person names in words is not given, then or after', EN, async 
   const { send, records } = await made($, on, { main: 'claude-sonnet-5-6' })
   const say = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
   await say('這一項用Opus做')
-  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.bounds'))
+  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.otherModel', { model: 'sonnet', asked: 'opus' }))
   await say('Next, the octopuses page')
   await send({ input: { model: 'opus' } })
   expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet'])
@@ -333,13 +336,12 @@ test('on a main chat of no known level, ordinary work gets haiku, any other is l
   await say('Do the coupon field')
   for (const model of ['sonnet', 'opus', 'fable']) {
     const { context } = await send({ input: { model } })
-    expect(context).toContain(t('lean.unknown', { asked: model }))
-    expect(context).not.toContain(t('lean.bounds'))
+    expect(context).toContain(t('lean.otherModel', { model: 'acme-large', asked: model }))
   }
   expect((await send({ input: { model: 'haiku' } })).context).toBe(t('lean.sent'))
   expect((await send()).context).toBe(t('lean.sent'))
   await say('Use opus for this one')
-  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.unknown', { asked: 'opus' }))
+  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.otherModel', { model: 'acme-large', asked: 'opus' }))
   expect(started.map(one => one.model)).toEqual([undefined, undefined, undefined, 'haiku', undefined, undefined])
 })
 
@@ -348,7 +350,7 @@ test('QA on a main chat of no known level runs on that very model, whatever was 
   await say('Use opus for the QA')
   for (const model of ['haiku', 'opus']) {
     const { context } = await send({ type: 'Explore', description: 'T-12 QA', input: { model } })
-    expect(context).toContain(t('lean.unknownQa', { asked: model }))
+    expect(context).toContain(t('lean.otherModel', { model: 'acme-large', asked: model }))
   }
   expect((await send({ type: 'Explore', description: 'T-12 QA' })).context).toBe(t('lean.sentQa'))
   expect(started.map(one => one.model)).toEqual(['acme-large', 'acme-large', 'acme-large'])
@@ -359,14 +361,13 @@ test('on a main chat of no known level the level the person set is the bound, an
   const last = () => records().at(-1)!.model
   await say('Do the coupon field')
   const over = await send({ description: 'T-14 Coupon page', input: { model: 'fable' } })
-  expect(over.context).toContain(t('lean.model', { model: 'opus', asked: 'fable' }))
-  expect(over.context).toContain(t('lean.boundsSet'))
+  expect(over.context).toContain(t('lean.otherModel', { model: 'opus', asked: 'fable' }))
   await send({ input: { model: 'sonnet' } })
   expect(last()).toBe('sonnet')
   await update({ id: 12, owner: 'agent:a2' })
   const raised = await send({ type: 'Explore', description: 'T-12 QA', input: { model: 'haiku' } })
   expect(last()).toBe('sonnet')
-  expect(raised.context).toContain(t('lean.model', { model: 'sonnet', asked: 'haiku' }))
+  expect(raised.context).toContain(t('lean.otherModel', { model: 'sonnet', asked: 'haiku' }))
   await send({ type: 'Explore', description: 'T-13 QA', input: { model: 'haiku' } })
   expect(last()).toBe('opus')
 })
@@ -384,7 +385,7 @@ test('QA is never below the model the work was done on, and may be cheaper where
   }
   const raised = await qa('T-12 QA', 'haiku')
   expect(raised.model).toBe('sonnet')
-  expect(raised.context).toContain(t('lean.model', { model: 'sonnet', asked: 'haiku' }))
+  expect(raised.context).toContain(t('lean.otherModel', { model: 'sonnet', asked: 'haiku' }))
   expect((await qa('T-12 QA', 'sonnet')).model).toBe('sonnet')
   expect((await qa('T-13 QA', 'haiku')).model).toBe('haiku')
   // Several at once: the highest of them.
@@ -420,6 +421,23 @@ test('work of an agent whose type has a model above the person\'s setting: its Q
   expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet'])
 })
 
+test('a type of the person\'s own runs on its own model, or as without one, whatever the PM asks', EN, async ($, on) => {
+  const { send, started, records, env } = await made($, on, { ledger: [item(12, null)] })
+  await send({})
+  for (const description of ['T-14 Coupon page', 'T-12 QA'])
+    for (const model of ORDER) {
+      const { context } = await send({ type: 'acme-sonnet', description, input: { model } })
+      const lines = [model === 'sonnet' ? '' : t('lean.otherModel', { model: 'sonnet', asked: model }), description === 'T-12 QA' ? t('lean.qaBelow', { model: 'sonnet', writer: 'opus' }) : '']
+      expect(context).toBe(lines.filter(Boolean).join('\n'))
+      expect(records().at(-1)!.model).toBe('sonnet')
+    }
+  await send({ type: 'acme-writer', input: { model: 'haiku' } })
+  env.CLAUDE_CODE_SUBAGENT_MODEL = 'sonnet'
+  await send({ type: 'acme-writer', input: { model: 'haiku' } })
+  expect(records().slice(-2).map(one => one.model)).toEqual(['opus', 'sonnet'])
+  expect(started.every(one => one.model === undefined)).toBe(true)
+})
+
 test('the chat switched to a cheaper model after the work: its QA stays at the chat\'s, and the PM is told that it is weaker', EN, async ($, on) => {
   const { send, records, chat } = await made($, on, { ledger: [item(12, null)] })
   await send({})
@@ -429,56 +447,86 @@ test('the chat switched to a cheaper model after the work: its QA stays at the c
   expect(context).toContain(t('lean.qaBelow', { model: 'sonnet', writer: 'opus' }))
 })
 
-// ── Each line to the PM is true of what ran, and what it advises changes that (T-182) ──
+// ── What runs, and the lines to the PM, over every case (T-182) ──
 
-const ORDER = ['haiku', 'sonnet', 'opus', 'fable']
 const up = (level: string | null) => ORDER.indexOf(level!)
-type Case = { main: string | null; set: string | null; asked: string | null; own: string | null; writer: string | null; isQa: boolean }
+const nameOf = (model: string) => levelOf(model) ?? model
+type Case = { main: string; set?: string; asked?: string; type: string; own?: string; isQa: boolean; writer: string | null }
+const MAINS = ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'acme-large']
+const SETS = [undefined, ...ORDER, 'acme-set']
+const TYPES = [{ type: 'general-purpose' }, { type: 'Explore' }, { type: 'acme-writer' }, { type: 'acme-haiku', own: 'haiku' }, { type: 'acme-opus', own: 'opus' }]
+const engineWith = (main: string, set?: string) => ({ env: { get: async () => set }, session: { model: async () => main }, ui: { log: () => undefined } }) as never
 
 /** One call through the mod, and the engine's order for the model, as measured on 2.1.358: the call's, the type's own, the setting, the chat's. */
-async function ranAs({ main, set, asked, own, writer, isQa }: Case) {
-  const $ = { env: { get: async () => set ?? undefined }, ui: { log: () => undefined } } as never
-  const parentModel = main ? `claude-${main}-5` : 'acme-large'
-  const e = { tool_use_id: 'x', subagentType: 'Explore', description: isQa ? 'T-1 QA' : 'T-1 Find', provider: ENGINE, parentModel, ...(asked ? { model: asked } : {}) }
+async function ranAs({ main, set, asked, type, own, isQa, writer }: Case) {
+  const e = { tool_use_id: 'x', subagentType: type, description: isQa ? 'T-1 QA' : 'T-1 Find', provider: type.startsWith('acme-') ? PROJECTS : ENGINE, parentModel: main, ...(asked ? { model: asked } : {}) }
   callBegan('x', {})
-  const change = await modelChange($, e, async () => writer as never)
-  const ran = levelOf(('model' in change ? change.model : asked) ?? own ?? set ?? parentModel)
+  const change = await modelChange(engineWith(main, set), e, async () => writer as never)
+  const ran = ('model' in change ? change.model : asked) ?? own ?? set ?? (type === 'Explore' && levelOf(main) === 'fable' ? 'claude-opus-5-6' : main)
 
-  return { ran, line: callEnded('x', { resolvedModel: ran ?? parentModel }).line ?? '' }
+  return { ran: nameOf(ran), line: callEnded('x', { resolvedModel: ORDER.includes(ran) ? `claude-${ran}-5` : ran }).line ?? '' }
 }
 
-test('over main chat, setting, level asked, the type\'s own model and QA: no line says what is not so, nor advises what does nothing', async () => {
+/** Every case with the levels missing by now: the limits hold, and each line is there exactly where it is so. */
+async function everyCase() {
   setLang('en')
   const wrong: string[] = []
-  let lines = 0
-  for (const main of ['haiku', 'sonnet', 'opus', null])
-    for (const set of [null, 'haiku', 'opus'])
-      for (const asked of [null, ...ORDER])
-        for (const own of [null, 'haiku', 'opus'])
+  for (const main of MAINS)
+    for (const set of SETS) {
+      const limit = levelOf(set) ?? levelOf(main)
+      for (const asked of [undefined, ...ORDER])
+        for (const type of TYPES)
           for (const writer of [undefined, null, 'sonnet', 'fable']) {
-            const one: Case = { main, set, asked, own, writer: writer ?? null, isQa: writer !== undefined }
+            const one: Case = { main, set, asked, ...type, isQa: writer !== undefined, writer: writer ?? null }
             const { ran, line } = await ranAs(one)
-            const no = (why: string) => wrong.push(`${why} ${JSON.stringify(one)} ran ${ran}`)
-            const has = (key: Parameters<typeof t>[0]) => line.includes(t(key, { asked: asked!, model: ran!, writer: one.writer! }))
-            /** The level after the advice is followed and the same call is sent again. */
-            const then = async (next: Partial<Case>) => (await ranAs({ ...one, ...next })).ran
-            lines += line ? 1 : 0
-            if (line && !asked && !one.writer) no('a line for nothing asked')
-            if (has('lean.ownModel') && ran !== own) no('not the type\'s own')
-            if (has('lean.bounds') || has('lean.boundsSet')) {
-              if (has('lean.boundsSet') !== !!set || up(asked) <= up(ran)) no('no such limit')
-              // A type whose own model is the limit's cannot be told from none: the line says such a type keeps it.
-              if (own !== ran && (await then(set ? { set: asked } : { main: asked })) === ran) no('the advice does nothing')
+            const no = (why: string) => wrong.push(`${why} ${JSON.stringify(one)} ran ${ran}: ${line}`)
+            if (type.type.startsWith('acme-')) {
+              if (ran !== nameOf(type.own ?? set ?? main)) no('not as its author wrote it')
+            } else {
+              // QA goes above the setting for agents as far as the work, and never above the chat.
+              const most = Math.max(up(limit), one.isQa ? up(levelOf(main)) : -1)
+              if (limit ? up(ran) > most : ORDER.includes(ran) && ran !== 'haiku') no('above the limit')
+              if (one.writer && ORDER.includes(ran) && up(ran) < Math.min(up(one.writer), up(levelOf(main) ?? limit))) no('below the work')
             }
-            if (has('lean.unknown') && (main || set || ran || (await then({ main: asked })) === ran)) no('unknown')
-            if (has('lean.qaFloor') && up(ran) <= up(asked)) no('no floor')
-            const isBelowWork = !!one.writer && !!ran && up(ran) < up(one.writer)
-            if (isBelowWork !== (has('lean.qaBelow') || has('lean.qaBelowType'))) no('below the work')
-            if (has('lean.qaBelow') && up(await then({ main: one.writer, own: null })) < up(one.writer)) no('the switch does not help')
-            if (has('lean.qaBelowType') && up(await then({ own: null })) < up(one.writer)) no('Explore does not help')
+            const lines = [
+              asked && ran !== asked ? t('lean.otherModel', { model: ran, asked }) : '',
+              one.writer && ORDER.includes(ran) && up(ran) < up(one.writer) ? t('lean.qaBelow', { model: ran, writer: one.writer }) : '',
+            ]
+            if (line !== lines.filter(Boolean).join('\n')) no('the lines')
           }
+      // The next round after a failed QA: the level it names is the one that then runs.
+      for (const was of ORDER) {
+        const line = await nextRoundLine(engineWith(main, set), item(1, 'agent:a1') as never, [{ id: 'a1', model: was }] as never)
+        const next = ORDER.find(level => line === t('lean.nextRound', { code: 'T-01', model: was, next: level }))
+        const isHigher = !!next && up(next) > up(was) && up(next) <= up(limit)
+        if (line && !isHigher) wrong.push(`next round ${main} ${set} ${was}: ${line}`)
+        if (line && set === 'acme-set') wrong.push(`next round under a setting of no known level: ${line}`)
+        if (next && (await ranAs({ main, set, asked: next, type: 'general-purpose', isQa: false, writer: null })).ran !== next) wrong.push(`next round ${main} ${set} ${was}: ${next} does not run`)
+      }
+    }
   expect(wrong.slice(0, 5)).toEqual([])
-  expect(lines > 100).toBe(true)
+}
+
+test('over main chat, setting, level asked, type and QA: the limits hold, and the PM hears exactly what is so', everyCase)
+
+test('a level the engine was given that stands for a model of another name is no other model', async () => {
+  const e = { tool_use_id: 'x', subagentType: 'general-purpose', description: 'T-1 Find', provider: ENGINE, parentModel: 'claude-opus-5-6', model: 'haiku' }
+  callBegan('x', {})
+  await modelChange(engineWith(e.parentModel), e, async () => null)
+  expect(callEnded('x', { resolvedModel: 'acme-small' }).line).toBe(null)
+})
+
+test('the next round is one level up, at most the limit, and none is named where nothing higher is allowed', async () => {
+  setLang('en')
+  const next = async (main: string, set: string | undefined, was: string) => /with model (\w+)/.exec((await nextRoundLine(engineWith(main, set), item(1, 'agent:a1') as never, [{ id: 'a1', model: was }] as never)) ?? '')?.[1]
+  expect(await next('claude-opus-5-6', undefined, 'haiku')).toBe('sonnet')
+  expect(await next('claude-opus-5-6', undefined, 'sonnet')).toBe('opus')
+  expect(await next('claude-opus-5-6', undefined, 'opus')).toBe(undefined)
+  expect(await next('claude-opus-5-6', 'sonnet', 'sonnet')).toBe(undefined)
+  expect(await next('claude-haiku-5-5', 'opus', 'sonnet')).toBe('opus')
+  expect(await next('acme-large', 'sonnet', 'haiku')).toBe('sonnet')
+  expect(await next('acme-large', undefined, 'haiku')).toBe(undefined)
+  expect(await next('claude-opus-5-6', 'acme-set', 'haiku')).toBe(undefined)
 })
 
 test('a failed QA of work on the level set for agents names that level for the next round, not the chat\'s', EN, async ($, on) => {
@@ -487,7 +535,7 @@ test('a failed QA of work on the level set for agents names that level for the n
   await update({ id: 12, owner: 'agent:a1' })
   env.CLAUDE_CODE_SUBAGENT_MODEL = 'sonnet'
   const { result } = await update({ id: 12, qa: 'fail', qa_by: 'agent:q1', qa_note: 'no test' })
-  expect(JSON.stringify(result)).toContain(t('lean.nextRoundSet', { code: 'T-12', model: 'haiku', next: 'sonnet' }))
+  expect(JSON.stringify(result)).toContain(t('lean.nextRound', { code: 'T-12', model: 'haiku', next: 'sonnet' }))
 })
 
 // ── What the person writes never moves the bound; what they set does ──
@@ -543,7 +591,7 @@ test('a failed QA of an agent\'s work on a cheaper model tells the PM the level 
   }
   const record = async (id: number, qa: object) => JSON.stringify((await update({ id, qa_by: 'agent:q1', qa_note: 'no test', ...qa })).result)
   expect(await record(12, { qa: 'fail' })).toContain(t('lean.nextRound', { code: 'T-12', model: 'haiku', next: 'sonnet' }))
-  expect(await record(13, { qa: 'fail' })).toContain('without model')
+  expect(await record(13, { qa: 'fail' })).toContain(t('lean.nextRound', { code: 'T-13', model: 'sonnet', next: 'opus' }))
   for (const [id, qa] of [[14, { qa: 'fail' }], [15, { qa: 'fail' }], [12, { qa: 'pass' }], [12, { note: 'x', qa_by: undefined }]] as const) expect(await record(id, qa)).not.toContain('This round of')
   // Refused to close beside it, the line is there too.
   expect(await record(12, { qa: 'fail', status: 'done' })).toContain('with model sonnet')
@@ -581,17 +629,16 @@ test('a model that turned out not to be there is not asked for again; an agent t
   await ended(`Agent failed: ${words}`, '')
   const { context } = await send({ input: { model: 'haiku' } })
   expect(records().map(one => one.model)).toEqual(['haiku', 'opus'])
-  expect(context).toContain(t('lean.model', { model: 'opus', asked: 'haiku' }))
-  expect(context).toContain(t('lean.missing', { asked: 'haiku' }))
-  expect(context).not.toContain(t('lean.bounds'))
+  expect(context).toContain(t('lean.otherModel', { model: 'opus', asked: 'haiku' }))
+  // The same with this level missing.
+  await everyCase()
 })
 
 test('a level this account does not have is named as that on a main chat of no known level too', EN, async ($, on) => {
   const { send, say } = await made($, on, { main: 'acme-large' })
   await say("<task-notification><task-id>zz</task-id><status>failed</status><summary>There's an issue with the selected model (claude-haiku-5-5).</summary></task-notification>", NOTICE)
   const { context } = await send({ input: { model: 'haiku' } })
-  expect(context).toContain(t('lean.missing', { asked: 'haiku' }))
-  expect(context).not.toContain(t('lean.unknown', { asked: 'haiku' }))
+  expect(context).toContain(t('lean.otherModel', { model: 'acme-large', asked: 'haiku' }))
 })
 
 test('a level left out as missing that the agent runs on all the same is not said to be lacking', EN, async ($, on) => {
@@ -599,5 +646,11 @@ test('a level left out as missing that the agent runs on all the same is not sai
   await say("<task-notification><task-id>zz</task-id><status>failed</status><summary>There's an issue with the selected model (claude-opus-5-6).</summary></task-notification>", NOTICE)
   const { context } = await send({ input: { model: 'opus' } })
   expect(records().map(one => one.model)).toEqual(['opus'])
-  expect(context).not.toContain(t('lean.missing', { asked: 'opus' }))
+  expect(context).toBe(t('lean.sent'))
+  // The same with more and more of the levels missing.
+  await everyCase()
+  for (const level of ['sonnet', 'fable']) {
+    noteMissingModels(`<task-notification>There's an issue with the selected model (claude-${level}-5).</task-notification>`)
+    await everyCase()
+  }
 })

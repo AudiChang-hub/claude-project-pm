@@ -114,7 +114,7 @@ As of v1.20.0. Updated with every release.
 - **Not shipped isn't done**: git decides what is committed and pushed, and a session's report says what is released.
 - **The ledger won't close unfinished or unchecked work** unless you say so.
 - **You see what it costs**: the board's **Usage** page shows your Claude quota, the computer's battery and processor, and an estimate of where the last 7 days of tokens went. Power-saving mode (on by itself on a laptop) holds new work while the battery is low.
-- **Its agents start lean**: in the Claude Code desktop app, the PM's agents leave out the connectors, browser tools and skills a piece of work does not need, so more of your quota goes into the work itself. Lookups and small fixes may run on a cheaper model; the PM never picks a dearer one than your chat's. To use one, switch the chat's model.
+- **Its agents start lean**: in the Claude Code desktop app, the PM's agents leave out the connectors, browser tools and skills a piece of work does not need, so more of your quota goes into the work itself. Lookups and small fixes may run on a cheaper model; the PM never picks a dearer one than your chat's (or the one you set for agents).
 - **You see how it feels, too**: the creature above the prompt has stamina (the battery), food (what is left of your 5-hour quota) and heat (the processor Claude uses), shown when you press **Open**, and sleeps while power-saving mode holds new work.
 
 <details>
