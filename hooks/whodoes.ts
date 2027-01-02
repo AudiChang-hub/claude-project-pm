@@ -35,8 +35,10 @@ export type Hands = {
   /** A usage limit is used up; `limitText` says so where the PM's own last turn ended on it. */
   isOut: boolean
   limitText: string | null
-  /** The agents' records are an earlier process's and were not looked at yet: neither "at work" nor "nobody" is known. */
+  /** Not all is known yet: of the agents, or of the chats. Who is known to be at work is; "nobody" is not. */
   isUnsure: boolean
+  /** The agents' records are an earlier process's and were not looked at yet: not known of them, whatever is of the chats. */
+  isAgentsUnsure: boolean
   /** The person asked the PM to carry on, and it has not started yet. */
   isAsked: boolean
 }
@@ -148,10 +150,12 @@ export type WorkFacts = {
   /** The PM's agents, as its records hold them, and how its project's items' uids begin: their codes are its own. */
   agents: readonly AgentRecord[]
   scope: string
-  isUnsure: boolean
+  isAgentsUnsure: boolean
   chats: readonly ChatAtWork[]
 }
 export type HandsFacts = WorkFacts & {
+  /** Which chats ran is known of an earlier process only. */
+  isChatsUnsure: boolean
   isPmWorking: boolean
   /** When the PM's own last turn ended, as far as is known. */
   pmEndedAt: number
@@ -178,7 +182,7 @@ export function worksOf(f: WorkFacts, now: number): Work[] {
     kind: isQa ? 'qa' : mine.some(isFailed) ? 'redo' : 'plain',
     since,
   })
-  const ofAgents = (f.isUnsure ? [] : f.agents.filter(one => one.state === 'running')).map(one => {
+  const ofAgents = (f.isAgentsUnsure ? [] : f.agents.filter(one => one.state === 'running')).map(one => {
     const { codes, isQa } = readDescription(one.description)
     const named = codes.map(itemCode)
     const ref = `agent:${one.id}`
@@ -222,7 +226,8 @@ export function handsOf(f: HandsFacts, works: Work[], now: number): Hands {
     isCi: f.isCi,
     isOut: f.isOut || f.limitText !== null,
     limitText: f.limitText,
-    isUnsure: f.isUnsure,
+    isUnsure: f.isAgentsUnsure || f.isChatsUnsure,
+    isAgentsUnsure: f.isAgentsUnsure,
     isAsked: isStillAsked(f.askedAt, f.pmTurnAt, now),
   }
 }

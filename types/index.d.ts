@@ -17,8 +17,8 @@ export type Sessions = {
   isOld?: true
 }
 
-/** This chat's last turn that began in this process, and whether it still runs (T-286, hooks/turns.ts). */
-export type TurnNow = { id: string; isOn: boolean }
+/** This chat's last turn that began in this process, whether it still runs, and when it began or ended (T-286, hooks/turns.ts). */
+export type TurnNow = { id: string; isOn: boolean; at: number }
 
 /** Where a session's transcript left off, read from list_events for a session that keeps no track. */
 export type LastWord = {

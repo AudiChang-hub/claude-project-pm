@@ -373,8 +373,9 @@ export const register: Register = (on, options) => {
     // A new process has no panes: the board comes back if it was left open (a start in the same copy, too).
     await keepBoard($, 'start')
     // A new process: background commands of the one before it ended with it. Loaded anew in the same one, its own go on.
-    const isLeftRunning = await readLeft($)
-    await changeMine($, t => (t.background?.some(one => !isLeftRunning(undefined, one.at)) ? { ...t, background: t.background.filter(one => isLeftRunning(undefined, one.at)) } : t))
+    const isLeft = await readLeft($)
+    const self = (await read($, me))?.id ?? null
+    await changeMine($, t => (t.background?.some(one => !isLeft(self, one.at)) ? { ...t, background: t.background.filter(one => isLeft(self, one.at)) } : t))
 
     return next(e)
   })

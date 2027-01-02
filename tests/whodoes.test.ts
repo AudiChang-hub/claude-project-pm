@@ -302,6 +302,20 @@ test('the terminal is as it was (T-286)', async () => {
   expect(band.has('band:continue')).toBe(false)
 })
 
+test('what is not known of the agents is not said of the chats, nor the other way round (T-286)', async () => {
+  setLang('zh-TW')
+  const ran = { list: [chat('local_pm', 10), chat('s1', 1, true)], fetchedAt: NOW, error: null, isOld: true }
+  const of = (o: Scene) => scene(o).draw().then(said => [said.lead, said.button])
+  const [nine, ten] = [item(9, 'shop', 's1'), item(10, 'cart', null)]
+  // The agents are not known, a chat is at work; the chats are not known, an agent is.
+  expect(await of({ ledger: [nine, ten], chats: [chat('s1', 0, true)], agents: [agent('a', 'T-10 cart', 10)], more: { isAgentsUnsure: true } })).toEqual([t('band.doing', { n: 1 }), false])
+  expect(await of({ ledger: [nine, ten], agents: [agent('a', 'T-10 cart', 10)], more: { sessions: ran } })).toEqual([t('band.doing', { n: 1 }), false])
+  // Nothing known to be at work, and either, or both, not known.
+  for (const more of [{ isAgentsUnsure: true }, { sessions: ran }, { sessions: ran, isAgentsUnsure: true }]) expect(await of({ ledger: [nine, ten], more })).toEqual([t('band.unsure'), false])
+  // An error is an answer: what is known is gone by.
+  expect(await of({ ledger: [nine, ten], more: { sessions: { ...ran, error: 'Acme' } } })).toEqual([t('band.stalled', { n: 2 }), true])
+})
+
 test('only a process that starts anew holds the records for unsure, not a reload (T-286)', async () => {
   const fresh = scene()
   await holdAgentsUnsure(fresh.$, true)

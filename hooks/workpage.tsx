@@ -132,7 +132,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   const { asking, working, detail } = facts
   const listedAgents = shownAgents(myAgents, now, false)
   /** An agent's state in words: one that ran before Claude was closed may run no more, until that was looked at. */
-  const agentWord = (one: AgentRecord) => (hands.isUnsure && one.state === 'running' ? t('band.unsure') : agentStateText(one))
+  const agentWord = (one: AgentRecord) => (hands.isAgentsUnsure && one.state === 'running' ? t('band.unsure') : agentStateText(one))
 
   // ── What a row says once it is open ──
 
@@ -267,7 +267,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
           : isGoneOpen(last)
             ? t('pane.ownerGoneOpen', { title: sessionName(last.session, last.track), status: goneStatusText(last, 'label') })
             : t('pane.ownerGone')
-    const time = agent ? (hands.isUnsure && agent.state === 'running' ? '' : agentTime(agent, now)) : owner ? ago(owner.lastActivityAt, now) : last ? ago(last.session.lastActivityAt, now) : ''
+    const time = agent ? (hands.isAgentsUnsure && agent.state === 'running' ? '' : agentTime(agent, now)) : owner ? ago(owner.lastActivityAt, now) : last ? ago(last.session.lastActivityAt, now) : ''
 
     return { owner, agent, text, time, isKnown: !!owner || !!agent }
   }

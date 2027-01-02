@@ -14,10 +14,10 @@ const pmChat = (isRunning: boolean, minutes = 10) => ({ sessionId: 'local_pm', t
 const round = (list: typeof SESSIONS) => JSON.stringify({ sessions: { list: list.map(({ sessionId: id, title, cwd, isRunning, lastActivityAt }) => ({ id, title, cwd, isRunning, lastActivityAt, isPinned: false, hasOpenPr: false })), fetchedAt: NOW - 11 * MINUTE, error: null }, lastWords: {}, ciChecks: {}, pushChecks: {} })
 const ended = (turnId: string, reason = 'answer') => ({ answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId, reason }) as never
 
-type Made = { self?: string; owner?: string | null; tracks?: Record<string, object>; sessions?: typeof SESSIONS; lastRound?: typeof SESSIONS; kept?: Record<string, unknown>; isAppAway?: boolean }
+type Made = { self?: string; owner?: string | null; tracks?: Record<string, object>; sessions?: typeof SESSIONS; lastRound?: typeof SESSIONS; kept?: Record<string, unknown>; isAppAway?: boolean; isHanging?: boolean }
 
 /** One open item, and the files as the process before this one left them; `kept`: what `$.state` holds since an earlier copy of the mod. */
-function made($: any, on: any, { self = 'local_pm', owner = null, tracks = {}, sessions = QUIET, lastRound, kept = {}, isAppAway }: Made) {
+function made($: any, on: any, { self = 'local_pm', owner = null, tracks = {}, sessions = QUIET, lastRound, kept = {}, isAppAway, isHanging }: Made) {
   setLang('zh-TW')
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [{ id: 2, text: 'Acme cart', owner, status: 'open', note: '', createdAt: NOW - HOUR, updatedAt: NOW - HOUR }], nextId: 3 }))
@@ -27,6 +27,7 @@ function made($: any, on: any, { self = 'local_pm', owner = null, tracks = {}, s
   const counts: Counts = { reads: 0, calls: [], sessions, isAppAway }
   // Another chat than the PM's asks the app for its list only while its board stands open.
   const open: Pane[] = self === 'local_pm' ? [] : [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }]
+  if (isHanging) on('mcp.call', { tool: 'list_sessions' } as never, () => new Promise(() => undefined))
   world(on, self, files, [], () => null, [], open, counts)
   const sent: string[] = []
   on('prompt.submit', (_$: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }))
@@ -107,6 +108,36 @@ test('the app does not answer after a restart: what the last round said runs is 
   expect(await w.drawn('BSB')).not.toContain('pm')
 })
 
+/** An owner chat ran when Claude was closed, and the app was not heard since. */
+const ownerRan = [...SESSIONS.map(one => ({ ...one, isRunning: one.sessionId === 'local_open' })), pmChat(false)]
+const running = { id: 'a', description: 'T-2 cart', item: 2, state: 'running', startedAt: NOW - 5 * MINUTE, endedAt: null, result: '', worktree: null, commit: null }
+
+test('the app gives no answer about the chats: an agent that runs is said all the same (T-286)', ZH, async ($, on) => {
+  const w = made($, on, { isHanging: true, lastRound: ownerRan, kept: { agents: [running] } })
+  await $.session.start(START)
+  await w.clock.advance(2_000)
+  expect(await w.drawn('SBSB')).toEqual(['doing', 'row', 'doing', 'row'])
+  const ui = await w.mount('Pane', PANE_PROPS)
+  const said = (await textsOf(ui)).join('|')
+  await ui.unmount()
+  expect([said.includes(t('band.unsure')), said.includes(t('band.minutes', { m: 5 }))]).toEqual([false, true])
+  await w.clock.advance(3 * MINUTE)
+  expect(await w.drawn('SB')).toEqual(['doing', 'row'])
+})
+
+test('the app gives no answer at all: not known for as long as a round waits for one, then as where it answers with an error (T-286)', ZH, async ($, on) => {
+  const w = made($, on, { isHanging: true, lastRound: ownerRan })
+  await $.session.start(START)
+  await w.clock.advance(2_000)
+  expect(await w.drawn('SBS')).toEqual(['unsure', 'unsure', 'unsure'])
+  await w.clock.advance(17_000)
+  expect(await w.band()).toBe('unsure')
+  await w.clock.advance(2_000)
+  expect(await w.drawn('SBSB')).toEqual(all('SBSB', NOBODY))
+  await w.clock.advance(30 * MINUTE)
+  expect(await w.drawn('SBSB')).toEqual(all('SBSB', NOBODY))
+})
+
 // ── 2: loaded anew in the middle of a turn ──
 
 for (const order of ['SBSB', 'BSBS'])
@@ -178,6 +209,62 @@ test('a turn whose end was not told is over once the app says that none runs, fo
   expect(await w.drawn('B')).toEqual(['pm'])
 })
 
+for (const isOpen of [false, true])
+  test(`a turn whose end was not told, ${isOpen ? 'a board that stands open' : 'only the board drawn'}: over once the app's list, asked well after its start, says so (T-286)`, ZH, async ($, on) => {
+    const w = made($, on, { sessions: [...QUIET, pmChat(false)] })
+    await $.session.start(START)
+    await w.clock.advance(2_000)
+    await $.turn.start({ turnId: 'one' } as never)
+    const ui = isOpen ? await w.mount('Pane', PANE_PROPS) : null
+    const board = async () => (ui ? ((await textsOf(ui)).join('|').includes(t('band.pm')) ? 'pm' : 'nobody') : await w.pane())
+    // A list asked before the start, or so soon after it that it may answer about a moment before, says nothing.
+    for (let i = 0; i < 9; i++) {
+      expect(await board()).toBe('pm')
+      await w.clock.advance(10_000)
+    }
+    await w.clock.advance(4 * MINUTE)
+    // For a minute after it was last seen the next one may be on its way.
+    await board()
+    await w.clock.advance(61_000)
+    expect([await board(), await board()]).toEqual(['nobody', 'nobody'])
+    await ui?.unmount()
+    // The next turn is one from its first moment, whatever that list said.
+    await $.turn.start({ turnId: 'two' } as never)
+    expect(await w.drawn('BB')).toEqual(['pm', 'pm'])
+  })
+
+test('a turn that runs is not taken for over while the strip has the app say so, whatever the list says (T-286)', ZH, async ($, on) => {
+  const w = made($, on, { sessions: [...QUIET, pmChat(false)] })
+  await $.session.start(START)
+  await w.clock.advance(2_000)
+  await $.turn.start({ turnId: 'one' } as never)
+  const strip = await w.mount('AbovePrompt', { ...BAND_PROPS, isWorking: true })
+  const board = await w.mount('Pane', PANE_PROPS)
+  for (let i = 0; i < 20; i++) {
+    await w.clock.advance(30_000)
+    expect([(await textsOf(strip)).join('|').includes(t('band.pm')), (await textsOf(board)).join('|').includes(t('band.pm'))]).toEqual([true, true])
+  }
+  await strip.unmount()
+  await board.unmount()
+})
+
+for (const props of [{ hasSurvey: true }, { surface: 'terminal' }])
+  test(`the app's word is heard where the strip draws something else: ${JSON.stringify(props)} (T-286)`, ZH, async ($, on) => {
+    const { surface = 'desktop', ...more } = props as { surface?: string }
+    const w = made($, on, { sessions: [...QUIET, pmChat(false)] })
+    await $.session.start(START)
+    await w.clock.advance(2_000)
+    await $.turn.start({ turnId: 'one' } as never)
+    await w.band(true)
+    await $.turn.complete(ended('one'))
+    // The app's word falls a moment after the end was told.
+    expect(await w.band(true)).toBe('pm')
+    const ui = await $.ui.mount({ plugin: 'project-pm', surface, component: 'AbovePrompt', requestId: 'project-pm', props: { ...BAND_PROPS, isWorking: false, ...more } } as never)
+    await ui.unmount()
+    await w.clock.advance(61_000)
+    expect(await w.drawn('BB')).toEqual(['nobody', 'nobody'])
+  })
+
 test('a turn longer than a day is still one (T-286)', { ...ZH, timeoutMs: 120_000 }, async ($, on) => {
   const w = made($, on, { tracks: { local_pm: { turnStartedAt: NOW - 25 * HOUR } }, kept: { turnNow: { id: 'one', isOn: true } } })
   await $.session.start(START)
@@ -235,10 +322,13 @@ test('a command the PM left running ended with its process (T-286)', ZH, async (
   await w.clock.advance(400)
   expect(await w.drawn('BSBS')).toEqual(all('BSBS', NOBODY))
 })
-for (const [name, spoke, words] of [['before', {}, ['nobody button', 'nobody button']], ['before, and it was heard of since', { turnAt: NOW + MINUTE }, ['doing', 'doing']]] as const)
+for (const [name, spoke, words] of [['before', {}, ['doing', 'doing']], ['before, and it was heard of since', { turnAt: NOW + MINUTE }, ['doing', 'doing']]] as const)
   test(`a command an owner chat left running ${name} Claude was opened again (T-286)`, ZH, async ($, on) => {
     const w = made($, on, { owner: 'local_open', tracks: { local_open: { ...left(NOW - 5 * MINUTE), ...spoke } } })
     await $.session.start(START)
     await w.clock.advance(3 * MINUTE)
     expect((await w.drawn('BSBS')).filter((_, i) => i % 2)).toEqual([...words])
+    // Up to its 45 minutes: nobody can tell whether that chat was closed with this one.
+    await w.clock.advance(38 * MINUTE)
+    expect(await w.band()).toBe('nobody button')
   })
