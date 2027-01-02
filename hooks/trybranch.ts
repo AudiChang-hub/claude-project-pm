@@ -47,10 +47,15 @@ export async function remoteRefs(git: Git): Promise<RemoteRefs> {
     known.push(to)
     // A name without refs/ in front is a branch's.
     const source = from.startsWith('refs/') || from.startsWith('*') ? from : from.startsWith('heads/') ? `refs/${from}` : `refs/heads/${from}`
-    const [start = '', isPattern] = [source.split('*')[0]!.toLowerCase(), source.includes('*')]
+    const [start = '', end] = source.toLowerCase().split('*')
     for (const ref of NOT_PUSHED) {
       if (start.startsWith(ref)) patterns.push(to)
-      else if (isPattern && ref.startsWith(start)) patterns.push(to.replace('*', `${anyCase(ref.slice(start.length))}*`))
+      else if (end !== undefined && ref.startsWith(start)) {
+        const rest = ref.slice(start.length)
+        patterns.push(to.replace('*', `${anyCase(rest)}*`))
+        // What stands after the star may be the end of `rest` itself: of refs/heads/*/x, the star of try/x is `try` (T-271).
+        for (let i = 0; i < rest.length; i++) if (end.startsWith(rest.slice(i))) patterns.push(to.replace('*', anyCase(rest.slice(0, i))))
+      }
     }
   }
   const isAny = (name: string, all: string[]) => all.some(pattern => isLike(name, pattern))
