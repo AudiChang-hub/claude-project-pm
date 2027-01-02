@@ -296,6 +296,8 @@ jobs:
           const sure = found => (found.commit || /^[\w.+-]*\d/.test(found.version)) && !garbled.test(found.name + found.version)
           const have = new Set([...lists.values()].flatMap(one => one.packages).filter(sure).map(key))
           const held = new Set()
+          // pip reads every option of a line: those that install nothing, each with its value. None hides what follows it.
+          const idle = /(^|\s)(?:-[cfi]\s*(?!-)(?:"[^"]*"|[^\s"])+|--(?!ed|requirem)[a-z-]+(?:=(?:"[^"]*"|[^\s"])+|\s+(?!-)(?:"[^"]*"|[^\s"])+)?)(?=\s|$)/g
           const match = (one, file, seen = new Set()) => {
             if (seen.has(real(file))) return
             seen.add(real(file))
@@ -303,7 +305,9 @@ jobs:
             // continued one, continued lines are joined with nothing between, and comments go after that.
             const written = (text(file) ?? "").split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map(line => /^\s*#/.test(line) ? "" : line).join("\n").replace(/\\+(\n|$)/g, "")
             for (const line of written.split("\n").map(line => line.replace(/(^|\s)#.*/, "").trim()).filter(Boolean)) {
-              const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(line)
+              // A line of options: what is left of it without those.
+              const rest = line.startsWith("-") ? line.replace(idle, "").trim() : line
+              const other = /^(?:-r|--requirement)[\s=]*(.+)/.exec(rest)
               const next = other && path.join(path.dirname(file), other[1])
               const pinned = /^([a-z\d][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s,;]+)/i.exec(line)
               const wanted = pinned && plain("PyPI", pinned[1], pinned[2])
@@ -311,7 +315,7 @@ jobs:
               else if (have.has(wanted)) {
                 one.pinned.push(wanted)
                 if (one.packages.length && file !== one.file) held.add(real(file))
-              } else if (other || !/^-(?!e|-editable)/.test(line)) one.loose.push(line)
+              } else if (!line.startsWith("-") || /(^|\s)(-[er]|--(ed|requirem))/.test(rest)) one.loose.push(line)
             }
           }
           for (const one of lists.values()) {

@@ -176,6 +176,39 @@ export const cases = (): Record<string, Case> => ({
   'a continued line with its hashes': { files: { 'requirements.txt': 'six==1.17.0 \\\n    --hash=sha256:aaaa \\\n    --hash=sha256:bbbb\n' }, state: 'pass', says: [passed(1), `\n- requirements.txt: ${count(1)}\n`] },
   // Only PyPI takes -, _ and . for the same in a name.
   'two npm names that differ in a sign only': { files: { 'package-lock.json': npm({ 'object-assign': '4.1.0', 'object.assign': '4.1.0' }) }, state: 'pass', says: [passed(2), `\n- package-lock.json: ${count(2)}\n`] },
+  // T-277: pip reads every option on a line. One that installs nothing does not hide the include or editable after it.
+  'an include after another option on one line': {
+    files: { 'requirements.txt': `${SIX}--pre -r requirements/base.txt\n--index-url=https://pypi.org/simple --requirement requirements/base.txt\n-r requirements/base.txt --pre\n`, 'requirements/base.txt': SIX },
+    state: 'pass',
+    says: [passed(1), `\n- requirements.txt: ${count(1)}\n`],
+    not: ['requirements/base.txt'],
+  },
+  'a package in a list included after another option': {
+    files: { 'requirements.txt': `${SIX}--pre -r base.txt\n`, 'base.txt': 'acme-kit @ git+https://github.com/acme/kit.git\n' },
+    state: 'partly',
+    says: [passed(1), `\n- requirements.txt: ${count(1)} ${loose('acme-kit @ git+https://github.com/acme/kit.git')}\n`],
+  },
+  'an editable or an unreadable include after another option': {
+    files: { 'requirements.txt': `${SIX}-i https://pypi.org/simple -e git+https://github.com/acme/kit.git\n--pre --editable=./kit\n-ihttps://pypi.org/simple -e./kit2\n--no-index --ed ./kit3\n--index-url https://pypi.org/simple -r gone.txt\n--pre --requirem gone.txt\n` },
+    state: 'partly',
+    says: [passed(1), `\n- requirements.txt: ${count(1)} ${loose('-i https://pypi.org/simple -e git+https://github.com/acme/kit.git', '--pre --editable=./kit', '-ihttps://pypi.org/simple -e./kit2', '--no-index --ed ./kit3', '--index-url https://pypi.org/simple -r gone.txt', '--pre --requirem gone.txt')}\n`],
+  },
+  'options that install nothing': {
+    files: {
+      'requirements.txt': `${SIX}--pre\n-i https://pypi.org/simple\n--extra-index-url=https://acme.example/acme-e/-r/simple\n-f https://acme.example/kit-e%20-r/\n--find-links "./acme -e wheels"\n--trusted-host acme.example --no-index\n--no-binary acme-e\n--only-binary :all: --prefer-binary\n--hash=sha256:aaaa\n-c constraints.txt\n--constraint=constraints.txt --require-hashes\n`,
+      'constraints.txt': SIX,
+    },
+    state: 'pass',
+    says: [passed(1), `\n- requirements.txt: ${count(1)}\n`],
+  },
+  // pip joins continued lines with nothing between, and takes every backslash at the end.
+  'a name split over two lines': { files: { 'requirements.txt': SIX, 'requirements/dev.txt': 'si\\\nx==1.17.0\n' }, state: 'pass', says: [passed(1), `\n- requirements/dev.txt: ${count(1)}\n`] },
+  'two backslashes at the end of a line': { files: { 'requirements.txt': SIX, 'requirements/dev.txt': 'si\\\\\nx==1.17.0\n' }, state: 'pass', says: [passed(1), `\n- requirements/dev.txt: ${count(1)}\n`] },
+  'lines that end where Python ends them': {
+    files: { 'requirements.txt': SIX, 'requirements/dev.txt': '# Acme\vsix==1.17.0\facme-kit @ git+https://github.com/acme/kit.git\u2028acme-tool>=1\n' },
+    state: 'partly',
+    says: [passed(1), `\n- requirements/dev.txt: ${count(1)} ${loose('acme-kit @ git+https://github.com/acme/kit.git', 'acme-tool>=1')}\n`],
+  },
 })
 
 /** The summary as a reader sees it. */
