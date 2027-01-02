@@ -127,7 +127,9 @@ for (const lang of LANGS) {
         return answer
       }
       for (const argv of [['git', 'rev-parse', '--git-common-dir'], ['git', 'ls-files', '-z', '--', 'GUIDELINES.md']]) assert.equal(await late(argv, w.repo), null, argv.join(' '))
-      for (const run of [late, ((argv, cwd) => hostRun(argv, cwd, 1)) as Run]) {
+      // One that is still at work when its time is up, however fast the computer.
+      const slow: Run = (_argv, cwd) => hostRun([process.execPath, '-e', 'setTimeout(() => {}, 10_000)'], cwd, 50)
+      for (const run of [late, slow]) {
         assert.equal(await edit(file, run), t('guidelines.unsureGit', { file }))
         assert.equal(await edit(other(), run), null)
       }

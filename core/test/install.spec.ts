@@ -273,7 +273,7 @@ for (const lang of LANGS) {
         const read = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
         Object.assign(fsp, { readFile: async (...args: unknown[]) => (isShut(String(args[0])) ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : read(...args)) })
       })
-    const unreadWords = (file: string) => ct('install.fileUnread', { file, reason: 'EBUSY: resource busy' })
+    const unreadWords = (file: string) => ct('install.fileUnread', { file, reason: ct('install.reasonBusy') })
     /** The files init writes to, and what a person may have in each. */
     const targets = (): [string, string][] => [
       [join(w.repo, 'CLAUDE.md'), '# Acme rules\n'],
@@ -301,7 +301,7 @@ for (const lang of LANGS) {
         assert.deepEqual(snapshot(w.home, w.repo), before)
         assert.ok(!existsSync(paths(w.env).installLog))
       }
-      assert.match(unreadWords('X'), lang === 'en' ? /^X is there but cannot be read \(EBUSY: resource busy\)\. .*it stops here/ : /^X 在，但是讀不到內容（EBUSY: resource busy）。.*先停在這裡/)
+      assert.match(unreadWords('X'), lang === 'en' ? /^X is there but cannot be read \(another program is using it\)\. .*it stops here/ : /^X 在，但是讀不到內容（別的程式正在使用它）。.*先停在這裡/)
     })
 
     test('a file that cannot be read stops an update too, and uninstall, with the setup as it was (T-122)', async () => {
@@ -1814,7 +1814,7 @@ for (const lang of LANGS) {
             const real = fsp.readFile as unknown as (...args: unknown[]) => Promise<unknown>
             Object.assign(fsp, { readFile: async (...args: unknown[]) => (String(args[0]) === hookFile() ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })) : real(...args)) })
           })
-          await assert.rejects(uninstall(ref, ie(), { yes: true, hooksOnly }, say), /EBUSY: resource busy/).finally(restore)
+          await assert.rejects(uninstall(ref, ie(), { yes: true, hooksOnly }, say), (err: Error) => err.message.includes(ct('install.reasonBusy')) && /EBUSY: resource busy/.test(String(err.cause))).finally(restore)
           assert.deepEqual(snapshot(w.home, w.repo), setUp, name)
           assert.ok((await uninstall(ref, ie(), { yes: true, hooksOnly }, say)) > 0, name)
           assert.deepEqual(snapshot(join(w.repo, '.git', 'hooks')), hooks, name)
