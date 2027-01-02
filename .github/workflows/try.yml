@@ -139,7 +139,10 @@ jobs:
           PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 "${report[@]}" "${specs[@]/#/test/}"
       # Every test left out is green for node: a file for Linux only, on another system (T-271).
       - name: Some test ran
-        run: node scripts/try-plan.mjs ran "$RUNNER_TEMP/ran-source.txt" "$RUNNER_TEMP/ran-built.txt"
+        # The counts by file go into the log: node's own report names no file, and the gate before QA asks for each (T-305).
+        run: |
+          cat "$RUNNER_TEMP"/ran-*.txt
+          node scripts/try-plan.mjs ran "$RUNNER_TEMP/ran-source.txt" "$RUNNER_TEMP/ran-built.txt"
 
   mod:
     needs: plan
