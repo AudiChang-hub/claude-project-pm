@@ -217,8 +217,14 @@ jobs:
           CRASHED_FIX: {{pm:ci.deps.crashedFix}}
         run: |
           # One way out: behind a word of ours and without "##[", no line is a command to GitHub. Only our own marks use 3.
+          # What goes to 3 is held until the filter has finished, then written: never in the middle of one of its lines,
+          # and after a line end of their own, as the last filtered line may have none.
           set -o pipefail
-          exec 3>&1
+          exec 4>&1
+          set +e
+          marks=$(
+          set -e
+          {
           {
           fail() {
             echo "::error title=$STEP::$1 $2" >&3
@@ -364,5 +370,10 @@ jobs:
           if (low.length) fixes.add(fill(say.LOW, low.length, names(low, html)))
           finish(bad ? say.FAIL : gap ? say.PARTLY : say.PASS, what.join(" "), [...fixes].join(" "), "\n" + say.LISTS + "\n\n" + lines.sort((a, b) => b.gap - a.gap).map(line => line.text).join(""))
           ' "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv.log" "$code" >&3 || { [ $? -eq 3 ] || fail "$CRASHED" "$CRASHED_FIX"; exit 1; }
-          } 2>&1 | sed -u 's/\r/ /g; s/^/osv-scanner: /; s/##\[/# #[/g'
+          } 2>&1 | sed -u 's/\r/ /g; s/^/osv-scanner: /; s/##\[/# #[/g' >&4
+          } 3>&1
+          )
+          code=$?
+          [ -z "$marks" ] || printf '\n%s\n' "$marks"
+          exit $code
 # project-pm:end

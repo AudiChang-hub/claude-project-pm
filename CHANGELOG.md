@@ -5,7 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
-## [1.18.0] - 2027-01-02
+## [1.18.1] - 2027-01-02
+
+1.18.0 was tagged but never released: on a Mac, one of our own tests found two lines of the package check's output run together, so the build stopped before anything was published (T-296). Its changes are all here.
 
 ### Added
 - When open work is left and nobody is on it, the strip above the PM's input box says so and has a button, "Ask PM to continue". One press sends the PM a short message. It is never sent by itself, and there is no button while the PM works, while power saving holds new work, or while your quota is used up (T-286)
