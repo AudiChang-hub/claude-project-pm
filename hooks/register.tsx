@@ -17,6 +17,7 @@ import {
   ROLE,
   agentCallInput,
   agentDetailPath,
+  agentRecords,
   board,
   changeMine,
   noteAnswered,
@@ -84,7 +85,7 @@ import { faultOf, renderBand, renderBandPlain, renderPanePlain } from './band'
 import { renderPane } from './view'
 import { agentEnded, heldCall, spentMinutes, stepAnswered, stepBegan } from './waits'
 import type { HeldInput } from './waits'
-import { callBegan, callEnded, isLeanHidden, isLeanRefused, leanTypeOf, ordinaryCall, readyLean } from './lean'
+import { callBegan, callEnded, isLeanHidden, isLeanRefused, leanTypeOf, modelChange, noteMissingModels, ordinaryCall, readyLean, writerLevel } from './lean'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -411,6 +412,7 @@ export const register: Register = (on, options) => {
     if (!e.command) await changeMine($, t => ({ ...t, ask: null, recap: null, ...(e.isMeta ? {} : { lastPrompt: clip(e.text, 400) }) }))
     // A background command's notification: it has finished, one way or another.
     const finished = finishedTasks(e.text)
+    noteMissingModels(e.text)
     if (finished.length) await changeMine($, t => ({ ...t, background: (t.background ?? []).filter(b => !finished.includes(b.id)) }))
     refreshSoon($, 500)
     // The PM's agents that finished: taken in, and each reply read as its first line and the file the rest is in.
@@ -489,7 +491,7 @@ export const register: Register = (on, options) => {
     let result = await send()
     // The lean type is not to be had (lean.ts): the same call goes out as the PM wrote it.
     if (isLeanRefused(callId, result)) result = await send()
-    const { ran, line } = callEnded(callId)
+    const { ran, line } = callEnded(callId, result.result)
     if (result.deny !== undefined || result.isError === true) await giveBack()
     if (result.deny !== undefined || result.isError === true) return result
     await startAgent($, { ...made.input, ...ran }, result.result, callId)
@@ -514,8 +516,9 @@ export const register: Register = (on, options) => {
     const detail = isIsolated ? await agentDetailPath($, e.tool_use_id) : null
     const rules = self ? await agentGuidelines($, self) : null
     const lean = leanTypeOf(e)
+    const model = await modelChange($, e, lastOwnPrompt, async () => (self ? writerLevel(e.description, (await openProject($, self.projectKey, self.projectName, self.projectPath)).project.ledger, agentRecords()) : null))
 
-    return next({ ...e, ...(lean ? { subagentType: lean } : {}), prompt: `${e.prompt}${briefOf(detail, itemOf(e.description), isIsolated, rules, isQaDescription(e.description))}` })
+    return next({ ...e, ...(lean ? { subagentType: lean } : {}), ...model, prompt: `${e.prompt}${briefOf(detail, itemOf(e.description), isIsolated, rules, isQaDescription(e.description))}` })
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, async ($, e, next) => {

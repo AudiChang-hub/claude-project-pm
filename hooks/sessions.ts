@@ -2631,7 +2631,7 @@ export function boardText(input: BoardInput): string {
     const listedAgents = shownAgents(agents, now, input.isIncludingDone)
     for (const one of listedAgents) {
       const line = one.result ? t('board.agentLine', { line: clip(agentLine(one), QUOTE) }) : ''
-      lines.push(t('board.agent', { state: agentStateText(one), name: agentName(one), id: one.id, time: agentTime(one, now), line }))
+      lines.push(t('board.agent', { state: agentStateText(one), name: agentName(one), id: one.id, model: one.model ? t('board.agentModel', { model: one.model }) : '', time: agentTime(one, now), line }))
     }
     if (agents.length > listedAgents.length) lines.push(t('board.agentsHidden', { n: agents.length - listedAgents.length }))
   }

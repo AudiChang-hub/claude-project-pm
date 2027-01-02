@@ -1050,7 +1050,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     look: STATUS[agentStatus(one)].color,
     hex: STATUS[agentStatus(one)].hex,
     time: agentTime(one, now),
-    meta: [one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')],
+    meta: [one.type, ...(one.model ? [one.model] : []), one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')],
     line: clip(agentLine(one), 160) || t('pane.agentWorking'),
     usage: one.tokens !== undefined ? t('pane.agentUsage', { tokens: Math.round(one.tokens / 1000), tools: one.tools ?? 0 }) : null,
     isRunning: one.state === 'running',

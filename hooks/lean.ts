@@ -3,10 +3,12 @@
 // a shell and the file tools alone: `worker` for the PM's ordinary agent, `qa` for the QA agent that only reads. The PM
 // goes on naming the ordinary types. The change is made as the agent starts (`agent.spawn`), after the engine has held
 // the call to the person's rules for the type it names, and never by what the task says: by the call's fields alone.
+// The model an agent runs on is held to its bounds at the same place (T-182).
 
 import type { EngineInterface } from 'claude-code'
+import type { AgentRecord, LedgerItem } from '../types'
 import { t } from './messages'
-import { isQaDescription } from './qa'
+import { codeOf, isQaDescription, isSameId } from './qa'
 
 type Lean = 'worker' | 'qa'
 
@@ -39,8 +41,11 @@ export function ordinaryCall(input: Record<string, unknown>): Record<string, unk
   return lean ? { ...input, subagent_type: ORDINARY[lean] } : input
 }
 
-/** One Agent call of the PM while it is under way: what its agent runs as, once that was changed. */
-type Call = { isPlain: boolean; lean?: Lean; type?: string }
+/**
+ * One Agent call of the PM while it is under way: what its agent runs as, once that was changed; the level it asked for,
+ * once that was; and for QA the level of the work it checks.
+ */
+type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: Level; writer?: Level }
 const calls = new Map<string, Call>()
 
 /** The PM's Agent call goes out. One that runs elsewhere (`isolation: "remote"`) keeps its type: the mod's are not there. */
@@ -82,18 +87,134 @@ export function isLeanRefused(id: string, result: { isError?: boolean; result?: 
   const call = calls.get(id)
   const text = typeof result.result === 'string' ? result.result : JSON.stringify(result.result ?? '')
   if (!call?.type || result.isError !== true || !text.includes(call.type)) return false
-  calls.set(id, { isPlain: true })
+  calls.set(id, { ...call, isPlain: true, lean: undefined, type: undefined })
 
   return true
 }
 
 /**
  * The call is over: the type its agent runs as, where that is another than the call's, and what the PM is told of one that
- * was changed, which is what the agent lacks and the way to one that has it.
+ * was changed: what the agent lacks and the way to one that has it, the model it runs on in place of the one asked for
+ * (`result` names it), and QA on a weaker one than the work was done on.
  */
-export function callEnded(id: string): { ran: { subagent_type?: string }; line: string | null } {
-  const { type, lean } = calls.get(id) ?? {}
+export function callEnded(id: string, result?: unknown): { ran: { subagent_type?: string }; line: string | null } {
+  const { type, lean, asked, writer } = calls.get(id) ?? {}
   calls.delete(id)
+  const model = modelOfResult(result)
+  const lines = [
+    lean ? t(lean === 'qa' ? 'lean.sentQa' : 'lean.sent') : '',
+    model && asked && asked !== model ? t('lean.model', { model, asked }) : '',
+    model && writer && isBelow(model, writer) ? t('lean.qaBelow', { model, writer }) : '',
+  ].filter(Boolean)
 
-  return { ran: type ? { subagent_type: type } : {}, line: lean ? t(lean === 'qa' ? 'lean.sentQa' : 'lean.sent') : null }
+  return { ran: type ? { subagent_type: type } : {}, line: lines.length ? lines.join('\n') : null }
+}
+
+// ── The model (T-182): the PM names a level in its call, and what it may not choose by itself is held here ──
+
+/** The levels, cheapest first, by the names the Agent tool takes. */
+const LEVELS = ['haiku', 'sonnet', 'opus', 'fable'] as const
+type Level = (typeof LEVELS)[number]
+const isBelow = (one: Level, other: Level) => LEVELS.indexOf(one) < LEVELS.indexOf(other)
+const highest = (list: Level[]) => list.reduce((a, b) => (isBelow(a, b) ? b : a))
+
+/** A model's level, by its id or its short name; null for one of no family known here, which is left alone. */
+export function levelOf(model: unknown): Level | null {
+  const family = typeof model === 'string' ? /haiku|sonnet|opus|fable|mythos/i.exec(model)?.[0].toLowerCase() : undefined
+
+  return family === 'mythos' ? 'fable' : ((family as Level | undefined) ?? null)
+}
+
+/** The level an agent runs on, by the answer of the Agent tool that started it. */
+export const modelOfResult = (result: unknown): Level | null => levelOf((result as { resolvedModel?: unknown } | undefined)?.resolvedModel)
+
+/** Levels this account turned out not to have, until the next start. */
+const missing = new Set<Level>()
+
+/** An agent ended because its model is not there, in the engine's own words (not the agent's): that level is not asked for again. */
+export function noteMissingModels(text: string) {
+  for (const [, block = ''] of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+    const level = levelOf(/issue with the selected model \(([^)]+)\)/.exec(block.replace(/<result>[\s\S]*<\/result>/, ''))?.[1])
+    if (level) missing.add(level)
+  }
+}
+
+/** The level the person set for every agent (Claude Code's own setting), or null. */
+async function personsLevel($: EngineInterface): Promise<Level | null> {
+  return levelOf(await Promise.resolve($.env.get('CLAUDE_CODE_SUBAGENT_MODEL')).catch(() => null))
+}
+
+/**
+ * The level the work of the items a QA agent's description names was done on, the highest of them; null unless every one
+ * was done by agents whose model is known (a session's is not).
+ */
+export function writerLevel(description: string, ledger: LedgerItem[], agents: AgentRecord[]): Level | null {
+  const found = [...description.matchAll(/\bT-(\d+)/gi)].map(([, n]) => {
+    const item = ledger.find(one => one.id === Number(n))
+    const owners = [...(item?.formerOwners ?? []), item?.owner].filter(one => one?.trim())
+    const wrote = [
+      ...owners.map(owner => agents.find(one => isSameId(`agent:${one.id}`, owner))),
+      ...agents.filter(one => one.item === Number(n) && one.isolated && !isQaDescription(one.description)),
+    ].map(one => levelOf(one?.model))
+
+    return wrote.length && !wrote.includes(null) ? highest(wrote as Level[]) : null
+  })
+
+  return found.length && !found.includes(null) ? highest(found as Level[]) : null
+}
+
+/**
+ * The level an agent is to start on, or null for the engine's choice: the main chat's (`main`), or the one the person set
+ * for every agent (`set`), which is then the highest the PM may name. One the person named in words (`isNamed`) stands.
+ * QA is never below the work it checks, as far as the main chat's own level reaches; work of an unknown model counts as
+ * the main chat's.
+ */
+export function levelFor({ asked, main, set, isNamed, isQa, writer }: { asked: Level | null; main: Level; set: Level | null; isNamed: boolean; isQa: boolean; writer: Level | null }): Level | null {
+  const top = set ?? main
+  const kept = asked && !missing.has(asked) && (isNamed || isBelow(asked, top)) ? asked : null
+  if (!isQa) return kept
+  const least = !writer ? top : isBelow(writer, main) && !missing.has(writer) ? writer : main
+  if (!isBelow(kept ?? top, least)) return kept
+
+  return least === top ? null : least
+}
+
+/**
+ * What `agent.spawn` is to change of the model of an agent of the PM's own call: nothing, or `model`, undefined for the
+ * main chat's. `words` is what the person wrote last; `writer` is asked for QA alone.
+ */
+export async function modelChange($: EngineInterface, e: Spawn & { model?: string; parentModel: string }, words: string, writer: () => Promise<Level | null>): Promise<{ model?: string }> {
+  const call = calls.get(e.tool_use_id)
+  const main = levelOf(e.parentModel)
+  const asked = levelOf(e.model)
+  // A model whose level is not known here, asked for or the main chat's: nothing to go by.
+  if (!call || !main || e.fork || e.resume || (e.model && !asked)) return {}
+  const isQa = isQaDescription(e.description)
+  if (!asked && !isQa) return {}
+  const set = await personsLevel($)
+  const wrote = isQa ? await writer().catch(err => (void $.ui.log(`project-pm: the model of the work: ${String(err)}`), null)) : null
+  const isNamed = !!asked && new RegExp(`(?<![a-z])${asked}(?![a-z])`, 'i').test(words)
+  const level = levelFor({ asked, main, set, isNamed, isQa, writer: wrote })
+  if (asked && asked !== level) call.asked = asked
+  if (wrote) call.writer = wrote
+  if (level && level === asked) return {}
+  // Claude Code starts its own Explore below a main chat on the highest level: there, that one is given by its id.
+  if (level === main || (!level && !set && e.subagentType === 'Explore' && main === 'fable')) return { model: e.parentModel }
+
+  return level ? { model: level } : asked ? { model: undefined } : {}
+}
+
+/**
+ * What the PM is told as it records that `item` failed its QA: where an agent did the work on a level below what the PM
+ * may use, the next round is to go one up. Null for work on the highest, and for a session's.
+ */
+export async function nextRoundLine($: EngineInterface, item: LedgerItem, agents: AgentRecord[]): Promise<string | null> {
+  const owner = item.owner?.trim() || item.formerOwners?.at(-1)
+  const was = owner ? levelOf(agents.find(one => isSameId(`agent:${one.id}`, owner))?.model) : null
+  const top = (await personsLevel($)) ?? levelOf(await Promise.resolve($.session.model()).catch(() => null))
+  if (!was || !top || !isBelow(was, top)) return null
+  const next = LEVELS.find(one => isBelow(was, one) && !missing.has(one)) ?? top
+  const fields = { code: codeOf(item.id), model: was }
+
+  return isBelow(next, top) ? t('lean.nextRound', { ...fields, next }) : t('lean.nextRoundMain', fields)
 }

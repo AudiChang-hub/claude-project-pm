@@ -235,7 +235,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     <Box key={`agent:${one.id}`} flexDirection="column" rowGap="xs">
       <Text key={`agentState:${one.id}`} size="footnote" wrap="wrap">
         <Text color={STATUS[agentStatus(one)].color}>{agentWord(one)}</Text>
-        <Text dimColor>{[one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')].map(m => `　·　${m}`).join('')}</Text>
+        <Text dimColor>{[one.type, ...(one.model ? [one.model] : []), one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')].map(m => `　·　${m}`).join('')}</Text>
       </Text>
       {said(`agentSaid:${one.id}`, clip(agentLine(one), 160) || t('pane.agentWorking'))}
       {one.tokens !== undefined && said(`agentUsage:${one.id}`, t('pane.agentUsage', { tokens: Math.round(one.tokens / 1000), tools: one.tools ?? 0 }))}

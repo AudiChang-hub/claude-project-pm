@@ -53,6 +53,7 @@ mod 不只靠指示，也在 PM 的 Session 裡把關。做法是一個 `tool.ca
 3. 不在 git repo 裡的專案沒有 worktree 可用。這時寫檔的 Agent 會被拒絕（`deny`），理由寫「這個資料夾不是 git repo，會寫檔的工作請改開 Session」。
 
 4. `general-purpose`（沒寫類型也算）和驗收用的 `Explore`，在 `agent.spawn` 換成 mod 自己登記的精簡類型（`hooks/lean.ts`，T-312）。在這裡換而不在 `tool.call` 換，是因為引擎先用 PM 寫的類型檢查過使用者的權限規則，而且這時才知道那個類型是內建的還是使用者自己的。引擎不接受精簡類型時，用原本的類型再送一次。
+5. PM 在呼叫裡用 `model` 指定的模型，也在 `agent.spawn` 守住上下限（T-182）：那裡才知道主對話實際的模型（`parentModel`）。等級只分 haiku、sonnet、opus、fable；同級或超過上限就拿掉 `model`，讓引擎照原本的方式決定。引擎會把 `Explore` 壓到 opus，所以主對話是 fable 時，驗收改成直接寫主對話的模型。
 
 選擇改寫、而不是拒絕：拒絕會讓 PM 多跑一輪重試，改寫則直接就是安全的設定。其他 Session 的 Agent 呼叫一律不動。
 

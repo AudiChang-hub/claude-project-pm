@@ -91,6 +91,7 @@ import {
 } from './sessions'
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
+import { modelOfResult, nextRoundLine } from './lean'
 import { CoreRefusal, callCore, coreHome, hasCore, mergedProject, trackWithReport } from './core'
 import { LOOK_AGAIN_MS, allKeptNames, blockedBy, blockedText, damagedName, isTrack, keptNames, modStepsLost, projectIn, stepsLost } from './projectfile'
 import type { Copy } from './projectfile'
@@ -1845,12 +1846,14 @@ export async function startAgent($: EngineInterface, input: Record<string, unkno
   if (typeof id !== 'string' || !id) return
   const description = str(input.description) ?? ''
   const now = await $.clock.now()
+  const model = modelOfResult(result)
   const ended = noticeOfCall(result)
   const started: AgentRecord = {
     id,
     description,
     item: itemOf(description),
     type: str(input.subagent_type) ?? 'general-purpose',
+    ...(model ? { model } : {}),
     // One whose answer names a worktree worked in it, whoever gave it that: what it left there is to verify.
     isolated: input.isolation === 'worktree' || !!ended?.worktree,
     state: 'running',
@@ -2946,10 +2949,13 @@ export async function ledger($: EngineInterface, input: Record<string, unknown>)
     const list = project.ledger.map(i => (i.id === id ? changed : i))
     const why = await saveProject($, { ...project, ledger: list, cosmos: cosmosAfter(project.cosmos, project.ledger, list, now) })
     if (why) return why
-    if (refusal) return `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}`
+    // Work an agent did on a cheaper model failed its QA: the next round goes one level up (T-182).
+    const nextRound = input.qa === 'fail' ? await nextRoundLine($, item, agentRecords()).catch(() => null) : null
+    const added = nextRound ? `\n${nextRound}` : ''
+    if (refusal) return `${qaKeptText(refusal)}\n${ledgerRow(changed, true)}${added}`
 
     // One line (T-48): the PM knows what it asked for; the whole row is board's or list's to show.
-    return t('ledger.updated', { code: itemCode(id), fields: updatedFields(input) })
+    return `${t('ledger.updated', { code: itemCode(id), fields: updatedFields(input) })}${added}`
   }
 
   return t('ledger.badAction')
