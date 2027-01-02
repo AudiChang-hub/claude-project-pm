@@ -479,6 +479,10 @@ declare module 'claude-code' {
       troubles: Record<string, ProjectTrouble>
       /** The projects where git no longer runs the push check, or that cannot be told (T-150); none where it does. */
       lostChecks: Record<string, LostCheck>
+      /** The records of the agents are an earlier process's and were not looked at yet (T-286). */
+      isAgentsUnsure: boolean
+      /** When the person last asked the PM to carry on (T-286); 0 for never. */
+      continueAt: number
       /** The owners of open work items the app no longer lists, as they last stood (T-114). */
       goneOwners: Record<string, GoneOwner>
       scope: Scope

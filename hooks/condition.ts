@@ -29,6 +29,13 @@ export const meterNow = (noted: Meter, now: number): Meter => (isRecent(noted.lo
 export const limitsStill = (noted: Meter, now: number): Meter['limits'] =>
   isRecent(noted.limitsAt, now) ? noted.limits.filter(one => one.resetsAt === null || one.resetsAt > now) : []
 
+/** The quota that is used up and so holds all work now: the week's before the 5 hours', for it holds longer; null while there is some of both. */
+export function quotaOutNow(noted: Meter, now: number): Meter['limits'][number] | null {
+  const out = limitsStill(noted, now).filter(one => one.percent >= 100)
+
+  return out.find(one => one.kind === 'seven_day') ?? out.find(one => one.kind === 'five_hour') ?? null
+}
+
 /** A time of day by this computer's clock: 14:30. */
 export function clockTime(at: number): string {
   const when = new Date(at)

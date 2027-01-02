@@ -29,6 +29,7 @@ import {
   ensureBoard,
   ensureTools,
   getMine,
+  holdAgentsUnsure,
   identify,
   isPmCall,
   isReporter,
@@ -278,6 +279,8 @@ async function start($: EngineInterface) {
   await readOptions($)
   if (isStarted) return
   isStarted = true
+  // Until the engine has said which agents run, the records are the process's before this one (T-286).
+  await holdAgentsUnsure($, true).catch(() => undefined)
   // What the copy before this one said had failed is not said again after an update or a reload (T-178).
   await takeOverNotice($).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
   await registerCommands($)
@@ -292,6 +295,8 @@ async function start($: EngineInterface) {
     await loadRound($)
   } catch (err) {
     $.ui.log(`project-pm: ${reason(err)}`)
+  } finally {
+    await holdAgentsUnsure($, false).catch(() => undefined)
   }
   await keepBoard($, 'start')
   // A round still running when its copy of the module goes (a reload) has nowhere left to report.

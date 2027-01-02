@@ -2,7 +2,8 @@
 // nobody does is said with a button that asks the PM to carry on. Made-up Acme data only.
 import { expect, test } from 'claude-code/testing'
 
-import { forgetContinue } from '../hooks/actions'
+import { holdAgentsUnsure } from '../hooks/actions'
+import { continuePm, forgetContinue } from '../hooks/continue'
 import { forgetPmSeen } from '../hooks/band'
 import { itemOf } from '../hooks/agents'
 import { cellsOf } from '../hooks/bandwords'
@@ -62,7 +63,7 @@ const CASES: [string, Scene, number, string, string][] = [
   ['two agents, the newest said', { ledger: [item(9, 'shop'), item(12, 'x')], agents: [agent('a', 'T-12 x', 12, { startedAt: NOW - 2 * MINUTE }), agent('b', 'T-9 shop', 9, { startedAt: NOW - HOUR })] }, 2, 'T-12，做了 2 分鐘', 'T-12, for 2 minutes'],
   ['one set going again counts from then', { agents: [agent('a', 'T-9 shop', 9, { startedAt: NOW - 3 * HOUR, resumedAt: NOW - 4 * MINUTE })] }, 1, 'T-09，做了 4 分鐘', 'T-09, for 4 minutes'],
   ['a clock that went back', { agents: [agent('a', 'T-9 shop', 9, { startedAt: NOW + HOUR })] }, 1, 'T-09', 'T-09'],
-  ['many items at once', { ledger: [1, 2, 3, 4, 5].map(i => item(i, 'x')), agents: [agent('q', 'T-1、T-2、T-3、T-4、T-5 QA', 1)] }, 5, '驗收 T-01、T-02、T-03 等 5 件，做了 3 分鐘', 'Checking T-01, T-02, T-03 and 2 more, for 3 minutes'],
+  ['many items at once', { ledger: [1, 2, 3, 4, 5].map(i => item(i, 'x')), agents: [agent('q', 'T-1、T-2、T-3、T-4、T-5 QA', 1)] }, 5, '驗收 T-01、T-02、T-03 和另外 2 件，做了 3 分鐘', 'Checking T-01, T-02, T-03 and 2 more, for 3 minutes'],
 ]
 for (const [name, of, n, zh, en] of CASES)
   test(`at work: ${name} (T-286)`, async () => {
@@ -118,7 +119,7 @@ for (const lang of LANGS) {
 
   test(`GitHub is known to run the tests (T-286, ${lang})`, async () => {
     setLang(lang)
-    const waits = { report: { status: 'done', summary: 'pushed', delivery: 'waiting_ci', commit: 'abc1234' } as never, reportAt: NOW - 5 * MINUTE }
+    const waits = { report: { status: 'waiting_ci', summary: 'pushed', commit: 'abc1234' } as never, reportAt: NOW - 5 * MINUTE }
     const s = scene({ ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, waits) } })
     const said = await s.draw()
     expect([said.lead, said.button]).toEqual([t('band.ci'), false])
@@ -164,6 +165,16 @@ for (const lang of LANGS) {
     expect((await s.draw()).button).toBe(true)
   })
 }
+
+test('a command the PM, or an owner chat, left running is its work, a server left on for hours is not (T-286)', async () => {
+  setLang('zh-TW')
+  const left = (minutes: number) => ({ background: [{ id: 'b1', label: 'npm test', at: NOW - minutes * MINUTE }] })
+  expect((await scene({ pm: left(20) }).draw()).lead).toBe(t('band.pm'))
+  expect((await scene({ pm: left(200) }).draw()).lead).toBe(t('band.stalled', { n: 1 }))
+  const of = (minutes: number) => ({ ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 10)], tracks: { s1: track('s1', 'Acme', 10, left(minutes)) } })
+  expect((await scene(of(20)).draw()).lead).toBe(t('band.doing', { n: 1 }))
+  expect((await scene(of(200)).draw()).lead).toBe(t('band.stalled', { n: 1 }))
+})
 
 test('the button comes back when the message did not go, and the person is told (T-286)', async () => {
   setLang('zh-TW')
@@ -258,4 +269,26 @@ for (const lang of LANGS)
 test('the terminal is as it was (T-286)', async () => {
   const band = await scene().band({ surface: 'terminal' })
   expect(band.has('band:continue')).toBe(false)
+})
+
+test('only a process that starts anew holds the records for unsure, not a reload (T-286)', async () => {
+  const fresh = scene()
+  await holdAgentsUnsure(fresh.$, true)
+  expect(fresh.get('isAgentsUnsure')).toBe(true)
+  await holdAgentsUnsure(fresh.$, false)
+  expect(fresh.get('isAgentsUnsure')).toBe(false)
+  const reloaded = scene({ agents: [agent('a', 'T-9 shop', 9)] })
+  await holdAgentsUnsure(reloaded.$, true)
+  expect(reloaded.get('isAgentsUnsure') ?? false).toBe(false)
+})
+
+test('from another chat the message goes to the PM\'s (T-286)', async () => {
+  setLang('zh-TW')
+  const s = scene()
+  const sent: unknown[] = []
+  Object.assign((s.$ as unknown as { session: object }).session, { send: async (one: unknown) => (sent.push(one), { isDelivered: true }) })
+  s.put('me', { ...(s.get('me') as object), id: 's_other', isPm: false })
+  await continuePm(s.$)
+  await continuePm(s.$)
+  expect([sent, s.sent]).toEqual([[{ to: 'local_pm', text: t('band.continueText') }], []])
 })
