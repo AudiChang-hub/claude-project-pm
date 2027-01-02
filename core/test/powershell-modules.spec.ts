@@ -181,7 +181,7 @@ describe('no other place starts PowerShell', () => {
 
   test('and one that did would be found', () => {
     for (const source of ["execFile('powershell.exe', [])", "spawn('pwsh', [])", "run(['PowerShell', '-c'])", 'const a = `${root}\\\\v1.0\\\\powershell.exe`', "join('v1.0', 'PowerShell.exe')", "exec('x', { shell: 'powershell' })"]) assert.deepEqual(startsIn('core/src/acme.ts', source), [1], source)
-    assert.deepEqual(startsIn('core/src/acme.ts', "const tools = new Set(['Bash', 'PowerShell']); if (tool === 'PowerShell') say('PowerShell')"), [])
+    assert.deepEqual(startsIn('core/src/acme.ts', "const tools = new Set(['Bash', 'PowerShell']); if (tool === 'PowerShell') say(tool, 'PowerShell')"), [])
     assert.deepEqual(startsIn('hooks/power.ts', "function other() { return 'powershell.exe' }"), [1])
   })
 })

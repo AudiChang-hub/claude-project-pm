@@ -20,6 +20,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - When git or Claude Code gives no answer for a moment, Project PM no longer takes that for "not set up": an update does not say that someone took a setting out, a setup does not say that it is done while the check before a push is missing, and a server named project-pm that you added to Claude Code yourself is not replaced (T-278)
 - If the check before a push is in use while it is being set up or updated, you are told so within seconds in plain words, and the next try works: spare copies are cleared from the hooks folder, except one that holds text another program wrote meanwhile, which you are told about, and a file that was only in use is no longer called "another hook" (T-273, T-271)
 - In Codex, an AI can no longer become the PM in place of another chat without being refused first and told to ask you (T-271)
+- On Windows, Project PM no longer lets PowerShell load add-ons from a folder that an environment setting (`PSModulePath`) names, such as one inside your project, when it checks the battery or an interrupted update (T-279)
 - Work that is on GitHub only in a `try/` branch is held for QA whatever branches your Git is set to fetch, and a Try run started by hand no longer counts as CI (T-271)
 
 ## [1.17.0] - 2027-01-02

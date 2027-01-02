@@ -9,13 +9,12 @@
  * again from the two versions' own lists of files. A work
  * folder that holds a link is left as it is: nothing is read, written or deleted through one.
  */
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-import { systemProgram } from '../host'
+import { askPowerShell } from '../host'
 import { renameOver, sleep } from '../store'
 import { isPlainName } from './zip'
 
@@ -197,13 +196,12 @@ const textOf = (file: string) =>
     throw err
   })
 
-/** When the program of that number started, as Windows' own PowerShell has it, by its full path and asked only for what is its own; null where it does not say. */
+/** When the program of that number started, as Windows' own PowerShell has it (askPowerShell); null where it does not say. */
 const startOnWindows = (pid: number) =>
   new Promise<number | null>(done => {
-    const shell = systemProgram(join('WindowsPowerShell', 'v1.0', 'powershell.exe'))
     // The first is the quicker one; the second also knows of programs this account may not look at.
     const ask = `$s=(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).StartTime; if(!$s){$s=(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate}; if($s){([DateTimeOffset]$s).ToUnixTimeMilliseconds()}`
-    execFile(shell, ['-NoProfile', '-NonInteractive', '-Command', ask], { windowsHide: true, timeout: START_WAIT }, (err, out) => done(!err && /^\d+$/.test(out.trim()) ? Number(out) : null))
+    askPowerShell(ask, START_WAIT, (err, out) => done(!err && /^\d+$/.test(out.trim()) ? Number(out) : null))
   })
 
 /** Whether a program of that number runs, also one this account has no right to. */
