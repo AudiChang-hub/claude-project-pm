@@ -40,11 +40,15 @@ const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|建议)\s*[)）]$/i
  */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|\p{M}{3,}|<[/!a-z]/iu
 
-/**
- * What is for the PM and the computer, not for a card: a reply's own `[waiting_user]` or `[waiting_user, <sha>]` mark,
- * and a commit's number, with its comma where it ends a bracket. Every other bracket is the writer's words.
- */
-const MARKS = /\[\s*waiting_user(?:\s*[,，]\s*[0-9a-f]{7,40})?\s*\]|(?:\s*[,，、]\s*(?=[0-9a-f]{7,40}\s*\]))?(?<![\w#-])(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![\w-])/gi
+/** A commit's number, or what is left where a bracket held nothing else (GONE): neither is for a card. */
+const NUMBER = /\u0002|(?<![\w#-])(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![\w-])/gi
+const GONE = '\u0002'
+/** A bracket with no other inside it, full or half width. */
+const BRACKET = /[\[［][^\[\]［］()（）【】]*[\]］]|[(（][^\[\]［］()（）【】]*[)）]|【[^\[\]［］()（）【】]*】/
+const SEPARATOR = /(\s*[,，、;；:：]\s*)/
+/** What stays of an item once its number is out, and says nothing without it. */
+const NO_WORD = /^(?:commits?|提交|[\s`"'*_.~…&+/「」\u0002])*$/i
+const COMMIT_WORD = /^(?:commits?|提交)$/i
 
 /**
  * Words that delete, pay, publish or open something up, from their start; rather one too many: it only costs the person
@@ -72,11 +76,58 @@ export function isRiskyText(text: string): boolean {
 
 const flat = (text: string) => text.replace(/[\s\u3000]+/g, ' ').trim()
 const size = (text: string) => [...text].length
+/** Words out of which something was taken, without the marks and blanks that stood around it. */
+const tidy = (text: string) => flat(text.replace(/`\s*`|"\s*"|「\s*」/g, '')).replace(/\s+(?=[?？!！.。,，:：;；])/g, '')
+
+/**
+ * A bracket read as a list: without the items that are only a commit's number, each with its separator. GONE where
+ * none is left, and for a reply's own `[waiting_user]` mark. One with no number in it is as it was written.
+ */
+function listShown(bracket: string): string {
+  const inner = bracket.slice(1, -1)
+  const parts = inner.trim().split(SEPARATOR)
+  const kept: { sign: string; item: string }[] = []
+  let isChanged = false
+  for (let at = 0; at < parts.length; at += 2) {
+    const item = parts[at]!
+    const sign = parts[at - 1] ?? ''
+    const rest = item.replace(NUMBER, '')
+    if (rest === item) kept.push({ sign, item })
+    else {
+      isChanged = true
+      if (!NO_WORD.test(rest)) kept.push({ sign, item: tidy(rest) })
+      // "commit: <number>": the word goes with its number.
+      else if (/[:：]/.test(sign) && COMMIT_WORD.test(kept.at(-1)?.item ?? '')) kept.pop()
+    }
+  }
+  const words = isChanged ? kept.filter(one => one.item) : kept
+  if (/^[\[［【]/.test(bracket) && words.length === 1 && /^waiting_user$/i.test(words[0]!.item)) return GONE
+  if (!isChanged) return bracket
+  if (!words.length) return GONE
+  const list = words.map((one, i) => (i ? one.sign : '') + one.item).join('')
+
+  return bracket[0]! + /^\s*/.exec(inner)![0] + list + /\s*$/.exec(inner)![0] + bracket.at(-1)!
+}
+
+/** Words without what is no word of them. Brackets first, the inmost first, and held aside while the rest is read. */
+function withoutMarks(text: string): string {
+  const held: string[] = []
+  let open = text
+  for (let found = BRACKET.exec(open); found; found = BRACKET.exec(open)) {
+    const shown = listShown(found[0])
+    const mark = shown === GONE ? GONE : `\u0001${held.push(shown) - 1}\u0001`
+    open = open.slice(0, found.index) + mark + open.slice(found.index + found[0].length)
+  }
+  const bare = open.replace(NUMBER, '')
+  const back = (words: string): string => words.replace(/\u0001(\d+)\u0001/g, (_, i: string) => back(held[Number(i)]!))
+
+  return back(bare === open ? open : tidy(bare))
+}
+
 /** One part as a card shows it: on one line, out of the bold or code marks around all of it, without what is no word of it. */
 function shownPart(text: string): string {
   const bare = flat(text).replace(/^(\*\*|__|`)(?!\s)((?:(?!\1).)+)\1$/, '$2')
-  const clean = bare.replace(MARKS, '')
-  const shown = clean === bare ? bare : flat(clean.replace(/`\s*`|"\s*"|「\s*」/g, '').replace(/\(\s*\)|（\s*）/g, '')).replace(/\s+(?=[?？!！.。,，:：;；])/g, '')
+  const shown = withoutMarks(bare)
 
   // Until nothing is left to take off: it is read again from what is kept.
   return shown === flat(text) ? shown : shownPart(shown)
