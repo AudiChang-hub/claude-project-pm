@@ -842,15 +842,8 @@ async function hookTaken(file: string, text: string | null, command: string): Pr
 
 // ── git's alias for the check, in the project's own git settings ──
 
-/** Git could not read, or change, the project's settings file (T-278): `isHeld` where another program had it to the end. */
-class GitConfigError extends Error {
-  constructor(
-    message: string,
-    readonly isHeld: boolean,
-  ) {
-    super(message)
-  }
-}
+/** Git could not read, or change, the project's settings file, or gave no answer (T-278): what it holds is not known, which is not that nothing is set. */
+class GitConfigError extends Error {}
 
 /** How long git's settings file is waited for while another program is seen to have it. */
 const GIT_HELD_MS = 3_000
@@ -866,41 +859,41 @@ async function isGitHeld(file: string): Promise<boolean> {
 /**
  * Runs `git config --local` with `args` in `repo`, again where it fails (T-278): for a few seconds while another program
  * has the file, and three times at most while none is seen to, as one may have let go of it just now. So a file that is
- * broken, or not to be changed, holds nothing up. `isSettled` is asked before each further try: nothing is left to do
- * then. What it printed; null where the value asked for is not set (exit 1, with not a word), or there is no such file.
+ * broken, or not to be changed, holds nothing up. Where git gives no answer at all, which may take its whole time limit,
+ * it is asked once more, and with `isOnce` not even that. `isSettled` is asked before each further try, and before this
+ * gives up: nothing is left to do then. What git printed; null where the value asked for is not set, or there is no
+ * such file. Not set is only what git itself says so, with exit 1 and not a word: no answer is no such thing.
  */
-async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], isSettled: () => Promise<boolean> = async () => false): Promise<string | null> {
+async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], { isSettled = async () => false, isOnce = false }: { isSettled?: () => Promise<boolean>; isOnce?: boolean } = {}): Promise<string | null> {
   const started = Date.now()
+  const isReading = args[0] === '--get'
   let free = 0
+  let silent = 0
   for (let attempt = 0; ; attempt++) {
-    let [reason, code]: [string, number | null] = ['', null]
-    const said = await run(['git', 'config', '--local', ...args], repo, undefined, (why, exit) => ([reason, code] = [why, exit]))
+    const why: { reason: string; code: number | null }[] = []
+    const said = await run(['git', 'config', '--local', ...args], repo, undefined, (reason, code) => why.push({ reason, code }))
     if (said !== null) return said
-    const isReading = args[0] === '--get'
-    if (isReading && !reason && (code === 1 || code === null)) return null
+    // A runner that never tells why (a test's) is taken at its word, as every null was before.
+    const { reason, code } = why[0] ?? { reason: '', code: 1 }
+    if (isReading && !reason && code === 1) return null
     const file = await gitDirsOf(repo).then(dirs => dirs && join(dirs.common, 'config'), () => null)
     if (isReading && (!file || !(await isThere(file)))) return null
     const isHeld = !!file && (await isGitHeld(file))
     if (!isHeld) free++
-    if (free > 3 || Date.now() - started > GIT_HELD_MS) {
-      if (!file || !reason) throw new GitConfigError(ct('init.gitRefused'), isHeld)
-      throw new GitConfigError(ct(isHeld ? 'init.gitHeld' : 'init.gitCannot', { file, lock: `${file}.lock`, reason: reason.replace(/\s*\n\s*/g, ' ') }), isHeld)
-    }
-    await sleep(Math.min(250, 50 * (attempt + 1)))
+    const isSilent = !reason && code === null
+    if (isSilent) silent++
+    const isOver = silent > (isOnce ? 0 : 1) || free > 3 || (!isSilent && Date.now() - started > GIT_HELD_MS)
+    if (!isOver) await sleep(Math.min(250, 50 * (attempt + 1)))
     if (await isSettled()) return ''
+    if (!isOver) continue
+    if (file && isSilent) throw new GitConfigError(ct('init.gitNoAnswer', { file }))
+    if (!file || !reason) throw new GitConfigError(ct('init.gitRefused'))
+    throw new GitConfigError(ct(isHeld ? 'init.gitHeld' : 'init.gitCannot', { file, lock: `${file}.lock`, reason: reason.replace(/\s*\n\s*/g, ' ') }))
   }
 }
 
 /** The project's git alias pm, or null where it has none; GitConfigError where git cannot say, which is not the same. */
-const aliasOf = (repo: string, run: InstallEnv['run']) => gitConfig(repo, ['--get', 'alias.pm'], run)
-
-/** aliasOf, for a look before anything is changed: where git cannot read its settings for good, that is said when the alias is set. */
-const aliasForNow = (repo: string, run: InstallEnv['run']) =>
-  aliasOf(repo, run).catch((err: unknown) => {
-    if (!(err instanceof GitConfigError) || err.isHeld) throw err
-
-    return null
-  })
+const aliasOf = (repo: string, run: InstallEnv['run'], isOnce = false) => gitConfig(repo, ['--get', 'alias.pm'], run, { isOnce })
 
 /** Another program set the alias while this run was at it: what it set stays (T-278). */
 class AliasMeanwhileError extends Error {
@@ -912,12 +905,12 @@ class AliasMeanwhileError extends Error {
 /** Sets the project's git alias pm to `to`, or takes it out (null), where it is `from` still. */
 async function setAlias(repo: string, from: string | null, to: string | null, run: InstallEnv['run']) {
   const isSettled = async () => {
-    const now = await aliasOf(repo, run)
+    const now = await aliasOf(repo, run, true)
     if (now !== to && now !== from) throw new AliasMeanwhileError()
 
     return now === to
   }
-  await gitConfig(repo, to === null ? ['--unset', 'alias.pm'] : ['alias.pm', to], run, isSettled)
+  await gitConfig(repo, to === null ? ['--unset', 'alias.pm'] : ['alias.pm', to], run, { isSettled })
 }
 
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
@@ -1097,7 +1090,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
   }
   // Before the hooks folder: git tells neither while its settings file is in use, and this waits for it (T-278).
-  const alias = await aliasForNow(ref.path, ie.run)
+  const alias = await aliasOf(ref.path, ie.run)
   const hooksDir = await gitHooksDir(ie, ref.path)
   const hook = hooksDir && join(hooksDir, 'pre-push')
   if (hook && options.isForReal) await tidyHook(hook, ie.now)
@@ -1539,7 +1532,7 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
     }
     case 'alias': {
       const old = recorded(log, ref, 'alias', e => e.repo === change.repo)
-      const now = old ? await aliasForNow(change.repo, ie.run) : null
+      const now = old ? await aliasOf(change.repo, ie.run) : null
 
       return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited'), copy: ALIAS_COPY }
     }

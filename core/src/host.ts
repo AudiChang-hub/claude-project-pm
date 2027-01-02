@@ -3,8 +3,8 @@
  * Windows, below), on Windows each by the full path it is found at on PATH's plain local folders, and the paths it
  * keeps its data under.
  */
-import type { ExecFileException } from 'node:child_process'
 import { execFile } from 'node:child_process'
+import type { ExecFileOptionsWithStringEncoding } from 'node:child_process'
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
@@ -17,10 +17,25 @@ export const GH_TIMEOUT_MS = 8_000
 /** What a command printed (trimmed) when it exits 0; null when it fails, is missing or takes too long. */
 export type Run = (argv: string[], cwd: string, timeoutMs?: number, onFail?: OnFail) => Promise<string | null>
 
-/** Told why a command failed (T-278): what it said on its error output, and its exit code; null for one that did not start, or took too long. */
+/** Told why a command failed (T-278): what it said on its error output, and its exit code; null for one that did not start, took too long, or was not read to its end (T-280). Every null `run` gives comes with it. */
 export type OnFail = (said: string, code: number | null) => void
 
 const MAX_BUFFER = 16 * 1024 * 1024
+
+/**
+ * execFile, its answer a command's output or null. At its time limit Node lets go of the output at once, and where the
+ * command had ended well by then (a busy computer reads it late), it reports no error and what it had read, often
+ * nothing. "git lists no such file" is not what was said then (T-280): only output read to its end is an answer. Nor is
+ * an exit code without the words that came with it: that one is told to `onFail` as no answer too.
+ */
+function start(file: string, args: string[], options: ExecFileOptionsWithStringEncoding, resolve: (said: string | null) => void, onFail?: OnFail): void {
+  const child = execFile(file, args, { windowsHide: true, maxBuffer: MAX_BUFFER, ...options }, (err, stdout, stderr) => {
+    const isRead = !!child.stdout?.readableEnded
+    if (!err && isRead) return resolve(String(stdout).trim())
+    onFail?.(String(stderr).trim(), isRead && child.stderr?.readableEnded && typeof err?.code === 'number' ? err.code : null)
+    resolve(null)
+  })
+}
 
 /**
  * Windows looks for a program named without a folder (git, gh, claude, and inside a batch file node, ping) in the
@@ -53,14 +68,14 @@ export function systemCmd(): string {
 export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS, onFail) =>
   new Promise(resolve => {
     const [command, ...args] = argv
-    if (!command) return resolve(null)
-    const done = (err: ExecFileException | null, stdout: string, stderr: string) => {
-      if (err) onFail?.(String(stderr).trim(), typeof err.code === 'number' ? err.code : null)
-      resolve(err ? null : String(stdout).trim())
+    const notStarted = () => {
+      onFail?.('', null)
+      resolve(null)
     }
+    if (!command) return notStarted()
     try {
       if (process.platform !== 'win32') {
-        execFile(command, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(command, args, { cwd, timeout: timeoutMs, encoding: 'utf8' }, resolve, onFail)
 
         return
       }
@@ -70,24 +85,24 @@ export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS, onFail) =>
       noProgramsFromCurrentFolder()
       const env = childEnv()
       if (!isBare(command)) {
-        execFile(command, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(command, args, { cwd, env, timeout: timeoutMs, encoding: 'utf8' }, resolve, onFail)
 
         return
       }
       const hasExt = /\.(exe|com)$/i.test(command)
       const exe = onPath(command, hasExt ? [''] : ['.com', '.exe'])
       if (exe) {
-        execFile(exe, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, done)
+        start(exe, args, { cwd, env, timeout: timeoutMs, encoding: 'utf8' }, resolve, onFail)
 
         return
       }
       // None: it may be a .cmd file, as npm installs every command there (claude.cmd), which a program started without a
       // shell is never found as (CI run 44723838413: init said Claude Code was missing).
       const batch = hasExt ? null : onPath(command, ['.cmd', '.bat'])
-      if (!batch) return resolve(null)
-      runBatch(batch, args, timeoutMs).then(resolve, () => resolve(null))
+      if (!batch) return notStarted()
+      runBatch(batch, args, timeoutMs, onFail).then(resolve, notStarted)
     } catch {
-      resolve(null)
+      notStarted()
     }
   })
 
@@ -153,16 +168,18 @@ const isCmdSafe = (text: string) => !/["%!\u0000-\u001f]/.test(text) && !text.en
  * NoDefaultCurrentDirectoryInExePath set (noProgramsFromCurrentFolder) the `node` an npm batch file names is never
  * looked for in the current folder either (T-39 QA8).
  */
-function runBatch(file: string, args: string[], timeoutMs: number): Promise<string | null> {
-  if (![file, ...args].every(isCmdSafe)) return Promise.resolve(null)
+function runBatch(file: string, args: string[], timeoutMs: number, onFail?: OnFail): Promise<string | null> {
+  if (![file, ...args].every(isCmdSafe)) {
+    onFail?.('', null)
+
+    return Promise.resolve(null)
+  }
   const line = [file, ...args].map(arg => `"${arg}"`).join(' ')
 
   return new Promise(resolve => {
     // /d: no AutoRun commands; /v:off: no delayed expansion; /s /c "…": the outer quotes are taken off, the rest kept.
     noProgramsFromCurrentFolder()
-    execFile(systemCmd(), ['/d', '/v:off', '/s', '/c', `"${line}"`], { cwd: dirname(file), env: childEnv(), timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, (err, stdout) =>
-      resolve(err ? null : String(stdout).trim()),
-    )
+    start(systemCmd(), ['/d', '/v:off', '/s', '/c', `"${line}"`], { cwd: dirname(file), env: childEnv(), timeout: timeoutMs, windowsVerbatimArguments: true, encoding: 'utf8' }, resolve, onFail)
   })
 }
 

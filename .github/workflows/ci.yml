@@ -22,8 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The tests in four parts at the same time: together they take more than the 10 minutes a job has. `others` is
-        # every test file the parts before it do not name, so a new one is always run.
+        # The tests in four parts at the same time: together they take more than the 10 minutes a job has. The files of
+        # one part run side by side, so large files are split by subject (T-276): pm is every pm*.test.ts, autoupdate
+        # the other autoupdate*.test.ts, rounds the two files of many rounds and three of the slower ones of the rest.
+        # `others` is every test file the parts before it do not name, so a new one is always run.
         part: [pm, autoupdate, rounds, others]
     env:
       # The Claude Code version the plugin is tested with; neither command needs a login or an API key.
@@ -78,9 +80,10 @@ jobs:
         run: |
           for file in tests/*.test.ts; do
             case "$file" in
-              tests/pm.test.ts) part=pm ;;
-              tests/autoupdate.test.ts) part=autoupdate ;;
-              tests/autoupdate.*) part=rounds ;;
+              tests/pm.test.ts | tests/pm.*.test.ts) part=pm ;;
+              tests/autoupdate.rounds.test.ts | tests/autoupdate.notready.test.ts) part=rounds ;;
+              tests/meter.test.ts | tests/newversion.test.ts | tests/options.test.ts) part=rounds ;;
+              tests/autoupdate.test.ts | tests/autoupdate.*.test.ts) part=autoupdate ;;
               *) part=others ;;
             esac
             [ "$part" = "$PART" ] || rm "$file"

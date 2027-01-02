@@ -267,7 +267,7 @@ claude plugin validate .
 claude plugin test .
 ```
 
-The tests (`tests/pm.test.ts`) run against Claude Code's plugin test host with an in-memory desktop app, disk and `gh`; they need no login or API key. CI runs the same two commands on every push and pull request.
+The tests (`tests/`) run against Claude Code's plugin test host with an in-memory desktop app, disk and `gh`; they need no login or API key. CI runs the same two commands on every push and pull request.
 
 The README images are drawn by the mod itself from made-up data; see [docs/demo/README.md](demo/README.md).
 

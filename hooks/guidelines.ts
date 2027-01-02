@@ -30,6 +30,26 @@ export function isSameFile(a: string, b: string): boolean {
   return norm(a) === norm(b)
 }
 
+/**
+ * Whether `target` may be the file `file` names, where no more than the two names can be gone by: its last part is the
+ * same, or one of Windows' short names (GUIDEL~1.MD), which could be any file's.
+ */
+export function maybeSameFile(file: string, target: string): boolean {
+  const last = (path: string) => path.trim().replace(/\\/g, '/').split('/').pop()!.toLowerCase()
+
+  return last(file) === last(target) || /~\d/.test(last(target))
+}
+
+/**
+ * Whether `target` may be the file a configured path names while the folder that path starts from (`~`, the project's)
+ * is not known: it ends the same.
+ */
+export function endsLike(path: string, target: string): boolean {
+  const norm = (text: string) => `/${text.trim().replace(/^["']|["']$/g, '').replace(/\\/g, '/').replace(/^(?:~|\.)?\/+/, '')}`.toLowerCase()
+
+  return norm(target).endsWith(norm(path))
+}
+
 /** The tools that write a file, and the input field naming it. */
 export const WRITING_TOOLS: Readonly<Record<string, string>> = { Edit: 'file_path', MultiEdit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path' }
 

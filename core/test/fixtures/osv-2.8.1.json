@@ -1339,5 +1339,173 @@
    ]
   },
   "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/package-lock.json file and found 2 packages\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 1.691398ms elapsed, 1.691694ms wall time\n"
+ },
+ "an include after another option on one line": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nopenAndExtractFromFile(\"@DIR@/requirements/base.txt --pre\"): open @DIR@/requirements/base.txt --pre: no such file or directory\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 19 dirs visited, 49 inodes visited, 1 Extract calls, 472.093µs elapsed, 472.157µs wall time\n"
+ },
+ "a package in a list included after another option": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 17 dirs visited, 46 inodes visited, 1 Extract calls, 386.549µs elapsed, 386.614µs wall time\n"
+ },
+ "an editable or an unreadable include after another option": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 16 dirs visited, 43 inodes visited, 1 Extract calls, 363.13µs elapsed, 363.184µs wall time\n"
+ },
+ "options that install nothing": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 17 dirs visited, 46 inodes visited, 1 Extract calls, 380.598µs elapsed, 380.661µs wall time\n"
+ },
+ "a name split over two lines": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 19 dirs visited, 49 inodes visited, 1 Extract calls, 351.912µs elapsed, 351.966µs wall time\n"
+ },
+ "two backslashes at the end of a line": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 18 dirs visited, 48 inodes visited, 1 Extract calls, 327.009µs elapsed, 327.063µs wall time\n"
+ },
+ "lines that end where Python ends them": {
+  "code": 0,
+  "report": {
+   "results": [
+    {
+     "source": {
+      "path": "/@DIR@/requirements.txt",
+      "type": "lockfile"
+     },
+     "packages": [
+      {
+       "package": {
+        "name": "six",
+        "version": "1.17.0",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/six@1.17.0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "log": "Scanning dir .\nStarting filesystem walk for root: /\nScanned /@DIR@/requirements.txt file and found 1 package\nEnd status: 19 dirs visited, 49 inodes visited, 1 Extract calls, 500.126µs elapsed, 500.188µs wall time\n"
  }
 }

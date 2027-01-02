@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import type { Run } from '../src/host'
+import { run as hostRun } from '../src/host'
 import type { InstallEnv } from '../src/install'
 import { init, readLog, uninstall } from '../src/install'
 import { ct } from '../src/messages'
@@ -157,6 +158,114 @@ for (const lang of LANGS) {
       })
       assert.deepEqual(out.failed, [])
       assert.equal(alias(), '!acme-mine')
+    })
+
+    /** Git's answer that never comes in time: it is ended at its limit, or has answered and is read too late (T-280). */
+    const unanswered: Record<string, Run> = {
+      'git takes too long': (argv, cwd, _limit, onFail) => hostRun(argv, cwd, 1, onFail),
+      'its answer is read too late': async (argv, cwd, _limit, onFail) => {
+        // Node looks at its timers next, and not at what git said.
+        await new Promise(next => setImmediate(next))
+        const out = hostRun(argv, cwd, 400, onFail)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900)
+
+        return out
+      },
+    }
+    for (const [how, unread] of Object.entries(unanswered)) {
+      /** Everything for real, but the alias's reads from the `from`th on, `times` of them. */
+      const deaf = (from: number, times: number, self?: string): InstallEnv => {
+        const real = env(undefined, self)
+        let reads = 0
+
+        return { ...real, run: (argv, ...rest) => (isRead(argv) && ++reads >= from && reads < from + times ? unread(argv, ...rest) : real.run(argv, ...rest)) }
+      }
+      test(`no answer is told as none, not as an alias that is not set: ${how}`, async () => {
+        git(w.repo, 'config', '--local', 'alias.pm', '!acme-mine')
+        const told: [string, number | null][] = []
+        assert.equal(await unread(['git', 'config', '--local', '--get', 'alias.pm'], w.repo, undefined, (why, code) => told.push([why, code])), null)
+        assert.deepEqual(told, [['', null]])
+      })
+
+      test(`the person's own alias stays through a setting up, an update and a removal: ${how}`, async () => {
+        git(w.repo, 'config', '--local', 'alias.pm', '!acme-mine')
+        for (const times of [1, 99]) {
+          const out = await setUp(deaf(1, times))
+          assert.equal(alias(), '!acme-mine')
+          if (times > 1) assert.deepEqual([out.applied, out.failed], [[], [ct('init.gitNoAnswer', { file: config() })]])
+        }
+        // Again with the first answer given, and none after.
+        for (const from of [1, 2, 3]) for (const times of [1, 99]) {
+          await setUp(deaf(from, times, 'acme-pm-2'))
+          assert.equal(alias(), '!acme-mine', `${from}, ${times}`)
+        }
+        await setUp()
+        await remove(deaf(1, 99))
+        assert.equal(alias(), '!acme-mine')
+      })
+
+      test(`init's own alias that cannot be read is not said to be out, and a later removal takes it: ${how}`, async () => {
+        await setUp()
+        await remove(deaf(1, 99))
+        assert.equal(alias(), '!acme-pm')
+        assert.ok(said.join('\n').includes(ct('init.gitNoAnswer', { file: config() })), said.join('\n'))
+        assert.deepEqual((await readLog(w.env)).entries.map(one => one.kind), ['alias'])
+        await remove()
+        assert.equal(alias(), null)
+      })
+
+      test(`one another program set as init's was refused is not written over where it cannot be read: ${how}`, async () => {
+        let isRefused = false
+        const real = env()
+        const out = await setUp({
+          ...real,
+          run: (argv, ...rest) => {
+            if (isRead(argv) && isRefused) return unread(argv, ...rest)
+            if (isWrite(argv) && !isRefused) {
+              isRefused = true
+              git(w.repo, 'config', '--local', 'alias.pm', '!acme-mine')
+              rest[2]?.('error: could not lock config file .git/config: File exists', 255)
+
+              return Promise.resolve(null)
+            }
+
+            return real.run(argv, ...rest)
+          },
+        })
+        assert.ok(isRefused)
+        assert.equal(out.failed.length, 1)
+        assert.equal(alias(), '!acme-mine')
+      })
+    }
+
+    test('git that never answers again ends the update within a bound, and it is put back', async () => {
+      await setUp()
+      let isSilent = false
+      let asked = 0
+      const real = env(undefined, 'acme-pm-2')
+      const started = Date.now()
+      const out = await setUp({
+        ...real,
+        run: async (argv, cwd, timeoutMs, onFail) => {
+          if (isWrite(argv)) isSilent = true
+          if (!isSilent || !isAlias(argv)) return real.run(argv, cwd, timeoutMs, onFail)
+          asked++
+          onFail?.('', null)
+
+          return null
+        },
+      })
+      // Each would take git's whole limit, 4 s.
+      assert.ok(asked <= 4, `${asked} times`)
+      assert.ok(Date.now() - started < 10_000)
+      assert.ok(out.failed.join('\n').includes(ct('init.gitNoAnswer', { file: config() })), out.failed.join('\n'))
+    })
+
+    test('with no alias set, git is asked no more than it takes', async () => {
+      let reads = 0
+      assert.deepEqual((await setUp(env(argv => void (isRead(argv) && reads++)))).failed, [])
+      assert.equal(alias(), '!acme-pm')
+      assert.equal(reads, 2)
     })
 
     test('a settings file that is broken is not waited for, nor said to be in use for now', async () => {

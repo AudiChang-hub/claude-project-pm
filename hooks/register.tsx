@@ -57,7 +57,7 @@ import {
   updateOf,
   usesCore,
 } from './actions'
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, promptAfter, readGuidelines } from './guidelines'
 import { CORE_PM_TOOL } from './core'
 import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
@@ -760,18 +760,23 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ deny: t('command.denyLedger') }))
 
   // The guidelines change only when the person asks for it: an edit to the file in a turn whose message does not
-  // mention the guidelines is refused, with the reason, so the model asks first. A failure here lets the edit through.
+  // mention the guidelines is refused, with the reason, so the model asks first. Where the folder the file's path starts
+  // from cannot be told, a target that ends the same may be it, and is refused too (T-280); any other goes through.
   on('tool.call', async ($, e, next) => {
     const field = WRITING_TOOLS[e.tool]
     const target = field ? (e as unknown as Record<string, unknown>)[field] : undefined
     if (field) await readOptions($)
     if (typeof target !== 'string' || !guidelinesOption.trim() || asksForGuidelines(lastOwnPrompt)) return next(e)
-    const self = await read($, me)
-    const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? null
-    const file = guidelinesPath(guidelinesOption, home, self?.projectPath ?? '')
-    if (!isSameFile(target, file)) return next(e)
+    const self = await read($, me).catch(() => null)
+    const project = self?.projectPath ?? (await $.session.cwd().then(projectPath, () => null))
+    const home = await Promise.resolve($.env.get('USERPROFILE')).then(async found => found ?? (await $.env.get('HOME')) ?? null).catch(() => null)
+    const file = guidelinesPath(guidelinesOption, home, project ?? '')
+    if (isSameFile(target, file)) return { deny: t('guidelines.locked', { file }) }
+    const option = guidelinesOption.trim().replace(/^["']/, '')
+    const isStartUnknown = /^~(?=$|[\\/])/.test(option) ? !home : project === null && !/^(?:[a-z]:)?[\\/]/i.test(option)
+    if (isStartUnknown && endsLike(option, target)) return { deny: t('guidelines.unsureFile', { path: target, file: option }) }
 
-    return { deny: t('guidelines.locked', { file }) }
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   on('prompt.compose', async ($, e, next) => {
