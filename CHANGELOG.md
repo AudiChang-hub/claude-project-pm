@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.19.0] - 2027-01-02
+
+### Added
+- **In the Claude Code desktop app, a question is answered on its card.** The web board and Antigravity do not have this yet. When an agent or the PM needs your decision, the card on the board asks it in one plain sentence. Each option says what follows from it, one is marked as the recommended one, and the last lets you say it in your own words. One press sends your answer, and the card then shows what you answered. Anything that deletes data, costs money or goes public is put in the message box first, for you to read and send. The card stays until you have answered (T-256)
+
+### Changed
+- "N waiting for you" counts only what you have to decide or do, and has a button that takes you there. Work held by power saving, and an agent that waits for something the PM can settle, are no longer counted (T-237, T-256)
+
+### Fixed
+- When git gives no answer, a push is held for that moment, with the reason and what to do next. It used to go through without the QA check, as if the folder were no project (T-287)
+- Removing Project PM's setup leaves a server named project-pm that you put in or changed yourself, and says how to take it out. If another program changes that setting between the list you see and the moment it is written, nothing is written over, and you are asked to try again (T-291)
+- When Claude Code never answers during an update, you are told within about 30 seconds, and what was changed is put back. It could take more than three minutes (T-291)
+- With automatic updates on, a turn that was cut off because Claude was closed no longer holds the update up for as much as a day (T-293)
+- The PM sees an agent's own first line ("passed", "done") also where Claude Code puts a note of its own in front of the reply. The PM no longer has to open the agent's record for it (T-295)
+- While a setting cannot be read, the program and the desktop app now go by the same names for guidelines files, in English and Chinese. Files such as `rules.json` or `policy.py` are no longer held back in the desktop app (T-291)
+
 ## [1.18.1] - 2027-01-02
 
 1.18.0 was tagged but never released: on a Mac, one of our own tests found two lines of the package check's output run together, so the build stopped before anything was published (T-296). Its changes are all here.
