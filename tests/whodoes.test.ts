@@ -292,3 +292,73 @@ test('from another chat the message goes to the PM\'s (T-286)', async () => {
   await continuePm(s.$)
   expect([sent, s.sent]).toEqual([[{ to: 'local_pm', text: t('band.continueText') }], []])
 })
+
+// ── The picture agrees with the words ──
+
+const drawn = async (of: Scene, o: { isWorking?: boolean } = {}) => {
+  const s = scene(of)
+  const { band, lead } = await s.draw(o)
+  const { source, alt } = band.all.find(one => String(one.props?.source).includes('class="og'))!.props as { source: string; alt: string }
+  await band.press('band:toggle')
+  const mood = (await s.draw(o)).band.words('band:mood')
+
+  return { lead, alt, mood, hasZ: source.includes('class="og-zz"'), isResting: source.includes('data-part="asleep"') }
+}
+const CI_WAITS: Scene = { ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, { report: { status: 'waiting_ci', summary: 'pushed', commit: 'abc1234' } as never, reportAt: NOW - 5 * MINUTE }) } }
+const AWAKE: [string, Scene, boolean?][] = [
+  ['the PM is at work', {}, true],
+  ['the PM stopped a moment ago', { pm: { turnAt: NOW - 5_000 } }],
+  ['the tests on GitHub are waited for', CI_WAITS],
+  ['a QA agent alone', { agents: [agent('q', 'T-9 QA', 9)] }],
+  ['a redo agent alone', { ledger: [failed(278, 'agent:b')], agents: [agent('b', 'T-278 redo', 278)] }],
+  ['a command left running', { pm: { background: [{ id: 'b1', label: 'npm test', at: NOW - MINUTE }] } }],
+  ['the PM at work with the quota used up', { meter: OUT }, true],
+]
+for (const lang of LANGS) {
+  test(`somebody at work: the creature does not sleep (T-286, ${lang})`, async () => {
+    setLang(lang)
+    for (const [name, of, isWorking] of AWAKE) {
+      const said = await drawn(of, { isWorking })
+      expect(`${name}: ${said.hasZ} ${said.mood.includes(t('band.mood.sleepy'))} ${said.alt.includes(t('organism.mood.sleepy'))}`).toBe(`${name}: false false false`)
+    }
+  })
+
+  test(`nobody at work, or rest, or no quota: it sleeps as before (T-286, ${lang})`, async () => {
+    setLang(lang)
+    for (const [name, of] of [['nobody', {}], ['quota used up', { meter: OUT }], ['quota used up a moment ago', { meter: OUT, pm: { turnAt: NOW - 5_000 } }]] as [string, Scene][]) {
+      const said = await drawn(of)
+      expect(`${name}: ${said.hasZ} ${said.mood.includes(t('band.mood.sleepy'))}`).toBe(`${name}: true true`)
+    }
+    for (const isWorking of [false, true]) {
+      const rest = await drawn({ meter: HELD }, { isWorking })
+      expect([rest.isResting, rest.lead]).toEqual([true, t('band.asleep')])
+    }
+  })
+}
+
+// ── One waits for the person, others lie idle ──
+
+const ASKS: Scene = { ledger: [item(9, 'Acme shop', 's1'), item(10, 'cart'), item(11, 'list')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, { ask: 'Acme?' }) } }
+const waiting = () => t('band.joiner') + t('band.waiting', { n: 1 })
+
+for (const lang of LANGS)
+  test(`one waits for the person and nobody does the rest: said, with the button (T-286, ${lang})`, async () => {
+    setLang(lang)
+    const s = scene(ASKS)
+    const said = await s.draw()
+    expect([said.lead, said.button]).toEqual([t('band.stalled', { n: 2 }) + waiting(), true])
+    expect(said.what).toContain(t('work.step.asking'))
+    await said.band.press('band:continue')
+    expect(s.sent).toEqual([t('band.continueText')])
+    const after = await s.draw()
+    expect([after.button, after.doing, after.what]).toEqual([false, t('band.continued'), said.what])
+    // A question from a chat that holds no item leaves every open item without anyone.
+    const other = await scene({ ledger: [item(10, 'cart')], chats: [chat('s2', 5)], tracks: { s2: track('s2', 'Acme', 5, { ask: 'Acme?' }) } }).draw()
+    expect([other.lead, other.button]).toEqual([t('band.stalled', { n: 1 }) + waiting(), true])
+    // Between two turns it is the PM's; out of quota, or resting, as it was.
+    expect((await scene({ ...ASKS, pm: { turnAt: NOW - 5_000 } }).draw()).lead).toBe(t('band.pm') + waiting())
+    const out = await scene({ ...ASKS, meter: OUT }).draw()
+    expect([out.lead, out.button]).toEqual([t('band.idle') + waiting(), false])
+    const rest = await scene({ ...ASKS, meter: HELD }).draw()
+    expect([rest.lead, rest.button]).toEqual([t('band.asleep') + waiting(), false])
+  })
