@@ -3,8 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, answerKept, applyPlan, askedOf, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withoutAsked } from './sessions'
-import { parseQuestion, questionText } from '../core/src/question'
+import { ANSWER_KEPT, answerKept, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf } from './sessions'
+import { isFormOff, parseQuestion } from '../core/src/question'
 import {
   BOARD_TOOL,
   CLAIM,
@@ -19,6 +19,7 @@ import {
   agentDetailPath,
   board,
   changeMine,
+  noteAnswered,
   checkAgents,
   claim,
   claimElsewhere,
@@ -76,7 +77,7 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { forgetPress, openOfPm, waitingLine } from './askcard'
+import { answersIn, endOwn, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { renderBand } from './band'
@@ -412,14 +413,18 @@ export const register: Register = (on, options) => {
     const input = text === e.text ? e : { ...e, text }
     // The charge falls: said once, beside the prompt (meter.ts). What the engine writes itself, or a command, takes none.
     const reminder = e.isMeta || e.command ? null : await takeReminder($).catch(() => null)
-    const waiting = e.isMeta || e.command ? null : (await waitingLine($).catch(() => '')) || null
-    const added = [claimed, reminder, waiting].filter(one => typeof one === 'string')
-    // What the PM asked the person, where this is the person's own message: over once it got in (T-256).
-    const asked = isSurelyPersons(e) && (await read($, me))?.isPm ? askedOf(getMine() ?? undefined) : null
-    if (!added.length && !asked) return next(input)
+    // What the person writes may be about something else: a question stays open until the PM says so, and it is told how
+    // (T-256). Only a card's own words, which a press put into the message box, are an answer by themselves.
+    const answers = isSurelyPersons(e) ? await answersIn($, e.text).catch(() => []) : []
+    const waiting = e.isMeta || e.command ? null : (await waitingLine($, answers.map(one => one.open.drawn)).catch(() => '')) || null
+    const formOff = !e.command && (await read($, me))?.isPm && getMine()?.isFormOff ? t('ask.formOff') : null
+    const added = [claimed, reminder, waiting, formOff].filter(one => typeof one === 'string')
+    if (!added.length && !answers.length) return next(input)
     const result = await next(added.length ? { ...input, context: [...(e.context ?? []), ...added] } : input)
     if (reminder && result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
-    if (asked && result.drop === undefined) await changeMine($, t => withoutAsked(t, questionText(asked.question))).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
+    if (result.drop !== undefined) return result
+    for (const { open, label } of answers) await noteAnswered($, open.agent?.id ?? null, label).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
+    if (formOff) await changeMine($, t => ({ ...t, isFormOff: undefined })).catch(() => undefined)
 
     return result
   }).catch(($, e, next) => next(e))
@@ -564,6 +569,7 @@ export const register: Register = (on, options) => {
         lastAnswer: isPm ? answerKept(t, e.answer) : keepAnswer(e.answer, ANSWER_KEPT),
         turnAt: now,
         turnStartedAt: undefined,
+        isFormOff: (isPm && !parseQuestion(e.answer) && (t.isFormOff || isFormOff(e.answer))) || undefined,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).
         endedInError: e.reason === 'error',
@@ -683,6 +689,8 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', { tool: REPORT_TOOL }, async ($, e, next) => {
+    const { status, summary } = e as unknown as Record<string, unknown>
+    if (e.agentId === undefined && status === 'waiting_user' && typeof summary === 'string' && isFormOff(summary) && (await read($, me))?.isPm) await changeMine($, t => ({ ...t, isFormOff: true })).catch(() => undefined)
     // The core's report tool (E2): it keeps the report; the PM hears of it at once when it enters a key state (T-57).
     if (await usesCore($)) {
       const result = await next(e)
@@ -768,6 +776,8 @@ export const register: Register = (on, options) => {
     const input = e as unknown as Record<string, unknown>
     // The PM's agents read the ledger; changing it is the PM's.
     if (e.agentId !== undefined && input.action !== 'list') return { deny: t('ledger.agentDenied') }
+    // Its own question is in this record alone, whoever serves the ledger.
+    if (isOwnDone(input) && (await read($, me))?.isPm) return { result: await endOwn($) }
     if (await usesCore($)) {
       // A close waits on its owner, as the core reads it from this PM's round: a fresh one first.
       if (input.action === 'update' && input.status === 'done') await refresh($, true, true)

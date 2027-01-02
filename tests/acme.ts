@@ -42,7 +42,8 @@ export function acmeState(): State {
     item(13, '退貨流程說明'),
   ]
   const project: ProjectFile = { key: KEY, name: 'Acme Storefront', path: PATH, pmId: 'local_pm', isDismissed: false, ledger, nextId: 14, releases: Array.from({ length: 8 }, (_, i) => ({ tag: `v0.${i + 1}.0`, at: NOW - (40 - i * 4) * DAY })) }
-  const list = [session('local_pm', 'PM', 1), session('s_ask', '優惠券欄位', 12), session('s_banner', '節慶橫幅', 17), session('s_letter', '通知信', 2), session('s_tax', '結帳稅額', 6), session('s_old', '舊的匯出按鈕', 60 * 30), session('s_older', '查付款紀錄', 60 * 50)]
+  // Without the PM's own chat, where the board is: the app's list never holds the one that asks for it.
+  const list = [session('s_ask', '優惠券欄位', 12), session('s_banner', '節慶橫幅', 17), session('s_letter', '通知信', 2), session('s_tax', '結帳稅額', 6), session('s_old', '舊的匯出按鈕', 60 * 30), session('s_older', '查付款紀錄', 60 * 50)]
   const done = { delivery: 'not_needed' }
 
   return {
@@ -79,6 +80,8 @@ export function pretend(state: State = acmeState()) {
     now: NOW,
     calls: [] as { server: string; tool: string; args: unknown }[],
     fills: [] as string[],
+    /** What stands in the message box. */
+    box: '',
     store: new Map<string, unknown>(),
     files: new Map<string, string>(),
     toasts: [] as string[],
@@ -142,8 +145,10 @@ export function pretend(state: State = acmeState()) {
       },
     },
     prompt: {
-      fill: async ({ text }: { text: string }) => {
+      read: async () => ({ text: w.box, cursor: w.box.length }),
+      fill: async ({ text, mode }: { text: string; mode?: string }) => {
         w.fills.push(text)
+        if (w.isAppWilling) w.box = mode === 'insert' ? w.box + text : text
 
         return { isFilled: w.isAppWilling }
       },

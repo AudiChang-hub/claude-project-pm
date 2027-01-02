@@ -478,6 +478,8 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       reads: 0,
       calls: [],
       sessions: WITH_PM,
+      // The round reads this chat's own record only where the list holds it, as the app's never does (T-298).
+      isSelfListed: true,
       read: e => {
         if (norm(e.path) === MINE && !isOpen(++looks)) throw new Error('EBUSY: resource busy')
 
@@ -973,6 +975,8 @@ for (const [lang, opts] of [['zh', ZH], ['en', { options: { language: 'en' } }]]
       reads: 0,
       calls: [],
       sessions: WITH_PM,
+      // The round reads this chat's own record only where the list holds it, as the app's never does (T-298).
+      isSelfListed: true,
       read: e => {
         if (norm(e.path) === MINE && !isOpen(++looks)) throw new Error('EBUSY: resource busy')
 

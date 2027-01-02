@@ -24,7 +24,8 @@ function made($: any, on: any, { self = 'local_pm', owner = null, tracks = {}, s
   for (const [id, more] of Object.entries(tracks)) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { lastAnswer: 'Acme', ...more })))
   if (lastRound) files.set(`${DIR}/rounds/${self}.json`, round(lastRound))
   const clock = mock.clock(on, { now: NOW })
-  const counts: Counts = { reads: 0, calls: [], sessions, isAppAway }
+  // The app never lists the chat that asks; the code under test still looks for it there (T-298).
+  const counts: Counts = { reads: 0, calls: [], sessions, isAppAway, isSelfListed: true }
   // Another chat than the PM's asks the app for its list only while its board stands open.
   const open: Pane[] = self === 'local_pm' ? [] : [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }]
   if (isHanging) on('mcp.call', { tool: 'list_sessions' } as never, () => new Promise(() => undefined))
