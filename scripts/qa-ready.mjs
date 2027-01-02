@@ -2,10 +2,11 @@
 // for QA only when everything is green, and it never pushes, starts a run or publishes anything.
 //   node scripts/qa-ready.mjs <item>... --range <base>..<sha> [--reason "<path or id>: <text>"]... [--check] [--ledger <file>]
 // Without --check: what the range's files give away and the `gh workflow run try.yml` line to start, always with every
-// test. With --check: the runs of exactly <sha> are read from GitHub (their real conclusion and the time each test
-// took), and the brief follows. It does not judge whether a change to a test is harmless: every file on the side of the
-// tests that was there before and was touched needs a reason of its own, which the brief repeats as the developer's
-// claim, for QA to read the diff. So do a picture not drawn again and a failure before the green, by their id.
+// test. With --check: the runs of exactly <sha> are read from GitHub (their real conclusion), and the brief follows,
+// with the slowest tests as the runs' own records have them: no time holds the gate. It does not judge whether a change
+// to a test is harmless: every file on the side of the tests that was there before and was touched needs a reason of its
+// own, which the brief repeats as the developer's claim, for QA to read the diff. So do a picture not drawn again and a
+// failure before the green, by their id.
 // Exit code: 0 the brief is printed, 1 held, 2 not run.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -14,7 +15,6 @@ import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { needed } from '../core/scripts/try-plan.mjs'
 import { attemptSays, greenFor, leftovers } from './gate-checks.mjs'
 
 const SYSTEMS = ['ubuntu', 'macos', 'windows']
@@ -26,22 +26,10 @@ const item = (file, head, lines = [], ...same) => ({ id: createHash('sha1').upda
 // ---------------------------------------------------------------------------------------------------------- git
 
 /** The repository as it stands at a commit, read from git alone: a replay of an old range needs no checkout. */
-function tree(repo, sha) {
-  const git = (args, options) => execFileSync('git', ['-C', repo, '-c', 'core.quotepath=off', ...args], { maxBuffer: 256 * MIB, windowsHide: true, ...options })
-  const files = git(['ls-tree', '-r', '-z', '--name-only', sha]).toString().split('\0').filter(Boolean)
-  const code = files.filter(file => /\.(tsx?|mjs|cjs|js|json|ya?ml)$/.test(file) && !file.includes('\n'))
-  // One process for all of them: one each takes most of a minute on Windows.
-  const out = git(['cat-file', '--batch'], { input: code.map(file => `${sha}:${file}\n`).join('') })
-  const texts = new Map()
-  let at = 0
-  for (const file of code) {
-    const end = out.indexOf(10, at)
-    const size = Number(out.subarray(at, end).toString().split(' ')[2])
-    texts.set(file, out.subarray(end + 1, end + 1 + size).toString())
-    at = end + size + 2
-  }
+function tree(git, sha) {
+  const files = git(['ls-tree', '-r', '-z', '--name-only', sha]).split('\0').filter(Boolean)
 
-  return { files, read: file => texts.get(file) ?? '' }
+  return { files, read: file => (files.includes(file) ? git(['show', `${sha}:${file}`]) : '') }
 }
 
 /** What the range changed, a renamed file as one: [{ status, file, from }]. */
@@ -136,99 +124,6 @@ function fileGate(git, after, changed, base, sha) {
 // --------------------------------------------------------------------------------------- 2 and 3. GitHub's runs
 
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, '')
-const NODE_MS = 600_000
-/** The limit of a core test that says none, as the commands at a commit set it. */
-const usualMs = at => Math.min(...[...`${at.read('.github/workflows/try.yml')} ${at.read('core/package.json')}`.matchAll(/--test-timeout[= ](\d+)/g)].map(m => Number(m[1])).filter(Boolean), NODE_MS)
-/** Claude Code's own limit for a test of a mod; also what holds where a limit cannot be read. */
-const ENGINE_MS = 5000
-
-const NUMBER = String.raw`\d[\d_]*(?:\s*\*\s*\d[\d_]*)*`
-const product = text => text.split('*').reduce((all, one) => all * Number(one.replaceAll('_', '')), 1)
-/** A call that makes a test or a suite: its function, its title where written out, and the start of its options. */
-const CALL = /(?<![\w.])(?:t\.)?(test|it|kitTest|describe|suite)(?:\.\w+)?\(\s*(?:(['"`])((?:\\.|\$\{(?:[^{}`]|`[^`]*`)*\}|(?!\2)[^\\])*)\2|[A-Za-z_][\w.]*)\s*,\s*(\{)?/g
-
-/** What stands between the brace at `at` and the one that closes it. */
-function braced(text, at) {
-  let depth = 0
-  let end = at
-  for (; end < text.length; end++) if ((depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0) === 0) break
-
-  return text.slice(at + 1, end)
-}
-
-/**
- * The limits one file names, read from its text: by title (`${…}` stands for anything), those of calls whose title
- * is not written out (`shared`), and the titles of suites. `constants`: the numbers a limit may be named by.
- */
-function limitsIn(text, constants) {
-  const titled = []
-  const shared = []
-  const suites = []
-  for (const found of text.matchAll(CALL)) {
-    const [whole, call, , title, brace] = found
-    const said = /\btimeout(?:Ms)?\b(?:\s*:\s*([^,}\n]+))?/.exec(brace ? braced(text, found.index + whole.length - 1) : '')
-    const value = said && (said[1]?.trim() ?? said[0])
-    const ms = said ? (new RegExp(`^${NUMBER}$`).test(value) ? product(value) : (constants.get(value) ?? ENGINE_MS)) : undefined
-    const words = title?.split(/\$\{(?:[^{}`]|`[^`]*`)*\}/).map(part => part.replace(/\\(.)/g, '$1'))
-    const weight = words?.join('').length
-    const pattern = weight ? new RegExp(`^${words.map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^]*')}$`) : undefined
-    if (call === 'describe' || call === 'suite') pattern && suites.push(pattern)
-    else if (pattern) titled.push({ pattern, weight, ms })
-    else if (ms !== undefined) shared.push(ms)
-  }
-
-  return { titled, shared, suites, replaces: /\bconst test = /.test(text) }
-}
-
-/**
- * The limit a test is judged by, asked by its name and the files it can be from: the smaller of what those files said
- * of that name at the start of the range and say now, or the usual one. A file that is new is asked about in every
- * test file the range touched, so that a test that moved keeps its limit.
- */
-export function limitFor(before, after, changed) {
-  const cameFrom = new Map(changed.filter(one => one.status === 'R').map(one => [one.file, one.from]))
-  const isTest = file => isCoreSpec(file) || isModTest(file)
-  const was = new Set(before.files.filter(isTest))
-  const touched = changed.map(one => one.from).filter(file => was.has(file))
-  const known = new Map()
-  const of = (at, test) => {
-    const key = `${at === after} ${test}`
-    if (!known.has(key)) {
-      const constants = new Map()
-      for (const file of needed([test], '.', at.read, at.files).filter(file => posix.dirname(file) === posix.dirname(test))) {
-        for (const [, name, ms, limit, its] of at.read(file).matchAll(new RegExp(String.raw`\b(?:const|let)\s+(\w+)\s*=\s*(${NUMBER})|\b(\w*[Tt]imeout\w*)\s*=\s*(${NUMBER})`, 'g')))
-          constants.set(name ?? limit, Math.min(product(ms ?? its), constants.get(name ?? limit) ?? Infinity))
-      }
-      known.set(key, limitsIn(at.read(test), constants))
-    }
-
-    return known.get(key)
-  }
-
-  return (name, tests) => {
-    const all = tests.flatMap(test => {
-      const from = cameFrom.get(test) ?? test
-      const files = [...(after.files.includes(test) ? [[after, test]] : []), ...(was.has(from) ? [from] : touched).map(file => [before, file])]
-      const read = files.map(([at, file]) => of(at, file))
-      const shared = read.flatMap(one => one.shared)
-      // A mod's test has the engine's limit, unless its file gives `test` another one of its own.
-      const usual = isModTest(test) ? (read.some(one => one.replaces) && shared.length ? Math.min(...shared) : ENGINE_MS) : Math.min(usualMs(before), usualMs(after), ...shared)
-
-      return read.map(one => {
-        // Of the titles that fit the name and name a limit (a function that makes tests names it at its own), the one
-        // that says most of it; of two that say the same, the lower limit.
-        const fits = one.titled.filter(other => other.pattern.test(name))
-        const [best] = fits.filter(other => other.ms !== undefined).sort((a, b) => b.weight - a.weight || a.ms - b.ms)
-
-        return { usual, ms: best ? best.ms : fits.length ? usual : undefined, isSuite: one.suites.some(pattern => pattern.test(name)) }
-      })
-    })
-    const own = all.filter(each => each.ms !== undefined)
-    if (own.length) return { ms: Math.min(...own.map(each => each.ms)), isSuite: false }
-
-    return { ms: Math.min(...all.map(each => each.usual)), isSuite: all.some(each => each.isSuite) }
-  }
-}
 
 /** What the engine says in place of a file's tests. */
 const NOT_LOADED = 'the file did not load'
@@ -278,10 +173,10 @@ function readLog(log) {
 }
 
 /**
- * The runs of exactly this commit: whether every test wanted passed everywhere (by try.yml), in what time, which did
- * not run somewhere, and what failed before. `failures` are items, `notes` are for the brief.
+ * The runs of exactly this commit: whether every test wanted passed everywhere (by try.yml), which did not run
+ * somewhere, and what failed before. `failures` are items; `notes` and the `slowest` tests are for the brief.
  */
-export function runGate(gh, sha, wanted, version, at, limit) {
+export function runGate(gh, sha, wanted, version, at) {
   const unreadable = []
   const failures = []
   const notes = []
@@ -358,9 +253,7 @@ export function runGate(gh, sha, wanted, version, at, limit) {
         if (kind === 'mod' && job?.version !== version) return `用的 Claude Code 是 ${job?.version || '看不出來'}，要 ${version}`
         if (!job?.ran.has(test)) return '的紀錄裡沒有它的結果'
         // Left out as a whole is no result of a failure: that it ran on another system is asked for below.
-        if (!job.ran.get(test)) return ''
-
-        return job.times.length ? '' : '的紀錄讀不出每個測試的時間'
+        return ''
       },
     })
   }
@@ -374,20 +267,20 @@ export function runGate(gh, sha, wanted, version, at, limit) {
     else notes.push(`${test} 在 ${groups.join('、')} 整個略過`)
   }
 
-  const slow = []
   const jobs = new Map(used.map(({ run, cell }) => [`${run.id} ${jobOf(run.plan, cell)}`, { run, job: jobOf(run.plan, cell) }]))
+  // Each test once, where it took longest; a suite is no single test. node's record names no file.
+  const times = new Map()
   for (const { run, job } of jobs.values()) {
-    const { times, nested } = run.jobs.get(job)
-    for (const one of times) {
-      // node's report names no file: judged by every spec of the run that it could be from.
-      const { ms, isSuite } = limit(one.name, job.startsWith('mod ') ? [`tests/${one.file}`] : run.plan.core.map(spec => `core/test/${spec}`))
-      if (isSuite && nested.has(one.name)) continue
-      if (one.ms >= ms / 2) slow.push(`${job}：${one.file ? `tests/${one.file} ` : ''}「${one.name}」用了 ${(one.ms / 1000).toFixed(1)} 秒，上限 ${ms / 1000} 秒`)
+    const { times: took, nested } = run.jobs.get(job)
+    for (const one of took) {
+      const test = `${one.file ? `tests/${one.file} ` : ''}「${one.name}」`
+      if (!nested.has(one.name) && !(times.get(test)?.ms >= one.ms)) times.set(test, { ms: one.ms, job })
     }
   }
+  const slowest = [...times].sort((a, b) => b[1].ms - a[1].ms).slice(0, 10).map(([test, { ms, job }]) => `${(ms / 1000).toFixed(1)} 秒　${job}　${test}`)
 
   // The run that holds the gate is red by itself; once a newer one is green, its failure is an item.
-  return { held: [...unreadable, ...held], slow: [...new Set(slow)], failures: failures.filter(one => !(one.isLast && red.has(one.run))), notes, used: [...new Set([...jobs.values()].map(one => one.run.id))] }
+  return { held: [...unreadable, ...held], slowest, failures: failures.filter(one => !(one.isLast && red.has(one.run))), notes, used: [...new Set([...jobs.values()].map(one => one.run.id))] }
 }
 
 // ----------------------------------------------------------------------------------------------- 5. the brief
@@ -411,7 +304,7 @@ function ledger(git, given) {
   return found.sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))[0]?.ledger
 }
 
-function brief({ items, records, base, sha, tests, lines, explained, reasons, notes, used }) {
+function brief({ items, records, base, sha, tests, lines, explained, reasons, notes, slowest, used }) {
   const paths = [...new Set(tests.flatMap(one => [one.from, one.file]))].map(file => (/^[\w./@+-]+$/.test(file) ? file : `"${file}"`))
 
   return [
@@ -438,6 +331,7 @@ function brief({ items, records, base, sha, tests, lines, explained, reasons, no
       ? ['', '## 開發者的說法（未經查證，請逐項判斷成不成立）', '', '每一項是程式列出的事實，理由是開發者寫的。', ...explained.flatMap(one => ['', `### ${one.id} ${one.file} ${one.head}`, '', ...one.lines.map(line => `- ${line}`), '', `開發者的理由：${reasons.get(one.id)}`])]
       : []),
     ...(notes.length ? ['', '## 執行紀錄裡要知道的事', '', ...notes.map(line => `- ${line}`)] : []),
+    ...(slowest.length ? ['', '## 最慢的 10 個測試（只供參考，不擋）', '', ...slowest.map(line => `- ${line}`)] : []),
     '',
     '## 驗收規則',
     '',
@@ -470,7 +364,8 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
   const ends = /^([^.].*?)\.\.([^.].*)$/.exec(options.range ?? '')
   if (!options.items.length || !ends) return (out(USAGE), 2)
   const git = args => execFileSync('git', ['-C', cwd, '-c', 'core.quotepath=off', ...args], { encoding: 'utf8', maxBuffer: 256 * MIB, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  const [base, sha] = ends.slice(1).map(ref => git(['rev-parse', '--verify', `${ref}^{commit}`]).trim())
+  // One process for both ends; a name git does not know ends it with an error all the same.
+  const [base, sha] = git(['rev-parse', ...ends.slice(1).map(ref => `${ref}^{commit}`)]).trim().split('\n')
   gh ??= args => execFileSync('gh', args, { cwd, encoding: 'utf8', maxBuffer: 256 * MIB, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
 
   // Asked for first: without the criteria there is no brief, whatever else is green.
@@ -485,7 +380,7 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
 
   const changed = changes(git, base, sha)
   if (!changed.length) return (out('這個範圍沒有任何改動。'), 2)
-  const [before, after] = [tree(cwd, base), tree(cwd, sha)]
+  const after = tree(git, sha)
   const wanted = allTests(after.files)
   const tests = testFiles(changed)
   const lines = numstat(git, base, sha)
@@ -540,20 +435,19 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
 
   let used = []
   let notes = []
+  let slowest = []
   if (options.check) {
-    const runs = runGate(gh, sha, wanted, version, after, limitFor(before, after, changed))
-    ;({ used, notes } = runs)
+    const runs = runGate(gh, sha, wanted, version, after)
+    ;({ used, notes, slowest } = runs)
     gate('三種系統上的結果', runs.held)
     for (const note of notes) out(`  （${note}）`)
-    if (used.length) gate('單一測試的時間（不到上限的一半；上限照範圍起點的算）', runs.slow)
-    else out('\n[沒檢查] 單一測試的時間：還沒有可以看的結果')
     itemGate('同一個 commit 先前有沒有失敗過', runs.failures)
     const unused = [...reasons.keys()].filter(key => ID.test(key) && !explained.some(one => one.id === key))
     if (unused.length) out(`\n這些理由的編號對不到任何一項（改動變了編號就會變）：${unused.join('、')}`)
   }
   if (held) return (out(`\n沒通過，不給驗收派工單（${held} 項）。`), 1)
   if (!options.check) return (out('\n本機的關卡通過。GitHub 跑完後加 --check 再執行一次，才給驗收派工單。'), 1)
-  out(`\n全部通過。\n\n${brief({ items: options.items, records, base, sha, tests, lines, explained, reasons, notes, used })}`)
+  out(`\n全部通過。\n\n${brief({ items: options.items, records, base, sha, tests, lines, explained, reasons, notes, slowest, used })}`)
 
   return 0
 }

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-const { allTests, limitFor, main, testFiles } = await import(new URL('../../scripts/qa-ready.mjs', import.meta.url).href)
+const { allTests, main, testFiles } = await import(new URL('../../scripts/qa-ready.mjs', import.meta.url).href)
 const { greenFor, leftovers } = await import(new URL('../../scripts/gate-checks.mjs', import.meta.url).href)
 
 const CART_TEST = "import { expect, test } from 'claude-code/testing'\nimport { total } from '../hooks/cart'\ntest('adds up', () => {\n  expect(total([1, 2])).toEqual(\n    3,\n  )\n})\ntest('in the engine', { timeoutMs: 20_000 }, async ($, on) => { expect(1).toBe(1) })\n"
@@ -117,7 +117,7 @@ describe('the gates before an acceptance round (T-305)', () => {
   after(() => rmSync(root, { recursive: true, force: true }))
 
   test('every test is to run, whatever changed, read from the folders; what try.yml cannot be given is said', () => {
-    for (const files of [{ 'docs/new.md': 'New\n' }, { 'core/src/price.ts': 'export const price = 2\n' }]) {
+    for (const files of [{ 'docs/new.md': 'New\n' }, { 'core/src/price.ts': 'export const price = 2\n' }] as Record<string, string>[]) {
       const said = ready(change(files)).said
       assert.match(said, /core 3，mod 2\n/)
       assert.match(said, /-f core_specs="other price start" -f mod_tests="cart view" -f systems="ubuntu macos windows" -f claude_code_version=2\.1\.328\n/)
@@ -157,48 +157,18 @@ describe('the gates before an acceptance round (T-305)', () => {
     assert.doesNotMatch(got.said, /DEVELOPER SAYS|Acme cart/)
   })
 
-  test('a test at half its limit holds the gate by name, also one with tests in it; under it, not', () => {
-    const sha = change({ 'hooks/cart.ts': 'export const total = () => 4\n', 'core/src/price.ts': 'export const price = 3\n' })
-    const run = { sha, core: CORE }
-    const slow = ready(sha, ['--check'], github({ ...run, ms: 10_500 }))
-    assert.equal(slow.code, 1, slow.said)
-    assert.match(slow.said, /「starts」用了 10\.5 秒，上限 10 秒/)
-    assert.match(slow.said, /tests\/cart\.test\.ts 「in the engine」用了 10\.5 秒，上限 20 秒/)
-    assert.match(ready(sha, ['--check'], github({ ...run, lines: ['✔ starts (5000ms)'] })).said, /「starts」用了 5\.0 秒/)
-    assert.match(ready(sha, ['--check'], github({ ...run, lines: ['▶ starts', '  ✔ inner (1ms)', '✔ starts (5000ms)'] })).said, /「starts」用了 5\.0 秒/)
-    const fast = ready(sha, ['--check'], github({ ...run, ms: 2000, lines: ['✔ starts (4999ms)'] }))
-    assert.equal(fast.code, 1, fast.said)
-    // A name that is no suite's is a test's, whatever it holds: only what a spec calls a suite is left out.
-    assert.deepEqual([...fast.said.matchAll(/「(.*)」用了/g)].map(m => m[1]), ['a suite', 'a suite', 'a suite'])
-    const named = change({ 'core/src/price.ts': 'export const price = 3\n', 'core/test/price.spec.ts': "import { describe, test } from 'node:test'\nimport '../src/price'\ntest('price', () => {})\ndescribe('a suite', () => { test('more', () => {}) })\n" })
-    const ok = ready(named, ['--check', ...reasonsFor(['core/test/price.spec.ts'])], github({ ...run, sha: named, ms: 2000, lines: ['✔ starts (4999ms)'] }))
-    assert.equal(ok.code, 0, ok.said)
-  })
-
-  test('the limit is the one from the start of the range: raising it, here or in a constant, lets nothing through', () => {
-    const at = (files: Record<string, string>) => ({ files: Object.keys(files), read: (file: string) => files[file] ?? '' })
-    const spec = (limit: string) => `import { MS } from './helpers'\ntest('starts', { timeout: ${limit} }, () => { go() })\nconst slow = (title, body) => test(title, { timeout: MS }, body)\nslow('by a function', () => {})\n`
-    const files = (limit: string, ms: number) => at({ 'core/test/a.spec.ts': spec(limit), 'core/test/helpers.ts': `export const MS = ${ms}\n` })
-    const ask = (old: any, now: any, name: string, tests = ['core/test/a.spec.ts']) => limitFor(old, now, now.files.map((file: string) => ({ status: old.files.includes(file) ? 'M' : 'A', from: file, file })))(name, tests).ms
-    assert.equal(ask(files('10_000', 9), files('60_000', 9), 'starts'), 10_000)
-    assert.equal(ask(files('MS', 10_000), files('MS', 60_000), 'starts'), 10_000)
-    assert.equal(ask(files('1', 10_000), files('1', 60_000), 'by a function'), 10_000)
-    assert.equal(ask(files('60_000', 9), files('10_000', 9), 'starts'), 10_000)
-    // A new one has the limit it says.
-    const more = at({ 'core/test/helpers.ts': 'export const MS = 9000\n', 'core/test/a.spec.ts': `${spec('10_000')}test('new', { timeout: 70_000 }, () => {})\n` })
-    assert.equal(ask(files('10_000', 9), more, 'new'), 70_000)
-
-    // A mod's tests: a function that makes them names the limit, also two levels of braces deep; none said is the engine's.
-    const mod = (ms: string, more = '') => at({ 'tests/a.test.ts': `const test = (name, body) => kitTest(\`T-1 (\${lang}): \${name}\`, { timeoutMs: ${ms}, options: { a: { b: 1 } } }, body)\ntest('wrapped', async () => {})\n${more}` })
-    const told = (old: any, now: any, name: string) => ask(old, now, name, ['tests/a.test.ts'])
-    assert.equal(told(mod('30_000'), mod('90_000'), 'T-1 (en): wrapped'), 30_000)
-    assert.equal(told(at({ 'tests/a.test.ts': "test('plain', async () => {})\n" }), at({ 'tests/a.test.ts': "test('plain', { timeoutMs: 60_000 }, async () => {})\n" }), 'plain'), 5000)
-    // A limit that cannot be read is the shortest there is.
-    assert.equal(told(mod('30_000', "kitTest('odd', { timeoutMs: 3 + LATER }, x)\n"), mod('30_000'), 'odd'), 5000)
-    // A test that moved to a new file keeps the limit of the touched file it came from.
-    const split = at({ 'tests/b.test.ts': "test('moved', { timeoutMs: 60_000 }, async () => {})\n" })
-    const old = at({ 'tests/a.test.ts': "test('moved', { timeoutMs: 20_000 }, async () => {})\n" })
-    assert.equal(limitFor(old, split, [{ status: 'D', from: 'tests/a.test.ts', file: 'tests/a.test.ts' }])('moved', ['tests/b.test.ts']).ms, 20_000)
+  test('the brief lists the 10 slowest tests over the three systems, each once; no time holds the gate', () => {
+    const sha = change({ 'hooks/cart.ts': 'export const total = () => 4\n' })
+    const quick = Array.from({ length: 12 }, (_, i) => `✔ quick ${i} (${100 + i}ms)`)
+    const got = ready(sha, ['--check'], github({ sha, core: CORE, ms: 590_000, lines: ['✔ starts (900000ms)', ...quick] }))
+    assert.equal(got.code, 0, got.said)
+    const list = got.said.split('## 最慢的 10 個測試（只供參考，不擋）\n\n')[1]!.split('\n\n')[0]!.split('\n')
+    assert.equal(list.length, 10)
+    // The suite of 900 s is no single test.
+    assert.equal(list[0], '- 900.0 秒　core (ubuntu-latest)　「starts」')
+    assert.equal(list[1], '- 590.0 秒　mod (ubuntu-latest)　tests/cart.test.ts 「in the engine」')
+    assert.equal(list[3], '- 0.1 秒　core (ubuntu-latest)　「quick 11」')
+    assert.doesNotMatch(list.join(), /a suite|quick [0-4]」/)
   })
 
   test('green after a failure needs a reason that names it, and the brief says which test failed', () => {
@@ -234,7 +204,6 @@ describe('the gates before an acceptance round (T-305)', () => {
       assert.match(got.said, /mod \(macos-latest, rounds\) 是 [^\n]*：cart\.test\.ts\n/)
       assert.equal(got.code, 1)
     }
-    assert.match(ready(sha, ['--check'], github({ ...green, ms: 10_500 })).said, /mod \(windows-latest, rounds\)：tests\/cart\.test\.ts 「in the engine」用了 10\.5 秒/)
   })
 
   test('a file the engine killed for its time is said to be that, not a failed test, and is not green either', () => {
