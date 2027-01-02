@@ -113,9 +113,15 @@ describe('a form slightly off', () => {
 
 describe('what is not for a person', () => {
   test('a mark of a reply and a commit number are on no card', () => {
-    const one = parseQuestion(block('QUESTION: Merge 3fa1c2e [waiting_user]?', '- Yes (`3fa1c2e4`) :: commit 3fa1c2e goes in, 20261017 stays', '- [done, 3fa1c2e] Later :: the defaced page and #a1b2c3d4 stay', SAFE))!
+    const one = parseQuestion(block('QUESTION: Merge 3fa1c2e [waiting_user]?', '- Yes (`3fa1c2e4`) :: commit 3fa1c2e goes in, 20261017 stays', '- [waiting_user, 3fa1c2e] Later :: the defaced page and #a1b2c3d4 stay', SAFE))!
     assert.equal(one.text, 'Merge?')
     assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['Yes', 'commit goes in, 20261017 stays'], ['Later', 'the defaced page and #a1b2c3d4 stay']])
+    assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+  })
+  test('every other bracket stays as written, also a longer one that opens like the waiting mark', () => {
+    const one = parseQuestion(block('QUESTION: Should [done] rows be hidden?', '- [pass] only :: [blocked by QA] rows stay [in_progress]', '- [done, 3fa1c2e] Both :: [waiting_user, by Acme] stays', SAFE))!
+    assert.equal(one.text, 'Should [done] rows be hidden?')
+    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['[pass] only', '[blocked by QA] rows stay [in_progress]'], ['[done] Both', '[waiting_user, by Acme] stays']])
     assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
   })
   test('where nothing else tells two options apart there is no card, and who wrote it is told', () => {
@@ -138,6 +144,15 @@ describe('what may not be sent with one press', () => {
   ] as const)
     test(`told from the line of the form: ${name}`, () => assert.equal(parseQuestion(block(ASKED, DAY, MONTH, line).trim())?.isRisky, isRisky))
   test('the line changes nothing where the words say otherwise', () => assert.equal(parseQuestion(block('QUESTION: Get rid of the old rows?', '- Yes :: today', '- No :: as it is', SAFE))?.isRisky, true))
+
+  test('the words are read as they were written, and what was risky stays so once kept', () => {
+    for (const label of ['[done, deletes all customer rows] Yes', '[waiting_user, deletes all] Yes', '[done] delete']) {
+      const one = parseQuestion(block(ASKED, `- ${label} :: today`, MONTH, SAFE))!
+      assert.equal(one.isRisky, true, label)
+      assert.doesNotMatch(questionText(one), /RISK/)
+      assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+    }
+  })
 
   const asking = (question: string, one = 'Yes', follows = 'it is done', other = 'No') => parseQuestion(block(`QUESTION: ${question}`, `- ${one} :: ${follows}`, `- ${other} :: nothing changes`, SAFE))
 

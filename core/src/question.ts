@@ -40,8 +40,11 @@ const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|建议)\s*[)）]$/i
  */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|\p{M}{3,}|<[/!a-z]/iu
 
-/** What is for the PM and the computer, not for a card: a reply's `[waiting_user]` mark, a commit's number. */
-const MARKS = /\[\s*(?:waiting_user|in_progress|blocked|done|pass|fail)\b[^\]]*\]|(?<![\w#-])(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![\w-])/gi
+/**
+ * What is for the PM and the computer, not for a card: a reply's own `[waiting_user]` or `[waiting_user, <sha>]` mark,
+ * and a commit's number, with its comma where it ends a bracket. Every other bracket is the writer's words.
+ */
+const MARKS = /\[\s*waiting_user(?:\s*[,，]\s*[0-9a-f]{7,40})?\s*\]|(?:\s*[,，、]\s*(?=[0-9a-f]{7,40}\s*\]))?(?<![\w#-])(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![\w-])/gi
 
 /**
  * Words that delete, pay, publish or open something up, from their start; rather one too many: it only costs the person
@@ -91,13 +94,16 @@ function optionOf(line: string): Option | null {
   return { label, follows, isRecommended: isMarked || isLabelMarked }
 }
 
-/** A question made of these parts, or null where a card could not show it. */
-function questionOf(text: string, options: Option[], isHarmless: boolean): Question | null {
+/**
+ * A question made of these parts, or null where a card could not show it. `written` is its words before anything was
+ * taken out of them: the risk is read there too.
+ */
+function questionOf(text: string, options: Option[], isHarmless: boolean, written: string[]): Question | null {
   if (!text || size(text) > QUESTION_MAX || options.length < 2 || options.length > OPTIONS_MAX) return null
   if (options.filter(one => one.isRecommended).length > 1) return null
   if (new Set(options.map(one => one.label.normalize('NFKC').toLowerCase())).size < options.length) return null
 
-  return { text, options, isRisky: !isHarmless || isRiskyText([text, ...options.flatMap(one => [one.label, one.follows])].join('\n')) }
+  return { text, options, isRisky: !isHarmless || isRiskyText([...written, text, ...options.flatMap(one => [one.label, one.follows])].join('\n')) }
 }
 
 const asks = (line: string) => ASKS.exec(line)?.[2] ?? ASKS_BOLD.exec(line)?.[2]
@@ -164,7 +170,7 @@ export function parseQuestion(reply: string): Question | null {
   const read = options.map(optionOf)
 
   // Any other word behind RISK, or two lines that do not agree, is a risk.
-  return read.some(one => !one) ? null : questionOf(shownPart(written[0]!), read as Option[], risks.length > 0 && risks.every(one => NO_RISK.test(one)))
+  return read.some(one => !one) ? null : questionOf(shownPart(written[0]!), read as Option[], risks.length > 0 && risks.every(one => NO_RISK.test(one)), [written[0]!, ...options])
 }
 
 /** A question in its standard form, each part on a line of its own. */
