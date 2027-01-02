@@ -23,13 +23,20 @@ export const QUESTION_MAX = 160
 export const OPTION_MAX = 40
 export const FOLLOWS_MAX = 120
 const OPTIONS_MAX = 5
+/**
+ * Far over what a line of a question may be. A longer one is cut to about this before any expression runs on it, so
+ * that none takes long on any text; as a part of a question it makes none.
+ */
+const LINE_MAX = 4 * QUESTION_MAX
 
 // As the form says, or with the marks of a heading, of bold words and of any list: what is meant is plain.
-const ASKS = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)?(?:QUESTION|問題|问题)\s*(?:\1\s*[:：]|[:：]\s*\1)(.*)$/i
+const ASKS = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)?(?:QUESTION|問題|问题)\s*(?:(?=[*_])\1\s*[:：]|[:：]\s*\1)(.*)$/i
 const ASKS_BOLD = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)(?:QUESTION|問題|问题)\s*[:：](.*)\1\s*$/i
-const OPTION = /^ {0,3}(?:[-*+•]|\d{1,2}[.)、])\s+(.*)$/
+const OPTION = /^ {0,3}(?:[-*+•]|\d{1,2}[.)、])\s([\s\S]*)$/
 const RISK = /^ {0,3}(?:[-*+•]\s+)?(?:\*\*|__)?(?:RISK|風險|风险)(?:\*\*|__)?\s*[:：](.*)$/i
-const NO_RISK = /^(?:\*\*|__)?\s*(?:none|無|无|沒有|没有)\s*[.。]?\s*(?:\*\*|__)?$/i
+const NO_RISK = /^(?:\*\*|__)?\s*(?:none|無|无|沒有|没有)\s*(?:[.。]\s*)?(?:\*\*|__)?$/i
+/** In every line that asks: a text without it is not gone through line by line. */
+const NAMED = /QUESTION|問題|问题/i
 const ANSWERED = /^ {0,3}(?:ANSWERED|已回答)\s*[:：]/i
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|建议)\s*[)）]$/i
@@ -40,15 +47,11 @@ const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|建议)\s*[)）]$/i
  */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|\p{M}{3,}|<[/!a-z]/iu
 
-/** A commit's number, or what is left where a bracket held nothing else (GONE): neither is for a card. */
-const NUMBER = /\u0002|(?<![\w#-])(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}(?![\w-])/gi
-const GONE = '\u0002'
-/** A bracket with no other inside it, full or half width. */
-const BRACKET = /[\[［][^\[\]［］()（）【】]*[\]］]|[(（][^\[\]［］()（）【】]*[)）]|【[^\[\]［］()（）【】]*】/
-const SEPARATOR = /(\s*[,，、;；:：]\s*)/
-/** What stays of an item once its number is out, and says nothing without it. */
-const NO_WORD = /^(?:commits?|提交|[\s`"'*_.~…&+/「」\u0002])*$/i
-const COMMIT_WORD = /^(?:commits?|提交)$/i
+/**
+ * A reply's own mark, not for a card: `[waiting_user]`, alone or with nothing but commits' numbers behind it. Read on
+ * words with single blanks. Every other word, bracket and number is shown as written.
+ */
+const MARK = /((?:`|\*\*)?)\[ ?waiting_user(?: ?[,，] ?[0-9a-f]{7,40})* ?\]\1/gi
 
 /**
  * Words that delete, pay, publish or open something up, from their start; rather one too many: it only costs the person
@@ -76,61 +79,23 @@ export function isRiskyText(text: string): boolean {
 
 const flat = (text: string) => text.replace(/[\s\u3000]+/g, ' ').trim()
 const size = (text: string) => [...text].length
-/** Words out of which something was taken, without the marks and blanks that stood around it. */
-const tidy = (text: string) => flat(text.replace(/`\s*`|"\s*"|「\s*」/g, '')).replace(/\s+(?=[?？!！.。,，:：;；])/g, '')
 
-/**
- * A bracket read as a list: without the items that are only a commit's number, each with its separator. GONE where
- * none is left, and for a reply's own `[waiting_user]` mark. One with no number in it is as it was written.
- */
-function listShown(bracket: string): string {
-  const inner = bracket.slice(1, -1)
-  const parts = inner.trim().split(SEPARATOR)
-  const kept: { sign: string; item: string }[] = []
-  let isChanged = false
-  for (let at = 0; at < parts.length; at += 2) {
-    const item = parts[at]!
-    const sign = parts[at - 1] ?? ''
-    const rest = item.replace(NUMBER, '')
-    if (rest === item) kept.push({ sign, item })
-    else {
-      isChanged = true
-      if (!NO_WORD.test(rest)) kept.push({ sign, item: tidy(rest) })
-      // "commit: <number>": the word goes with its number.
-      else if (/[:：]/.test(sign) && COMMIT_WORD.test(kept.at(-1)?.item ?? '')) kept.pop()
-    }
-  }
-  const words = isChanged ? kept.filter(one => one.item) : kept
-  if (/^[\[［【]/.test(bracket) && words.length === 1 && /^waiting_user$/i.test(words[0]!.item)) return GONE
-  if (!isChanged) return bracket
-  if (!words.length) return GONE
-  const list = words.map((one, i) => (i ? one.sign : '') + one.item).join('')
+/** Words without that mark and the blanks it leaves. */
+function withoutMark(text: string): string {
+  const marked = text.replace(MARK, '\u0001')
 
-  return bracket[0]! + /^\s*/.exec(inner)![0] + list + /\s*$/.exec(inner)![0] + bracket.at(-1)!
+  return marked === text ? text : flat(marked.replace(/(?: ?\u0001)+ ?(?=[?？!！.。,，:：;；])/g, '').replace(/\u0001/g, ''))
 }
 
-/** Words without what is no word of them. Brackets first, the inmost first, and held aside while the rest is read. */
-function withoutMarks(text: string): string {
-  const held: string[] = []
-  let open = text
-  for (let found = BRACKET.exec(open); found; found = BRACKET.exec(open)) {
-    const shown = listShown(found[0])
-    const mark = shown === GONE ? GONE : `\u0001${held.push(shown) - 1}\u0001`
-    open = open.slice(0, found.index) + mark + open.slice(found.index + found[0].length)
-  }
-  const bare = open.replace(NUMBER, '')
-  const back = (words: string): string => words.replace(/\u0001(\d+)\u0001/g, (_, i: string) => back(held[Number(i)]!))
-
-  return back(bare === open ? open : tidy(bare))
-}
-
-/** One part as a card shows it: on one line, out of the bold or code marks around all of it, without what is no word of it. */
+/** One part as a card shows it: on one line, out of the bold or code marks around all of it, without the reply's mark. */
 function shownPart(text: string): string {
-  const bare = flat(text).replace(/^(\*\*|__|`)(?!\s)((?:(?!\1).)+)\1$/, '$2')
-  const shown = withoutMarks(bare)
-
+  let shown = flat(text)
   // Until nothing is left to take off: it is read again from what is kept.
-  return shown === flat(text) ? shown : shownPart(shown)
+  for (;;) {
+    const next = flat(withoutMark(shown.replace(/^(\*\*|__|`)(?!\s)((?:(?!\1).)+)\1$/, '$2')))
+    if (next === shown) return shown
+    shown = next
+  }
 }
 
 /** One option's line, past its dash; null for one that is not written as asked. */
@@ -159,11 +124,15 @@ function questionOf(text: string, options: Option[], isHarmless: boolean, writte
 
 const asks = (line: string) => ASKS.exec(line)?.[2] ?? ASKS_BOLD.exec(line)?.[2]
 
-/** A reply's lines, those of a code fence as a mere "`": a block in there is quoted. */
+/** A long line's start and end, and that it had an option's marks: all that is asked of one, and still too long. */
+const cut = (line: string) => (line.length > LINE_MAX ? line.slice(0, LINE_MAX) + (/::|：：/.test(line) ? '::' : '') + line.slice(-2) : line)
+
+/** A reply's lines, a long one cut, those of a code fence as a mere "`": a block in there is quoted. */
 function linesOf(reply: string): string[] {
   let fence = ''
 
-  return reply.split(/\r?\n/).map(line => {
+  return reply.split(/\r?\n/).map(whole => {
+    const line = cut(whole)
     const mark = FENCE.exec(line)?.[1]
     if (fence) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim()) fence = ''
@@ -181,7 +150,7 @@ function linesOf(reply: string): string[] {
  * many a sentence: those need an option's marks below them.
  */
 export function isFormOff(reply: string): boolean {
-  if (parseQuestion(reply)) return false
+  if (!NAMED.test(reply) || parseQuestion(reply)) return false
   const lines = linesOf(reply)
   const at = lines.findIndex(line => asks(line) !== undefined)
 
@@ -194,10 +163,12 @@ export function isFormOff(reply: string): boolean {
  * of the writer's own is left out: only a press writes one (withAnswer).
  */
 export function parseQuestion(reply: string): Question | null {
+  if (!NAMED.test(reply)) return null
   const lines = linesOf(reply).map(line => (ANSWERED.test(line) ? '' : line))
   const starts = lines.flatMap((line, i) => (asks(line) !== undefined ? [i] : []))
   if (starts.length !== 1) return null
   const start = starts[0]!
+  if (lines[start]!.length > LINE_MAX) return null
   const options: string[] = []
   const risks: string[] = []
   let end = start + 1
@@ -209,7 +180,14 @@ export function parseQuestion(reply: string): Question | null {
     else if (option !== undefined) options.push(option)
     // A blank line may stand before the options, not among them; any other line right below them is not as asked.
     else if (lines[end]!.trim()) return null
-    else if (options.length && !RISK.test(lines.slice(end).find(one => one.trim()) ?? '')) break
+    else if (options.length) {
+      // Over a run of blank lines once: only the line below it tells whether the block goes on.
+      let next = end + 1
+      while (next < lines.length && !lines[next]!.trim()) next += 1
+      if (!RISK.test(lines[next] ?? '')) break
+      end = next - 1
+    }
+    if (options.length > OPTIONS_MAX || ((risk !== undefined || option !== undefined) && lines[end]!.length > LINE_MAX)) return null
   }
   const isFilled = (line: string) => !!line.trim()
   const rest = lines.slice(end).filter(isFilled)
@@ -234,19 +212,32 @@ export const withQuestion = (text: string, one: Question | null) => (one ? `${te
 
 /** What is behind a kept text: a question in exactly the form questionText writes, and the press under it. */
 const BEHIND = /\n(QUESTION: [^\n]+(?:\n- [^\n]+ :: [^\n]+){2,5}(?:\nRISK: none)?)(?:\nANSWERED: ([^\n]+))?$/
+const KEPT_MAX = 8 * LINE_MAX
+
+/** BEHIND's match in a kept text, and where it starts. */
+function behind(kept: string): { at: number; block: string; answered: string | null } | null {
+  const from = Math.max(0, kept.length - KEPT_MAX)
+  const found = BEHIND.exec(kept.slice(from))
+
+  return found && { at: from + found.index, block: found[1]!, answered: found[2] ?? null }
+}
 
 /** The question kept behind a text, or null. Read anew, so one changed on the disk is held to the same rules. */
 export function keptQuestion(kept: string | null | undefined): Kept | null {
-  const found = BEHIND.exec(kept ?? '')
-  const question = found && parseQuestion(found[1]!)
-  if (!question || questionText(question) !== found[1]) return null
-  const answered = found[2] ?? null
+  const found = behind(kept ?? '')
+  const question = found && parseQuestion(found.block)
+  if (!found || !question || questionText(question) !== found.block) return null
+  const { answered } = found
 
   return { question, answered: question.options.some(one => one.label === answered) ? answered : null }
 }
 
 /** A kept text without what is behind it: what every line that shows it takes. */
-export const withoutQuestion = (kept: string) => (kept.includes('\nQUESTION: ') ? kept.replace(BEHIND, '') : kept)
+export function withoutQuestion(kept: string): string {
+  const found = behind(kept)
+
+  return found ? kept.slice(0, found.at) : kept
+}
 
 /** A kept text once the person pressed `label`; as it is where no open question of its has that option. */
 export function withAnswer(kept: string, label: string): string {
