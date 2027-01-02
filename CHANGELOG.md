@@ -14,6 +14,8 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - The package check for GitHub that Project PM can add to your project no longer shows a pass for something it did not check. The summary of a run now lists each package list (`package-lock.json`, `requirements.txt` and so on) with the number of packages that were checked in it. Only a requirements file that another one includes, and whose lines are all counted there, is not listed again. A list in which no package was found, and a line of `requirements.txt` that matches no checked package, is named as not checked. This does not block. A list that the scanner says it cannot read, and a scan that did not finish, do fail the check, and the summary says what to do next (T-247)
 - That check now fails when your project uses a package known to be malicious, such as chalk 5.6.1. It names the package and its version, and says what to do next. Such packages have no risk score, so they used to be listed as not blocking (T-264)
 - A project that has this check already keeps the old one until `project-pm init --ci --yes` is run in it again (T-247)
+- Setting up, updating or removing Project PM no longer fails because another program, such as an antivirus or another git, has the project's git settings open for a moment: it waits a few seconds. If that does not help, everything is put back, and you see what git said and what to do next (T-278)
+- If the check before a push is in use while it is being set up or updated, you are told so within seconds in plain words, and the next try works: no spare copies stay in the hooks folder, and a file that was only in use is no longer called "another hook" (T-273, T-271)
 
 ## [1.17.0] - 2027-01-02
 
