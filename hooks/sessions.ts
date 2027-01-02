@@ -1,7 +1,8 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import type { AgentRecord, AgentState, Asked, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import { answeredIn, askedWith, isSameAsk, plainAsk, plainAsked } from './asking'
 import { agentLine, agentName, agentStateText, isAskingPerson, isInterimNotice, isPmsToHandle, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
@@ -16,6 +17,7 @@ import type { ContextMark, Thresholds } from './context'
 import { isOnRemote, isTryBranch, remoteRefs } from './trybranch'
 
 export type { GoneOwner, GoneSession, Status } from '../types'
+export { plainAsk }
 
 /** How each status looks: `color` is a theme key (drawn right in light and dark), `hex` the same hue for SVG marks. */
 const LOOK: Record<Status, { color: string; hex: string; rank: number }> = {
@@ -192,7 +194,7 @@ export function errorEndOf(one: Session, track: Track | undefined, word: LastWor
 export function needsTranscript(track: Track): boolean {
   if (track.endedInError !== undefined) return track.endedInError
 
-  return !track.lastAnswer && !track.recap && !track.report && !track.ask
+  return !track.lastAnswer && !track.recap && !track.report && !track.ask && !track.asked
 }
 
 /**
@@ -701,7 +703,7 @@ export function groupProjects(list: Session[]): Project[] {
  * That its last turn ended in error is something, though the turn was cut off before it said a word (T-111).
  */
 export function hasReport(track: Track | null | undefined): track is Track {
-  return !!track && (track.endedInError === true || track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.report)
+  return !!track && (track.endedInError === true || track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.asked || !!track.report)
 }
 
 /**
@@ -723,6 +725,26 @@ export function finishedTasks(text: string): string[] {
 /** The background commands a session started and has not heard back from (within BACKGROUND_HOURS of their start). */
 export function backgroundOf(track: Track | undefined, now: number): BackgroundTask[] {
   return (track?.background ?? []).filter(t => now - t.at < BACKGROUND_HOURS * 3600000)
+}
+
+/** This very chat as the app's list would hold it: that list never holds the chat that asks for it. */
+export function ownSessionOf(self: { id: string; title: string; projectPath: string }, track: Track, isRunning: boolean): Session {
+  return { id: self.id, title: self.title, cwd: self.projectPath, isRunning, lastActivityAt: new Date(Math.max(track.turnAt || 0, track.turnStartedAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false }
+}
+
+/**
+ * How the last turn of this very chat ended, where that was an error (T-308): it cannot read its own transcript, and its
+ * record does not hold the error's words, but whether the plan's quota was used up (`outUntil`): that is what ended it.
+ */
+export function ownWordOf(one: Session, track: Track, now: number): LastWord | null {
+  if (track.endedInError !== true) return null
+  const resetsAt = track.outUntil
+  const when = resetsAt ? new Date(resetsAt) : null
+  const two = (n: number) => String(n).padStart(2, '0')
+  const day = when && resetsAt! - now > 20 * 3_600_000 ? `${when.getMonth() + 1}/${when.getDate()} ` : ''
+  const said = resetsAt === undefined ? '' : `Usage limit reached${when ? ` · resets ${day}${two(when.getHours())}:${two(when.getMinutes())}` : ''}`
+
+  return { said, isAsking: false, isWaiting: false, isError: true, error: null, activity: one.lastActivityAt }
 }
 
 /** How long a turn just over still counts as at work: the next one may be about to start. */
@@ -1379,6 +1401,106 @@ export function withoutAsked(track: Track, asked: string): Track {
   return { ...track, lastAnswer: withoutQuestion(track.lastAnswer), ...(track.report ? { report: { ...track.report, summary: withoutQuestion(track.report.summary) } } : {}) }
 }
 
+// ── The PM's question in words of its own (T-308) ──
+
+/**
+ * The PM's question that is in no card's form, as its record has it: by a tool, or read from its last words (`isGuess`). In
+ * a record of an older version, by the words it kept.
+ */
+export function plainAskedOf(track: Track | undefined): Asked | null {
+  if (!track) return null
+  if (track.asked !== undefined) return typeof track.asked?.text === 'string' && Array.isArray(track.asked.options) ? track.asked : null
+  if (askedOf(track)) return null
+  const reported = track.report?.status === 'waiting_user' ? track.report.summary : ''
+
+  return askedWith(track.ask, [], track.turnAt) ?? saidToWait(plainAsked(track.lastAnswer, track.turnAt), reported, track.turnAt)
+}
+
+/** What the last words ask, no guess where the same turn's report says that the PM waits for the person: then its summary stands in for them. */
+function saidToWait(asks: Asked | null, reported: string, at: number): Asked | null {
+  if (!reported) return asks
+  if (!asks) return askedWith(reported, [], at)
+  const { isGuess: _, ...sure } = asks
+
+  return sure
+}
+
+/** What stands once the PM asks `now`: the same question again keeps the buttons it had. */
+function askedOver(was: Asked | null, now: Asked): Asked {
+  if (!was || was.isInWindow || now.options.length || !was.options.length || !isSameAsk(was.text, now.text)) return now
+  const { isGuess: _, ...same } = was
+
+  return { ...same, at: now.at, ...(now.isGuess && was.isGuess ? { isGuess: true } : {}) }
+}
+
+/** The PM's record as wrap_up asks: at once, before the turn's end. Where its card asks the same, the card stays: it says what follows. */
+export function withWrapUp(was: Track, now: Asked | null): Pick<Track, 'asked'> {
+  const card = openQuestionOf(was)
+  if (!now || (card !== null && isSameAsk(card, now.text))) return { asked: plainAskedOf(was) }
+
+  return { asked: askedOver(plainAskedOf(was), now) }
+}
+
+/**
+ * What is open of the PM's as a turn of its ends with `answer` (T-308). A question asked for sure (the form, wrap_up, the
+ * app's window, a report that it waits) stands until the person answers it or the PM asks for sure again; what its last
+ * words ask is a guess, and takes the place of another guess only. Behind an open card it is kept, for when that is over.
+ */
+export function askedAfter(was: Track, answer: string, now: number): Pick<Track, 'lastAnswer' | 'asked'> {
+  const isOfTurn = (at = 0) => at > was.turnAt
+  const reported = was.report?.status === 'waiting_user' && isOfTurn(was.reportAt) ? was.report.summary : ''
+  if (parseQuestion(answer) || keptQuestion(reported)) return { lastAnswer: answerKept(was, answer), asked: null }
+  // A window does not outlive its turn.
+  const before = plainAskedOf(was)
+  const stood = before?.isInWindow ? (before.waited ?? null) : before
+  const said = saidToWait(plainAsked(answer, now), reported, now)
+  const card = openQuestionOf(was)
+  const sure = stood && !stood.isGuess && isOfTurn(stood.at) ? stood : said && !said.isGuess ? askedOver(stood, said) : null
+  if (sure && (card === null || !isSameAsk(card, sure.text))) return { lastAnswer: keepAnswer(answer, ANSWER_KEPT), asked: sure }
+  const open = sure ? null : stood && !stood.isGuess ? stood : said ? askedOver(stood, said) : stood
+
+  return { lastAnswer: answerKept(was, answer), asked: open && card !== null && isSameAsk(card, open.text) ? null : open }
+}
+
+/** Whether what was open is what the person answered in the app's window: the same words, or the same choices. */
+function isAnsweredIn(answered: ReturnType<typeof answeredIn>, text: string, labels: readonly string[]): boolean {
+  const plain = (words: string) => words.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const names = (all: readonly string[]) => [...new Set(all.map(plain))].sort().join('|')
+  // A yes and a no, or an A and a B, stand under any question.
+  const isTelling = labels.length > 1 && labels.some(one => plain(one).length > 3)
+
+  return answered.some(one => plain(one.text) === plain(text) || (labels.length > 1 && names(one.labels) === names(labels) && (isTelling || isSameAsk(one.text, text))))
+}
+
+/** The PM's record once the app's window closed: what was open before it is again, but for what the person answered there. */
+export function afterWindow(was: Track, questions: unknown, result: unknown): Track {
+  const answered = answeredIn(questions, result)
+  const card = askedOf(was)
+  const track = card && !card.answered && isAnsweredIn(answered, card.question.text, card.question.options.map(one => one.label)) ? withoutAsked(was, questionText(card.question)) : was
+  const stood = track.asked?.isInWindow ? (track.asked.waited ?? null) : track.asked
+
+  return { ...track, asked: stood && isAnsweredIn(answered, stood.text, stood.options.map(one => one.label)) ? null : stood }
+}
+
+/** The same record where the app was closed with its question window open, which nobody can answer any more: what was open before it is again. */
+export const withoutWindow = (was: Track): Track => (was.asked?.isInWindow ? { ...was, asked: was.asked.waited ?? null } : was)
+
+/** The question of the PM's that a board shows: in the form of a card, or in words of its own. A guess stands behind an open card. */
+export function pmQuestion(track: Track | undefined): { card: Kept } | { plain: Asked } | null {
+  const [plain, card] = [plainAskedOf(track), askedOf(track)]
+  if (plain && (!plain.isGuess || !card || card.answered !== null)) return { plain }
+
+  return card && { card }
+}
+
+/** What the PM asks the person now, whichever way it asked; null while it asks nothing. One question for every board. */
+export function pmAsks(track: Track | undefined): string | null {
+  const one = pmQuestion(track)
+  if (!one) return null
+
+  return 'plain' in one ? one.plain.text : one.card.answered === null ? one.card.question.text : null
+}
+
 /** Whether a last answer asks something: its question for a card while nobody answered it, or its words end on one. */
 function isAnswerAsking(answer: string): boolean {
   const asked = keptQuestion(answer)
@@ -1649,7 +1771,8 @@ export function statusOf(
     const reported = isClosed ? undefined : track.report?.status
     if (reported === 'waiting_user' && !keptQuestion(track.report?.summary)?.answered) return 'asking'
     if (reported === 'in_progress' || reported === 'blocked') return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
-    if (!isClosed && (track.ask || (!track.report && isAnswerAsking(track.lastAnswer)))) return 'asking'
+    // The PM's own questions are kept with it (T-308): its last words alone do not say what is open.
+    if (!isClosed && (track.asked !== undefined ? pmAsks(track) : track.ask || (!track.report && isAnswerAsking(track.lastAnswer)))) return 'asking'
     // Its delivery line says the work is in progress or stuck (T-106): unfinished, as a report that says so.
     if (!isSettled && isDeclaredOpen(latestWords(track))) return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
     // CI that has not finished is never done, however long ago the session stopped.
@@ -2472,7 +2595,7 @@ export function boardText(input: BoardInput): string {
     // One line each: the quote is a pointer to the session's own report, which the Sessions section and its detail file hold.
     if (r.status === 'asking') {
       const reported = r.track?.report?.status === 'waiting_user' ? withoutQuestion(r.track.report.summary) || undefined : undefined
-      attention.push(t('board.attention.asking', { name, said: clip(openQuestionOf(r.track) ?? r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
+      attention.push(t('board.attention.asking', { name, said: clip(openQuestionOf(r.track) ?? r.track?.asked?.text ?? r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
     }
     // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
     // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).
@@ -2718,7 +2841,8 @@ const ANSWER_SHOWN = 800
 /** The line under a session's card: its question, its report and what is next, its recap, last answer or instruction. */
 export function cardSummary(track: Track | undefined, word: LastWord | undefined): string {
   if (track) {
-    if (track.ask) return t('pane.question', { text: track.ask })
+    const asks = track.asked?.text ?? track.ask
+    if (asks) return t('pane.question', { text: asks })
     // The session's own report, when it made one this turn: what it says it did and what is next.
     const summary = withoutQuestion(track.report?.summary ?? '')
     if (summary) return track.report?.next ? `${summary} → ${track.report.next}` : summary

@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, answerKept, applyPlan, clip, finishedTasks, keepAnswer, keyStateOf, planFromTodos, projectKey, projectName, projectPath, reportOf } from './sessions'
+import { ANSWER_KEPT, applyPlan, afterWindow, askedAfter, clip, finishedTasks, keepAnswer, keyStateOf, plainAskedOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withWrapUp, withoutWindow } from './sessions'
+import { askedInWindow, askedWith } from './asking'
 import { isFormOff, parseQuestion } from '../core/src/question'
 import {
   BOARD_TOOL,
@@ -77,7 +78,7 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { answersIn, endOwn, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
+import { answersIn, endOwn, endsPlainAsk, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { faultOf, renderBand, renderBandPlain, renderPanePlain } from './band'
@@ -381,6 +382,8 @@ export const register: Register = (on, options) => {
     const isLeft = await readLeft($)
     const self = (await read($, me))?.id ?? null
     await changeMine($, t => (t.background?.some(one => !isLeft(self, one.at)) ? { ...t, background: t.background.filter(one => isLeft(self, one.at)) } : t))
+    // So did its question window, which the web board reads from this record (T-308). One of an older version is read here, not at each drawing.
+    if ((await read($, me))?.isPm) await changeMine($, t => { const asked = plainAskedOf(t); return asked?.isInWindow && !isLeft(self, asked.at) ? withoutWindow({ ...t, asked }) : { ...t, asked } })
 
     return next(e)
   })
@@ -405,7 +408,9 @@ export const register: Register = (on, options) => {
     const from = handoverFromOf(e.text)
     if (from) await claimHandover($, from).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
     // A new turn starts: last turn's recap and question no longer stand (a background wake-up included).
-    if (!e.command) await changeMine($, t => ({ ...t, ask: null, recap: null, ...(e.isMeta ? {} : { lastPrompt: clip(e.text, 400) }) }))
+    // Not the PM's (T-308): that waits for the person, and most turns are not theirs. Taken over from an older record first.
+    const isPm = !!(await read($, me))?.isPm
+    if (!e.command) await changeMine($, t => ({ ...t, ...(isPm && { asked: plainAskedOf(t) }), ask: null, recap: null, ...(e.isMeta ? {} : { lastPrompt: clip(e.text, 400) }) }))
     // A background command's notification: it has finished, one way or another.
     const finished = finishedTasks(e.text)
     if (finished.length) await changeMine($, t => ({ ...t, background: (t.background ?? []).filter(b => !finished.includes(b.id)) }))
@@ -421,12 +426,14 @@ export const register: Register = (on, options) => {
     const waiting = e.isMeta || e.command ? null : (await waitingLine($, answers.map(one => one.open.drawn)).catch(() => '')) || null
     const formOff = !e.command && (await read($, me))?.isPm && getMine()?.isFormOff ? t('ask.formOff') : null
     const added = [claimed, reminder, waiting, formOff].filter(one => typeof one === 'string')
-    if (!added.length && !answers.length) return next(input)
+    const isOver = isSurelyPersons(e) && (await endsPlainAsk($, e.text, answers.map(one => one.open)).catch(() => false))
+    if (!added.length && !answers.length && !isOver) return next(input)
     const result = await next(added.length ? { ...input, context: [...(e.context ?? []), ...added] } : input)
     if (reminder && result.drop !== undefined) await giveReminderBack($).catch(() => undefined)
     if (result.drop !== undefined) return result
     for (const { open, label } of answers) await noteAnswered($, open.agent?.id ?? null, label).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
     if (formOff) await changeMine($, t => ({ ...t, isFormOff: undefined })).catch(() => undefined)
+    if (isOver) await changeMine($, t => ({ ...t, asked: null })).catch(() => undefined)
 
     return result
   }).catch(($, e, next) => next(e))
@@ -552,10 +559,12 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined && result.deny === undefined && result.isError !== true) {
       const input = e as unknown as Record<string, unknown>
       const now = await $.clock.now()
+      const isPm = !!(await read($, me))?.isPm
       await changeMine($, t => ({
         ...t,
+        ...(isPm && withWrapUp(t, askedWith(input.ask, input.actions, now))),
         recap: str(input.recap) ?? null,
-        ask: str(input.ask) ?? null,
+        ask: str(input.ask)?.slice(0, ANSWER_KEPT) ?? null,
         recapAt: now,
         plan: t.plan.map(s => ({ ...s, status: 'completed' as const })),
         planAt: now,
@@ -564,6 +573,25 @@ export const register: Register = (on, options) => {
 
     return result
   }).catch(($, e, next) => next(e))
+
+  // The app's own question window (T-308): what it asks is on the board while it is open, however long that is. Nothing
+  // of this may fail the call, nor ask twice: it goes on once, outside of everything that can throw.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const { questions } = e as unknown as Record<string, unknown>
+    const asked = (await isPmCall($, e.agentId).catch(() => false)) ? askedInWindow(questions, plainAskedOf(getMine() ?? undefined), await $.clock.now()) : null
+    if (!asked) return next(e)
+    await changeMine($, t => ({ ...t, asked })).catch(() => undefined)
+    let result: unknown
+    try {
+      const done = await next(e)
+      if (done.deny === undefined && done.isError !== true) result = done.result
+
+      return done
+    } finally {
+      // What was asked before it is open again, but for what was answered here.
+      await changeMine($, t => afterWindow(t, questions, result)).catch(() => undefined)
+    }
+  })
 
   // The main conversation's turn that starts: a report made in it is kept with it (noteKeyState).
   on('turn.start', async ($, e, next) => {
@@ -590,13 +618,14 @@ export const register: Register = (on, options) => {
       // A turn that ended without its own wrap_up leaves no recap: the one there is an older turn's.
       await changeMine($, t => ({
         ...t,
-        lastAnswer: isPm ? answerKept(t, e.answer) : keepAnswer(e.answer, ANSWER_KEPT),
+        ...(isPm ? askedAfter(t, e.answer, now) : { lastAnswer: keepAnswer(e.answer, ANSWER_KEPT), asked: undefined }),
         turnAt: now,
         turnStartedAt: undefined,
         isFormOff: (isPm && !parseQuestion(e.answer) && (t.isFormOff || isFormOff(e.answer))) || undefined,
         // How it ended: a usage limit or an API error ends a turn with `error`. The answer is the model's own last words,
         // not the error's: those the app writes into the transcript, where the board reads them (limitOf).
         endedInError: e.reason === 'error',
+        outUntil: undefined,
         ...((t.recapAt ?? 0) > t.turnAt ? {} : { recap: null, ask: null }),
         // Likewise a report: one made in an earlier turn no longer says where this turn left the work. When it was made
         // stays: steps lost before it hold nothing any more (modStepsLost, T-134).
@@ -621,7 +650,7 @@ export const register: Register = (on, options) => {
       // The context this turn left: the card's figure, the hand-over's and the PM's own compaction's (quota.ts).
       await afterTurn($, e.usage).catch(err => $.ui.log(`project-pm: ${reason(err)}`))
       // The computer and the quota, for the PM's band (meter.ts): not waited for, a look takes a moment.
-      void meterAfterTurn($).catch(() => undefined)
+      void meterAfterTurn($, e.reason === 'error').catch(() => undefined)
       refreshSoon($, 500)
       // The PM hears of it now only when the session enters a key state (T-57): this turn's report says where it
       // stands, or the hand-over line its answer opens with; a turn without either leaves the key state it was in.

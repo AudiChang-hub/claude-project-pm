@@ -133,7 +133,7 @@ export async function readWorkFacts($: EngineInterface, now: number): Promise<Wo
 export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, model: PaneModel, facts: WorkFacts) {
   const { Box, Text, Button, Link, bar, line, heading, fold, columns, isTerminal } = parts
   const { self, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
-  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ownChat, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank, hands } = model
+  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ownRow, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank, hands } = model
   const { asking, working, detail } = facts
   const listedAgents = shownAgents(myAgents, now, false)
   /** An agent's state in words: one that ran before Claude was closed may run no more, until that was looked at. */
@@ -386,8 +386,9 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   /** A project's chats and agents that no open work item names and that are not at work; and what of them should not go unseen. */
   const othersOf = (project: Project) => {
     const isFree = (one: Session) => !ledgers.some(({ item }) => isSameId(item.owner, one.id)) && !hands.works.some(w => w.ref === one.id)
-    const live = active(project.sessions).filter(isFree)
-    const ended = project.sessions.filter(one => isFree(one) && !live.includes(one)).sort(byRank)
+    const sessions = ownRow && self?.projectKey === project.key ? [ownRow, ...project.sessions] : project.sessions
+    const live = active(sessions).filter(isFree)
+    const ended = sessions.filter(one => isFree(one) && !live.includes(one)).sort(byRank)
     const agents = self?.projectKey === project.key ? listedAgents.filter(one => !hands.works.some(w => w.ref === `agent:${one.id}`) && !ledgers.some(({ item }) => isAgentId(item.owner) && isSameId(item.owner, `agent:${one.id}`))) : []
     const states = [...live.map(statusOfOne), ...agents.map(one => agentStatus(one))]
     const count = (...wanted: string[]) => states.filter(s => wanted.includes(s)).length
@@ -509,11 +510,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       return { key: `ask:${key}`, title: one.question.text, sub: about, body: cardBody($, parts, one, press, own), isQuiet: one.answered !== null || (!!press && !press.isFailed) }
     }
     // The PM's own, from its own record, for the app lists every chat but this one: it stays while the PM works, and so
-    // does what was answered until the PM took it.
-    const own = self?.isPm && self.id ? openOfPm(getMine() ?? all[self.id]) : null
-    const fromOwn = own && self?.id ? [card(own, self.id, '', null)] : []
-    const others = everyone.filter(one => one.id !== self?.id)
-    const fromSessions = (self?.isPm && ownChat && !own ? [ownChat, ...others] : others).flatMap((one): Ask[] => {
+    // does what was answered until the PM took it. Asked with nothing to choose from, it is answered in this very chat.
+    const own = self?.isPm && self.id ? openOfPm(all[self.id]) : null
+    const fromOwn: Ask[] = !own || !self?.id ? [] : own.question.options.length ? [card(own, self.id, '', null)] : [{ key: `ask:${self.id}`, title: own.question.text, sub: t('ask.replyHere') }]
+    const fromSessions = everyone.filter(one => !self?.isPm || one.id !== self.id).flatMap((one): Ask[] => {
       const name = sessionName(one, all[one.id])
       const isHere = one.id === self?.id
       if (statusOfOne(one) !== 'asking') return []

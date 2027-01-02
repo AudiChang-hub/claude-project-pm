@@ -74,15 +74,15 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g
 const shown = (text: string) => text.replace(CONTROL, '')
 
-/** The fault noted last, by its part: the band is drawn again and again, and says each once. */
-const faults = new Map<string, string>()
+/** The faults noted since the mod was loaded: the band is drawn again and again, and says each once, also where two take turns. */
+const faults = new Set<string>()
 /**
  * Why a part was not drawn: in the log and, as the desktop app keeps none, in band-fault.json beside the mod's data. The
  * app itself leaves such a row out without a word. Never fails.
  */
 async function noteFault($: EngineInterface, part: 'creature' | 'band' | 'board', why: string) {
-  if (faults.get(part) === why) return
-  faults.set(part, why)
+  if (faults.has(`${part}: ${why}`)) return
+  faults.add(`${part}: ${why}`)
   $.ui.log(`project-pm: ${part} not drawn: ${why}`)
   try {
     await $.fs.write(`${await dataDir($)}/band-fault.json`, JSON.stringify({ part, reason: why, at: await $.clock.now() }))

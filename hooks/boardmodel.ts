@@ -4,8 +4,9 @@ import { atom, read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
+import { getMine } from './actions'
 import { agentName, isPmsToHandle, agentLine, markedAgents } from './agents'
-import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, hasReport, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText, errorEndOf, ownSessionOf, ownWordOf, pmAsks, withoutWindow } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
 import { progressOf } from './progress'
@@ -18,7 +19,7 @@ import { quotaOutNow } from './condition'
 import { turnsOf } from './continue'
 import { NO_METER } from './meter'
 import { forgetAppWord, readLeft, readTurns } from './turns'
-import { handsOf, isAwake, withWorks, worksOf } from './whodoes'
+import { handsOf, isAwake, withPmAsks, withWorks, worksOf } from './whodoes'
 import type { WorkFacts } from './whodoes'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -47,11 +48,17 @@ export function forgetPmSeen() {
   forgetAppWord()
 }
 
+/**
+ * In which states the PM's own chat has a row among the others (T-308), by every state there is: a new one has to be given
+ * its place here. Not where its question stands under "Needs you", nor where it is at work, waits for that, or has ended.
+ */
+const HAS_OWN_ROW: Record<Status, boolean> = { failed: true, limit: true, open: true, unreleased: true, ci: true, asking: false, running: false, waiting: false, done: false, stale: false }
+
 /** What the pane and the band read to draw the board and its galaxy. */
 export async function readPaneInputs($: EngineInterface) {
   const self = await read($, me)
   const state = await read($, sessions)
-  const words = await read($, lastWords)
+  const words = { ...(await read($, lastWords)) }
   const all = liveTracks(state.list, await read($, tracks), words)
   const ci = await read($, ciChecks)
   const push = await read($, pushChecks)
@@ -68,6 +75,16 @@ export async function readPaneInputs($: EngineInterface) {
   // Whose turn runs (T-286): asked of turns.ts alone, for the PM and every other chat, whichever surface draws.
   const isInTurn = await readTurns($)
   const isLeftRunning = await readLeft($)
+  // This very chat from its own record (T-308): the app's list, which all of the above goes by, never holds it.
+  const own = getMine()
+  if (self?.id && own?.id === self.id && (hasReport(own) || !all[self.id])) all[self.id] = own
+  // A question window closed with the process that showed it: nobody can answer that one any more.
+  if (self?.id && all[self.id]?.asked?.isInWindow && !isLeftRunning(self.id, all[self.id]!.asked!.at)) all[self.id] = withoutWindow(all[self.id]!)
+  const ownTrack = self?.id ? all[self.id] : undefined
+  if (self?.id && ownTrack && !state.list.some(one => one.id === self.id)) {
+    const word = ownWordOf(ownSessionOf({ ...self, id: self.id }, ownTrack, false), ownTrack, now)
+    if (word) words[self.id] = word
+  }
   const pmId = (self && files[self.projectKey]?.pmId) ?? (self?.isPm ? self.id : null)
   const pmTrack = await turnsOf($, pmId)
   const isPmInTurn = isInTurn(pmId)
@@ -95,7 +112,10 @@ export function paneModel(d: PaneInputs, view: Scope) {
   function statusOfOne(one: Session): Status {
     const known = statuses.get(one)
     if (known) return known
-    const status = statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
+    const isOwnPm = !!self?.isPm && one.id === self.id
+    const said = statusOf(one, all[one.id], words[one.id], now, ci[one.id], push[one.id], settled(one.id), !isOwnPm && isHandedOff(one.id, allItems), closedAt(one.id, all[one.id], allItems, files[projectKey(one.cwd)]?.ledger ?? []))
+    // The PM that waits for its agents has not stopped midway, whatever its list still holds.
+    const status = isOwnPm && said === 'open' && !errorEndOf(one, all[one.id], words[one.id]) && myAgents.some(agent => agent.state === 'running') ? 'waiting' : said
     statuses.set(one, status)
 
     return status
@@ -108,8 +128,11 @@ export function paneModel(d: PaneInputs, view: Scope) {
    * looked for there. Null before it has a record.
    */
   const mine = self?.id ? all[self.id] : undefined
-  const ownChat: Session | null = self?.id && mine ? { id: self.id, title: self.title, cwd: self.projectPath, isRunning: d.isInTurn(self.id), lastActivityAt: new Date(Math.max(mine.turnAt || 0, mine.turnStartedAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false } : null
-  const groups = groupProjects(state.list)
+  const isOwnListed = !!self?.id && state.list.some(one => one.id === self.id)
+  const ownChat: Session | null = self?.id && mine ? ownSessionOf({ ...self, id: self.id }, mine, d.isInTurn(self.id)) : null
+  // One that is not the PM is a chat of its project like any other (T-308). The PM stands apart: see ownRow.
+  const listed = ownChat && !self?.isPm && !self?.isScratch && !isOwnListed && (hasReport(mine) || ownChat.isRunning) ? [...state.list, ownChat] : state.list
+  const groups = groupProjects(listed)
   const isAll = view === 'all' || !self || self.isScratch
   const shown: Project[] = isAll
     ? groups
@@ -124,6 +147,9 @@ export function paneModel(d: PaneInputs, view: Scope) {
   /** The sessions in sight: the session list's and the core's, as the web board's actors are (core/src/tools.ts). */
   const active = (list: Session[]) =>
     list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one) || backgroundOf(all[one.id], now).length > 0).sort(byRank)
+
+  /** The PM's own chat, where it holds what would else go unseen: a limit or an error that stopped it, steps or a delivery left, CI, a command left running. */
+  const ownRow = ownChat && self?.isPm && !isOwnListed && (HAS_OWN_ROW[statusOfOne(ownChat)] || !!caveatOfOne(ownChat) || backgroundOf(mine, now).length > 0) ? ownChat : null
 
   // ── Header and KPIs ──
 
@@ -241,7 +267,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
     agents: myAgents,
     scope: `${self?.projectKey}:`,
     isAgentsUnsure: d.isAgentsUnsure,
-    chats: state.list
+    chats: listed
       .filter(one => isOwner(one) ? one.id !== pmId : everyone.includes(one) && !Object.values(files).some(file => file.pmId === one.id))
       .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: d.isInTurn(one.id) || isBackgroundFresh(one.id, all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
   }
@@ -251,7 +277,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
       isChatsUnsure: d.isChatsUnsure,
       isPmWorking: d.isPmInTurn || isBackgroundFresh(pmId, pmTrack),
       pmEndedAt: Math.max(pmTrack?.turnAt ?? 0, pmSeenAt),
-      isCi: everyone.some(one => statusOfOne(one) === 'ci'),
+      isCi: pmStatus === 'ci' || everyone.some(one => statusOfOne(one) === 'ci'),
       isOut: quotaOutNow(d.usage, now) !== null,
       limitText: pm && pmStatus === 'limit' ? labelOf(pm, pmStatus) : null,
       askedAt: d.askedAt,
@@ -262,12 +288,13 @@ export function paneModel(d: PaneInputs, view: Scope) {
   )
   // The PM's own items go on as long as it does.
   cosmosInput.items = withWorks(cosmosInput.items, hands.works, item => hands.pm === 'now' && isSameId(item.owner, pmId))
+  cosmosInput.items = withPmAsks(cosmosInput.items, self?.isPm ? pmAsks(mine) : null, pmId, hands.works)
   cosmosInput.atWork = { count: hands.count, isAwake: isAwake(hands), isUnsure: hands.isUnsure }
 
   /** How far along an open item is, and its step (progress.ts): the same as the creature's organs say. */
   const progressOfItem = (item: LedgerItem, project: Project): Progress =>
     cosmosInput.items.find(one => one.uid === `${project.key}:${item.id}`)?.progress ?? { percent: 0, step: 'unassigned' }
 
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ownChat, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem, hands }
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ownRow, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem, hands }
 }
 export type PaneModel = ReturnType<typeof paneModel>

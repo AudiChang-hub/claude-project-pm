@@ -12,10 +12,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, Me, Meter, ProjectFile, Track } from '../types'
-import { PANE, dataDir, readJson, reason, sameJson } from './actions'
+import { PANE, changeMine, dataDir, readJson, reason, sameJson } from './actions'
 import { rowTurnedOn, saveOption, savedSwitch } from './options'
 import { handoverFromOf, isHandoverBrief } from './context'
-import { limitsStill, meterNow } from './condition'
+import { limitsStill, meterNow, quotaOutNow } from './condition'
 import { t } from './messages'
 import { CPU_APART_MS, HOLD_BELOW, RESUME_AT, commandFor, cpuShare, holdAfter, isRecent, isWithin, keptWith, readingOf, trendOf } from './power'
 import type { Battery, Charge, Reading, System, Trend } from './power'
@@ -661,15 +661,23 @@ async function forgetStale($: EngineInterface, now: number) {
   await note($, { battery, trend, cpu, isHeld, limits: limitsStill(noted, now) })
 }
 
+/** Keeps in this chat's own record that a usage limit ended its turn (T-308): it cannot read the words of its own error. */
+async function noteRanOut($: EngineInterface, now: number) {
+  const out = quotaOutNow(await read($, meter), now)
+  if (out) await changeMine($, track => (track.endedInError ? { ...track, outUntil: out.resetsAt } : track))
+}
+
 /**
  * A turn of the PM's ended: its band shows this computer and the quota with the board closed too (T-160). The quota is the
  * engine's to say; the computer is looked at, which starts a program, only once the last look is a while ago.
  */
-export async function meterAfterTurn($: EngineInterface): Promise<void> {
+export async function meterAfterTurn($: EngineInterface, endedInError = false): Promise<void> {
   const self = await read($, me)
-  if (!self?.id || !self.isPm || self.isScratch) return
+  if (!self?.id || self.isScratch || (!self.isPm && !endedInError)) return
   const now = await $.clock.now()
   await part($, () => readLimits($, now))
+  if (endedInError) await part($, () => noteRanOut($, now))
+  if (!self.isPm) return
   await part($, async () => note($, { isSaving: await modeNow($) }))
   if (!last || !isWithin(last.at, now, Math.max(TURN_LOOK_MS, nextLookIn(last)))) await part($, () => look($))
 }

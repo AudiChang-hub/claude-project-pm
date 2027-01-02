@@ -75,6 +75,7 @@ import {
   openSteps,
   openWhy,
   ownCommitOf,
+  ownSessionOf,
   parseLastWord,
   parseSessions,
   ownFolder,
@@ -103,7 +104,7 @@ import { say, unsay } from './notice'
 import { getThresholds } from './context'
 import { findRepo, isRepoKnown, repoIs } from './repo'
 import { isOnRemote, newerTips } from './trybranch'
-import { noteListAsked } from './turns'
+import { noteListAsked, readTurns } from './turns'
 import { gitMissing, mayTakeOver, namePm, pmName, unnameIfReplaced, unnamePm } from './pmrole'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -1139,6 +1140,15 @@ export async function checkCi($: EngineInterface, id: string, cwd: string, text:
 
 let isCheckingCi = false
 
+/** This very chat with its record, for what is asked about each chat (T-308); null where the app's list holds it after all. */
+async function ownListed($: EngineInterface, list: Session[]): Promise<{ one: Session; track: Track } | null> {
+  const self = await read($, me)
+  const track = getMine()
+  if (!self?.id || track?.id !== self.id || list.some(one => one.id === self.id)) return null
+
+  return { one: ownSessionOf({ ...self, id: self.id }, track, (await readTurns($))(self.id)), track }
+}
+
 /** Asks GitHub about the CI each idle session's latest words left running, a few per refresh. */
 export async function verifyCi($: EngineInterface, list: Session[], candidates = list) {
   if (isCheckingCi) return
@@ -1148,8 +1158,10 @@ export async function verifyCi($: EngineInterface, list: Session[], candidates =
     const words = await read($, lastWords)
     const held = await read($, ciChecks)
     const now = await $.clock.now()
+    const own = await ownListed($, list)
+    if (own) all[own.one.id] = own.track
     let asked = 0
-    for (const one of candidates) {
+    for (const one of own ? [own.one, ...candidates] : candidates) {
       if (one.isRunning) continue
       const text = ciWords(all[one.id], words[one.id])
       if (!isCiPending(text)) continue
@@ -1202,7 +1214,9 @@ export async function checkPush($: EngineInterface, id: string, cwd: string, tex
 export async function verifyPushes($: EngineInterface, list: Session[], asked = list) {
   const words = await read($, lastWords)
   const all = liveTracks(list, await read($, tracks), words)
-  for (const one of asked) {
+  const own = await ownListed($, list)
+  if (own) all[own.one.id] = own.track
+  for (const one of own ? [own.one, ...asked] : asked) {
     if (!one.isRunning) await checkPush($, one.id, one.cwd, ciWords(all[one.id], words[one.id]))
   }
   const held = await read($, pushChecks)
@@ -1222,11 +1236,12 @@ async function goneOwnerIds($: EngineInterface, list: Session[]): Promise<string
   return [...new Set(owners)].filter(id => !isSelf(id, self) && !list.some(one => isSameId(one.id, id)))
 }
 
-/** Whether what is kept of a session (its last word, its CI and push) is still wanted: it is listed, or owns an open work item. */
+/** Whether what is kept of a session (its last word, its CI and push) is still wanted: it is listed, owns an open work item, or is this very one. */
 async function wantedIds($: EngineInterface, list: Session[]): Promise<(id: string) => boolean> {
   const gone = await goneOwnerIds($, list)
+  const self = await read($, me)
 
-  return id => list.some(one => one.id === id) || gone.some(one => isSameId(one, id))
+  return id => id === self?.id || list.some(one => one.id === id) || gone.some(one => isSameId(one, id))
 }
 
 /** Where an owner no longer listed last stood: by its record (the mod's and the core's), its last word, git and GitHub. */
