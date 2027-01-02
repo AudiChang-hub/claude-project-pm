@@ -90,7 +90,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
         if (!recorded(log, ref, 'mcp', () => true)) return ct('update.askNew')
         const now = await mcpNow(ie, ref.path)
 
-        return 'entry' in now && !now.entry ? ct('update.askGone') : changed(change)
+        return now.is === 'none' ? ct('update.askGone') : changed(change)
       }
       case 'hooks': {
         if (!recorded(log, ref, 'hooks', e => isSame(e.file, change.file))) return ct('update.askNew')

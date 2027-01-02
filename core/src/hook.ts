@@ -17,6 +17,7 @@ import { t } from '../../hooks/messages'
 import { ANSWER_KEPT, clip, finishedTasks, keepAnswer, planFromTodos } from '../../hooks/sessions'
 import { hasWholeList } from '../../hooks/projectfile'
 import type { BackgroundTask, Step } from '../../types'
+import { namesGuidelines } from './guidelinenames'
 import type { Run } from './host'
 import type { GuidelinesSetting } from './guard'
 import { GUARDED_TOOLS, alertText, knownSetting, lastPromptAt, markPrompt, rememberSetting, watchGuidelines } from './guard'
@@ -509,7 +510,7 @@ async function matchOf(named: Named, target: string, where: Seen): Promise<Match
   }
 
   // Nothing is known of what the setting names: a file called guidelines may well be it.
-  return named.isAnyName && asksForGuidelines(target.split(/[\\/]/).pop()!) ? { file: target, which: 'maybe' } : null
+  return named.isAnyName && namesGuidelines(target) ? { file: target, which: 'maybe' } : null
 }
 
 /**
