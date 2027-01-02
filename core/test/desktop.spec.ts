@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { t } from '../../hooks/messages'
-import { STATUS, ago, boardText, keyFile, kpiOf, projectKey, statusText } from '../../hooks/sessions'
+import { ANSWER_KEPT, STATUS, ago, boardText, keepAnswer, keyFile, kpiOf, projectKey, statusText } from '../../hooks/sessions'
 import type { Session, Track } from '../../types'
 import { ROUND_FRESH_MS, projectSessions, trackOf, withReport } from '../src/actors'
 import { boardCommand } from '../src/cli'
@@ -101,6 +101,25 @@ for (const lang of LANGS) {
       })
     })
     afterEach(() => w.done())
+
+    test('the PM’s own question, which the app’s list never holds, is counted and named for people on the web board (T-308)', async () => {
+      const file = join(legacy, 'sessions', 'local_pm.json')
+      const quiet = (await boardOf(w.ctx('local_pm'), ref, false)).json
+      const asks = (extra: Partial<Track>) => write(file, { ...(JSON.parse(readFileSync(file, 'utf8')) as Track), ...extra })
+      for (const extra of [
+        { asked: { text: 'Ship T-01 today?', options: [], at: NOW } },
+        { asked: null, lastAnswer: keepAnswer('QUESTION: Ship T-01 today?\n- Today :: customers see it tonight\n- Monday :: nothing changes', ANSWER_KEPT) },
+      ] as Partial<Track>[]) {
+        asks(extra)
+        const { json, text } = await boardOf(w.ctx('local_pm'), ref, false)
+        assert.equal(json.pane.kpi.asking, quiet.pane.kpi.asking + 1)
+        assert.equal(json.attention.filter(one => one.text.includes('Ship T-01 today?')).length, 1)
+        // The PM itself is not told what it asked.
+        assert.ok(!text.includes('Ship T-01 today?'))
+      }
+      asks({ asked: null, lastAnswer: 'Two are done.' })
+      assert.equal((await boardOf(w.ctx('local_pm'), ref, false)).json.pane.kpi.asking, quiet.pane.kpi.asking)
+    })
 
     test('an MCP connection in the desktop app is its session (local_…), as the mod knows it; elsewhere as before', async () => {
       assert.equal(connectionActor('claude-code', desktopEnv('local_pm')), 'local_pm')

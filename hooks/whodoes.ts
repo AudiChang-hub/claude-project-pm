@@ -211,6 +211,18 @@ export function withWorks(items: CosmosInput['items'], works: readonly Work[], i
   })
 }
 
+/**
+ * The items that wait for the person's answer to what the PM asks (T-308): those it names, else its own. One somebody is
+ * at work on goes on meanwhile. `asks` is the PM's open question (sessions.ts pmAsks).
+ */
+export function withPmAsks(items: CosmosInput['items'], asks: string | null, pmId: string | null, works: readonly Work[]): CosmosInput['items'] {
+  if (!asks) return items
+  const named = new Set((asks.match(/\bT-\d+/gi) ?? []).map(code => itemCode(Number(code.slice(2)))))
+  const isMeant = (item: CosmosInput['items'][number]) => (items.some(one => named.has(one.code)) ? named.has(item.code) : !!pmId && isSameId(item.owner, pmId))
+
+  return items.map(item => (isMeant(item) && !works.some(one => one.uids.includes(item.uid)) ? { ...item, progress: { percent: item.progress?.percent ?? 0, step: 'asking' } } : item))
+}
+
 export function handsOf(f: HandsFacts, works: Work[], now: number): Hands {
   const ended = [
     f.pmEndedAt,

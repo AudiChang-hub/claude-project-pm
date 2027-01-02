@@ -1,7 +1,8 @@
 // A question on a card (T-256): its options as buttons, and what one press of them does. The words come from an agent,
 // which may have read a stranger's page, and a press makes them the person's: the card shows all of them, and what is
 // sent is those words and a sentence of ours that says what they are. One that nobody said is harmless only goes into
-// the message box (core/src/question.ts isRisky).
+// the message box (core/src/question.ts isRisky). So does every option of a question the PM asks in words of its own
+// (T-308): none of them says what follows.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
@@ -13,8 +14,8 @@ import { cellsOf } from './bandwords'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import type { Parts } from './paneparts'
-import { askedOf, clip, itemCode, withoutAsked } from './sessions'
-import { questionText } from '../core/src/question'
+import { askedOf, clip, itemCode, plainAskedOf, withoutAsked } from './sessions'
+import { isRiskyText, questionText } from '../core/src/question'
 import type { Kept, Question } from '../core/src/question'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -27,7 +28,7 @@ const presses = atom({ plugin: 'project-pm', key: 'presses' } as const, {} as Re
 
 export type Press = { label: string; isFailed: boolean }
 /** A question with who asks it (an agent, or null for the PM itself) and which one it is, so that an older card answers nothing. */
-export type Open = Kept & { agent: AgentRecord | null; drawn: string }
+export type Open = Kept & { agent: AgentRecord | null; drawn: string; isPlain?: boolean }
 
 const drawnAs = (who: string, at: number, question: Question) => `${who}|${at}|${questionText(question)}`
 
@@ -43,9 +44,13 @@ export function openOfAgent(one: AgentRecord): Open | null {
  * drawn some turns ago, or a press on its way, still counts.
  */
 export function openOfPm(track: Track | undefined): Open | null {
-  const kept = askedOf(track)
+  const plain = plainAskedOf(track)
+  const kept = plain?.isInWindow ? null : askedOf(track)
+  if (kept) return { ...kept, agent: null, drawn: drawnAs('pm', 0, kept.question) }
+  if (!plain) return null
+  const question = { text: plain.text, options: plain.options.map(one => ({ label: one.label, follows: one.message ?? '', isRecommended: false })), isRisky: true }
 
-  return kept && { ...kept, agent: null, drawn: drawnAs('pm', 0, kept.question) }
+  return { question, answered: null, agent: null, isPlain: true, drawn: drawnAs('pm', 0, question) }
 }
 
 /** A turn of the PM's asked this anew: what was pressed on the same words before is no answer to it. One on its way is. */
@@ -66,7 +71,7 @@ export function pressText(one: Open, label: string): string {
   const code = one.agent && one.agent.item !== null ? `${t('ask.pressedItem')}${itemCode(one.agent.item)}` : ''
 
   // The card's words are put in as they are, never read as a message's own places for a name.
-  return [t('ask.pressed', { who }), code, t('ask.pressedQuestion') + one.question.text, t('ask.pressedOption') + label, t('ask.pressedFollows') + option.follows].filter(Boolean).join('\n')
+  return [t('ask.pressed', { who }), code, t('ask.pressedQuestion') + one.question.text, t('ask.pressedOption') + label, option.follows && t(one.isPlain ? 'ask.pressedSays' : 'ask.pressedFollows') + option.follows].filter(Boolean).join('\n')
 }
 
 /** The same question as it stands now, or null: answered, asked anew, dropped, or passed on since the card was drawn. */
@@ -143,6 +148,9 @@ export async function pressOption($: EngineInterface, drawn: Open, label: string
   }
 }
 
+/** Whether a choice may mean something that cannot be taken back: nobody said so of a question in plain words, so those tell. */
+const isHarmful = ({ isPlain, question }: Open) => !isPlain || isRiskyText([question.text, ...question.options.flatMap(one => [one.label, one.follows])].join('\n'))
+
 /** The card's words under its question, and its buttons: nothing of it is cut, however narrow the board. */
 export function cardBody($: EngineInterface, { Box, Text, Button, columns }: Parts, one: Open, press: Press | undefined, own: unknown) {
   const answered = one.answered ?? (press && !press.isFailed ? press.label : null)
@@ -165,7 +173,7 @@ export function cardBody($: EngineInterface, { Box, Text, Button, columns }: Par
   return (
     <Box key={`answer:${key}`} flexDirection="column" rowGap="sm" marginTop="xs">
       {press?.isFailed && words('notSent', t('ask.notSent'), 'warning')}
-      {one.question.isRisky && words('careful', t('ask.careful'), 'warning')}
+      {one.question.isRisky && (isHarmful(one) ? words('careful', t('ask.careful'), 'warning') : words('careful', t('ask.toBox')))}
       {one.question.options.map((option, i) => {
         // A button may cut its words: one that could is under them, and says only to choose it.
         const isShort = cellsOf(option.label) + (option.label.match(/[A-ZMWmw]/g)?.length ?? 0) * 0.5 <= Math.min(columns, 60) - 12
@@ -181,7 +189,7 @@ export function cardBody($: EngineInterface, { Box, Text, Button, columns }: Par
                 </Text>
               )}
             </Box>
-            {words(`follows:${i}`, option.follows)}
+            {option.follows && words(`follows:${i}`, option.follows)}
           </Box>
         )
       })}
@@ -216,11 +224,25 @@ export async function answersIn($: EngineInterface, text: string): Promise<{ ope
  */
 export async function waitingLine($: EngineInterface, answered: readonly string[] = []): Promise<string> {
   if (isPressing()) return ''
-  const waits = (await openNow($)).filter(one => !answered.includes(one.drawn))
+  // One in plain words ends with what the person writes next (endsPlainAsk): the PM has nothing to say of it.
+  const waits = (await openNow($)).filter(one => !one.isPlain && !answered.includes(one.drawn))
   const own = waits.find(one => !one.agent)
   const names = waits.flatMap(({ agent }) => (agent ? [`${agent.item === null ? '' : `${itemCode(agent.item)} `}${agent.id}`] : []))
 
   return [own && t('ask.ownLine', { text: clip(own.question.text, 60) }), names.length && t('ask.waitingLine', { names: names.join(', ') })].filter(Boolean).join('\n')
+}
+
+/**
+ * Whether the person's own message ends what the PM asks in plain words (T-308). Nothing tells an answer from another
+ * matter, and asking the PM each time would cost a line of every turn: so each of their messages does, but for one that
+ * plainly answers an agent instead (`answers`, its card's words; or the reply the board began for it).
+ */
+export async function endsPlainAsk($: EngineInterface, text: string, answers: readonly Open[]): Promise<boolean> {
+  const open = await openNow($)
+  if (!open.some(one => one.isPlain)) return false
+  const isForAgent = open.some(one => one.agent && text.trim().startsWith(t('ask.draft', { name: agentName(one.agent) }).trim()))
+
+  return !isForAgent && (!answers.length || answers.some(one => !one.agent))
 }
 
 /** Whether a ledger call is the PM's word that its own question was answered: agent_done, as for an agent's, with itself as the agent. */
@@ -230,7 +252,7 @@ export const isOwnDone = (input: Record<string, unknown>) => input.action === 'a
 export async function endOwn($: EngineInterface): Promise<string> {
   const open = openOfPm(getMine() ?? undefined)
   if (!open) return t('ask.noneOpen')
-  await changeMine($, track => withoutAsked(track, questionText(open.question)))
+  await changeMine($, track => ({ ...(open.isPlain ? track : withoutAsked(track, questionText(open.question))), asked: null }))
 
   return t('ask.ended')
 }

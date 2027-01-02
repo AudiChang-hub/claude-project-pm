@@ -1,7 +1,7 @@
 // Reading sessions into a project's board: who is working, who waits on you,
 // who stopped with steps left, and what the PM was asked to keep track of.
 
-import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import type { AgentRecord, AgentState, Asked, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
 import { agentLine, agentName, agentStateText, isAskingPerson, isInterimNotice, isPmsToHandle, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
@@ -192,7 +192,7 @@ export function errorEndOf(one: Session, track: Track | undefined, word: LastWor
 export function needsTranscript(track: Track): boolean {
   if (track.endedInError !== undefined) return track.endedInError
 
-  return !track.lastAnswer && !track.recap && !track.report && !track.ask
+  return !track.lastAnswer && !track.recap && !track.report && !track.ask && !track.asked
 }
 
 /**
@@ -701,7 +701,7 @@ export function groupProjects(list: Session[]): Project[] {
  * That its last turn ended in error is something, though the turn was cut off before it said a word (T-111).
  */
 export function hasReport(track: Track | null | undefined): track is Track {
-  return !!track && (track.endedInError === true || track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.report)
+  return !!track && (track.endedInError === true || track.plan.length > 0 || !!track.lastAnswer || !!track.recap || !!track.ask || !!track.asked || !!track.report)
 }
 
 /**
@@ -723,6 +723,26 @@ export function finishedTasks(text: string): string[] {
 /** The background commands a session started and has not heard back from (within BACKGROUND_HOURS of their start). */
 export function backgroundOf(track: Track | undefined, now: number): BackgroundTask[] {
   return (track?.background ?? []).filter(t => now - t.at < BACKGROUND_HOURS * 3600000)
+}
+
+/** This very chat as the app's list would hold it: that list never holds the chat that asks for it. */
+export function ownSessionOf(self: { id: string; title: string; projectPath: string }, track: Track, isRunning: boolean): Session {
+  return { id: self.id, title: self.title, cwd: self.projectPath, isRunning, lastActivityAt: new Date(Math.max(track.turnAt || 0, track.turnStartedAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false }
+}
+
+/**
+ * How the last turn of this very chat ended, where that was an error (T-308): it cannot read its own transcript, and its
+ * record does not hold the error's words, but whether the plan's quota was used up (`outUntil`): that is what ended it.
+ */
+export function ownWordOf(one: Session, track: Track, now: number): LastWord | null {
+  if (track.endedInError !== true) return null
+  const resetsAt = track.outUntil
+  const when = resetsAt ? new Date(resetsAt) : null
+  const two = (n: number) => String(n).padStart(2, '0')
+  const day = when && resetsAt! - now > 20 * 3_600_000 ? `${when.getMonth() + 1}/${when.getDate()} ` : ''
+  const said = resetsAt === undefined ? '' : `Usage limit reached${when ? ` · resets ${day}${two(when.getHours())}:${two(when.getMinutes())}` : ''}`
+
+  return { said, isAsking: false, isWaiting: false, isError: true, error: null, activity: one.lastActivityAt }
 }
 
 /** How long a turn just over still counts as at work: the next one may be about to start. */
@@ -1379,6 +1399,154 @@ export function withoutAsked(track: Track, asked: string): Track {
   return { ...track, lastAnswer: withoutQuestion(track.lastAnswer), ...(track.report ? { report: { ...track.report, summary: withoutQuestion(track.report.summary) } } : {}) }
 }
 
+// ── The PM's question in words of its own (T-308) ──
+
+/** This much of such a question, or of one of its buttons, is kept. */
+const ASKED_MAX = 300
+const ASKED_LABEL_MAX = 120
+
+/** One line of plain words: no character the app would refuse a whole board for, or that shows as nothing. */
+function plainLine(text: unknown, max: number): string {
+  return typeof text === 'string' ? clip(text.replace(/\u001b\[[\d;]*[a-z]/gi, '').replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '').trim(), max) : ''
+}
+
+/** What a question with buttons asks (wrap_up's `ask` and `actions`); null where it asks nothing. */
+export function askedWith(text: unknown, actions: unknown, at: number): Asked | null {
+  const asks = plainLine(text, ASKED_MAX)
+  if (!asks) return null
+  const options = (Array.isArray(actions) ? actions : []).flatMap((one: { label?: unknown; message?: unknown } | null) => {
+    const [label, message] = [plainLine(one?.label, ASKED_LABEL_MAX), plainLine(one?.message, ASKED_MAX)]
+
+    return label ? [{ label, ...(message && message !== label ? { message } : {}) }] : []
+  })
+
+  return { text: asks, options: options.filter((one, i) => options.findIndex(other => other.label === one.label) === i), at }
+}
+
+/** What the app's own question window asks while it is open. Its options are in the window, which alone takes the answer. */
+export function askedInWindow(questions: unknown, at: number): Asked | null {
+  const asks = (Array.isArray(questions) ? questions : []).map((one: { question?: unknown } | null) => plainLine(one?.question, ASKED_MAX)).filter(Boolean)
+
+  return asks.length ? { text: asks.join('\n'), options: [], at, isInWindow: true } : null
+}
+
+const LIST_LINE = /^\s*(?:[-*+•]|\d{1,2}[.)、]|[A-Za-z][.)、:：])\s*\S/
+/** Whether anything is left to ask: a polite end, not a question that waits. The whole sentence must be one of these. */
+const POLITE = [
+  /^(?:請問|那麼?|你|您|對此)*(?:還有|有)(?:沒有)?(?:什麼|甚麼|任何|其他|別的|哪裡|哪些)*(?:事情?|地方|問題|疑問)?(?:是)?(?:還)?(?:需要|要|想)?(?:請?我|你|您)?(?:再|一起)?(?:幫忙|幫你|幫您|協助|處理|做|調整|修改|補充|問|知道|了解)?的?(?:事情?|地方|問題|疑問)?[嗎呢]?$/,
+  /^(?:還|是否)?需要我?(?:再)?(?:做|幫忙|協助|調整|處理)?些?(?:什麼|甚麼|其他|別的)*(?:事情?|地方)?[嗎呢]?$/,
+  /^(?:and |so )?(?:(?:is|are) there |do you (?:have |need |want )?)?anything else\b.*$/i,
+  /^(?:and |so )?(?:(?:is|are) there |do you have )?any (?:(?:other|further|more) )?(?:questions|thoughts|concerns|comments|feedback)$/i,
+]
+/** What someone else asked, told of. The writer's own 「我想問：」 is none. */
+const TOLD_OF = /(?:(?<![我想要請先])(?:問|問道|說|表示|寫道?)|\b(?:asked|asks|said|says|wrote|writes))\s*[:：]\s*[^:：]*$/i
+/** 「請回 A 或 B」, "reply A or B": asked without a question mark, with a choice in it. */
+const TELL_ZH = /^(?:\S{0,8}[，,]\s*)?(?:再|就|也)?(?:麻煩|請)(?:你|您)?(?:先|直接|再)?(?:回覆?|回答|選擇?|挑|告訴我|決定)(?=.*(?:或|還是|哪|是否|要不要|[A-Za-z\d]\s*[、/／]\s*[A-Za-z\d]))/
+const TELL_EN = /^(?:so |then |please |just )*(?:reply|answer|choose|pick|tell me|let me know|say)\b(?=.*(?:\b(?:or|which|whether)\b|\b[A-Z\d]\s*\/\s*[A-Z\d]\b))/i
+
+/**
+ * What an answer's end asks the person, in its own words, or null (T-308): its last sentences that end on a question
+ * mark, or that ask for a choice; a list of the choices may stand under them. No words are asked of the PM for it. What
+ * is quoted, in a code block, told of someone else or a polite end asks nothing.
+ */
+export function plainAsk(answer: string): string | null {
+  let fence = ''
+  const lines = answer.split(/\r?\n/).flatMap(line => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) {
+      if (mark?.startsWith(fence)) fence = ''
+
+      return ['>']
+    }
+    if (mark) fence = mark
+
+    return mark ? ['>'] : line.trim() ? [line] : []
+  })
+  while (lines.length > 1 && LIST_LINE.test(lines.at(-1)!) && !/[?？]\W*$/.test(lines.at(-1)!)) lines.pop()
+  const line = plainLine((lines.at(-1) ?? '').slice(-4 * ASKED_MAX), 4 * ASKED_MAX)
+    .replace(/^(?:#{1,6}\s+|[-*+•]\s+|\d{1,2}[.)、]\s*)/, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/(?<=\S)\s*[(（][^()（）]*[)）]\s*$/, '')
+    .trim()
+  if (!line || line.startsWith('>')) return null
+  const sentences = line.split(/(?<=[。！？!?][」』”"’')）]*)(?![」』”"’')）?？!！])|(?<=\.)\s+/).map(one => one.trim()).filter(Boolean)
+  let from = sentences.length
+  while (from > 0 && /[?？]$/.test(sentences[from - 1]!)) from -= 1
+  const asks = sentences.slice(from).filter(one => !POLITE.some(polite => polite.test(one.replace(/[?？!！\s]+$/, ''))))
+  if (asks.length) return TOLD_OF.test(asks[0]!) ? null : clip(asks.join(' '), ASKED_MAX)
+  const last = sentences.at(-1) ?? ''
+
+  return from === sentences.length && (TELL_ZH.test(last) || TELL_EN.test(last)) ? clip(last.replace(/[。.!！]+$/, ''), ASKED_MAX) : null
+}
+
+/** Whether two questions are the same one, said again in a few other words: most of the shorter one's letters stand in the other, in pairs, and no number differs. */
+function isSameAsk(a: string, b: string): boolean {
+  const [one, two] = [a, b].map(text => text.normalize('NFKC').toLowerCase())
+  const numbers = (text: string): string[] => text.match(/\d+(?:\.\d+)*/g) ?? []
+  const [few, many] = [numbers(one!), numbers(two!)].sort((x, y) => x.length - y.length)
+  if (!few!.every(n => many!.includes(n))) return false
+  const pairs = (text: string) => {
+    const letters = [...text.replace(/[^\p{L}\p{N}]/gu, '')]
+
+    return new Set(letters.slice(1).map((letter, i) => letters[i]! + letter))
+  }
+  const [short, long] = [pairs(one!), pairs(two!)].sort((x, y) => x.size - y.size)
+  if (!short!.size) return one === two
+
+  return [...short!].filter(pair => long!.has(pair)).length / short!.size >= 0.6
+}
+
+/** The PM's question in words of its own, as its record has it; one of an older version by the words it kept. */
+export function plainAskedOf(track: Track | undefined): Asked | null {
+  if (!track) return null
+  if (track.asked !== undefined) return typeof track.asked?.text === 'string' && Array.isArray(track.asked.options) ? track.asked : null
+  if (askedOf(track)) return null
+  const text = plainLine(track.ask, ASKED_MAX) || plainAsk(track.lastAnswer) || (track.report?.status === 'waiting_user' ? plainLine(track.report.summary, ASKED_MAX) : '')
+
+  return text ? { text, options: [], at: track.turnAt } : null
+}
+
+/** What stands once the PM asks `now`: the same question again keeps the buttons it had. */
+function askedOver(was: Asked | null, now: Asked): Asked {
+  return was && !was.isInWindow && !now.options.length && was.options.length > 0 && isSameAsk(was.text, now.text) ? was : now
+}
+
+/** The PM's record as wrap_up asks: at once, before the turn's end. Where its card asks the same, the card stays: it says what follows. */
+export function withWrapUp(was: Track, now: Asked | null): Pick<Track, 'asked'> {
+  const card = openQuestionOf(was)
+  if (!now || (card !== null && isSameAsk(card, now.text))) return { asked: plainAskedOf(was) }
+
+  return { asked: askedOver(plainAskedOf(was), now) }
+}
+
+/**
+ * What is open of the PM's as a turn of its ends with `answer` (T-308): the question this turn asks, for a card
+ * (answerKept) or in words of its own, by wrap_up, its last words or its report; else the one still open before it. One
+ * question at a time: what it asks now takes the place of what it asked before, the same asked twice stands once.
+ */
+export function askedAfter(was: Track, answer: string, now: number): Pick<Track, 'lastAnswer' | 'asked'> {
+  const isOfTurn = (at = 0) => at > was.turnAt
+  const reported = was.report?.status === 'waiting_user' && isOfTurn(was.reportAt) ? was.report.summary : ''
+  if (parseQuestion(answer) || keptQuestion(reported)) return { lastAnswer: answerKept(was, answer), asked: null }
+  // A window does not outlive its turn.
+  const before = plainAskedOf(was)
+  const stood = before?.isInWindow ? null : before
+  const text = plainAsk(answer) ?? (plainLine(reported, ASKED_MAX) || null)
+  const fresh = stood && isOfTurn(stood.at) ? stood : text === null ? null : askedOver(stood, { text, options: [], at: now })
+  const card = openQuestionOf(was)
+  if (!fresh) return { lastAnswer: answerKept(was, answer), asked: stood }
+  if (card !== null && isSameAsk(card, fresh.text)) return { lastAnswer: answerKept(was, answer), asked: null }
+
+  return { lastAnswer: keepAnswer(answer, ANSWER_KEPT), asked: fresh }
+}
+
+/** What the PM asks the person now, whichever way it asked; null while it asks nothing. One question for every board. */
+export function pmAsks(track: Track | undefined): string | null {
+  const plain = plainAskedOf(track)
+
+  return plain?.isInWindow ? plain.text : (openQuestionOf(track) ?? plain?.text ?? null)
+}
+
 /** Whether a last answer asks something: its question for a card while nobody answered it, or its words end on one. */
 function isAnswerAsking(answer: string): boolean {
   const asked = keptQuestion(answer)
@@ -1649,7 +1817,8 @@ export function statusOf(
     const reported = isClosed ? undefined : track.report?.status
     if (reported === 'waiting_user' && !keptQuestion(track.report?.summary)?.answered) return 'asking'
     if (reported === 'in_progress' || reported === 'blocked') return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
-    if (!isClosed && (track.ask || (!track.report && isAnswerAsking(track.lastAnswer)))) return 'asking'
+    // The PM's own questions are kept with it (T-308): its last words alone do not say what is open.
+    if (!isClosed && (track.asked !== undefined ? pmAsks(track) : track.ask || (!track.report && isAnswerAsking(track.lastAnswer)))) return 'asking'
     // Its delivery line says the work is in progress or stuck (T-106): unfinished, as a report that says so.
     if (!isSettled && isDeclaredOpen(latestWords(track))) return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
     // CI that has not finished is never done, however long ago the session stopped.
@@ -2472,7 +2641,7 @@ export function boardText(input: BoardInput): string {
     // One line each: the quote is a pointer to the session's own report, which the Sessions section and its detail file hold.
     if (r.status === 'asking') {
       const reported = r.track?.report?.status === 'waiting_user' ? withoutQuestion(r.track.report.summary) || undefined : undefined
-      attention.push(t('board.attention.asking', { name, said: clip(openQuestionOf(r.track) ?? r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
+      attention.push(t('board.attention.asking', { name, said: clip(openQuestionOf(r.track) ?? r.track?.asked?.text ?? r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
     }
     // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
     // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).
@@ -2718,7 +2887,8 @@ const ANSWER_SHOWN = 800
 /** The line under a session's card: its question, its report and what is next, its recap, last answer or instruction. */
 export function cardSummary(track: Track | undefined, word: LastWord | undefined): string {
   if (track) {
-    if (track.ask) return t('pane.question', { text: track.ask })
+    const asks = track.asked?.text ?? track.ask
+    if (asks) return t('pane.question', { text: asks })
     // The session's own report, when it made one this turn: what it says it did and what is next.
     const summary = withoutQuestion(track.report?.summary ?? '')
     if (summary) return track.report?.next ? `${summary} → ${track.report.next}` : summary

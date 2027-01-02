@@ -56,6 +56,15 @@ export type Step = { content: string; status: StepStatus }
 export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[]; sources?: string[] }
 
 /** What a session writes about itself after each change: its task list, its last recap and question. */
+/** A question in the words of the one who asks, not in the form a card can show (T-308); `message`, what its button would say. */
+export type Asked = {
+  text: string
+  options: { label: string; message?: string }[]
+  at: number
+  /** It stands in the app's own question window, which is open. */
+  isInWindow?: boolean
+}
+
 export type Track = {
   id: string
   title: string
@@ -63,6 +72,12 @@ export type Track = {
   plan: Step[]
   recap: string | null
   ask: string | null
+  /**
+   * What the PM asks the person in words of its own (T-308): kept over the turns that are not the person's, as its
+   * question for a card is in `lastAnswer`. Null while it asks nothing; absent in a record of an older version, and in
+   * that of a chat that is not the PM.
+   */
+  asked?: Asked | null
   lastPrompt: string
   lastAnswer: string
   /** When the last turn ended, ms. */
@@ -109,6 +124,8 @@ export type Track = {
    * turn's end; absent in a track an older mod wrote. The error's words are in the transcript, not in `lastAnswer`.
    */
   endedInError?: boolean
+  /** This chat's last turn ended in error with the plan's quota used up (T-308): when that resets, null where it is not said. */
+  outUntil?: number | null
   /** The context its last main-loop turn read (turn.complete's usage), and when: what waking it rewrites (T-48). */
   context?: { tokens: number; at: number }
   /** The size the last compaction left (any trigger: the PM's, /compact, Claude Code's idle compaction), and when. */

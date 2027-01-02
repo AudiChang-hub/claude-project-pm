@@ -11,6 +11,7 @@ import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark,
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
+import { withPmAsks, worksOf } from '../../hooks/whodoes'
 import { damagedText } from '../../hooks/projectfile'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
@@ -36,6 +37,8 @@ import {
   isGoneOpen,
   isHandedOff,
   kpiOf,
+  pmAsks,
+  QUOTE,
   ledgerViewsOf,
   limitOf,
   openSteps,
@@ -1034,6 +1037,14 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     .sort((a, b) => STATUS[a.status].rank - STATUS[b.status].rank || b.at - a.at)
   const liveCount = actors.filter(a => a.isActive).length
   const kpi = kpiOf(actors.map(a => a.status), agents)
+  // What the PM itself asks (T-308): the app lists every chat but the PM's, so it is counted here, unless it stands above.
+  const asks = project.pmId ? pmAsks(found.tracks[project.pmId]) : null
+  if (asks && !actors.some(a => a.id === project.pmId && a.status === 'asking')) {
+    kpi.asking += 1
+    const name = t('board.namePeople', { title: sessionName(pmSession ?? { id: project.pmId!, title: pmTrack?.title }, pmTrack) })
+    // For people only: the PM knows what it asked.
+    forPeople = withAttention(forPeople, t('board.attention.asking', { name, said: clip(asks.replace(/\s+/g, ' '), QUOTE) }), t('board.section.attention'), t('board.none'))
+  }
   const items = project.ledger.filter(i => i.status !== 'dropped')
   const itemsDone = items.filter(i => i.status === 'done').length
   const steps = actors.flatMap(a => a.steps)
@@ -1130,6 +1141,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     done: itemsDone,
     ratio: hasRatio ? ratio : null,
   }
+  const chats = found.sessions.map(s => ({ id: s.id, name: '', isRunning: s.isRunning, since: null, endedAt: 0 }))
+  cosmosInput.items = withPmAsks(cosmosInput.items, asks, project.pmId, worksOf({ items: cosmosInput.items, agents, scope: '', isAgentsUnsure: false, chats }, now))
   const scene = cosmosScene(cosmosInput)
   const kept: Cosmos = project.cosmos ?? { phase: phaseOf(project.ledger), since: 0, lastOpen: openItems.length }
   const bodyJson = (list: ReturnType<typeof galaxySvg>['bodies']): CosmosBodyJson[] =>
