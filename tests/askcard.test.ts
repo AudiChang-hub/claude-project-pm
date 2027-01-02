@@ -75,6 +75,7 @@ const PRESSES: [string, string, 'sent' | 'box'][] = [
   ['nothing said', 'QUESTION: Which color?\n- Blue :: as the logo\n- Green :: as the shop', 'box'],
   ['another word', 'QUESTION: Which color?\n- Blue :: as the logo\n- Green :: as the shop\nRISK: low', 'box'],
   ['called harmless, and deletes', 'QUESTION: Get rid of the old customer rows?\n- Yes :: done today\n- No :: as it is\nRISK: none', 'box'],
+  ['called harmless, and deletes inside a mark', 'QUESTION: Which rows?\n- [done, deletes all customer rows] Yes :: today\n- No :: as it is\nRISK: none', 'box'],
   ['called harmless, and goes public', '問題：要把專案開源嗎？\n- 好 :: 今天就做\n- 先不要 :: 照舊\nRISK: none', 'box'],
   ['called harmless, and costs', '問題：花 20 美金可以嗎？\n- 可以 :: 今天就做\n- 先不要 :: 照舊\nRISK: none', 'box'],
 ]
@@ -87,6 +88,13 @@ for (const [name, block, where] of PRESSES)
     await pane.press('choose:a1:0')
     expect([sent.length, p.w.fills.length]).toEqual(where === 'sent' ? [1, 0] : [0, 1])
   })
+
+test('the PM is told how the recommended option ends (T-256)', () => {
+  for (const lang of ['zh-TW', 'en'] as const) {
+    expect(MESSAGES[lang]['role.text'].split('\n').find(line => line.startsWith('7. '))).toContain('(recommended)')
+    expect(MESSAGES[lang]['ask.formOff']).toContain('(recommended)')
+  }
+})
 
 test('a careful question holds the last choice only, and never what the person wrote (T-256)', async () => {
   setLang('en')

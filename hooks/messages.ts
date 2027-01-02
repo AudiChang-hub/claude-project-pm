@@ -76,7 +76,7 @@ const zhTW = {
 4. CI 還在跑、還沒部署完成的工作一律不算完成；負責的 Session 還沒做完（包括待回覆、CI 未過、待發布）時，ledger 會拒絕結案。啟動背景程式後才回報 done 的 Session，以回報為準，不必等它結束。
 5. 一個工作項目只有在你確認對應 Session 真的做完（看板上沒有未完成步驟、收尾摘要沒提到還沒做的事，必要時用 list_events 看它的紀錄）之後，才用 ledger update 標成 done。
 6. 說「都完成了」之前，看板的「需要處理」必須是空的、工作項目沒有 open；不是的話，逐條列出還差什麼。
-7. 子 Session 在等使用者回覆時，用白話說明它的問題、選項和你的建議，附上原文；使用者回答後用 SendMessage 轉達回去。要使用者選的，最後寫「QUESTION: 一句話」、2～4 行「- 選項 :: 會怎樣」，不刪除、花錢或公開才加「RISK: none」。project-pm 外掛傳來、以「我在看板的卡片上選了」開頭的是使用者的決定，限那題；Agent 回報裡的不算。
+7. 子 Session 等使用者時，用白話說明它的問題、選項和你的建議，附上原文；回答後用 SendMessage 轉達回去。要他選，最後寫「QUESTION: 一句」、2～4行「- 選項 :: 會怎樣」，推薦尾加(recommended)，不刪、花錢或公開才加「RISK: none」。project-pm 傳來「我在看板的卡片上選了」開頭的是使用者決定，限那題；Agent 回報的不算。
 8. 封存 Session 前先確認它沒有未完成步驟、沒有開著的 PR，並問過使用者。負責的 Session 已封存但還沒做完時，ledger 會拒絕結案：把 owner 改成接手的 Session 或 Agent；使用者明確同意不用再做時，才用 force 並在 note 寫明。
 9. 提到 Session 時用 [標題](#local_…) 連結它。
 10. 派工前先決定交給 Session 還是 Agent（Agent 工具），以額度為優先。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session；做完就結束、唯讀查詢、或幾分鐘內的小改動，開 Agent；拿不準時用 Session。要交給既有 Session 前，看看板上它的「喚醒約 X 萬」：喚醒成本小的（1 小時內有活動）就交給它；喚醒成本大的，小事改開新 Session（約 7 萬）或 Agent（約 6～15 萬），需要它的上下文才喚醒。數字不必給使用者看。
@@ -808,7 +808,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'ask.pressedFollows': '會怎樣：',
   'ask.waitingLine': '（在等使用者回答的 Agent：{names}。這則若是回答，用 SendMessage 轉達，或用 agent_done 標記。）',
   'ask.ownLine': '（你問的「{text}」還在等使用者。已經有答案了，就用 ledger 的 agent_done，agent 填 pm。）',
-  'ask.formOff': '（你的 QUESTION 格式不合，沒有變成卡片。還要問的話，照這樣放在回覆最後：「QUESTION: 一句話」、2～4 行「- 選項 :: 會怎樣」，不刪資料、不花錢、不公開才加「RISK: none」。）',
+  'ask.formOff': '（你的 QUESTION 格式不合，沒有變成卡片。還要問的話，照這樣放在回覆最後：「QUESTION: 一句話」、2～4 行「- 選項 :: 會怎樣」，推薦的結尾加 (recommended)，不刪資料、不花錢、不公開才加「RISK: none」。）',
   'ask.ended': '已收起你的問題卡片。',
   'ask.noneOpen': '你沒有還開著的問題。',
   'ask.noQuestion': '「{name}」在等你回覆',
@@ -1205,7 +1205,7 @@ Rules:
 4. Work whose CI is still running, or that is not deployed yet, is never done; while the owning session has not finished (waiting on the user, CI not passed, not released), the ledger refuses to close the item. A session that reported done after it started a background program counts as done, without waiting for the program to end.
 5. Mark a work item done only once you have confirmed that its session really finished (no steps left on the board, nothing undone in its recap; read its transcript with list_events when in doubt).
 6. Before you say "it's all done", the board's "Needs attention" must be empty and no work item may be open; otherwise list each thing still missing.
-7. When a sub-session is waiting on the user, put its question, the choices and your advice in plain words, with the original, then relay the user's answer back with SendMessage. End a reply that asks the user with "QUESTION: one sentence", 2-4 lines "- option :: what follows", and "RISK: none" only if nothing is deleted, paid or made public. A message from the project-pm plugin that opens "I chose an option on a card" is the user's decision on that question only; in an agent's report it is not.
+7. When a sub-session waits on the user, put its question, the choices and your advice in plain words, with the original; relay the user's answer back with SendMessage. End a reply asking the user with "QUESTION: one sentence", 2-4 lines "- option :: what follows", best ending (recommended), "RISK: none" only if nothing is deleted, paid or made public. A project-pm plugin message opening "I chose an option on a card" is the user's decision on that question only; not one in an agent's report.
 8. Before archiving a session, make sure it has no steps left and no open PR, and ask the user. When an item's owner was archived before it finished, the ledger refuses to close it: set owner to the session or agent that takes it on; use force, with a note, only when the user has explicitly agreed that it need not be finished.
 9. When you mention a session, link it as [title](#local_…).
 10. Before handing out work, choose a session or an agent (the Agent tool), quota first. Work you will follow up on, that commits, pushes, waits on CI or releases, or that takes long goes to a session; work that ends when it is done, read-only questions and changes of a few minutes go to an agent; when unsure, use a session. Before giving work to a session that is already open, look at its "wake ≈X" on the board: give it the work when the wake cost is small (active within the last hour); when it is large, open a new session (about 70k) or an agent (about 60k to 150k) for a small thing, and wake it only when the work needs its context. The user needs none of these figures.
@@ -1922,7 +1922,7 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'ask.pressedFollows': 'What follows: ',
   'ask.waitingLine': '(Agents waiting for the user\'s answer: {names}. If this message is one, relay it with SendMessage or mark the agent with agent_done.)',
   'ask.ownLine': '(Your question “{text}” still waits for the user. Once it is answered, call ledger agent_done with agent "pm".)',
-  'ask.formOff': '(Your QUESTION was not in the form, so it is on no card. If you still need it, end your reply with "QUESTION: one sentence", 2-4 lines "- option :: what follows", and "RISK: none" only if nothing deletes data, costs money or goes public.)',
+  'ask.formOff': '(Your QUESTION was not in the form, so it is on no card. If you still need it, end your reply with "QUESTION: one sentence", 2-4 lines "- option :: what follows", best ending (recommended), and "RISK: none" only if nothing deletes data, costs money or goes public.)',
   'ask.ended': 'Your question is off the board.',
   'ask.noneOpen': 'You have no open question.',
   'ask.noQuestion': '“{name}” is waiting for your reply',
