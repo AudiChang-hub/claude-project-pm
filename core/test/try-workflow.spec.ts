@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -75,6 +75,118 @@ describe('chosen tests on a branch (T-267)', () => {
     writeFileSync(join(root, 'step.sh'), `node() { printf '%s\\n' "$@"; }\n${one.run}`)
     const out = spawnSync(bashPath(), ['--noprofile', '--norc', '-e', join(root, 'step.sh')], { env: { ...process.env, SPECS: 'store.spec.ts prepush.spec.ts' }, encoding: 'utf8', windowsHide: true })
     assert.deepEqual(out.stdout.trim().split('\n'), ['--import', 'tsx', '--test', '--test-timeout=600000', 'test/store.spec.ts', 'test/prepush.spec.ts'], out.stderr)
+  })
+
+  /** The core job's own steps as GitHub runs them (bash -eo pipefail), on made-up specs: `source`, and `built` where there is one. */
+  const ranSteps = (source: Record<string, string>, built: string[] = []) => {
+    const core = join(root, 'core')
+    for (const one of ['core/scripts', 'core/test', 'temp']) mkdirSync(join(root, one), { recursive: true })
+    copyFileSync(script, join(core, 'scripts', 'try-plan.mjs'))
+    for (const [name, body] of Object.entries(source)) writeFileSync(join(core, 'test', name), `import { describe, test } from 'node:test'\n${body}\n`)
+    let said = ''
+    for (const name of ['Test the source', ...(built.length ? ['Test the built program'] : []), 'Some test ran']) {
+      const one = step(flow, 'core', name)
+      assert.ok(one, name)
+      // The stand-in drops `--import tsx`, which is not here: these specs are plain JavaScript.
+      writeFileSync(join(root, 'step.sh'), `node() { if [ "$1" = --import ]; then shift 2; fi; command node "$@"; }\n${one.run}`)
+      const own = Object.fromEntries(Object.entries(one.env ?? {}).map(([key, value]) => [key, value.replaceAll('${{ runner.temp }}', join(root, 'temp'))]))
+      const { NODE_TEST_CONTEXT: _, PROJECT_PM_BIN: __, ...env } = process.env
+      const out = spawnSync(bashPath(), ['--noprofile', '--norc', '-eo', 'pipefail', join(root, 'step.sh')], { cwd: core, env: { ...env, ...own, SPECS: Object.keys(source).join(' '), BUILT: built.join(' '), RUNNER_TEMP: join(root, 'temp'), RUNNER_OS: 'Windows' }, encoding: 'utf8', windowsHide: true })
+      said += out.stdout + out.stderr
+      if (out.status) return { code: out.status, at: name, said }
+    }
+
+    return { code: 0, at: '', said }
+  }
+  const SKIPPED = "describe('acme', { skip: 'needs Linux' }, () => { test('pay', () => {}) })"
+  const ONE_RUNS = "describe('acme', () => { test('pay', () => {}); test('refund', { skip: 'not on Windows' }, () => {}) })"
+
+  test('a run in which no test ran fails and says why; a test left out on one system is no failure (T-271)', () => {
+    for (const body of [SKIPPED, "test('pay', { skip: true }, () => {})", "describe('acme', () => { test('pay', t => t.skip('needs Linux')) })", '']) {
+      const got = ranSteps({ 'pay.spec.ts': body })
+      assert.deepEqual([got.code, got.at], [1, 'Some test ran'], `${body}\n${got.said}`)
+      assert.match(got.said, /^::error::No test ran on Windows[^\n]*pay\.spec\.ts/m)
+    }
+    const some = ranSteps({ 'pay.spec.ts': ONE_RUNS })
+    assert.deepEqual([some.code, /::(error|warning)/.test(some.said)], [0, false], some.said)
+    // One of two files: green, and the other is named.
+    const two = ranSteps({ 'pay.spec.ts': SKIPPED, 'cart.spec.ts': ONE_RUNS })
+    assert.equal(two.code, 0, two.said)
+    assert.match(two.said, /^::warning::[^\n]*pay\.spec\.ts/m)
+    assert.doesNotMatch(two.said, /::warning::[^\n]*cart\.spec\.ts/)
+    // A test that fails is the test step's own failure, as before.
+    assert.deepEqual([ranSteps({ 'pay.spec.ts': "test('pay', () => { throw new Error('ACME10') })" }).at], ['Test the source'])
+  })
+
+  test('a spec that runs only against the built program counts by that step (T-271)', () => {
+    const body = "describe('acme', { skip: process.env.PROJECT_PM_BIN ? false : 'build first' }, () => { test('pay', () => {}) })"
+    const got = ranSteps({ 'binary.spec.ts': body }, ['binary.spec.ts'])
+    assert.deepEqual([got.code, /::(error|warning)/.test(got.said)], [0, false], got.said)
+    assert.equal(ranSteps({ 'binary.spec.ts': SKIPPED }, ['binary.spec.ts']).at, 'Some test ran')
+  })
+
+  test('the same on Windows, from PowerShell, and for the mod\'s tests by their totals (T-271)', () => {
+    const windows = step(flow, 'core', 'Test the source (Windows)')
+    assert.match(windows.run!, /--test --test-timeout=600000 @report @specs/)
+    assert.deepEqual(windows.env, { REPORT: step(flow, 'core', 'Test the source').env!.REPORT })
+    // One file and two, as PowerShell hands them on: what is on Windows alone runs there alone.
+    if (process.platform === 'win32') {
+      writeFileSync(join(root, 'step.ps1'), `function node { $args; "REPORT=$env:REPORT" }\n${windows.run}`)
+      for (const specs of [['pay.spec.ts'], ['pay.spec.ts', 'cart.spec.ts']]) {
+        const out = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'step.ps1')], { env: { ...process.env, SPECS: specs.join(' '), REPORT: '--one --two' }, encoding: 'utf8', windowsHide: true })
+        assert.deepEqual(out.stdout.trim().split(/\r?\n/), ['--import', 'tsx', '--test', '--test-timeout=600000', '--one', '--two', ...specs.map(one => `test/${one}`), 'REPORT='], out.stderr)
+      }
+    }
+    for (const name of ['core', 'mod']) assert.deepEqual([steps(name).at(-1)!.name, steps(name).at(-1)!.if], ['Some test ran', undefined])
+    mkdirSync(join(root, 'core', 'scripts'), { recursive: true })
+    copyFileSync(script, join(root, 'core', 'scripts', 'try-plan.mjs'))
+    writeFileSync(join(root, 'step.sh'), step(flow, 'mod', 'Some test ran').run!)
+    const said = (totals: string) => {
+      writeFileSync(join(root, 'plugin-test.txt'), totals)
+      const out = spawnSync(bashPath(), ['--noprofile', '--norc', '-eo', 'pipefail', join(root, 'step.sh')], { cwd: root, env: { ...process.env, RUNNER_TEMP: root, RUNNER_OS: 'macOS', MOD_TESTS: 'cart.test.ts' }, encoding: 'utf8', windowsHide: true })
+
+      return [out.status, /^::error::No test ran on macOS[^\n]*cart\.test\.ts/m.test(out.stdout + out.stderr)]
+    }
+    assert.deepEqual(said(' 3 pass\n 0 fail\nRan 3 tests across 1 file. [1.00s]\n'), [0, false])
+    assert.deepEqual(said(' 1 pass\n 2 skip\n 0 fail\nRan 3 tests across 1 file. [1.00s]\n'), [0, false])
+    for (const none of [' 0 pass\n 2 skip\n 0 fail\nRan 2 tests across 1 file. [1.00s]\n', 'console.log: 4 pass\n 0 pass\n 0 fail\n', 'No totals\n', '']) assert.deepEqual(said(none), [1, true], none)
+  })
+
+  test('a Claude Code version that nothing named would use, or that is no full version, ends the run (T-271)', () => {
+    for (const env of [{ CORE_SPECS: 'store' }, { CORE_SPECS: 'store prepush mcp' }] as Record<string, string>[]) {
+      const got = run(['plan'], { ...env, ASKED_VERSION: '9.9.99' })
+      assert.deepEqual([got.code, got.output], [1, ''], JSON.stringify(env))
+      assert.match(got.said, /^::error::[^\n]*9\.9\.99[^\n]*\n$/)
+      assert.equal(run(['plan'], { ...env, ASKED_VERSION: '' }).code, 0)
+    }
+    for (const env of [{ CORE_SPECS: 'binary' }, { MOD_TESTS: 'pm' }, { CORE_SPECS: 'store', MOD_TESTS: 'pm' }] as Record<string, string>[]) assert.equal(run(['plan'], { ...env, ASKED_VERSION: '2.1.358' }).output, run(['plan'], env).output)
+    for (const version of ['2.1', 'latest', ' ', ' 2.1.358', '2.1.358\n', '^2.1.358', 'npm:acme', '2.1.358;id', '##[set-output name=x]y', '2.1\n::warning::x', '%0A::warning::x']) {
+      const got = run(['plan'], { MOD_TESTS: 'pm', ASKED_VERSION: version })
+      assert.deepEqual([got.code, got.output], [1, ''], version)
+      // One line of ours, in which GitHub reads no other command.
+      assert.match(got.said, /^::error::[^\n]*\n$/, version)
+      assert.doesNotMatch(got.said, /##\[|%(?!25)/, version)
+    }
+    assert.doesNotMatch(run(['plan'], { CORE_SPECS: '##[add-mask]x' }).said, /##\[/)
+    // What the plan step is given, and the list of what starts the real command line.
+    assert.equal(step(flow, 'plan', 'Read what to run').env!.ASKED_VERSION, '${{ inputs.claude_code_version }}')
+    const uses = /USES_CLAUDE = \[(.*)\]/.exec(readFileSync(script, 'utf8'))![1]!.match(/[\w-]+\.spec\.ts/g)!
+    const built = /BUILT = \[(.*)\]/.exec(readFileSync(script, 'utf8'))![1]!.match(/[\w-]+\.spec\.ts/g)!
+    assert.deepEqual(uses, built.filter(file => /(?:spawnSync|execFileSync|spawn)\('claude'/.test(readFileSync(new URL(file, import.meta.url), 'utf8'))))
+  })
+
+  test('another version than the one asked for is said, and fails, in both jobs (T-271)', () => {
+    const name = 'The version asked for is the one installed'
+    assert.equal(step(flow, 'core', name).run, step(flow, 'mod', name).run)
+    assert.equal(step(flow, 'core', name).if, "needs.plan.outputs.built != '' && inputs.claude_code_version != ''")
+    const names = steps('core').map(s => s.name)
+    assert.ok(names.indexOf("Install Claude Code's command line") < names.indexOf(name) && names.indexOf(name) < names.indexOf('Test the built program'))
+    writeFileSync(join(root, 'step.sh'), `claude() { echo "2.1.358 (Claude Code)"; }\n${step(flow, 'core', name).run}`)
+    const said = (version: string) => spawnSync(bashPath(), ['--noprofile', '--norc', '-eo', 'pipefail', join(root, 'step.sh')], { env: { ...process.env, CLAUDE_CODE_VERSION: version }, encoding: 'utf8', windowsHide: true })
+    assert.equal(said('2.1.358').status, 0)
+    const other = said('2.1.328')
+    assert.equal(other.status, 1)
+    assert.match(other.stdout, /^::error::[^\n]*2\.1\.328[^\n]*2\.1\.358/m)
   })
 
   test('started by hand only, reading only, within a time, the older run of a branch called off, no secret, nothing typed in a script', () => {
