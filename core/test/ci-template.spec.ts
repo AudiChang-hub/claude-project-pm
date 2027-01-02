@@ -365,6 +365,26 @@ for (const lang of LANGS) {
       assert.equal(lines.filter(line => line === 'osv-scanner ended with 1').length, 1, out.stdout)
     })
 
+    for (const [name, said, extra, kept, ended] of [
+      ['a scanner stopped in the middle of a line', { code: 137, report: '', log: 'Scanned\nScann' }, '', 'osv-scanner: Scann', 137],
+      ['a download that fails with a message with no line end', {}, `curl() { printf %s 'curl: (22) no newline' >&2; return 22; }`, 'osv-scanner: curl: (22) no newline', undefined],
+      ['a filter that ends in the middle of a line', {}, 'sed() { printf %s "$(command sed "$@")"; }', 'osv-scanner: ', 0],
+    ] as const) {
+      test(`${name}: every mark of the step still starts a line (T-296)`, () => {
+        const [one, good] = only('a sound list')
+        for (const pipefail of ['', 'set +o pipefail\n']) {
+          const out = play(one, { ...good, ...said }, pipefail + extra)
+          const lines = out.stdout.split('\n')
+          assert.ok(lines.some(line => line.startsWith(kept)), out.stdout)
+          if (ended !== undefined) assert.ok(lines.includes(`osv-scanner ended with ${ended}`), out.stdout)
+          const marks = ended === 0 ? 0 : 1
+          assert.equal(lines.filter(line => line.startsWith(`::error title=${ct('ci.deps.step')}::`)).length, marks, out.stdout)
+          assert.equal(commandsIn(out).length, marks, out.stdout)
+          assert.equal(out.code, marks, out.stdout)
+        }
+      })
+    }
+
     test('a filter that fails fails the step with its code, with and without pipefail, and the marks are still written (T-296)', () => {
       const [one, good] = only('a sound list')
       for (const extra of ['', 'set +o pipefail\n']) {

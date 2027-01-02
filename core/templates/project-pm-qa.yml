@@ -217,7 +217,8 @@ jobs:
           CRASHED_FIX: {{pm:ci.deps.crashedFix}}
         run: |
           # One way out: behind a word of ours and without "##[", no line is a command to GitHub. Only our own marks use 3.
-          # What goes to 3 is held until the filter has finished, then written: never in the middle of one of its lines.
+          # What goes to 3 is held until the filter has finished, then written: never in the middle of one of its lines,
+          # and after a line end of their own, as the last filtered line may have none.
           set -o pipefail
           exec 4>&1
           set +e
@@ -373,6 +374,6 @@ jobs:
           } 3>&1
           )
           code=$?
-          [ -z "$marks" ] || printf '%s\n' "$marks"
+          [ -z "$marks" ] || printf '\n%s\n' "$marks"
           exit $code
 # project-pm:end
