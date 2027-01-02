@@ -67,7 +67,7 @@ async function toggleDetail($: EngineInterface, id: string, path: string) {
 }
 
 /** The last-resort button (T-48) and its undo: what happened, said in the pane's notice. */
-async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
+export async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
   const text = isUndo ? await undoAutoCompact($) : await setAutoCompact($)
   const isBad = text.startsWith(t(isUndo ? 'context.buttonNotUndone' : 'context.buttonFailed', { reason: '' }).trim())
   await say($, 'autoCompact', isBad ? 'bad' : 'good', text)
@@ -543,11 +543,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       ...(wrong[p.key]?.damaged ?? []).map(one => ({ key: `trouble:${one.kept ?? one.file}`, title: damagedText(one) })),
     ])
 
-  /** The last resort of the PM's context (T-48): one sentence and one button; once pressed it can be undone. */
+  /** The last resort of the PM's context (T-48): one sentence and one button. Once pressed it asks nothing more: its undo is on the Settings page (T-285). */
   const compacting = (): Ask[] => {
     if (!self?.isPm) return []
     const track = getMine() ?? (self.id ? all[self.id] : undefined)
-    if (track?.autoCompactSet) return [{ key: 'autocompact', title: t('context.buttonDone'), actions: [<Button key="autocompact:undo" plain dimColor label={t('context.buttonUndo')} onPress={() => pressAutoCompact($, true)} />] }]
     if (!needsButton(track)) return []
 
     return [

@@ -18,8 +18,10 @@ import { say } from './notice'
 import { topicOf } from './options'
 import type { PaneInput, Parts } from './paneparts'
 import { changeCard, modVersion, removeSetup } from './setup'
+import { getMine } from './actions'
 import { setupCard, waitOf } from './setupcard'
 import { openWebBoard } from './webboard'
+import { pressAutoCompact } from './workpage'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
@@ -65,7 +67,7 @@ export type SettingsFacts = { asking: string | null; setup: Setup; auto: AutoUpd
 
 export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inputs: PaneInputs, model: PaneModel, facts: SettingsFacts) {
   const { Box, Text, Button, line, heading, setting, switchButton } = parts
-  const { self, wrong, now } = inputs
+  const { self, all, wrong, now } = inputs
   const { isAll, shown, pmFile } = model
   const { asking, setup, auto, version, isWebOpening, isWebHelp } = facts
   /** The card is about the project this session is in. */
@@ -79,6 +81,8 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
   )
 
   const wait = waitOf(setup, auto)
+  /** The threshold the PM's button set (T-48), with its undo: nothing for the person to do, so it is here (T-285). */
+  const isCompactSet = !!self?.isPm && !!(getMine() ?? (self.id ? all[self.id] : undefined))?.autoCompactSet
   /** 設定 was put off: it is here when it is wanted after all. */
   const hiddenCard = () =>
     isHere && setup.isHidden && (setup.phase === 'ready' || setup.phase === 'removed' || setup.error === 'notReady')
@@ -147,7 +151,8 @@ export function settingsPage($: EngineInterface, e: PaneInput, parts: Parts, inp
     small('settings:new-year-what', t('newYear.what')),
     line('settings:line:3'),
     isAll ? null : setting('settings:pm', t('settings.pm'), small('settings:pm-who', t(pmText))),
-    isAll ? null : line('settings:line:4'),
+    isCompactSet ? setting('settings:autocompact', t('context.buttonDone'), <Button key="autocompact:undo" plain dimColor label={t('context.buttonUndo')} onPress={() => pressAutoCompact($, true)} />) : null,
+    isAll && !isCompactSet ? null : line('settings:line:4'),
     setting(
       'web',
       t('settings.web'),

@@ -122,12 +122,10 @@ export function setupCard($: EngineInterface, e: PaneInput, { self, isAll, setup
         </Text>
       )}
       {phase === 'done' ? (
-        // Of what an earlier update left, the notes below are all there is to say (T-285).
-        (upgrade || setupNow.needsRestart) && (
-          <Text size="footnote" wrap="wrap">
-            {t(upgrade ? 'setup.upgradedText' : 'setup.done')}
-          </Text>
-        )
+        // With neither, the project is set up and the notes below are what an earlier update left (T-285).
+        <Text size="footnote" wrap="wrap">
+          {t(upgrade ? 'setup.upgradedText' : setupNow.needsRestart ? 'setup.done' : 'setup.set')}
+        </Text>
       ) : wait ? (
         <Text size="footnote" wrap="wrap">
           {wait.text}
