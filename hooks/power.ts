@@ -25,13 +25,16 @@ export type System = 'windows' | 'macos' | 'linux'
 
 /**
  * Windows: everything in one PowerShell, for starting it is what costs. No double quotes in it (they do not pass through
- * a command line unharmed), and whole numbers alone (a decimal comma is some languages').
+ * a command line unharmed), and whole numbers alone (a decimal comma is some languages'). No command of a module either,
+ * but .NET alone, and none is loaded by a name: where PowerShell has no list of the modules yet, it looks through every
+ * one for a command, which can take longer than a look may (T-279).
  */
 const WINDOWS = [
+  "$PSModuleAutoLoadingPreference='None'",
   "$ErrorActionPreference='SilentlyContinue'",
-  "Get-CimInstance Win32_Battery|%{'battery {0} {1}' -f $_.EstimatedChargeRemaining,$_.BatteryStatus}",
+  "([wmisearcher]'SELECT EstimatedChargeRemaining,BatteryStatus FROM Win32_Battery').Get()|%{'battery {0} {1}' -f $_.EstimatedChargeRemaining,$_.BatteryStatus}",
   "'cores {0}' -f [Environment]::ProcessorCount",
-  "Get-Process claude|%{'cpu {0}@{1} {2}' -f $_.Id,$_.StartTime.Ticks,[int64]$_.TotalProcessorTime.TotalMilliseconds}",
+  "[Diagnostics.Process]::GetProcessesByName('claude')|%{'cpu {0}@{1} {2}' -f $_.Id,$_.StartTime.Ticks,[int64]$_.TotalProcessorTime.TotalMilliseconds}",
 ].join(';')
 
 /** The processes whose own name begins with claude, with when they started and their processor time. */

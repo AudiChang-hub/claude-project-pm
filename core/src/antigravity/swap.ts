@@ -199,8 +199,10 @@ const textOf = (file: string) =>
 /** When the program of that number started, as Windows' own PowerShell has it (askPowerShell); null where it does not say. */
 const startOnWindows = (pid: number) =>
   new Promise<number | null>(done => {
-    // The first is the quicker one; the second also knows of programs this account may not look at.
-    const ask = `$s=(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).StartTime; if(!$s){$s=(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate}; if($s){([DateTimeOffset]$s).ToUnixTimeMilliseconds()}`
+    // .NET alone, no command of a module: looking for one through every module takes longer than START_WAIT where
+    // PowerShell has no list of them yet (T-279). The first way is the quicker one; the second also knows of programs
+    // this account may not look at.
+    const ask = `$PSModuleAutoLoadingPreference='None'; $s=$null; try{$s=[Diagnostics.Process]::GetProcessById(${pid}).StartTime}catch{}; if(!$s){$s=[Management.ManagementDateTimeConverter]::ToDateTime(([wmi]"Win32_Process.Handle='${pid}'").CreationDate)}; if($s){([DateTimeOffset]$s).ToUnixTimeMilliseconds()}`
     askPowerShell(ask, START_WAIT, (err, out) => done(!err && /^\d+$/.test(out.trim()) ? Number(out) : null))
   })
 
