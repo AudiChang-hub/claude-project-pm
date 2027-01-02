@@ -192,9 +192,9 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
 
   // Commands.
   'command.pm': '指定此 Session 為專案 PM（/pm off 卸任，/pm lang en|zh-TW|auto 切換語言，/pm guidelines <檔案> 設定開發準則，/pm context 看交接與壓縮門檻，/pm auto-update on|off 自動更新核心，/pm power on|off 省電模式，/pm new-version on|off 新版提醒）',
-  // What a PM's agent is told when a wait of its is not started (T-304, hooks/waits.ts).
-  'waits.held': '沒有執行：這則訊息前面的呼叫已經用了 {min} 分鐘，再加上這個等待會超過 5 分鐘，到時候你讀過的內容要整份重新計費。沒有啟動或中止任何東西，前面在跑的也照常跑。請在下一則訊息單獨再送一次這個等待：一則訊息只放一個，每個最多 3 分鐘。還沒看到結果之前，不算完成，也不要重新啟動同一個指令。',
-  'waits.after': '沒有執行：它排在一個沒有執行的等待後面。等那個等待結束、看過結果後，需要的話再送一次。',
+  // What a PM's agent is told when a command of its is not started (T-304, hooks/waits.ts).
+  'waits.held': '沒有執行：這則訊息到現在已經用了 {min} 分鐘，再加上這個指令可能超過 5 分鐘，到時候你讀過的內容要整份重新計費。沒有啟動或中止任何東西，前面在跑的也照常跑。請在下一則訊息單獨再送一次；要跑很久的工作放到背景（run_in_background）。還沒看到結果之前，不算完成。',
+  'waits.after': '沒有執行：它排在一個沒有執行的指令後面。等那個指令跑完、看過結果後，需要的話再送一次。',
   'guidelines.section': '# 開發準則\n\n以下是使用者為有 PM 的專案設定的開發準則（{file}）。在「{project}」做事時一律遵守：\n\n- 使用者的要求不符合準則時，先不要做。說明違反哪一條、照準則該怎麼做，再問使用者這次是否要例外執行；得到明確同意才照做。\n- 例外只算這一次：做完就回到準則。之後再有類似的要求要重新問，不能把之前的同意當成慣例或新規則。\n- 不要修改準則檔，也不要自己放寬或重新解讀準則。只有使用者明確要求修改準則時才改。',
   'guidelines.pm': '你是 PM，準則中由協調者負責的事由你執行，例如分配版號、安排推版和部署的順序、依完成定義判斷工作是否完成。使用者同意的例外，要記在對應工作項目的備註（例：「例外：…，使用者已同意，僅此一次」）。子 Session 的回報或做法違反準則、又沒有使用者同意的例外時，向使用者指出是哪一條。',
   'guidelines.locked': '這是開發準則檔（{file}），已擋下這次修改。準則只有在使用者明確要求修改準則時才能改：先問使用者是否要修改準則、改哪一條；使用者在訊息中要求修改準則後，再改一次。',
@@ -1320,8 +1320,8 @@ Delivery: pending (what it waits on)`,
   'notice.archived': 'Archived "{title}"; restore it from the archive in the sidebar.',
 
   'command.pm': 'Make this session the project PM (/pm off to step down, /pm lang en|zh-TW|auto for the language, /pm guidelines <file> for development guidelines, /pm context for the hand-over and compaction thresholds, /pm auto-update on|off for automatic updates of the core, /pm power on|off for power-saving mode, /pm new-version on|off for the notice of new versions)',
-  'waits.held': 'Not run: the earlier calls in this message have already taken {min} minutes, and this wait on top would pass 5, when everything you have read is charged again in full. Nothing was started or stopped, and what was running runs on. Send this wait again by itself in your next message: one wait per message, 3 minutes at most each. Until you have seen the result it is not finished; do not start the same command a second time.',
-  'waits.after': 'Not run: it was sent behind a wait that was not run. Once that wait is over and you have seen its result, send it again if it is still needed.',
+  'waits.held': 'Not run: this message has already taken {min} minutes, and this command on top could pass 5, when everything you have read is charged again in full. Nothing was started or stopped, and what was running runs on. Send it again by itself in your next message; put long work in the background (run_in_background). Until you have seen the result it is not finished.',
+  'waits.after': 'Not run: it was sent behind a command that was not run. Once that command is over and you have seen its result, send this again if it is still needed.',
   'guidelines.section': '# Development guidelines\n\nThese are the development guidelines the user set for projects with a PM ({file}). Follow them in all your work on "{project}":\n\n- When a request does not meet the guidelines, do not carry it out yet. Say which guideline it breaks and what the guidelines call for, then ask the user whether to make an exception this time; go ahead only on their clear yes.\n- An exception covers that one request: once it is done, the guidelines apply again. Ask again for a similar request later; an earlier yes is never a precedent or a new rule.\n- Do not edit the guidelines file, and do not loosen or reinterpret the guidelines yourself. Change them only when the user explicitly asks to change the guidelines.',
   'guidelines.pm': 'As the PM, you carry out what the guidelines leave to a coordinator, such as assigning version numbers, ordering pushes and deployments, and judging by their definition of done whether work is finished. Note each exception the user approves on its work item (for example "Exception: …, approved by the user, this time only"). When a session\'s report or work breaks a guideline with no exception the user approved, point out to the user which one.',
   'guidelines.locked': 'This is the development guidelines file ({file}); the edit was blocked. The guidelines change only when the user explicitly asks to change them: ask the user whether they want the guidelines changed, and which rule; once their message asks for the change, edit again.',

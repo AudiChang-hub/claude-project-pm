@@ -811,13 +811,13 @@ export const register: Register = (on, options) => {
   // The guidelines change only when the person asks for it: an edit to the file in a turn whose message does not
   // mention the guidelines is refused, with the reason, so the model asks first. Where the folder the file's path starts
   // from cannot be told, a target that ends the same may be it, and is refused too (T-280); any other goes through.
-  // Before it: a wait of the PM's agent that would outlast its cache is not started, nor what was sent behind it in the
+  // Before it: a command of the PM's agent that may outlast its cache is not started, nor what was sent behind it in the
   // same message (waits.ts, T-304). In this one because the engine takes a single hook for every tool.
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined && (await read($, me))?.isPm) {
       const now = await $.clock.now()
       const held = heldCall(e.agentId, e as unknown as HeldInput, now)
-      if (held) return { deny: held === 'wait' ? t('waits.held', { min: spentMinutes(e.agentId, now) }) : t('waits.after') }
+      if (held) return { deny: held === 'late' ? t('waits.held', { min: spentMinutes(e.agentId, now) }) : t('waits.after') }
     }
     const field = WRITING_TOOLS[e.tool]
     const target = field ? (e as unknown as Record<string, unknown>)[field] : undefined

@@ -91,7 +91,7 @@ Every version in full: [CHANGELOG](CHANGELOG.md)
 | Live session tracking | ✅ | ◐ | — |
 | Agent hand-off | ✅ | ◐ | ◐ |
 | Usage and power, power-saving mode⁶ | ✅ | — | — |
-| Waiting agents do not pay twice for what they read | ✅ | — | — |
+| Agents that run long commands do not pay twice for what they read | ✅ | — | — |
 | Development guidelines | ✅ | ✅ | — |
 | CI template⁴ | ✅ | ✅ | — |
 
