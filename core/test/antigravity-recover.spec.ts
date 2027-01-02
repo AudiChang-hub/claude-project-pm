@@ -4,7 +4,7 @@
  * step, as a computer that is switched off does: nothing of it runs afterwards.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import childProcess, { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -675,6 +675,35 @@ if (process.env.PM_CHILD) {
           }
         }
       })
+    })
+
+    test('when a program started is asked of Windows\' own PowerShell, whatever SystemRoot names', { skip: !isWindows && 'asked on Windows only' }, async () => {
+      const was = { SystemRoot: process.env.SystemRoot, windir: process.env.windir }
+      const one = halfDone()
+      try {
+        ownedBy(workOf(one.plugins), process.ppid, Date.now())
+        const before = treeOf(one.plugins)
+        for (const bad of ['acme', '.\\acme', '\\acme', 'C:acme', '\\\\acme.test\\share\\Windows', '//acme.test/share/Windows', '\\\\?\\UNC\\acme.test\\share']) {
+          const started: string[] = []
+          mock.method(childProcess, 'execFile', ((file: string, _args: string[], _options: object, done: (err: Error | null, out: string) => void) => {
+            started.push(file)
+            done(new Error('not started'), '')
+          }) as never)
+          syncBuiltinESMExports()
+          process.env.SystemRoot = process.env.windir = bad
+          const out = await recoverUpdate(one.root).finally(() => {
+            Object.assign(process.env, was)
+            mock.restoreAll()
+            syncBuiltinESMExports()
+          })
+          assert.deepEqual(started.map(file => file.toLowerCase()), ['c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe'], bad)
+          // Without an answer, it may be at work.
+          assert.equal(out, 'busy', bad)
+          assert.deepEqual(treeOf(one.plugins), before, bad)
+        }
+      } finally {
+        one.done()
+      }
     })
 
     test('one that ends while it is asked when it started is at work no more', { skip: !isWindows && 'asked on Windows only' }, async () => {
