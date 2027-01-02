@@ -24,14 +24,16 @@ export const OPTION_MAX = 40
 export const FOLLOWS_MAX = 120
 const OPTIONS_MAX = 5
 /**
- * Far over what a line of a question may be. A longer one is cut to about this before any expression runs on it, so
- * that none takes long on any text; as a part of a question it makes none.
+ * Far over what a line of a question may be. A longer one is cut to about this before any expression runs on it but the
+ * two in `cut`, which go over it once: none takes long on any text. As a part of a question it makes none.
  */
 const LINE_MAX = 4 * QUESTION_MAX
 
 // As the form says, or with the marks of a heading, of bold words and of any list: what is meant is plain.
 const ASKS = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)?(?:QUESTION|問題|问题)\s*(?:(?=[*_])\1\s*[:：]|[:：]\s*\1)(.*)$/i
 const ASKS_BOLD = /^ {0,3}(?:#{1,6}\s+)?(\*\*|__)(?:QUESTION|問題|问题)\s*[:：](.*)\1\s*$/i
+/** The start of a line that asks, in any of those ways: all that is read of one too long for a card. */
+const ASKS_LONG = /^ {0,3}(?:#{1,6}\s+)?(?:\*\*|__)?(QUESTION|問題|问题)\s*(?:(?:\*\*|__)\s*)?[:：]/i
 const OPTION = /^ {0,3}(?:[-*+•]|\d{1,2}[.)、])\s([\s\S]*)$/
 const RISK = /^ {0,3}(?:[-*+•]\s+)?(?:\*\*|__)?(?:RISK|風險|风险)(?:\*\*|__)?\s*[:：](.*)$/i
 const NO_RISK = /^(?:\*\*|__)?\s*(?:none|無|无|沒有|没有)\s*(?:[.。]\s*)?(?:\*\*|__)?$/i
@@ -49,9 +51,10 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\u034f\u115f\u1160\u1
 
 /**
  * A reply's own mark, not for a card: `[waiting_user]`, alone or with nothing but commits' numbers behind it. Read on
- * words with single blanks. Every other word, bracket and number is shown as written.
+ * words with single blanks. A number has a digit and a letter: "defaced" is a word. Every other word, bracket and number
+ * is shown as written.
  */
-const MARK = /((?:`|\*\*)?)\[ ?waiting_user(?: ?[,，] ?[0-9a-f]{7,40})* ?\]\1/gi
+const MARK = /((?:`|\*\*)?)\[ ?waiting_user(?: ?[,，] ?(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40})* ?\]\1/gi
 
 /**
  * Words that delete, pay, publish or open something up, from their start; rather one too many: it only costs the person
@@ -64,12 +67,15 @@ const RISKY_ZH =
 const MONEY = /\p{Sc}/u
 /** Letters of a script neither language is written in: one that looks like another may spell a word these lists would know. */
 const STRANGE = /(?!\p{Script=Common}|\p{Script=Inherited})[^\p{Script=Latin}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]/u
+/** Four single letters or more, set apart: nobody writes a harmless question that way, so it does not matter what they spell. */
+const SPACED = /(?<!\p{Script=Latin})\p{Script=Latin}(?:[\s._*-]+\p{Script=Latin}(?!\p{Script=Latin})){3}/u
 
 /** Whether these words may mean something that cannot be taken back. In doubt, yes. */
 export function isRiskyText(text: string): boolean {
   if (STRANGE.test(text)) return true
   // Full-width and accented letters as plain ones; letters or characters spaced out, put together.
   const plain = text.normalize('NFKD').replace(/\p{M}/gu, '')
+  if (SPACED.test(plain)) return true
   const joined = plain
     .replace(/(?<![a-z])[a-z](?:[\s._*-]+[a-z](?![a-z]))+/gi, run => run.replace(/[^a-z]/gi, ''))
     .replace(/(?<=\p{Script=Han})[^\p{L}\p{N}]+(?=\p{Script=Han})/gu, '')
@@ -124,8 +130,17 @@ function questionOf(text: string, options: Option[], isHarmless: boolean, writte
 
 const asks = (line: string) => ASKS.exec(line)?.[2] ?? ASKS_BOLD.exec(line)?.[2]
 
-/** A long line's start and end, and that it had an option's marks: all that is asked of one, and still too long. */
-const cut = (line: string) => (line.length > LINE_MAX ? line.slice(0, LINE_MAX) + (/::|：：/.test(line) ? '::' : '') + line.slice(-2) : line)
+/**
+ * A line without the blanks at its end; of a long one its start and end, and that it had an option's marks: all that is
+ * asked of one, and still too long. One that starts as a question does stays one, whatever its words are.
+ */
+function cut(whole: string): string {
+  const line = whole.trimEnd()
+  if (line.length <= LINE_MAX) return line
+  const asked = ASKS_LONG.exec(line)?.[1]
+
+  return asked ? `${asked}: ${'.'.repeat(LINE_MAX)}` : line.slice(0, LINE_MAX) + (/::|：：/.test(line) ? '::' : '') + line.slice(-2)
+}
 
 /** A reply's lines, a long one cut, those of a code fence as a mere "`": a block in there is quoted. */
 function linesOf(reply: string): string[] {
@@ -210,16 +225,28 @@ export function questionText(one: Question): string {
 /** The text that is kept with a question behind it; as it is without one. */
 export const withQuestion = (text: string, one: Question | null) => (one ? `${text}\n${questionText(one)}` : text)
 
-/** What is behind a kept text: a question in exactly the form questionText writes, and the press under it. */
-const BEHIND = /\n(QUESTION: [^\n]+(?:\n- [^\n]+ :: [^\n]+){2,5}(?:\nRISK: none)?)(?:\nANSWERED: ([^\n]+))?$/
 const KEPT_MAX = 8 * LINE_MAX
 
-/** BEHIND's match in a kept text, and where it starts. */
+/**
+ * What is behind a kept text, and where it starts: a question in exactly the form questionText writes, and the press under
+ * it. Read from the last line up, each line once.
+ */
 function behind(kept: string): { at: number; block: string; answered: string | null } | null {
-  const from = Math.max(0, kept.length - KEPT_MAX)
-  const found = BEHIND.exec(kept.slice(from))
+  const lines = kept.slice(-KEPT_MAX).split('\n')
+  /** What is behind `start` in this line, or null where it does not start so or nothing is. */
+  const past = (line: string | undefined, start: string) => (line?.startsWith(start) && line.length > start.length ? line.slice(start.length) : null)
+  const answered = past(lines.at(-1), 'ANSWERED: ')
+  if (answered !== null) lines.pop()
+  let top = lines.length - 1
+  if (lines[top] === 'RISK: none') top -= 1
+  const last = top
+  // A name, the marks and what follows, none of them empty.
+  while (past(lines[top], '- ')?.slice(1, -1).includes(' :: ')) top -= 1
+  // The line break before the question is part of what is behind the text: without one it is the text.
+  if (top < 1 || last - top < 2 || last - top > OPTIONS_MAX || past(lines[top], 'QUESTION: ') === null) return null
+  const block = lines.slice(top).join('\n')
 
-  return found && { at: from + found.index, block: found[1]!, answered: found[2] ?? null }
+  return { at: kept.length - block.length - (answered === null ? 0 : '\nANSWERED: '.length + answered.length) - 1, block, answered }
 }
 
 /** The question kept behind a text, or null. Read anew, so one changed on the disk is held to the same rules. */

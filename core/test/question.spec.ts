@@ -207,6 +207,10 @@ describe('what is not for a person', () => {
     assert.equal(one.options[0]!.label, '[waiting_user, deletes all rows] Yes')
     assert.equal(one.isRisky, true)
   })
+  test('a number in the waiting mark has a digit and a letter; any other word there stays', () => {
+    for (const word of ['defaced', 'effaced', 'DEFACED', '20261017', '3fa1c2e, defaced', 'defaced, 3fa1c2e']) assert.equal(shownOf(`Merge [waiting_user, ${word}] now?`), `Merge [waiting_user, ${word}] now?`)
+    for (const word of ['defaced1', '1defaced', '0000000a']) assert.equal(shownOf(`Merge [waiting_user, ${word}] now?`), 'Merge now?')
+  })
   test('whatever a bracket holds, it stays as written; only the waiting mark with numbers goes', () => {
     const marks = [['[', ']'], ['(', ')'], ['（', '）'], ['［', '］'], ['【', '】']]
     const numbers = ['3fa1c2e', 'commit 9bd0e11', '`1a2b3c4`']
@@ -231,6 +235,45 @@ describe('what is not for a person', () => {
   test('two options that are commit numbers differ as written, and make a card', () => {
     const one = parseQuestion(block('QUESTION: Which one?', '- 3fa1c2e :: a', '- 9bd0e11 :: b', SAFE))
     assert.deepEqual(one?.options.map(o => o.label), ['3fa1c2e', '9bd0e11'])
+  })
+})
+
+describe('a second question in a line too long for a card', () => {
+  const words = 'which of them '.repeat(60)
+  const bare = ['QUESTION: #', 'question ： #', '問題：#', '问题 :#']
+  const bold = ['**QUESTION:** #', '**QUESTION** : #', '**QUESTION: #**', '__QUESTION:__ #', '__問題__：#', '__問題：#__', '**问题 : # **']
+  const gaps = ['QUESTION@: #', '**QUESTION:@** #', '**QUESTION**@: #', '**QUESTION@: #**']
+  const ways = [...bare, ...bold, ...gaps].flatMap(way => [way, `### ${way}`, `   #~${way}`])
+  for (const behind of ['', ' '.repeat(700), '\t \u3000'])
+    test(`there is no card, and who wrote it is told, with ${behind.length} blanks behind`, () => {
+      for (const way of ways)
+        for (const gap of ['', ' ', ' '.repeat(700)]) {
+          const line = way.replace('~', gap || ' ').replace('@', gap).replace(/#(?=\*\*$|__$| \*\*$|$)/, words) + behind
+          const reply = `${GOOD}\n\n${line}\n- All :: every row\n- None :: no row`
+          assert.equal(parseQuestion(reply), null, line.slice(0, 40))
+          assert.equal(isFormOff(reply), true, line.slice(0, 40))
+        }
+    })
+  test('a character that ends a line for an expression does not hide it', () => {
+    for (const sign of ['\r', '\u2028', '\u2029']) assert.equal(parseQuestion(`${GOOD}\n\n**QUESTION: a${sign}${words}**`), null)
+  })
+  test('any other long line changes nothing, and a long sentence that opens like one tells nobody', () => {
+    for (const line of [words, `**${words}**`, `The QUESTION: ${words}`, `> QUESTION: ${words}`]) assert.ok(parseQuestion(`${GOOD}\n\n${line}`), line.slice(0, 20))
+    assert.equal(isFormOff(`問題：${words}\n- 已修好`), false)
+  })
+  test('blanks behind a line are no part of it', () => {
+    const blanks = ' '.repeat(700)
+    assert.deepEqual(parseQuestion([HEAD, ASKED, DAY, MONTH, SAFE].map(line => line + blanks).join('\n')), parseQuestion(GOOD))
+    for (const line of [ASKED, DAY, MONTH, SAFE]) assert.deepEqual(parseQuestion(but(line, line + blanks)), parseQuestion(GOOD), line)
+  })
+  test('blanks without end in its marks end soon', () => {
+    const blanks = ' '.repeat(1 << 20)
+    for (const line of [`#${blanks}x`, `QUESTION${blanks}x`, `**QUESTION**${blanks}x`, `**QUESTION${blanks}**${blanks}x`, `# **QUESTION:${blanks}x`, blanks]) {
+      const at = performance.now()
+      parseQuestion(`${GOOD}\n\n${line}`)
+      isFormOff(`${GOOD}\n\n${line}`)
+      assert.ok(performance.now() - at < 500, `${line.slice(0, 20)}: ${Math.round(performance.now() - at)} ms`)
+    }
   })
 })
 
@@ -272,6 +315,23 @@ describe('what may not be sent with one press', () => {
 
   for (const text of ['Overwrite it', 'reset the list', 'force it', 'Pay now', 'buy two', 'the price', '$5', '€ 5', 'publish', 'Post it', 'git push', 'a release', 'send it', 'an e-mail', 'make it public', 'permissions', 'the password', 'D-e-l-e-t-e', 'd e l e t e all', 'de.lete', 'ｄｅｌｅｔｅ', 'délete', 'dеlete', '刪掉', '删除', '移除', '清空', '清 空', '刪\u3000除', '覆蓋', '重設', '付款', '買', '花錢', '300 元', '發布', '公開', '貼文', '推送', '寄出', '權限', '密碼', 'Get rid of the old rows', 'throw it away', 'take the page down', 'clean it up', 'Make it open source', 'open-source it', 'Upgrade to the Pro plan', 'visible to all', 'everyone sees it', 'launch today', 'sign up', 'top up 20 dollars', 'renew it', '砍掉', '拿掉', '扔掉', '洗掉', '歸零', '放到網路上', '對外開放', '把專案開源', '續約', '加值', '升級', '花 20 美金', '20 塊', '通知所有使用者', '送出', '大家都看得到'])
     test(`goes to the message box: ${text}`, () => assert.equal(isRiskyText(text), true))
+  test('letters set apart are risky, whatever stands in front of them', () => {
+    const words = 'overwrite reset force pay buy price publish post push release send email public permissions password delete remove rid throw away take down clean source upgrade visible everyone launch sign dollars renew'.split(' ')
+    for (const word of words)
+      for (const sign of [' ', '  ', '.', '_', '*', '-', ' - ', '\u3000'])
+        for (const front of ['3fa1c2e ', '[waiting_user, 3fa1c2e ', 'Should I ', 'I ', '', 'a ']) {
+          // A word that is risky only next to another one has four letters here, or one in front.
+          if (word === 'rid' && !/(?:e|I|a) $/.test(front)) continue
+          const text = `${front}${[...word].join(sign)}`
+          assert.equal(isRiskyText(text), true, text)
+          assert.equal(isRiskyText(`${text} it?`), true, text)
+        }
+    for (const text of ['[waiting_user, 3fa1c2e d e l e t e]', 'Should I d e l e t e it?', 'k ı l l it', 'I ｄ ｅ ｌ ｅ ｔ ｅ', 'I d é l è t e']) assert.equal(isRiskyText(text), true, text)
+  })
+  test('fewer than four letters are read together as before', () => {
+    for (const text of ['Plan A or B?', 'A - B - C', 'e.g. the list', 'Option A, B, C or D', 'Use x y z']) assert.equal(isRiskyText(text), false, text)
+    for (const text of ['p a y', 'b.u.y', 'r m']) assert.equal(isRiskyText(text), true, text)
+  })
   for (const text of ['Day first', 'Show four pictures a row', 'Use the display font', 'Blue buttons', '日在前', '一排四張圖', '用元件的預設顏色', '標題用比較大的字', 'Show a notice at the top', 'Two columns', '要顯示通知嗎', '照日期排'])
     test(`may be sent at once: ${text}`, () => assert.equal(isRiskyText(text), false))
 })
@@ -309,5 +369,58 @@ describe('how it is kept', () => {
   test('one changed on the disk is held to the same rules', () => {
     assert.equal(keptQuestion(kept.replace('April', 'Apr\u202eil')), null)
     assert.equal(keptQuestion(`${kept}\nANSWERED: Delete it all`)?.answered, null)
+  })
+
+  /** What read it before, kept here to compare with: right, but without end on some texts. */
+  const BEHIND = /\n(QUESTION: [^\n]+(?:\n- [^\n]+ :: [^\n]+){2,5}(?:\nRISK: none)?)(?:\nANSWERED: ([^\n]+))?$/
+
+  test('many option marks end soon, whatever stands behind them', () => {
+    for (let count = 2; count <= 5; count += 1)
+      for (let length = 60; length <= 500; length += 20)
+        for (const fill of ['a :: ', ' :: ', ':: ', ' ::', ' '])
+          for (const last of ['', '\nx', '\nRISK: none\nx', '\nANSWERED: a', '\nANSWERED: ', '\n']) {
+            const text = `${HEAD}\nQUESTION: q${`\n- ${fill.repeat(length).slice(0, length)}`.repeat(count)}${last}`
+            const at = performance.now()
+            keptQuestion(text)
+            withoutQuestion(text)
+            withAnswer(text, 'a')
+            assert.ok(performance.now() - at < 200, `${count} options of ${length}: ${Math.round(performance.now() - at)} ms`)
+          }
+  })
+
+  test('the same is taken off as by the expression before, on 40,000 made-up texts', () => {
+    let seed = 256
+    const below = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const pick = <T>(all: readonly T[]): T => all[below(all.length)]!
+    const option = ['- A :: a', '- B :: b', '- C :: c :: d', '- D ::  ', '-  :: x :: y']
+    const near = ['-  :: x', '-  ::  :: ', '- A :: ', '- A ::', '-A :: a', '- A', ' - A :: a', '- A :: a\r', '', 'x', 'QUESTION: q', 'QUESTION: ', 'QUESTION:q', ' QUESTION: q', 'RISK: none', 'RISK: none ', 'RISK: some', 'ANSWERED: A', 'ANSWERED: ', 'ANSWERED:A', 'a\u2028b']
+    let found = 0
+    for (let n = 0; n < 40_000; n += 1) {
+      const lines = [...(below(8) ? [pick([HEAD, 'two\n\nparts', '', 'QUESTION: q', `${HEAD}\nQUESTION: q\n- A :: a`])] : []), pick(['QUESTION: q', 'QUESTION: q :: r', 'QUESTION:  '])]
+      for (let left = 1 + below(6); left > 0; left -= 1) lines.push(pick(option))
+      if (below(2)) lines.push('RISK: none')
+      if (below(2)) lines.push(pick(['ANSWERED: A', 'ANSWERED: B', 'ANSWERED: Z', 'ANSWERED:  ']))
+      // Half of them with one line changed, left out or put in.
+      if (below(2)) lines.splice(below(lines.length + 1), below(2), ...(below(3) ? [pick(near)] : []))
+      const text = lines.join('\n')
+      const was = BEHIND.exec(text)
+      if (was) found += 1
+      assert.equal(withoutQuestion(text), was ? text.slice(0, was.index) : text, JSON.stringify(text))
+      const question = was && parseQuestion(was[1]!)
+      const isKept = question && questionText(question) === was[1]
+      const answered = isKept && question.options.some(one => one.label === was[2]) ? was[2]! : null
+      assert.deepEqual(keptQuestion(text), isKept ? { question, answered } : null, JSON.stringify(text))
+      assert.equal(withAnswer(text, 'A'), isKept && !answered && question.options.some(one => one.label === 'A') ? `${text}\nANSWERED: A` : text)
+    }
+    assert.ok(found > 10_000 && found < 30_000, `${found} held a question`)
+  })
+
+  test('only the end of a long text is read, to the same sign as before', () => {
+    const tail = '\nQUESTION: q\n- A :: a\n- B :: b'
+    for (let size = 5100; size <= 5140; size += 1) {
+      const text = `${HEAD}\nQUESTION: q\n- A :: a\n- B :: ${'b'.repeat(size - '\nQUESTION: q\n- A :: a\n- B :: '.length)}`
+      assert.equal(withoutQuestion(text), size <= 5120 ? HEAD : text, `${size}`)
+      assert.equal(withoutQuestion('x'.repeat(size) + tail), 'x'.repeat(size))
+    }
   })
 })
