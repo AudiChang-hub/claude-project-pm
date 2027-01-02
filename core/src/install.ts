@@ -966,6 +966,36 @@ function whereOursIs(now: string, wrote: string[], next: string | null): string 
 const claudeOf = new WeakMap<InstallEnv, Promise<Answer>>()
 
 /**
+ * How long a run waits in all for a Claude Code that says nothing (T-291): up to `there` for what it came to do, and up to
+ * `all` with its way back, which so has some time left whatever went before. An answer costs nothing, however slow.
+ */
+const SILENCE_MS = { there: 23_000, all: 30_000 }
+const silenceOf = new WeakMap<InstallEnv, { spent: number; isWayBack: boolean }>()
+const silenceIn = (ie: InstallEnv) => {
+  const known = silenceOf.get(ie) ?? { spent: 0, isWayBack: false }
+  silenceOf.set(ie, known)
+
+  return known
+}
+
+/** ie.run for Claude Code: each question has the time it is given or what is left of SILENCE_MS; with none left it is not asked, which is no answer too. */
+const runClaude = (ie: InstallEnv): Run => async (argv, cwd, ms = MCP_MS, onFail) => {
+  const silence = silenceIn(ie)
+  const left = (silence.isWayBack ? SILENCE_MS.all : SILENCE_MS.there) - silence.spent
+  if (left < 1_000) {
+    onFail?.('', null)
+
+    return null
+  }
+  const began = Date.now()
+
+  return ie.run(argv, cwd, Math.min(ms, left), (said, code, isMissing) => {
+    if (code === null && !isMissing) silence.spent += Math.max(0, Date.now() - began)
+    onFail?.(said, code, isMissing)
+  })
+}
+
+/**
  * The Claude Code init and uninstall run: `claude` on PATH, else the one the desktop app bundles (desktopClaude: a
  * desktop user has no `claude` on PATH, T-50), by its full path; none where there is neither. One that is there and does
  * not answer `--version` is no answer (T-278). Asked once per InstallEnv, until there is an answer.
@@ -973,11 +1003,12 @@ const claudeOf = new WeakMap<InstallEnv, Promise<Answer>>()
 function askClaude(ie: InstallEnv, cwd: string): Promise<Answer> {
   const known = claudeOf.get(ie)
   if (known) return known
-  const version = (program: string) => untilAnswered(() => ask(ie.run, [program, '--version'], cwd, why => !!why.isMissing, 15_000))
+  const version = (program: string, isOnce = false) => untilAnswered(() => ask(runClaude(ie), [program, '--version'], cwd, why => !!why.isMissing, 15_000), { isOnce })
   const found = (async (): Promise<Answer> => {
-    const named = await version('claude')
-    if (named.is === 'value') return { is: 'value', value: 'claude' }
+    // Where there is another to ask, one that says nothing does not take the time for it.
     const bundled = desktopClaude(ie.env)
+    const named = await version('claude', !!bundled)
+    if (named.is === 'value') return { is: 'value', value: 'claude' }
     const own: Answer = bundled ? await version(bundled) : { is: 'none' }
     if (own.is === 'value') return { is: 'value', value: bundled! }
     const unknown = named.is === 'unknown' ? named : own
@@ -1000,15 +1031,10 @@ export async function claudeProgram(ie: InstallEnv, cwd: string): Promise<string
 /** What `claude mcp get project-pm` says; '' where it fails though the file it keeps its servers in has one: a server of the person's is never taken for none (T-278). */
 function askMcp(ie: InstallEnv, claude: string, cwd: string): Promise<Answer> {
   return untilAnswered(async () => {
-    const said = await ask(ie.run, [claude, 'mcp', 'get', 'project-pm'], cwd, () => false, MCP_MS)
+    const said = await ask(runClaude(ie), [claude, 'mcp', 'get', 'project-pm'], cwd, () => false, MCP_MS)
     if (said.is !== 'unknown') return said
-    try {
-      const file = claudeJson(ie)
-      const { mcpServers } = settingsIn(file, await textOf(file))
-      if (isRecord(mcpServers) && isRecord(mcpServers['project-pm'])) return { is: 'value', value: '' }
-    } catch {
-      return said
-    }
+    const inFile = await mcpInFile(ie)
+    if (inFile.is !== 'none') return inFile.is === 'value' ? { is: 'value', value: '' } : said
 
     return said.code === null ? said : { is: 'none' }
   })
@@ -1071,7 +1097,12 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
       const existing = await askMcp(ie, claude, ref.path)
       if (existing.is === 'unknown') goWithout(ct('init.mcpLeft', { why: claudeSays(existing) }), claudeSays(existing))
       else if (existing.is === 'value' && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
-      else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
+      else {
+        // What is listed is what may be written over (T-291): what an earlier look of this run saw stands.
+        // Where init has put none in, one that is there by the next look came meanwhile.
+        if (!listedMcp.has(ie)) listedMcp.set(ie, existing.is === 'none' && !log.entries.some(e => e.kind === 'mcp') ? existing : await mcpNow(ie, ref.path, existing))
+        changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
+      }
     }
     changes.push({ kind: 'hooks', file: settingsFile, command, ...(await linkOf(settingsFile)) })
   }
@@ -1457,30 +1488,57 @@ const isOfFolder = (said: string) => /Scope:\s*(Local|Project)\b/i.test(said)
 /** How long Claude Code has to answer about its servers. */
 const MCP_MS = 20_000
 
-/**
- * The project-pm server of the person's own scope, with all that is set in it; null where there is none, or why it cannot be
- * told: `claude mcp get` does not say everything, so it is read where Claude Code keeps it. `isShut`: that file itself
- * cannot be read, or understood.
- */
-export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Record<string, unknown> | null } | { unread: string; isShut?: boolean }> {
+type McpEntry = Record<string, unknown>
+/** No telling what the server is, and why: `isShut` where the file Claude Code keeps it in cannot be read, or understood; `said` is what Claude Code says of one that file does not show. */
+type McpUnknown = { is: 'unknown'; why: string; isShut?: boolean; said?: string }
+/** The project-pm server of the person's own scope: what is set in it, that there is none, or that it cannot be told, which is neither (T-291). */
+export type McpNow = { is: 'value'; value: McpEntry } | { is: 'none' } | McpUnknown
+
+/** The server as the file Claude Code keeps it in has it: with all that is set in it, which `claude mcp get` does not say. */
+async function mcpInFile(ie: InstallEnv): Promise<McpNow> {
   const file = claudeJson(ie)
   try {
     const { mcpServers } = settingsIn(file, await textOf(file))
     const entry = isRecord(mcpServers) ? mcpServers['project-pm'] : undefined
-    if (isRecord(entry)) return { entry }
-  } catch (err) {
-    return { unread: err instanceof Error ? err.message : String(err), isShut: true }
-  }
-  const claude = await askClaude(ie, cwd)
-  if (claude.is === 'unknown') return { unread: claudeSays(claude) }
-  const began = Date.now()
-  const answer = claude.is === 'value' ? await askMcp(ie, claude.value, cwd) : claude
-  if (answer.is === 'unknown') return { unread: claudeSays(answer) }
-  const said = answer.is === 'value' ? answer.value : null
-  // No answer in time is not "there is none".
-  if (claude.is === 'value' && said === null && Date.now() - began >= MCP_MS - 500) return { unread: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
 
-  return said && !isOfFolder(said) ? { unread: ct('install.mcpUnseen', { file }) } : { entry: null }
+    return isRecord(entry) ? { is: 'value', value: entry } : { is: 'none' }
+  } catch (err) {
+    return { is: 'unknown', why: err instanceof Error ? err.message : String(err), isShut: true }
+  }
+}
+
+/** mcpInFile, and where that file shows none, what Claude Code says (`told`, where it has said it just now): it may keep it elsewhere. */
+export async function mcpNow(ie: InstallEnv, cwd: string, told?: Answer): Promise<McpNow> {
+  const inFile = await mcpInFile(ie)
+  if (inFile.is !== 'none') return inFile
+  const claude = await askClaude(ie, cwd)
+  if (claude.is === 'unknown') return { is: 'unknown', why: claudeSays(claude) }
+  const began = Date.now()
+  const answer = told ?? (claude.is === 'value' ? await askMcp(ie, claude.value, cwd) : claude)
+  if (answer.is === 'unknown') return { is: 'unknown', why: claudeSays(answer) }
+  // No answer in time is not "there is none".
+  if (claude.is === 'value' && answer.is === 'none' && Date.now() - began >= MCP_MS - 500) return { is: 'unknown', why: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
+
+  return answer.is === 'value' && answer.value && !isOfFolder(answer.value) ? { is: 'unknown', why: ct('install.mcpUnseen', { file: claudeJson(ie) }), said: answer.value } : { is: 'none' }
+}
+
+/** The server as it was when a run first listed that it would be replaced. */
+const listedMcp = new WeakMap<InstallEnv, McpNow>()
+
+/** Whether the server is still as it was listed. One that could not be told then was listed as that. */
+function isAsListed(listed: McpNow, now: McpNow): boolean {
+  if (listed.is === 'unknown' && listed.said === undefined) return true
+  // Whether it is connected now is no setting of it.
+  const plain = (one: McpNow) => (one.is === 'value' ? inFull(one.value) : one.is === 'unknown' ? (one.said ?? '').replace(/^\s*Status:.*$/m, '') : null)
+
+  return listed.is === now.is && isDeepStrictEqual(plain(listed), plain(now))
+}
+
+/** The server is not as this run found it or left it: what another program, or the person, set meanwhile stays (T-291). */
+class McpMeanwhileError extends Error {
+  constructor() {
+    super(ct('init.mcpMeanwhile'))
+  }
 }
 
 /** An entry in full: what Claude Code leaves out, or writes out, where nothing is set. */
@@ -1518,6 +1576,23 @@ function mcpChanges(entry: Record<string, unknown>, ie: InstallEnv, log: Install
   return mcpEdits(entry, isOfHooks ? words : command)
 }
 
+/**
+ * Whether an MCP entry is one init put in, in any version (T-291), and nothing in it was changed since: as with the git
+ * alias, one the person changed is theirs. It is what the log says of it (`command`), or the hooks (T-143), but for the
+ * version's number, which an update that could not be put back leaves another of; or a program in the core's own folder.
+ */
+function isOurMcp(entry: McpEntry, ie: InstallEnv, log: InstallLog, command: string[]): boolean {
+  const { command: program, args } = inFull(entry)
+  const words: unknown[] = [program, ...(Array.isArray(args) ? args : [])]
+  if (!words.every((word): word is string => typeof word === 'string') || mcpEdits(entry, words).length) return false
+  const plain = (text: string) => text.replace(/\d+\.\d+\.\d+/g, '#')
+  const hooks = log.entries.filter((e): e is Done & { kind: 'hooks' } => e.kind === 'hooks' && relative(e.file, join(claudeDir(ie), 'settings.json')) === '')
+  if (plain(words.join('\0')) === plain(command.join('\0'))) return true
+  if (hooks.some(e => ['', 'cmd /c '].some(by => plain(shCommand(words)) === plain(`${by}${e.command} mcp`)))) return true
+
+  return words.length === 2 && words[1] === 'mcp' && /^project-pm-\d+\.\d+\.\d+(?:\.exe)?$/i.test(basename(words[0]!)) && isInside(words[0]!, paths(ie.env).bin)
+}
+
 /** The log's entry of `kind` for this project, or for the whole computer, that `isIt` says is the one: the person agreed to that setting. */
 export const recorded = <K extends Done['kind']>(log: InstallLog, ref: ProjectRef, kind: K, isIt: (e: Done & { kind: K }) => boolean) =>
   log.entries.find((e): e is Done & { kind: K } => e.kind === kind && (!e.project || e.project === ref.key) && isIt(e as Done & { kind: K }))
@@ -1536,8 +1611,8 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
       if (!old) return null
       const now = await mcpNow(ie, ref.path)
       // Init stops at a file it cannot read, so nothing of that is copied (T-149).
-      if ('unread' in now) return { why: ct('update.askUnread', { reason: now.unread }), ...(now.isShut ? {} : { copy: MCP_SAID_COPY }) }
-      const edits = now.entry && mcpEdits(now.entry, change.command).length ? mcpChanges(now.entry, ie, log, old.command) : []
+      if (now.is === 'unknown') return { why: ct('update.askUnread', { reason: now.why }), ...(now.isShut ? {} : { copy: MCP_SAID_COPY }) }
+      const edits = now.is === 'value' && mcpEdits(now.value, change.command).length ? mcpChanges(now.value, ie, log, old.command) : []
 
       return edits.length ? { why: ct('update.askChanged', { what: edits.join(', ') }), copy: MCP_COPY } : null
     }
@@ -1587,19 +1662,25 @@ function mcpAddOf(entry: Record<string, unknown>): string[] | null {
   return ['project-pm', ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), '--', command, ...args]
 }
 
-/** Has Claude Code hold `entry` again as it was before this run, and looks whether it does: it may keep less of it. */
-async function putMcpBack(entry: Record<string, unknown>, ie: InstallEnv, cwd: string) {
-  const isBack = async () => {
-    const now = await mcpNow(ie, cwd)
+/** Has Claude Code take the server out. Throws where it gives no answer and the server is there still; else what it was asked may well be done. */
+async function takeMcpOut(ie: InstallEnv, claude: string, cwd: string) {
+  const removed = await ask(runClaude(ie), [claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], cwd, () => false, MCP_MS)
+  if (removed.is === 'unknown' && removed.code === null && (await mcpInFile(ie)).is === 'value') throw new NoAnswerError(claudeSays(removed))
+}
 
-    return 'entry' in now && !!now.entry && isDeepStrictEqual(inFull(now.entry), inFull(entry))
-  }
-  if (await isBack()) return
+/** Has Claude Code hold `entry` again as it was before this run, which put in one for `wrote`, and looks whether it does: it may keep less of it. */
+async function putMcpBack(entry: McpEntry, ie: InstallEnv, cwd: string, wrote: string[]) {
+  const now = await mcpInFile(ie)
+  const isBack = (one: McpNow) => one.is === 'value' && isDeepStrictEqual(inFull(one.value), inFull(entry))
+  if (isBack(now)) return
+  if (now.is === 'unknown') throw new Error(now.why)
+  if (now.is === 'value' && mcpEdits(now.value, wrote).length) throw new McpMeanwhileError()
   const claude = (await claudeProgram(ie, cwd)) ?? 'claude'
   const add = mcpAddOf(entry)
-  await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], cwd, 20_000)
-  await ie.run([claude, 'mcp', ...(add ? ['add', '--scope', 'user', ...add] : ['add-json', '--scope', 'user', 'project-pm', JSON.stringify(entry)])], cwd, 20_000)
-  if (!(await isBack())) throw new Error(ct('init.mcpNotBack'))
+  if (now.is === 'value') await takeMcpOut(ie, claude, cwd)
+  const added = await ask(runClaude(ie), [claude, 'mcp', ...(add ? ['add', '--scope', 'user', ...add] : ['add-json', '--scope', 'user', 'project-pm', JSON.stringify(entry)])], cwd, () => false, MCP_MS)
+  if (isBack(await mcpInFile(ie))) return
+  throw added.is === 'unknown' && added.code === null ? new NoAnswerError(claudeSays(added)) : new Error(ct('init.mcpNotBack'))
 }
 
 /** The names of copies in the core's own backups folder: of the MCP entry, of what Claude Code says of one its file does not show, and of the git alias. */
@@ -1663,24 +1744,25 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     }
     case 'mcp': {
       const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
-      const before = await askMcp(ie, claude, ref.path)
-      if (before.is === 'unknown') throw new NoAnswerError(claudeSays(before))
-      if (before.is === 'value') {
+      const told = await askMcp(ie, claude, ref.path)
+      const now = await mcpNow(ie, ref.path, told)
+      if (now.is === 'unknown' && now.said === undefined) throw now.isShut ? new Error(now.why) : new NoAnswerError(now.why)
+      if (!trace.isBack) {
+        // Looked at again just before it is written (T-291). Said once: what is listed next is what is there then.
+        const listed = listedMcp.get(ie)
+        listedMcp.delete(ie)
+        if (listed && !isAsListed(listed, now)) throw new McpMeanwhileError()
         // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). Of one its file does
         // not show, that is what Claude Code says of it; where the file cannot be read, it is left alone (T-149).
-        const was = trace.isBack ? null : await mcpNow(ie, ref.path)
-        if (was && 'unread' in was) {
-          if (was.isShut) throw new Error(was.unread)
-          trace.mcpSaid = await keepText(MCP_SAID_COPY, before.value, ie)
-        } else if (was?.entry && mcpEdits(was.entry, change.command).length) await keepMcp(was.entry, ie)
-        trace.isMcpBegun = true
-        await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
+        if (now.is === 'unknown') trace.mcpSaid = await keepText(MCP_SAID_COPY, now.said!, ie)
+        else if (now.is === 'value' && mcpEdits(now.value, change.command).length) await keepMcp(now.value, ie)
       }
       trace.isMcpBegun = true
-      const added = await ie.run([claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, 20_000)
+      if (now.is !== 'none') await takeMcpOut(ie, claude, ref.path)
+      const added = await ask(runClaude(ie), [claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, () => false, MCP_MS)
       // Done, and only its answer not read: it is there, as written.
-      const now = added === null ? await mcpNow(ie, ref.path) : null
-      if (now && !('entry' in now && now.entry && !mcpEdits(now.entry, change.command).length)) throw new Error(ct('init.mcpFailed'))
+      const put = added.is === 'value' ? null : await mcpInFile(ie)
+      if (put && !(put.is === 'value' && !mcpEdits(put.value, change.command).length)) throw added.is === 'unknown' && added.code === null ? new NoAnswerError(claudeSays(added)) : new Error(ct('init.mcpFailed'))
 
       return { ...change, at, existed: false }
     }
@@ -1819,8 +1901,8 @@ async function undoWhole(done: Done & { kind: 'whole' }): Promise<string | void>
   return ct('uninstall.addedKept', { file: done.file })
 }
 
-/** Undoes one change; a file nobody changed since init is left exactly as it was before init. */
-export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
+/** Undoes one change; a file nobody changed since init is left exactly as it was before init. `log`: what else init recorded, which may tell of an older server of its own. */
+export async function undo(done: Done, ie: InstallEnv, log: InstallLog | null = null): Promise<string | void> {
   switch (done.kind) {
     case 'copy': {
       // Windows will not delete a program while it runs: this very one, when uninstall runs from the copy, or one that
@@ -1843,14 +1925,18 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       return
     }
     case 'mcp': {
-      const claude = await claudeProgram(ie, ie.home)
-      const remove = ['claude', 'mcp', 'remove', '--scope', 'user', 'project-pm']
-      if ((await ie.run([claude ?? 'claude', ...remove.slice(1)], ie.home, 20_000)) !== null) return
-      // Not removed: no harm where it is not there any more, or only as a setting of one folder, which is not init's
-      // (T-126). No answer in time does not say so (T-125).
-      const now = claude ? await mcpNow(ie, ie.home) : null
-      if (now && 'entry' in now && !now.entry) return
-      throw new ByHandError(ct('uninstall.mcpLeft', { command: remove.join(' ') }))
+      const command = 'claude mcp remove --scope user project-pm'
+      const now = await mcpNow(ie, ie.home)
+      // Not there any more, or only as a setting of one folder, which is not init's (T-126).
+      if (now.is === 'none') return
+      // Whose it is cannot be told: it stays, and so does its record, for the next try (T-291).
+      if (now.is === 'unknown') throw new ByHandError(`${ct('uninstall.mcpUnread', { reason: now.why })}${ct('uninstall.mcpLeft', { command })}`)
+      if (!isOurMcp(now.value, ie, log ?? { version: VERSION, entries: [] }, done.command)) return ct('uninstall.mcpTheirs', { command })
+      const claude = (await claudeProgram(ie, ie.home)) ?? 'claude'
+      const removed = await runClaude(ie)([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ie.home, MCP_MS)
+      if (removed === null && (await mcpInFile(ie)).is !== 'none') throw new ByHandError(ct('uninstall.mcpLeft', { command }))
+
+      return
     }
     case 'text':
     case 'whole':
@@ -2057,27 +2143,38 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       const was = await mcpNow(ie, ref.path)
       /** One this run never began to replace is as it was (T-149). */
       const ifBegun = (back: () => Promise<unknown>) => async () => (trace.isMcpBegun ? back() : undefined)
-      if ('unread' in was) {
+      /** What is there by now is this run's, or nothing: another's is not taken back (T-291). */
+      const isOthers = async () => {
+        const now = await mcpInFile(ie)
+
+        return now.is === 'value' && mcpEdits(now.value, change.command).length > 0
+      }
+      if (was.is === 'unknown') {
         // What it held is not known: it starts the older program again, and that is not said to be all of it.
         const old = log.entries.find((e): e is Done & { kind: 'mcp' } => e.kind === 'mcp')
         let isSet = false
         const back = async () => {
+          if (await isOthers()) throw new McpMeanwhileError()
           if (old) {
             await apply({ kind: 'mcp', command: old.command }, ie, ref, { isBack: true })
             isSet = true
           } else await undo({ ...change, at: ie.now }, ie)
-          throw new Error(was.unread)
+          throw new Error(was.why)
         }
 
         const how = async () => `${old ? ct(isSet ? 'init.howMcpUnread' : 'init.howMcpUnset', { command: shCommand(old.command) }) : ''}${trace.mcpSaid ? ct('init.howMcpSaid', { copy: trace.mcpSaid }) : ''}`
 
         return { what, back: ifBegun(back), how }
       }
-      const { entry } = was
-      if (entry) return { what, back: ifBegun(() => putMcpBack(entry, ie, ref.path)), how: () => howToPutMcpBack(entry, ie, [...log.entries.flatMap(e => (e.kind === 'mcp' ? [e.command] : [])), change.command]) }
+      if (was.is === 'value') return { what, back: ifBegun(() => putMcpBack(was.value, ie, ref.path, change.command)), how: () => howToPutMcpBack(was.value, ie, [...log.entries.flatMap(e => (e.kind === 'mcp' ? [e.command] : [])), change.command]) }
 
       // What it throws says what to run.
-      return { what, back: ifBegun(() => undo({ ...change, at: ie.now }, ie)), how: async () => '' }
+      const back = async () => {
+        if (await isOthers()) throw new McpMeanwhileError()
+        if ((await mcpInFile(ie)).is !== 'none') await undo({ ...change, at: ie.now }, ie)
+      }
+
+      return { what, back: ifBegun(back), how: async () => '' }
     }
     case 'alias': {
       const was = await aliasOf(change.repo, ie.run)
@@ -2249,7 +2346,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
           // v1.0's AGENTS.md section: undone as uninstall would, and no longer in the log.
           const old = retiredOf(log, ref).find(e => e.file === change.file)
           if (old)
-            await undo(old, ie).catch(err => {
+            await undo(old, ie, log).catch(err => {
               // Its text cannot be told from the rest: no reason to stop, now or at every update (T-126).
               if (!(err instanceof ByHandError)) throw err
               notes.push(err.message)
@@ -2293,13 +2390,13 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     await writeLog(ie.env, log)
     // Claude Code must now list the server (no model, no cost).
     if (applied.some(d => d.kind === 'mcp')) {
-      const listed = await ask(ie.run, [(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, () => false, 60_000)
+      const listed = await ask(runClaude(ie), [(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, () => false, 60_000)
       // No answer is not that the server is not in the list: then the file Claude Code keeps it in tells (T-278).
       const now = listed.is === 'unknown' ? await mcpNow(ie, ref.path) : null
-      if (now ? !('entry' in now && now.entry) : !(listed.is === 'value' && listed.value.includes('project-pm'))) {
+      if (now ? now.is !== 'value' : !(listed.is === 'value' && listed.value.includes('project-pm'))) {
         const entry = log.entries.find(e => e.kind === 'mcp')
         // One that cannot be taken out stays in the log, for uninstall (T-126).
-        const left = entry ? await undo(entry, ie).then(() => null, (err: Error) => err.message) : null
+        const left = entry ? await undo(entry, ie, log).then(note => (note && notes.push(note), null), (err: Error) => err.message) : null
         if (left === null) log.entries = log.entries.filter(e => e.kind !== 'mcp')
         await writeLog(ie.env, log)
         failed.push(left === null ? ct('init.mcpNotListed') : ct('init.mcpNotOut', { reason: left }))
@@ -2313,6 +2410,8 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     failed.push(err instanceof Error ? err.message : String(err))
   }
   if (failed.length && isReinstall) {
+    // It has time of its own, also where Claude Code took all there was on the way there (T-291).
+    silenceIn(ie).isWayBack = true
     // Each change back as it was before this run, the last first, and the log as it was.
     const { installLog } = paths(ie.env)
     const record: WayBack = { what: installLog, back: () => writeLog(ie.env, before), how: () => howToPutBack(ie, installLog, `${JSON.stringify(before, null, 2)}\n`) }
@@ -2622,7 +2721,7 @@ export async function uninstall(ref: ProjectRef | null, ie: InstallEnv, options:
   const notes: string[] = [...stays]
   for (const entry of order) {
     try {
-      const note = await undo(entry, ie)
+      const note = await undo(entry, ie, log)
       if (note) notes.push(note)
     } catch (err) {
       failed.add(entry)
