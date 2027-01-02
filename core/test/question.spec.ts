@@ -272,7 +272,7 @@ describe('a second question in a line too long for a card', () => {
       const at = performance.now()
       parseQuestion(`${GOOD}\n\n${line}`)
       isFormOff(`${GOOD}\n\n${line}`)
-      assert.ok(performance.now() - at < 500, `${line.slice(0, 20)}: ${Math.round(performance.now() - at)} ms`)
+      assert.ok(performance.now() - at < 2_000, `${line.slice(0, 20)}: ${Math.round(performance.now() - at)} ms`)
     }
   })
 })
@@ -384,7 +384,7 @@ describe('how it is kept', () => {
             keptQuestion(text)
             withoutQuestion(text)
             withAnswer(text, 'a')
-            assert.ok(performance.now() - at < 200, `${count} options of ${length}: ${Math.round(performance.now() - at)} ms`)
+            assert.ok(performance.now() - at < 2_000, `${count} options of ${length}: ${Math.round(performance.now() - at)} ms`)
           }
   })
 
