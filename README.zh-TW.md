@@ -91,6 +91,7 @@ claude plugin install project-pm --marketplace AudiChang-hub/claude-project-pm
 | 即時追蹤 Session | ✅ | ◐ | — |
 | Agent 派工 | ✅ | ◐ | ◐ |
 | 用量與耗能、省電模式⁶ | ✅ | — | — |
+| Agent 等待時，不用為讀過的內容重新付費 | ✅ | — | — |
 | 開發準則 | ✅ | ✅ | — |
 | CI 範本⁴ | ✅ | ✅ | — |
 
