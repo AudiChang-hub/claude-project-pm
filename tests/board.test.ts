@@ -544,15 +544,15 @@ for (const lang of LANGS)
         ? [/no hurry.+finished/is, /quit Claude completely/i, /closing the window is not enough/i, /Windows.+system tray.+bottom right/s, /Mac.+menu/s, /open (Claude|it) again.+same chat/is, /still there/]
         : [/不用急.+做完/s, /完全結束 Claude/, /只關視窗不算/, /Windows.+右下角系統匣/s, /Mac.+選單/s, /再打開.+同一個對話/s, /紀錄都還在/]
     const words = MESSAGES[lang]
-    for (const key of ['setup.done', 'setup.upgraded', 'auto.upgraded', 'version.after'] as const) {
+    for (const key of ['setup.done', 'version.after'] as const) {
       for (const step of [soon, quit, closing, tray, menu, again, kept]) expect(words[key]).toMatch(step!)
       // In their order, each on a line of its own.
       expect(words[key].split('\n').filter(line => /^\d\. /.test(line)).map(line => line[0])).toEqual(['1', '2'])
     }
-    // A toast is one sentence or two: the same steps, without where each system has its button.
-    for (const key of ['auto.toastDone', 'auto.toastDoneNotes'] as const) for (const step of [soon, quit, closing, again, kept]) expect(words[key]).toMatch(step!)
+    // An update that is done asks for nothing, on its card or in its toast (T-285).
+    for (const key of ['setup.upgradedText', 'auto.toastDone', 'auto.toastDoneNotes'] as const) for (const step of [quit, closing, again]) expect(words[key]).not.toMatch(step!)
     // What sounded as if closing a window or a new session would do is gone, and so is the place setup had before.
-    for (const key of ['setup.done', 'setup.upgraded', 'auto.upgraded', 'auto.toastDone', 'auto.toastDoneNotes', 'version.after', 'setup.first', 'pane.webHelp', 'auto.toastFailed', 'auto.toastAsk'] as const)
+    for (const key of ['setup.done', 'setup.upgraded', 'setup.upgradedText', 'auto.toastDone', 'auto.toastDoneNotes', 'version.after', 'setup.first', 'pane.webHelp', 'auto.toastFailed', 'auto.toastAsk'] as const)
       expect(words[key]).not.toMatch(/reload-plugins|重新開啟才會|新的 Session|new session|reopen them|面板上方|top of (the|this) pane/i)
   })
 

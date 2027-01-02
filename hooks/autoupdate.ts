@@ -25,7 +25,7 @@ import { isOlderVersion } from './coreversion'
 import { t } from './messages'
 import { isTrack } from './projectfile'
 import { GONE_MS, parseSessions, projectKey } from './sessions'
-import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isStillChecked, isWithin, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, unreadHow, whyNotRun, withoutAsks } from './setup'
+import { INSTALL_MS, NO_SETUP, answerOf, appliedKey, busyPhases, changeCard, coreVersionNow, downloadFolder, forgetAuto, forgetUnsaved, isApplied, isPressFailure, isProjectSetUp, isSeen, isStillChecked, isWithin, keepOnCard, leftOf, markApplied, markWasSetUp, modVersion, notesOf, placesOf, programOf, endNotReady, isAwaited, isHeldBack, notReadyOf, showNotReady, spaceNotReady, readInstallLog, recordKey, recordOf, restOf, runCore, texts, unreadHow, whyNotRun, withoutAsks } from './setup'
 import type { Places } from './setup'
 import { isSavedOn, saveOption, savedSwitch } from './options'
 import type { SavedSwitch } from './options'
@@ -359,7 +359,9 @@ async function settle($: EngineInterface, project: string, from: string, to: str
   await show($, null)
   // One that says so already, by a press, stays; what the core had to say goes on it too.
   const isSaid = (s: Setup) => s.phase === 'done' && s.project === project && s.upgrade?.to === to
-  await changeCard($, s => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes: notesOf(notes, s.notes) } : s) : { phase: 'done', project, changes: [], notes, error: null, failed: [], upgrade: { from, to }, ...(isAuto ? { isAuto } : {}) }))
+  // Answered with 知道了 already (T-285): only something new the core has to say brings a card.
+  const isOld = !notes.length && (await isSeen($, project, to))
+  await changeCard($, s => (busyPhases.has(s.phase) ? s : isSaid(s) ? (notes.length ? { ...s, notes: notesOf(notes, s.notes) } : s) : isOld ? { phase: 'set', project, changes: [], notes: [], error: null, failed: [], version: to } : { phase: 'done', project, changes: [], notes, error: null, failed: [], upgrade: { from, to }, ...(isAuto ? { isAuto } : {}) }))
 }
 
 /**

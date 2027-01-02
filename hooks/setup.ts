@@ -52,6 +52,23 @@ export async function isApplied($: EngineInterface, project: string, to: string)
   return applied?.to === to
 }
 
+/** The last version whose 已更新 card the person answered with 知道了 (T-285): no card says it again, in any window or after a restart. */
+export const seenKey = (project: string) => `seenUpdate:${project}`
+
+export async function isSeen($: EngineInterface, project: string, version: string): Promise<boolean> {
+  return (await $.store.get(seenKey(project)).catch(() => null)) === version
+}
+
+/**
+ * 知道了 on the card of an update that is done. The card is put away with what it said, so not by changeCard, which would
+ * hand its notes to the next one.
+ */
+export async function seeUpdate($: EngineInterface, project: string) {
+  const { upgrade } = await read($, setup)
+  if (upgrade) await $.store.set(seenKey(project), upgrade.to).catch(() => undefined)
+  await update($, setup, (s): Setup => (s.phase === 'done' && s.project === project && !s.needsRestart ? { ...NO_SETUP, phase: 'set', project, ...(s.upgrade ? { version: s.upgrade.to } : {}) } : s))
+}
+
 /**
  * Kept once a project is seen set up (T-167): when it is not any more, its setup was removed, and nothing is got ready for
  * it before the person asks for that.
@@ -80,7 +97,7 @@ export async function recordOf($: EngineInterface, project: string): Promise<Aut
 export async function forgetAuto($: EngineInterface, project: string) {
   const held = await read($, auto)
   await keepOnCard($, project, notesOf(leftOf(await recordOf($, project)), leftOf(held?.project === project ? held : null)))
-  for (const key of [recordKey(project), appliedKey(project)]) await $.store.delete(key).catch(() => undefined)
+  for (const key of [recordKey(project), appliedKey(project), seenKey(project)]) await $.store.delete(key).catch(() => undefined)
   await update($, auto, () => null)
 }
 
@@ -1211,7 +1228,9 @@ export async function checkSetup($: EngineInterface, projectPath: string, projec
         return
       }
       const isDone = card.project === projectKey && (left?.phase === 'applying' || !!leftOfCard(card).length)
-      await changeCard($, () => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && card.upgrade ? { upgrade: card.upgrade } : {}) }))
+      // A first setup that was cut off as it was applied, and worked (T-285).
+      const needsRestart = isDone && !card.upgrade && (left?.phase === 'applying' || !!card.needsRestart)
+      await changeCard($, () => ({ phase: isDone ? 'done' : 'set', project: projectKey, changes: [], notes: [], error: null, failed: [], ...(from ? { version: from } : {}), ...(isDone && card.upgrade ? { upgrade: card.upgrade } : {}), ...(needsRestart ? { needsRestart } : {}) }))
 
       return
     }
@@ -1386,7 +1405,7 @@ async function applySteps($: EngineInterface, projectPath: string, projectKey: s
     news = texts(second.out.notes)
   }
   // As the automatic update does (T-137). What a first setup's card said before the press is not said again: only what came up since (T-151).
-  const finish = () => mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: news.filter(note => isNews(note) && (!!s.upgrade || !s.notes.includes(note))), error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : {}) }))
+  const finish = () => mine(s => ({ phase: 'done', project: projectKey, changes: [], notes: news.filter(note => isNews(note) && (!!s.upgrade || !s.notes.includes(note))), error: null, failed: [], ...(s.upgrade ? { upgrade: s.upgrade } : { needsRestart: true }) }))
   at.finish = finish
   await markWasSetUp($, projectKey)
   if ((await read($, setup)).upgrade) await markApplied($, projectKey, places.version)
