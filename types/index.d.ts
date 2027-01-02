@@ -72,6 +72,8 @@ export type Track = {
    * Whether it still runs is not said here: a process that was closed leaves it behind (hooks/turns.ts, T-286).
    */
   turnStartedAt?: number
+  /** The PM asked with a form no card can show (T-256): it is told with its next turn, once. */
+  isFormOff?: boolean
   /** When the task list last changed, ms. */
   planAt: number
   /**

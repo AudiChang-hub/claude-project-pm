@@ -47,7 +47,7 @@ export const track = (id: string, extra: object) => ({
 export type Files = Map<string, string>
 export type Pane = { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }
 /** What the mod asked of the disk and the app: files read and written, the app's tools called; `isAppAway` while a resumed session has no app tools yet. */
-export type Counts = { reads: number; calls: string[]; writes?: string[]; isAppAway?: boolean; env?: Record<string, string>; core?: (tool: string, args: Record<string, unknown>) => { text: string; isError: boolean }; sessions?: typeof SESSIONS; read?: (e: { path: string; as?: string; offset?: number; length?: number }) => unknown }
+export type Counts = { reads: number; calls: string[]; writes?: string[]; isAppAway?: boolean; isSelfListed?: boolean; env?: Record<string, string>; core?: (tool: string, args: Record<string, unknown>) => { text: string; isError: boolean }; sessions?: typeof SESSIONS; read?: (e: { path: string; as?: string; offset?: number; length?: number }) => unknown }
 
 /** The test host spells paths its own way: compare them by what follows the data folder. */
 // On Linux a Windows path is not absolute, so the host puts the working folder before it: the drive starts the path.
@@ -56,9 +56,13 @@ export const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*\/\.c
 /** What a host command answers: null for a command that is not there (no gh, no repository). */
 export type Host = (argv: readonly string[], cwd: string | undefined) => { exitCode: number; stdout: string } | null
 
-/** The desktop app, the disk and the host's commands, from memory: `self` is this session's id. */
+/**
+ * The desktop app, the disk and the host's commands, from memory: `self` is this session's id. Its list of sessions never
+ * holds the one that asks for it, as the app's does not: whatever a test lists, `self` is left out. Only
+ * tests of what still looks for its own chat there, which T-298 is to mend, ask for it (`isSelfListed`); no other may.
+ */
 export function world(on: On, self: string, files: Files, archived: string[] = [], host: Host = () => null, tools: string[] = [], panes: Pane[] = [], counts: Counts = { reads: 0, calls: [] }) {
-  let list = [...(counts.sessions ?? SESSIONS)]
+  let list = (counts.sessions ?? SESSIONS).filter(one => counts.isSelfListed || one.sessionId !== self)
   on('process.run', ($, e) => {
     const out = host(e.argv, e.init?.cwd)
     if (!out) throw new Error(`${e.argv[0]}: command not found`)
@@ -303,7 +307,7 @@ export const PANE_PROPS = { title: 'PM', isFocused: false, bodyColumns: 44, plac
 
 // ── T-48 (M8): context and quota, managed without the person ──
 
-/** The listed sessions with the PM's own among them, as the desktop app lists it. */
+/** The sessions with the PM's own among them, as another chat of the project is told of them. */
 export const WITH_PM = [...SESSIONS, { sessionId: 'local_pm', title: 'Acme 商店後台 · PM', cwd: PROJECT, isArchived: false, isRunning: true, lastActivityAt: '2026-10-17T11:59:30.000Z' }]
 export const M8_COMPOSE = { model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'] as const, tools: [], outputStyle: null, traits: [] }
 export const HOUR = 3_600_000

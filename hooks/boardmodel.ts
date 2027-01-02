@@ -103,6 +103,12 @@ export function paneModel(d: PaneInputs, view: Scope) {
   /** A status as the pane reads it: a usage limit with when it resets. */
   const labelOf = (one: Session, status: Status) => statusText(status, status === 'limit' ? limitOf(one, all[one.id], words[one.id]) : null, 'label')
   const caveatOfOne = (one: Session) => (settled(one.id) === undefined ? caveatOf(all[one.id], push[one.id]) : null)
+  /**
+   * This very chat, from its own record: the app's list never holds the chat that asks for it, so nothing about it may be
+   * looked for there. Null before it has a record.
+   */
+  const mine = self?.id ? all[self.id] : undefined
+  const ownChat: Session | null = self?.id && mine ? { id: self.id, title: self.title, cwd: self.projectPath, isRunning: d.isInTurn(self.id), lastActivityAt: new Date(Math.max(mine.turnAt || 0, mine.turnStartedAt ?? 0)).toISOString(), isPinned: false, hasOpenPr: false } : null
   const groups = groupProjects(state.list)
   const isAll = view === 'all' || !self || self.isScratch
   const shown: Project[] = isAll
@@ -127,7 +133,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
   const itemsDone = items.filter(i => i.status === 'done').length
   // An owner is found however its id was spaced or cased (items written before ids were trimmed).
   const agentOwner = (id: string | null) => (isAgentId(id) ? myAgents.find(a => isSameId(`agent:${a.id}`, id)) : undefined)
-  const sessionOwner = (id: string | null) => (id && !isAgentId(id) ? state.list.find(s => isSameId(s.id, id)) : undefined)
+  const sessionOwner = (id: string | null) => (id && !isAgentId(id) ? (ownChat && isSameId(ownChat.id, id) ? ownChat : state.list.find(s => isSameId(s.id, id))) : undefined)
   /**
    * An item's QA: its verdict, or awaiting once its owner has delivered (a session ended, to release or on CI, or no
    * longer listed; an agent done or to verify, or no longer recorded, in the PM's own project, where its agents are, unless it is held, T-122).
@@ -262,6 +268,6 @@ export function paneModel(d: PaneInputs, view: Scope) {
   const progressOfItem = (item: LedgerItem, project: Project): Progress =>
     cosmosInput.items.find(one => one.uid === `${project.key}:${item.id}`)?.progress ?? { percent: 0, step: 'unassigned' }
 
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem, hands }
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ownChat, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem, hands }
 }
 export type PaneModel = ReturnType<typeof paneModel>

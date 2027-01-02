@@ -10,7 +10,7 @@ import { BAND_PROPS, DIR, NOW, PANE_PROPS, PROJECT, PROJECT_FILE, START, test as
 import type { Files, Mounted, Pane } from './pm.shared'
 
 // T-256: a question on a card, answered with one press. Synthetic Acme data only.
-const DATES = 'QUESTION: How should the old dates be read?\n- Day first :: 03/04 becomes 3 April (recommended)\n- Month first :: 03/04 becomes 4 March'
+const DATES = 'QUESTION: How should the old dates be read?\n- Day first :: 03/04 becomes 3 April (recommended)\n- Month first :: 03/04 becomes 4 March\nRISK: none'
 const CLEAR = 'QUESTION: Delete all the old rows?\n- Yes :: as agreed (recommended)\n- No :: nothing changes'
 const asking = (id: string, block: string, item = 11) => agent(id, `T-${item} old dates`, item, { state: 'decide', endedAt: 5, result: keptReply(`[waiting_user] dates\n${block}`, 'decide') })
 /** A board whose agents wait, and what its PM's chat was sent; `answer` says how a submit ends. */
@@ -32,7 +32,7 @@ for (const lang of ['zh-TW', 'en'] as const)
     const { p, sent } = world([asking('a1', DATES)], never)
     const pane = await p.pane()
     for (const words of ['How should the old dates be read?', '03/04 becomes 3 April', '03/04 becomes 4 March', t('ask.recommended')]) expect(pane.words('ask:agent:a1')).toContain(words)
-    expect(pane.words('ask:agent:a1')).not.toMatch(/waiting_user|QUESTION|::/)
+    expect(pane.words('ask:agent:a1')).not.toMatch(/waiting_user|QUESTION|RISK|::/)
     void pane.press('choose:a1:1')
     void pane.press('choose:a1:1')
     void pane.press('choose:a1:0')
@@ -66,6 +66,42 @@ test('one that deletes goes into the message box only, whichever option is press
     expect(p.w.fills[0]).toContain('Delete all the old rows?')
     expect((await p.pane()).has('choose:a1:0')).toBe(true)
   }
+})
+
+/** What one press does of a question nobody may call harmless: in the box, with words that say so; `sent` for one that is. */
+const PRESSES: [string, string, 'sent' | 'box'][] = [
+  ['said to be harmless', 'QUESTION: Which color?\n- Blue :: as the logo\n- Green :: as the shop\nRISK: none', 'sent'],
+  ['said so in Chinese', '問題：按鈕用哪個顏色？\n- 藍色 :: 和標誌一樣\n- 綠色 :: 和店面一樣\n風險：無', 'sent'],
+  ['nothing said', 'QUESTION: Which color?\n- Blue :: as the logo\n- Green :: as the shop', 'box'],
+  ['another word', 'QUESTION: Which color?\n- Blue :: as the logo\n- Green :: as the shop\nRISK: low', 'box'],
+  ['called harmless, and deletes', 'QUESTION: Get rid of the old customer rows?\n- Yes :: done today\n- No :: as it is\nRISK: none', 'box'],
+  ['called harmless, and goes public', '問題：要把專案開源嗎？\n- 好 :: 今天就做\n- 先不要 :: 照舊\nRISK: none', 'box'],
+  ['called harmless, and costs', '問題：花 20 美金可以嗎？\n- 可以 :: 今天就做\n- 先不要 :: 照舊\nRISK: none', 'box'],
+]
+for (const [name, block, where] of PRESSES)
+  test(`one press of a question ${name}: ${where} (T-256)`, async () => {
+    setLang('en')
+    const { p, sent } = world([asking('a1', block)])
+    const pane = await p.pane()
+    expect(pane.words('ask:agent:a1').includes(t('ask.careful'))).toBe(where === 'box')
+    await pane.press('choose:a1:0')
+    expect([sent.length, p.w.fills.length]).toEqual(where === 'sent' ? [1, 0] : [0, 1])
+  })
+
+test('a careful question holds the last choice only, and never what the person wrote (T-256)', async () => {
+  setLang('en')
+  const count = (text: string, what: string) => text.split(what).length - 1
+  const { p } = world([asking('a1', CLEAR), asking('a2', CLEAR, 12)])
+  p.w.box = 'My own words. '
+  for (const i of [0, 1, 0, 1]) await (await p.pane()).press(`choose:a1:${i}`)
+  expect([count(p.w.box, 'My own words.'), count(p.w.box, 'I choose: Yes'), count(p.w.box, 'I choose: No')]).toEqual([1, 0, 1])
+  // Another card's stands beside it.
+  await (await p.pane()).press('choose:a2:0')
+  expect([count(p.w.box, 'I choose: Yes'), count(p.w.box, 'I choose: No')]).toEqual([1, 1])
+  // Changed by the person: theirs, and left alone.
+  p.w.box = p.w.box.replace('I choose: No', 'I choose: No, but keep June')
+  await (await p.pane()).press('choose:a1:0')
+  expect(p.w.box).toContain('I choose: No, but keep June')
 })
 
 test('with two cards the answer is of the right one, and the other stays (T-256)', async () => {
@@ -117,7 +153,8 @@ test('the PM’s own question is a card while it works too, and words in braces 
   expect(pressText(open, '{who} first')).toContain(`${t('ask.pressedOption')}{who} first\n`)
   // The same card in the turns after, one under way among them: a board drawn before them still counts.
   for (const later of [{ turnStartedAt: 6 }, { turnAt: 9 }]) expect(openOfPm({ ...(track as object), ...later } as never)).toEqual(open)
-  for (const lang of ['zh-TW', 'en'] as const) expect(MESSAGES[lang]['agent.briefReply']).toContain('QUESTION:')
+  // The form, and when the line may be written that lets one press send: for agents and for the PM itself.
+  for (const lang of ['zh-TW', 'en'] as const) for (const key of ['agent.briefReply', 'role.text'] as const) for (const part of ['QUESTION: ', '- ', ' :: ', 'RISK: none']) expect(MESSAGES[lang][key]).toContain(part)
 })
 
 // ── In the real engine (T-256): the PM's own question over the turns of its chat ──
@@ -133,13 +170,15 @@ function chat($: any, on: any, files: Files = new Map(), lang: 'zh-TW' | 'en' = 
   if (!files.size) files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [], nextId: 1 }))
   const clock = mock.clock(on, { now: NOW })
   const panes: Pane[] = []
-  const sessions = [{ sessionId: 'local_pm', title: 'Acme PM', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW).toISOString() }]
+  const sessions = [{ sessionId: 'local_other', title: 'Acme shop', cwd: PROJECT, isArchived: false, isRunning: false, lastActivityAt: new Date(NOW).toISOString() }]
   app(on, 'local_pm', files, [], () => null, [], panes, { reads: 0, calls: [], sessions })
   const sent: string[] = []
+  const told: string[] = []
   const toasts: string[] = []
   const gate = { wait: null as Promise<void> | null, drop: false }
-  on('prompt.submit', async (_$: unknown, e: { text: string }) => {
+  on('prompt.submit', async (_$: unknown, e: { text: string; context?: string[] }) => {
     sent.push(e.text)
+    told.push((e.context ?? []).join('\n'))
     await gate.wait
 
     return gate.drop ? { drop: 'no' } : { text: e.text }
@@ -164,12 +203,14 @@ function chat($: any, on: any, files: Files = new Map(), lang: 'zh-TW' | 'en' = 
   const press = (key: string) => pane(ui => ui.press({ key }))
   const track = () => JSON.parse(files.get(`${DIR}/sessions/local_pm.json`)!) as { lastAnswer: string }
 
-  return { files, clock, panes, sent, toasts, gate, begin, end, says, card, press, pane, track, start: async () => (await $.session.start(START), await clock.advance(2_000)), turn: async (answer: string) => (await begin(), await end(answer)) }
+  const ledger = (args: object) => $.tool.call({ tool: 'mcp__project-pm__ledger', ...args } as never) as Promise<{ result?: unknown; deny?: string }>
+
+  return { files, clock, panes, sent, told, ledger, toasts, gate, begin, end, says, card, press, pane, track, start: async () => (await $.session.start(START), await clock.advance(2_000)), turn: async (answer: string) => (await begin(), await end(answer)) }
 }
 const EN = { options: { language: 'en' } } as const
 const pressed = (sent: string[]) => sent.filter(one => one.startsWith('I chose an option on a card'))
 
-/** Each way a turn begins: whether the person wrote it, which alone ends the PM's question. */
+/** Each way a turn begins: whether the person wrote it. It ends no question (they may write of something else), and the PM is told that its question is open. */
 const WAYS: [string, string, object, boolean][] = [
   ['typed', 'Use month first.', { origin: { kind: 'composer' } }, true],
   ['typed over a running turn', 'Use month first.', { origin: { kind: 'composer' }, turnId: 't1' }, true],
@@ -194,24 +235,80 @@ const WAYS: [string, string, object, boolean][] = [
   ['a command', '/compact', { origin: { kind: 'composer' }, command: { name: 'compact', args: '' } }, false],
 ]
 for (const [name, text, more, isPersons] of WAYS)
-  engineTest(`the PM's question stays over every turn but one the person wrote: ${name} (T-256)`, EN, async ($, on) => {
+  engineTest(`the PM's question stays over every turn, and the PM is told of it where the person wrote: ${name} (T-256)`, EN, async ($, on) => {
     const w = chat($, on)
     await w.start()
     await w.turn(PM_ASKS)
     expect(await w.card()).toBe('open')
     await w.says(text, more)
+    if (isPersons) expect(w.told.at(-1)).toContain(t('ask.ownLine', { text: 'How should the old dates be read?' }))
     await w.begin()
-    expect(await w.card()).toBe(isPersons ? 'none' : 'open')
+    expect(await w.card()).toBe('open')
     await w.end('Merged T-12.')
-    expect(await w.card()).toBe(isPersons ? 'none' : 'open')
+    expect(await w.card()).toBe('open')
   })
 
-engineTest('a message of the person that did not get in ends no question (T-256)', EN, async ($, on) => {
+const PM_CLEARS = `Two are done.\n\n${CLEAR}`
+engineTest('only the PM’s word ends its question, and it is reminded until then (T-256)', EN, async ($, on) => {
   const w = chat($, on)
+  const isTold = () => w.told.at(-1)!.includes('agent_done')
   await w.start()
+  await w.says('Hello.')
+  expect(isTold()).toBe(false)
   await w.turn(PM_ASKS)
+  for (const text of ['What is the battery at?', 'Use month first.']) {
+    await w.says(text)
+    expect(isTold()).toBe(true)
+    await w.turn('Fine.')
+    expect(await w.card()).toBe('open')
+  }
+  // An agent of the PM's has no say in it.
+  expect((await $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'agent_done', agent: 'pm', agentId: 'a1' } as never) as { deny?: string }).deny).toBeTruthy()
+  expect(await w.card()).toBe('open')
+  await w.begin()
+  expect((await w.ledger({ action: 'agent_done', agent: 'pm' })).result).toBe(t('ask.ended'))
+  expect(await w.card()).toBe('none')
+  await w.end('Month first it is.')
+  expect(await w.card()).toBe('none')
+  await w.says('Thanks.')
+  expect(isTold()).toBe(false)
+  expect((await w.ledger({ action: 'agent_done', agent: 'pm' })).result).toBe(t('ask.noneOpen'))
+})
+
+engineTest('a careful choice is an answer once the person sent it from the box, not where it did not get in (T-256)', EN, async ($, on) => {
+  const w = chat($, on)
+  let box = ''
+  on('prompt.read', () => ({ value: { text: box, cursor: 0 } }))
+  on('prompt.fill', (_$: unknown, e: { text: string }) => ((box = e.text), { isFilled: true }))
+  await w.start()
+  await w.turn(PM_CLEARS)
+  await w.press('choose:pm:0')
+  expect([w.sent.length, await w.card()]).toEqual([0, 'open'])
   w.gate.drop = true
-  await w.says('Use month first.')
+  await w.says(box)
+  expect(await w.card()).toBe('open')
+  w.gate.drop = false
+  await w.says(box)
+  expect(await w.card()).toBe('Answered: Yes')
+  expect(w.told.at(-1)).not.toContain('agent_done')
+  await w.turn('Done so.')
+  expect(await w.card()).toBe('none')
+})
+
+engineTest('a question no card can show: the PM is told once, with its next turn (T-256)', EN, async ($, on) => {
+  const w = chat($, on)
+  const isTold = () => w.told.at(-1)!.includes(t('ask.formOff'))
+  await w.start()
+  await w.turn('Two are done.\n\nQUESTION: Which one?\n- Day first :: 3 April')
+  await w.says('<task-notification><task-id>zz</task-id></task-notification>', FRAMED)
+  expect(isTold()).toBe(true)
+  await w.says('Hello.')
+  expect(isTold()).toBe(false)
+  await w.turn('Two are done.\n\nQUESTION: Which one?\n- Day first :: 3 April')
+  // Put right before it was told: nothing to say.
+  await w.turn(PM_ASKS.replace('QUESTION:', '**QUESTION:**').replace(/^- /gm, '* '))
+  await w.says('Hello.')
+  expect(isTold()).toBe(false)
   expect(await w.card()).toBe('open')
 })
 
@@ -259,15 +356,14 @@ engineTest('asked anew, in the same words or others, the options are there again
   expect(w.track().lastAnswer.match(/^QUESTION/gm)?.length).toBe(1)
 })
 
-engineTest('the PM’s question is told of once, however many turns it outlasts (T-256)', EN, async ($, on) => {
+engineTest('the PM’s question is on its card and in no toast, however many turns it outlasts (T-256)', EN, async ($, on) => {
   const w = chat($, on)
   await w.start()
   await w.turn('Ready.')
   await w.turn(PM_ASKS)
-  const told = () => w.toasts.filter(one => one.includes('Acme PM')).length
-  const once = told()
+  // No message beside the chat where it stands: neither at first nor after.
   for (const answer of ['Merged T-12.', 'Merged T-13.']) await w.turn(answer)
-  expect(told()).toBe(once)
+  expect(w.toasts.filter(one => one.includes('dates'))).toEqual([])
 })
 
 engineTest('a chat that is the PM’s no longer keeps no question of it (T-256)', EN, async ($, on) => {
@@ -326,6 +422,8 @@ engineTest('the strip says that something waits, and its button opens the board 
   expect(await w.card()).toBe('none')
   const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'AbovePrompt', requestId: 'project-pm', props: BAND_PROPS } as never)
   expect((await textsOf(ui as never)).join('|')).toContain('How should the old dates be read?')
+  // It is counted: with the setup, which this made-up project still lacks.
+  expect((await textsOf(ui as never)).join('|')).toContain(t('band.waiting', { n: 2 }))
   await ui.press({ key: 'band:waiting' })
   await ui.unmount()
   expect(w.panes.map(one => one.id)).toEqual(['project-pm'])

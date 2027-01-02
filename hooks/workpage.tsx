@@ -133,7 +133,7 @@ export async function readWorkFacts($: EngineInterface, now: number): Promise<Wo
 export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, model: PaneModel, facts: WorkFacts) {
   const { Box, Text, Button, Link, bar, line, heading, fold, columns, isTerminal } = parts
   const { self, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
-  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank, hands } = model
+  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ownChat, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank, hands } = model
   const { asking, working, detail } = facts
   const listedAgents = shownAgents(myAgents, now, false)
   /** An agent's state in words: one that ran before Claude was closed may run no more, until that was looked at. */
@@ -152,7 +152,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   )
 
   const archiveButton = (one: Session) =>
-    statusOfOne(one) === 'running' || asking === one.id ? null : (
+    statusOfOne(one) === 'running' || asking === one.id || one.id === self?.id ? null : (
       <Button
         key={`archive:${one.id}`}
         plain
@@ -508,12 +508,14 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
 
       return { key: `ask:${key}`, title: one.question.text, sub: about, body: cardBody($, parts, one, press, own), isQuiet: one.answered !== null || (!!press && !press.isFailed) }
     }
-    const fromSessions = everyone.flatMap((one): Ask[] => {
+    // The PM's own, from its own record, for the app lists every chat but this one: it stays while the PM works, and so
+    // does what was answered until the PM took it.
+    const own = self?.isPm && self.id ? openOfPm(getMine() ?? all[self.id]) : null
+    const fromOwn = own && self?.id ? [card(own, self.id, '', null)] : []
+    const others = everyone.filter(one => one.id !== self?.id)
+    const fromSessions = (self?.isPm && ownChat && !own ? [ownChat, ...others] : others).flatMap((one): Ask[] => {
       const name = sessionName(one, all[one.id])
       const isHere = one.id === self?.id
-      // The PM's own stays while it works, and so does what was answered until the PM took it.
-      const own = isHere && self?.isPm ? openOfPm(getMine() ?? all[one.id]) : null
-      if (own) return [card(own, one.id, '', null)]
       if (statusOfOne(one) !== 'asking') return []
 
       return [{
@@ -530,7 +532,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       return open ? [card(open, `agent:${one.id}`, aboutOf(`agent:${one.id}`, agentName(one)), agentName(one))] : []
     })
 
-    return [...fromSessions, ...fromAgents]
+    return [...fromOwn, ...fromSessions, ...fromAgents]
   }
 
   /** New dispatches are held: why, until when, and the person's pass for one. */

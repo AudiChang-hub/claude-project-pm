@@ -1,6 +1,6 @@
 // A question on a card (T-256): its options as buttons, and what one press of them does. The words come from an agent,
 // which may have read a stranger's page, and a press makes them the person's: the card shows all of them, and what is
-// sent is those words and a sentence of ours that says what they are. One that may delete, pay or publish only goes into
+// sent is those words and a sentence of ours that says what they are. One that nobody said is harmless only goes into
 // the message box (core/src/question.ts isRisky).
 
 import { atom, read, update } from 'claude-code'
@@ -8,12 +8,12 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, Me, ProjectFile, Track } from '../types'
 import { agentName, isAskingPerson, markedAgents, questionOfAgent } from './agents'
-import { getMine, noteAnswered, reason } from './actions'
+import { changeMine, getMine, noteAnswered, reason } from './actions'
 import { cellsOf } from './bandwords'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import type { Parts } from './paneparts'
-import { askedOf, itemCode } from './sessions'
+import { askedOf, clip, itemCode, withoutAsked } from './sessions'
 import { questionText } from '../core/src/question'
 import type { Kept, Question } from '../core/src/question'
 
@@ -83,14 +83,28 @@ async function stillOpen($: EngineInterface, drawn: Open): Promise<Open | null> 
 /** The presses being looked at: a second one of the same card, on any surface, does nothing. */
 const pressing = new Set<string>()
 /** Forgets them (a test's fresh start). */
-export const forgetPressing = () => pressing.clear()
+export const forgetPressing = () => (pressing.clear(), boxed.clear())
 /** Whether a press is on its way to the PM now: that turn is told of it already. */
 export const isPressing = () => pressing.size > 0
+
+/** What a press last put into the message box, by its card: another option of the card takes its place there. */
+const boxed = new Map<string, string>()
+
+/** Puts a press's words into the message box: in the place of the card's last ones while they stand there unchanged, else beside what is there. */
+async function putInBox($: EngineInterface, drawn: string, text: string): Promise<boolean> {
+  const last = boxed.get(drawn)
+  const there = last === undefined ? '' : await $.prompt.read().then(box => box.text, () => '')
+  const isThere = last !== undefined && there.includes(last)
+  const isFilled = await $.prompt.fill(isThere ? { text: there.replace(last, () => text), mode: 'replace' } : { text, mode: 'insert' }).then(out => out.isFilled, () => false)
+  if (isFilled) boxed.set(drawn, text)
+
+  return isFilled
+}
 
 /**
  * One press of an option. Sent once, as a turn of the PM's chat; where the PM is at work it waits for its turn. The card
  * says at once what was answered. Kept with the question once it got there, so not where Claude was closed before: the
- * options are there again then. One that may not be taken back goes into the message box, for the person to send.
+ * options are there again then. One that nobody said is harmless goes into the message box, for the person to read and send.
  */
 export async function pressOption($: EngineInterface, drawn: Open, label: string) {
   if (pressing.has(drawn.drawn)) return
@@ -109,8 +123,7 @@ export async function pressOption($: EngineInterface, drawn: Open, label: string
     await unsay($, 'answer')
     const text = pressText(now, label)
     if (now.question.isRisky) {
-      const isFilled = await $.prompt.fill({ text, mode: 'insert' }).then(out => out.isFilled, () => false)
-      if (!isFilled) await say($, 'answer', 'bad', t('ask.notFilled'))
+      if (!(await putInBox($, now.drawn, text))) await say($, 'answer', 'bad', t('ask.notFilled'))
 
       return
     }
@@ -177,11 +190,47 @@ export function cardBody($: EngineInterface, { Box, Text, Button, columns }: Par
   )
 }
 
-/** One short line for the PM's turn while agents wait with a question on a card: what the person writes may be the answer. '' with none. */
-export async function waitingLine($: EngineInterface): Promise<string> {
+/** The questions that wait for the person now: the PM's own, and its agents'. */
+async function openNow($: EngineInterface): Promise<Open[]> {
   const self = await read($, me)
-  if (!self?.isPm || isPressing()) return ''
+  if (!self?.isPm) return []
   const waits = markedAgents(await read($, agents), (await read($, projects))[self.projectKey]?.agentMarks).filter(isAskingPerson)
 
-  return waits.length ? t('ask.waitingLine', { names: waits.map(one => `${one.item === null ? '' : `${itemCode(one.item)} `}${one.id}`).join(', ') }) : ''
+  return [openOfPm(getMine() ?? undefined), ...waits.map(openOfAgent)].filter(one => one !== null && one.answered === null) as Open[]
+}
+
+/** The open questions that `text`, the person's own message, answers with a card's words: those a press put into the box. Two options of one answer nothing. */
+export async function answersIn($: EngineInterface, text: string): Promise<{ open: Open; label: string }[]> {
+  const said = text.replace(/\r\n/g, '\n')
+
+  return (await openNow($)).flatMap(open => {
+    const labels = open.question.options.map(one => one.label).filter(label => said.includes(pressText(open, label)))
+
+    return labels.length === 1 ? [{ open, label: labels[0]! }] : []
+  })
+}
+
+/**
+ * One short line each for the PM's turn while its own question or its agents' wait on a card: what the person writes may be
+ * the answer, and only the PM can tell. '' with none; `answered` are those this very message answers.
+ */
+export async function waitingLine($: EngineInterface, answered: readonly string[] = []): Promise<string> {
+  if (isPressing()) return ''
+  const waits = (await openNow($)).filter(one => !answered.includes(one.drawn))
+  const own = waits.find(one => !one.agent)
+  const names = waits.flatMap(({ agent }) => (agent ? [`${agent.item === null ? '' : `${itemCode(agent.item)} `}${agent.id}`] : []))
+
+  return [own && t('ask.ownLine', { text: clip(own.question.text, 60) }), names.length && t('ask.waitingLine', { names: names.join(', ') })].filter(Boolean).join('\n')
+}
+
+/** Whether a ledger call is the PM's word that its own question was answered: agent_done, as for an agent's, with itself as the agent. */
+export const isOwnDone = (input: Record<string, unknown>) => input.action === 'agent_done' && typeof input.agent === 'string' && /^\s*(?:agent:)?pm\s*$/i.test(input.agent)
+
+/** The PM's own question is over, by its word: what it is answered. */
+export async function endOwn($: EngineInterface): Promise<string> {
+  const open = openOfPm(getMine() ?? undefined)
+  if (!open) return t('ask.noneOpen')
+  await changeMine($, track => withoutAsked(track, questionText(open.question)))
+
+  return t('ask.ended')
 }

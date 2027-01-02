@@ -1371,7 +1371,7 @@ export function answerKept(was: Track, answer: string): string {
   return before && !before.answered && !keptQuestion(kept) ? withQuestion(kept, before.question) : kept
 }
 
-/** A record once the person wrote in the chat: `asked`, the question that stood then, is over. One asked since is not. */
+/** A record once the PM said that `asked`, the question that stood then, was answered. One asked since is not over. */
 export function withoutAsked(track: Track, asked: string): Track {
   const now = askedOf(track)
   if (!now || questionText(now.question) !== asked) return track

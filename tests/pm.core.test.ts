@@ -723,7 +723,7 @@ test('T-48: thresholds, the send hold and the settings edit decide on plain data
 test('T-48: the PM compacts itself at the threshold, once, between turns; a subagent turn records nothing', ZH, async ($, on) => {
   const files: Files = new Map()
   let usage = 299_999
-  const { clock, turn, mine } = quotaWorld($, on, 'local_pm', files, { usage: () => usage, sessions: WITH_PM })
+  const { clock, turn, mine } = quotaWorld($, on, 'local_pm', files, { usage: () => usage, counts: { reads: 0, calls: [], sessions: WITH_PM, isSelfListed: true } }) // The board tool's line on the PM's own chat is never there in the app (T-298).
   const compacts: (string | undefined)[] = []
   on('session.compact', ($, e) => {
     compacts.push(e.instructions)

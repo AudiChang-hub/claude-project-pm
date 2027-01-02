@@ -57,7 +57,7 @@ test('each open item is one row; those not started, and the other chats, stay fo
   expect(pane.words(`item:${KEY}:10`)).toBe('修正結帳稅額四捨五入50%驗收沒過・6 分鐘前▸')
   expect(pane.words('fold:waiting')).toContain('還沒開始')
   expect(pane.words('fold:waiting')).toContain('2')
-  expect(pane.words('fold:others')).toContain('3 個已結束')
+  expect(pane.words('fold:others')).toContain('2 個已結束')
   // What it owes to its row alone is not on the page while the row is closed.
   for (const words of ['補上兩件商品的測試', '4.1', '兩件商品時少一元', 'archive']) expect(pane.words()).not.toContain(words)
   await pane.press('fold:waiting')

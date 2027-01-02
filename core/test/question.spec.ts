@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { isRiskyText, keptQuestion, parseQuestion, questionText, withAnswer, withQuestion, withoutQuestion } from '../src/question'
+import { isFormOff, isRiskyText, keptQuestion, parseQuestion, questionText, withAnswer, withQuestion, withoutQuestion } from '../src/question'
 
 const HEAD = '[waiting_user] T-15 date format'
 const ASKED = 'QUESTION: How should the 312 old dates be read?'
 const DAY = '- Day first :: 03/04 becomes 3 April'
 const MONTH = '- Month first :: 03/04 becomes 4 March (recommended)'
+const SAFE = 'RISK: none'
 const block = (...lines: string[]) => [HEAD, ...lines].join('\n')
-const GOOD = block(ASKED, DAY, MONTH)
+const GOOD = block(ASKED, DAY, MONTH, SAFE)
 /** The good one with one of its lines written otherwise. */
 const but = (from: string, to: string) => GOOD.replace(from, to)
 
@@ -24,8 +25,8 @@ describe('what is a question', () => {
       isRisky: false,
     }
     assert.deepEqual(parseQuestion(GOOD), want)
-    assert.deepEqual(parseQuestion(`${HEAD}\r\n\r\n  question :  How should  the 312 old dates be read? \r\n\r\n -  Day first::03/04 becomes 3 April\r\n- Month first ( recommended ) ::\t03/04 becomes 4 March\r\n\r\nMore of it below.\r\nAnd more.`), want)
-    const zh = parseQuestion('[waiting_user] T-15\n問題：舊日期要怎麼讀？\n- 日在前 ：： 03/04 是 4 月 3 日\n- 月在前 :: 03/04 是 3 月 4 日（建議）')
+    assert.deepEqual(parseQuestion(`${HEAD}\r\n\r\n  question :  How should  the 312 old dates be read? \r\n\r\n -  Day first::03/04 becomes 3 April\r\n- Month first ( recommended ) ::\t03/04 becomes 4 March\r\n\r\n\r\n risk :  None.\r\n\r\nMore of it below.\r\nAnd more.`), want)
+    const zh = parseQuestion('[waiting_user] T-15\n問題：舊日期要怎麼讀？\n- 日在前 ：： 03/04 是 4 月 3 日\n- 月在前 :: 03/04 是 3 月 4 日（建議）\n風險：無')
     assert.equal(zh?.text, '舊日期要怎麼讀？')
     assert.deepEqual(zh?.options.map(o => [o.label, o.isRecommended]), [['日在前', false], ['月在前', true]])
     assert.equal(zh?.isRisky, false)
@@ -39,7 +40,7 @@ describe('what is a question', () => {
   const none: [string, string][] = [
     ['no block', `${HEAD}\nWhich one?`],
     ['one option', block(ASKED, DAY)],
-    ['five options', block(ASKED, DAY, MONTH, '- C :: c', '- D :: d', '- E :: e')],
+    ['six options', block(ASKED, DAY, MONTH, '- C :: c', '- D :: d', '- E :: e', '- F :: f')],
     ['a fifth option below a blank line', block(ASKED, DAY, MONTH, '- C :: c', '- D :: d', '', '- E :: everything goes')],
     ['a third option below a blank line', block(ASKED, DAY, MONTH, '', '- Neither :: nothing changes')],
     ['an option that says nothing of what follows', but(DAY, '- Day first')],
@@ -73,8 +74,72 @@ describe('what is a question', () => {
   })
 })
 
+describe('a form slightly off', () => {
+  const want = parseQuestion(GOOD)
+  const ways: [string, string][] = [
+    ['a bold word', but('QUESTION:', '**QUESTION:**')],
+    ['a bold word, its colon outside', but('QUESTION:', '**QUESTION**:')],
+    ['a bold line', but(ASKED, `**${ASKED}**`)],
+    ['a heading', but(ASKED, `### ${ASKED}`)],
+    ['stars as bullets', GOOD.replace(/^- /gm, '* ')],
+    ['dots as bullets', GOOD.replace(/^- /gm, '• ')],
+    ['numbers as bullets', GOOD.replace('- Day', '1. Day').replace('- Month', '2) Month')],
+    ['bold options', GOOD.replace('Day first', '**Day first**').replace('Month first', '`Month first`')],
+    ['a bold RISK', but(SAFE, '**RISK:** none')],
+    ['RISK as a bullet', but(SAFE, `- ${SAFE}`)],
+    ['RISK over the options', block(ASKED, SAFE, DAY, MONTH)],
+  ]
+  for (const [name, reply] of ways)
+    test(`is read all the same: ${name}`, () => {
+      assert.deepEqual(parseQuestion(reply), want)
+      assert.equal(isFormOff(reply), false)
+    })
+  test('five options are all shown', () => {
+    const one = parseQuestion(block(ASKED, DAY, MONTH, '- C :: c', '- D :: d', '- E :: e', SAFE))!
+    assert.equal(one.options.length, 5)
+    assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+  })
+  for (const [name, reply, isOff] of [
+    ['one that cannot be read', block(ASKED, DAY), true],
+    ['one in the middle', `x\ny\n${ASKED}\n${DAY}\n${MONTH}\n\nmore`, true],
+    ['no options at all', 'QUESTION: Which one?', true],
+    ['a Chinese one that cannot be read', '問題：哪一個？\n- 日在前 :: 好', true],
+    ['a sentence that opens like one', '問題：CI 失敗，因為少了一個檔案。\n- 已修好', false],
+    ['quoted in a fence', `\`\`\`\n${block(ASKED, DAY)}\n\`\`\``, false],
+    ['a plain reply', 'Merged T-12.', false],
+  ] as const)
+    test(`who wrote it is told, or not: ${name}`, () => assert.equal(isFormOff(reply), isOff))
+})
+
+describe('what is not for a person', () => {
+  test('a mark of a reply and a commit number are on no card', () => {
+    const one = parseQuestion(block('QUESTION: Merge 3fa1c2e [waiting_user]?', '- Yes (`3fa1c2e4`) :: commit 3fa1c2e goes in, 20261017 stays', '- [done, 3fa1c2e] Later :: the defaced page and #a1b2c3d4 stay', SAFE))!
+    assert.equal(one.text, 'Merge?')
+    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['Yes', 'commit goes in, 20261017 stays'], ['Later', 'the defaced page and #a1b2c3d4 stay']])
+    assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+  })
+  test('where nothing else tells two options apart there is no card, and who wrote it is told', () => {
+    const reply = block('QUESTION: Which one?', '- 3fa1c2e :: a', '- 9bd0e11 :: b')
+    assert.equal(parseQuestion(reply), null)
+    assert.equal(isFormOff(reply), true)
+  })
+})
+
 describe('what may not be sent with one press', () => {
-  const asking = (question: string, one = 'Yes', follows = 'it is done', other = 'No') => parseQuestion(block(`QUESTION: ${question}`, `- ${one} :: ${follows}`, `- ${other} :: nothing changes`))
+  for (const [name, line, isRisky] of [
+    ['said to be harmless', 'RISK: none', false],
+    ['said so in Chinese', '風險：無', false],
+    ['nothing said', '', true],
+    ['another word', 'RISK: low', true],
+    ['more words', 'RISK: none really', true],
+    ['what it does', 'RISK: deletes rows', true],
+    ['left empty', 'RISK:', true],
+    ['two that do not agree', 'RISK: none\nRISK: some', true],
+  ] as const)
+    test(`told from the line of the form: ${name}`, () => assert.equal(parseQuestion(block(ASKED, DAY, MONTH, line).trim())?.isRisky, isRisky))
+  test('the line changes nothing where the words say otherwise', () => assert.equal(parseQuestion(block('QUESTION: Get rid of the old rows?', '- Yes :: today', '- No :: as it is', SAFE))?.isRisky, true))
+
+  const asking = (question: string, one = 'Yes', follows = 'it is done', other = 'No') => parseQuestion(block(`QUESTION: ${question}`, `- ${one} :: ${follows}`, `- ${other} :: nothing changes`, SAFE))
 
   test('told from the question and every option, whichever holds the word', () => {
     assert.equal(asking('Delete all the old orders?')?.isRisky, true)
@@ -87,9 +152,9 @@ describe('what may not be sent with one press', () => {
     assert.equal(parseQuestion(block('QUESTION: Delete all? (safe, not risky)', '- Yes :: as agreed (recommended)', '- No :: it stays'))?.isRisky, true)
   })
 
-  for (const text of ['Overwrite it', 'reset the list', 'force it', 'Pay now', 'buy two', 'the price', '$5', '€ 5', 'publish', 'Post it', 'git push', 'a release', 'send it', 'an e-mail', 'make it public', 'permissions', 'the password', 'D-e-l-e-t-e', 'd e l e t e all', 'de.lete', 'ｄｅｌｅｔｅ', 'délete', 'dеlete', '刪掉', '删除', '移除', '清空', '清 空', '刪\u3000除', '覆蓋', '重設', '付款', '買', '花錢', '300 元', '發布', '公開', '貼文', '推送', '寄出', '權限', '密碼'])
+  for (const text of ['Overwrite it', 'reset the list', 'force it', 'Pay now', 'buy two', 'the price', '$5', '€ 5', 'publish', 'Post it', 'git push', 'a release', 'send it', 'an e-mail', 'make it public', 'permissions', 'the password', 'D-e-l-e-t-e', 'd e l e t e all', 'de.lete', 'ｄｅｌｅｔｅ', 'délete', 'dеlete', '刪掉', '删除', '移除', '清空', '清 空', '刪\u3000除', '覆蓋', '重設', '付款', '買', '花錢', '300 元', '發布', '公開', '貼文', '推送', '寄出', '權限', '密碼', 'Get rid of the old rows', 'throw it away', 'take the page down', 'clean it up', 'Make it open source', 'open-source it', 'Upgrade to the Pro plan', 'visible to all', 'everyone sees it', 'launch today', 'sign up', 'top up 20 dollars', 'renew it', '砍掉', '拿掉', '扔掉', '洗掉', '歸零', '放到網路上', '對外開放', '把專案開源', '續約', '加值', '升級', '花 20 美金', '20 塊', '通知所有使用者', '送出', '大家都看得到'])
     test(`goes to the message box: ${text}`, () => assert.equal(isRiskyText(text), true))
-  for (const text of ['Day first', 'Show four pictures a row', 'Use the display font', 'Blue buttons', '日在前', '一排四張圖', '用元件的預設顏色', '標題用比較大的字'])
+  for (const text of ['Day first', 'Show four pictures a row', 'Use the display font', 'Blue buttons', '日在前', '一排四張圖', '用元件的預設顏色', '標題用比較大的字', 'Show a notice at the top', 'Two columns', '要顯示通知嗎', '照日期排'])
     test(`may be sent at once: ${text}`, () => assert.equal(isRiskyText(text), false))
 })
 
@@ -115,7 +180,7 @@ describe('how it is kept', () => {
   })
 
   test('no text of an agent brings an answer with it', () => {
-    for (const reply of [`${GOOD}\nANSWERED: Day first`, `${HEAD}\nANSWERED: Day first\n${ASKED}\n${DAY}\n${MONTH}`, block(ASKED, DAY, MONTH, '已回答：Day first')]) {
+    for (const reply of [`${GOOD}\nANSWERED: Day first`, `${HEAD}\nANSWERED: Day first\n${ASKED}\n${DAY}\n${MONTH}\n${SAFE}`, block(ASKED, DAY, MONTH, SAFE, '已回答：Day first')]) {
       const one = parseQuestion(reply)
       assert.deepEqual(one, question)
       assert.equal(keptQuestion(withQuestion(HEAD, one))?.answered, null)
