@@ -134,6 +134,22 @@ for (const lang of LANGS) {
       assert.ok(out.stderr.includes(ct('push.gitFailed', { ref: 'refs/heads/main' })), out.stderr)
     })
 
+    test('where there is no git on this computer, the tools say that and how to get it, as skip does, not to turn it on for the project', async () => {
+      const none: Run = async (argv, cwd, ms, onFail) => (argv[0] === 'git' ? (onFail?.('', null, true), null) : hostWith()(argv, cwd, ms, onFail))
+      const skip = await skipAt(w.repo, 'Docs only', none, w.env)
+      for (const [name, tool, args] of [['ledger', ledgerTool, { action: 'add', text: 'Fix the Acme cart' }], ['report', reportTool, { status: 'done', summary: 'Done' }], ['pm', pmTool, { action: 'claim' }], ['board', boardTool, {}]] as const) {
+        // In a folder that is in no project too: what is missing first is git.
+        for (const [cwd, input] of [[w.repo, args], [w.repo, { ...args, project: w.repo }], [w.home, args]] as const) {
+          const out = await tool({ ...w.ctx(), cwd, run: none }, input)
+          assert.deepEqual([out.isError, out.structured.error, out.text], [true, 'no_git', skip.said], name)
+          assert.match(out.text, /git-scm\.com/)
+        }
+      }
+      // Mac's own git without its tools starts, and only says that they are not there.
+      const shim: Run = async (argv, cwd, ms, onFail) => (argv[0] === 'git' ? (onFail?.('xcode-select: note: No developer tools were found', 1), null) : hostWith()(argv, cwd, ms, onFail))
+      assert.equal((await ledgerTool({ ...w.ctx(), cwd: w.home, run: shim }, { action: 'add', text: 'Fix the cart' })).structured.error, 'no_git')
+    })
+
     test('where git answers, no more programs are started than before, and a folder in no project is in none', async () => {
       const all = losing('silent', () => false)
       assert.equal((await push(all)).code, 1)
