@@ -52,6 +52,8 @@ mod 不只靠指示，也在 PM 的 Session 裡把關。做法是一個 `tool.ca
 2. `subagent_type` 不在唯讀清單時，如果 `isolation` 沒有填，就補上 `"worktree"`。唯讀清單是 `Explore`、`Plan`、`claude-code-guide`、`web-fetch`，可以用設定擴充。PM 只要選唯讀類型，就不會開 worktree；其他類型一律預設隔離。
 3. 不在 git repo 裡的專案沒有 worktree 可用。這時寫檔的 Agent 會被拒絕（`deny`），理由寫「這個資料夾不是 git repo，會寫檔的工作請改開 Session」。
 
+4. `general-purpose`（沒寫類型也算）和驗收用的 `Explore`，在 `agent.spawn` 換成 mod 自己登記的精簡類型（`hooks/lean.ts`，T-312）。在這裡換而不在 `tool.call` 換，是因為引擎先用 PM 寫的類型檢查過使用者的權限規則，而且這時才知道那個類型是內建的還是使用者自己的。引擎不接受精簡類型時，用原本的類型再送一次。
+
 選擇改寫、而不是拒絕：拒絕會讓 PM 多跑一輪重試，改寫則直接就是安全的設定。其他 Session 的 Agent 呼叫一律不動。
 
 ## 3. 開發準則自動附進 Agent

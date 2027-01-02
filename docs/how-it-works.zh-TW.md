@@ -136,6 +136,7 @@ PM 自己呼叫 Agent 時，mod 會：
 
 - 讓 Agent 在背景執行，PM 不會被卡住，你可以繼續跟 PM 說話；
 - 把會寫檔的 Agent 放進自己的 git worktree（`isolation: "worktree"`），在那裡 commit，交給 PM 驗收和合併；`Explore`、`Plan`、`claude-code-guide`、`web-fetch` 只讀，留在原資料夾；不是 git repo 的專案，會寫檔的 Agent 會被拒絕；
+- 讓一般的 Agent 和驗收 Agent 精簡啟動：帶命令列和檔案工具，不帶你的連接器、瀏覽器工具和 Skill 的說明（在一台接了五個連接器的電腦上實測，開始工作前約 1.1 萬 tokens，原本約 3.8 萬）；少了這些就做不成的工作，Agent 會停下來說明，PM 再用工具齊全的類型重派；
 - 在它的指示後面附上說明：回覆只寫一行（`[狀態, commit] 摘要`）、完整內容寫進詳細檔、不要 push 或發布，以及你的開發準則；
 - 把 PM 收到的結束通知裡的回覆，縮成第一行加詳細檔路徑，其餘內容存在檔案裡；
 - 讓 Agent 可以讀 ledger，但不能修改；

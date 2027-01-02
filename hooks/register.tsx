@@ -84,6 +84,7 @@ import { faultOf, renderBand, renderBandPlain, renderPanePlain } from './band'
 import { renderPane } from './view'
 import { agentEnded, heldCall, spentMinutes, stepAnswered, stepBegan } from './waits'
 import type { HeldInput } from './waits'
+import { callBegan, callEnded, isLeanHidden, isLeanRefused, leanTypeOf, ordinaryCall, readyLean } from './lean'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -285,6 +286,8 @@ async function start($: EngineInterface) {
   await readOptions($)
   if (isStarted) return
   isStarted = true
+  // First: what is registered now is there from this process's first turn on.
+  await readyLean($)
   await noteProcess($).catch(() => undefined)
   // Until the engine has said which agents run, the records are the process's before this one (T-286).
   await holdAgentsUnsure($, true).catch(() => undefined)
@@ -468,7 +471,7 @@ export const register: Register = (on, options) => {
 
       return result
     }
-    const input = e as unknown as Record<string, unknown>
+    const input = ordinaryCall(e as unknown as Record<string, unknown>)
     const made = await agentCallInput($, input)
     if ('deny' in made) return { deny: made.deny }
     // Power-saving mode: a new agent waits while the battery is low (meter.ts).
@@ -476,18 +479,29 @@ export const register: Register = (on, options) => {
     if ('deny' in power) return { deny: power.deny }
     // Nothing started: the person's one pass is still good.
     const giveBack = async () => power.pass && givePassBack($, power.pass).catch(() => undefined)
-    const result = await next(made.input as unknown as typeof e).catch(async (err: unknown) => {
+    const callId = str(input.tool_use_id) ?? ''
+    const send = () => next(made.input as unknown as typeof e).catch(async (err: unknown) => {
+      callEnded(callId)
       await giveBack()
       throw err
     })
+    callBegan(callId, made.input)
+    let result = await send()
+    // The lean type is not to be had (lean.ts): the same call goes out as the PM wrote it.
+    if (isLeanRefused(callId, result)) result = await send()
+    const { ran, line } = callEnded(callId)
     if (result.deny !== undefined || result.isError === true) await giveBack()
     if (result.deny !== undefined || result.isError === true) return result
-    await startAgent($, made.input, result.result, str(input.tool_use_id) ?? '')
+    await startAgent($, { ...made.input, ...ran }, result.result, callId)
     // Found falling just now, by the look for this dispatch: the PM hears of it with the answer.
     const reminder = await takeReminder($).catch(() => null)
+    const added = [line, reminder].filter(one => typeof one === 'string')
 
-    return reminder ? { ...result, context: [...(result.context ?? []), reminder] } : result
+    return added.length ? { ...result, context: [...(result.context ?? []), ...added] } : result
   }).catch(($, e, next) => next(e))
+
+  // The lean types (lean.ts) are for the PM's own calls: no chat's model is shown them, so they cost none a word.
+  on('agent.offer', ($, e, next) => (isLeanHidden(e) ? { isOffered: false } : next(e))).catch(($, e, next) => next(e))
 
   // What the PM's agent is told beside its task: how to report, where to write the rest, and the guidelines; a QA
   // agent ("T-12 QA") also the checklist. One that only reads has no detail file: its reply holds the rest.
@@ -499,8 +513,9 @@ export const register: Register = (on, options) => {
     const isIsolated = !READ_ONLY_TYPES.includes(e.subagentType)
     const detail = isIsolated ? await agentDetailPath($, e.tool_use_id) : null
     const rules = self ? await agentGuidelines($, self) : null
+    const lean = leanTypeOf(e)
 
-    return next({ ...e, prompt: `${e.prompt}${briefOf(detail, itemOf(e.description), isIsolated, rules, isQaDescription(e.description))}` })
+    return next({ ...e, ...(lean ? { subagentType: lean } : {}), prompt: `${e.prompt}${briefOf(detail, itemOf(e.description), isIsolated, rules, isQaDescription(e.description))}` })
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, async ($, e, next) => {

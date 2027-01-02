@@ -6,6 +6,8 @@ One conversation becomes your project's PM: it lists the work you ask for, hands
 
 Project PM puts Claude Code first: new features are built and tested there, and this version follows as closely as Antigravity allows. [What works where today](../README.md#platform-support)
 
+Not here: in the Claude Code desktop app the PM's agents start without the tools their work does not need. In Antigravity, what a subagent starts with is up to Antigravity, and Project PM leaves it as it is.
+
 ## You need
 
 - Antigravity.
