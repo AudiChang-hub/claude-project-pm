@@ -16,7 +16,8 @@ permissions:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      # One computer that fails does not stop the others: only that one has to be run again. Nothing is published unless all pass.
+      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, asset: project-pm-windows-x64.exe }

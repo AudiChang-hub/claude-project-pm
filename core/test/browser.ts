@@ -291,14 +291,23 @@ async function freeBadPort(skip: ReadonlySet<number>): Promise<number | null> {
  * A bad port is asked for after it was found free, but the browser binds it only later: another process may take it in
  * between (T-82). The browser cannot hold a port this process hands it, so that start fails at once and another free
  * bad port is tried, up to BAD_PORT_TRIES in all: the browser still listens on a bad port, reached through the relay.
+ *
+ * A browser the system ended by a signal before it said a word is started once more, and that is said on stderr (T-211): it got
+ * to no page, so nothing of ours can have ended it. One that ends by itself, or ends so again, fails.
  */
 export async function openBrowser(exe: string, { before = [], startTimeoutMs = 30_000, stepTimeoutMs = STEP_LIMIT_MS, port = 0 }: { before?: string[]; startTimeoutMs?: number; stepTimeoutMs?: number; port?: number } = {}): Promise<Browser> {
   const tried = new Set<number>()
+  let isAgain = false
   for (let asked = port; ; ) {
     tried.add(asked)
     try {
       return await startBrowser(exe, { before, startTimeoutMs, stepTimeoutMs, askedPort: asked })
     } catch (err) {
+      if ((err as { wasKilled?: boolean }).wasKilled && !isAgain) {
+        isAgain = true
+        console.error(`the test browser is started once more: ${(err as Error).message}`)
+        continue
+      }
       if (!(err as { portTaken?: boolean }).portTaken || !isBadPort(asked) || tried.size >= BAD_PORT_TRIES) throw err
       const next = await freeBadPort(tried)
       if (next === null) throw err
@@ -332,8 +341,8 @@ async function startBrowser(exe: string, { before, startTimeoutMs, stepTimeoutMs
     // Node may tell of the end before the last of stderr has been read, and a helper the browser started may still
     // write to it: the start fails once stderr has ended, or after STDERR_END_MS when a helper keeps it open (T-79 QA).
     // Not on 'close', which waits for every holder of stderr: a helper left running would hold the failure until the timeout.
-    child.on('exit', code => {
-      const ended = () => fail(new Error(`the browser ended (${code}) before it listened${lastSaid(said)}`))
+    child.on('exit', (code, signal) => {
+      const ended = () => fail(Object.assign(new Error(`the browser ended (${code ?? signal}) before it listened${lastSaid(said)}`), { wasKilled: code === null && !said.trim() }))
       if (child.stderr!.readableEnded) return ended()
       child.stderr!.once('end', ended)
       setTimeout(ended, STDERR_END_MS)
@@ -347,6 +356,7 @@ async function startBrowser(exe: string, { before, startTimeoutMs, stepTimeoutMs
     endNow(child)
     const left = await sweep(profile, { graceMs: 0, limitMs: GONE_LIMIT_MS })
     removeProfile(profile)
+    // With processes of its own left, it is not started again: they are what has to be looked at.
     throw Object.assign(left.length ? new Error(`${err.message}, and its processes ${left.join(', ')} did not end`) : err, { profile })
   })
   child.stderr!.resume()

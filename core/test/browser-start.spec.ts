@@ -72,6 +72,46 @@ describe('the test browser\'s first start (T-79)', () => {
     await assert.rejects(openBrowser(process.execPath, { before: [quiet], startTimeoutMs: 1_000 }), /did not say where it listens within 1 s; it said nothing$/)
   })
 
+  /** Counts its starts in a file, then goes as the word of that start says: the last one from then on. */
+  const counted = (...ends: string[]) => {
+    const name = join(dir, `counted-${ends.join('-')}`)
+    writeFileSync(
+      `${name}.mjs`,
+      `import { appendFileSync, readFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(name)}, '.')
+const ends = ${JSON.stringify(ends)}
+const now = ends[Math.min(readFileSync(${JSON.stringify(name)}, 'utf8').length, ends.length) - 1]
+if (now === 'said') process.stderr.write('a made-up word\\n', () => process.kill(process.pid, 'SIGKILL'))
+else if (now === 'killed') process.kill(process.pid, 'SIGKILL')
+else process.exit(3)
+`,
+    )
+
+    return { start: () => openBrowser(process.execPath, { before: [`${name}.mjs`] }), starts: () => readFileSync(name, 'utf8').length }
+  }
+  const noSignals = process.platform === 'win32' && 'Windows ends a program with a code, never a signal'
+
+  test('a browser the system kills before it says a word is started once more, and only once (T-211)', { skip: noSignals }, async () => {
+    const once = counted('killed', 'ends')
+    await assert.rejects(once.start(), /^Error: the browser ended \(3\) before it listened; it said nothing$/)
+    assert.equal(once.starts(), 2)
+    const always = counted('killed')
+    await assert.rejects(always.start(), /^Error: the browser ended \(SIGKILL\) before it listened; it said nothing$/)
+    assert.equal(always.starts(), 2)
+  })
+
+  test('one that said something before it was killed is not started again (T-211)', { skip: noSignals }, async () => {
+    const said = counted('said')
+    await assert.rejects(said.start(), /^Error: the browser ended \(SIGKILL\) before it listened; it said:\na made-up word$/)
+    assert.equal(said.starts(), 1)
+  })
+
+  test('one that ends by itself is not started again (T-211)', async () => {
+    const ends = counted('ends')
+    await assert.rejects(ends.start(), /^Error: the browser ended \(3\) before it listened; it said nothing$/)
+    assert.equal(ends.starts(), 1)
+  })
+
   test('a real browser keeps what it said, the line where it listens too', async t => {
     const exe = browserPath()
     if (!exe) return t.skip('no Edge or Chrome here: set PROJECT_PM_BROWSER to run it')
