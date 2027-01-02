@@ -625,12 +625,14 @@ if (process.env.PM_CHILD) {
     }
 
     test('the number of the one that was killed is another program\'s now, or this one\'s: on Windows it is put right at once', async () => {
+      // Before this program started; elsewhere than on Windows only its age counts, and this test may itself start minutes late.
+      const at = (isWindows ? performance.timeOrigin : Date.now()) - 60_000
       await withOther(async other => {
         for (const pid of [other, process.pid]) {
           for (const isOld of [false, true]) {
             const one = halfDone()
             try {
-              ownedBy(workOf(one.plugins), pid, performance.timeOrigin - 60_000, isOld)
+              ownedBy(workOf(one.plugins), pid, at, isOld)
               const before = treeOf(one.plugins)
               const out = await recoverUpdate(one.root)
               const why = `${pid === other ? 'another' : 'this one'}, ${isOld ? '1.17.0' : 'now'}`
