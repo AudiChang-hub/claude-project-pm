@@ -26,7 +26,8 @@ export const attemptSays = (conclusion, jobs = []) => (!NO_FAILURE.has(conclusio
 /**
  * Green for exactly this commit, judged from the runs handed in. `runs`: [{ id, headSha, status, conclusion,
  * createdAt, said(cell) }], where said answers null when the run did not have that cell, '' when it passed there, and
- * otherwise what is wrong. `cells`: what has to be green, [{ group, item }]. The newest run that had a cell decides;
+ * otherwise what is wrong; `why(cell)`, where there is one, says what a run that is not green has to do with that cell.
+ * `cells`: what has to be green, [{ group, item }]. The newest run that had a cell decides;
  * `red` are the runs that hold the gate by their own conclusion.
  */
 export function greenFor(sha, cells, runs) {
@@ -42,7 +43,7 @@ export function greenFor(sha, cells, runs) {
     for (const run of done) {
       const said = run.said(cell)
       if (said === null) continue
-      problem = run.conclusion !== 'success' ? `執行 ${run.id} 的結論是 ${run.conclusion}` : said && `執行 ${run.id} ${said}`
+      problem = run.conclusion !== 'success' ? `執行 ${run.id} 的結論是 ${run.conclusion}${run.why?.(cell) ?? ''}` : said && `執行 ${run.id} ${said}`
       if (!problem) used.push({ run, cell })
       else if (run.conclusion !== 'success') red.add(run.id)
       break

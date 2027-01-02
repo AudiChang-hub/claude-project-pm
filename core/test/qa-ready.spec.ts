@@ -58,29 +58,32 @@ const change = (files: Record<string, string | null>) => {
   return git('rev-parse', 'HEAD')
 }
 
-type Run = { sha: string; status?: string; conclusion?: string; core?: string[]; mod?: string[]; version?: string; ms?: number; attempts?: string[]; workflow?: string; skipped?: Record<string, string[]>; unsaid?: string[]; jobs?: Record<string, string>; lines?: string[] }
+type Run = { sha: string; status?: string; conclusion?: string; core?: string[]; mod?: string[]; version?: string; ms?: number; attempts?: string[]; workflow?: string; skipped?: Record<string, string[]>; unsaid?: string[]; jobs?: Record<string, string>; lines?: string[]; parts?: Record<string, string>; killed?: string[] }
 /**
  * `gh` as the gate uses it, over the runs given, newest first; the lines are as GitHub's real logs have them. `attempts`
  * are the conclusions of a run's earlier tries, `skipped` the specs left out as a whole by system, `unsaid` those
- * whose count is missing, `jobs` the conclusions of jobs that are no success.
+ * whose count is missing, `jobs` the conclusions of jobs that are no success, `parts` the mod's tests by part where each has
+ * a job of its own, `killed` those the engine stopped on Windows for their time.
  */
 const github = (...runs: Run[]) => (args: string[]) => {
   if (args[1] === 'list') return JSON.stringify(runs.map((run, i) => ({ databaseId: i + 1, attempt: (run.attempts?.length ?? 0) + 1, workflowName: run.workflow ?? 'Try', headSha: run.sha, status: run.status ?? 'completed', conclusion: run.conclusion ?? 'success', createdAt: `2027-01-0${9 - i}` })))
   const run = runs[Number(args[2]) - 1]!
   const attempt = args.includes('--attempt') ? Number(args[args.indexOf('--attempt') + 1]) : undefined
   const conclusion = attempt ? run.attempts![attempt - 1]! : (run.conclusion ?? 'success')
-  const names = ['ubuntu', 'macos', 'windows'].flatMap(system => [`core (${system}-latest)`, `mod (${system}-latest)`])
-  if (args.includes('--json')) return JSON.stringify({ conclusion, jobs: names.filter(name => run.jobs?.[name] !== 'none').map(name => ({ name, conclusion: run.jobs?.[name] ?? (conclusion === 'failure' && name.includes('windows') ? 'failure' : 'success') })) })
+  const names = ['ubuntu', 'macos', 'windows'].flatMap(system => [`core (${system}-latest)`, ...(run.parts ? Object.keys(run.parts).map(part => `mod (${system}-latest, ${part})`) : [`mod (${system}-latest)`])])
+  const filesOf = (job: string) => (run.parts ? run.parts[/, (\w+)\)$/.exec(job)![1]!]!.split(' ') : (run.mod ?? []))
+  const isKilled = (job: string, file: string) => job.includes('windows') && run.killed?.includes(file)
+  const fails = (job: string) => conclusion === 'failure' && job.includes('windows') && (!run.killed || (job.startsWith('mod') && filesOf(job).some(file => isKilled(job, file))))
+  if (args.includes('--json')) return JSON.stringify({ conclusion, jobs: names.filter(name => run.jobs?.[name] !== 'none').map(name => ({ name, conclusion: run.jobs?.[name] ?? (fails(name) ? 'failure' : 'success') })) })
   const row = (job: string, line: string) => `${job}\tUNKNOWN STEP\t2027-01-02T00:00:00.0000000Z ${line}`
-  const plan = [`core=${(run.core ?? []).join(' ')}`, `mod=${(run.mod ?? []).join(' ')}`, 'systems=["ubuntu-latest","macos-latest","windows-latest"]']
+  const plan = [`core=${(run.core ?? []).join(' ')}`, `mod=${(run.mod ?? []).join(' ')}`, 'systems=["ubuntu-latest","macos-latest","windows-latest"]', ...(run.parts ? [`parts=${JSON.stringify(Object.keys(run.parts))}`, `tests=${JSON.stringify(run.parts)}`] : [])]
   const isOut = (job: string, file: string) => run.skipped?.[/\((\w+)/.exec(job)![1]!]?.includes(file)
-  const fails = (job: string) => conclusion === 'failure' && job.includes('windows')
 
   return [
     ...plan.map(line => row('plan', line)),
     ...names.flatMap(job =>
       (job.startsWith('mod')
-        ? [`${run.version ?? '2.1.328'} (Claude Code)`, ...(run.mod ?? []).flatMap(file => [job.includes('windows') ? `tests\\${file}:` : `tests/${file}:`, ...(isOut(job, file) ? [] : [`(${fails(job) ? 'fail' : 'pass'}) in the engine [${run.ms ?? 12}ms]`])])]
+        ? [`${run.version ?? '2.1.328'} (Claude Code)`, ...filesOf(job).flatMap(file => [job.includes('windows') ? `tests\\${file}:` : `tests/${file}:`, ...(isOut(job, file) ? [] : isKilled(job, file) ? ['(fail) the file did not load', '  it did not finish: its run passed 600000 ms and was killed, its results with it; a test that never yields (a loop with no await) outlasts its own timeout'] : [`(${fails(job) && !run.killed ? 'fail' : 'pass'}) in the engine [${run.ms ?? 12}ms]`])])]
         : ['▶ a suite', `  ✔ starts (${run.ms ?? 12}.5ms)`, '✔ a suite (900000ms)', '﹣ left out (0.1ms) # needs Linux', ...(fails(job) ? ['✖ starts (7ms)', '✖ failing tests:', 'test at test\\start.spec.ts:2:1', '✖ starts (7ms)'] : []), ...(run.lines ?? []), ...(run.core ?? []).filter(file => !run.unsaid?.includes(file)).map(file => `{"file":"${file}","ran":${isOut(job, file) ? 0 : 1}}`)]
       ).map(line => row(job, line)),
     ),
@@ -224,6 +227,37 @@ describe('the gates before an acceptance round (T-305)', () => {
     assert.equal(off.code, 0, off.said)
     assert.match(off.said, /# 驗收派工單[^]*執行 2 被取消/)
     assert.match(ready(sha, ['--check'], github({ ...green, conclusion: 'failure' }, green)).said, /沒通過，不給驗收派工單（3 項）/)
+  })
+
+  test("the mod's tests in parts: each is asked for in the job that had it", () => {
+    const sha = change({ 'hooks/cart.ts': 'export const total = () => 6\n' })
+    const green = { sha, mod: ['cart.test.ts', 'view.test.ts'], parts: { rounds: 'cart.test.ts', others: 'view.test.ts' } }
+    const ok = ready(sha, ['--check'], github(green))
+    assert.equal(ok.code, 0, ok.said)
+    for (const conclusion of ['none', 'skipped']) {
+      const got = ready(sha, ['--check'], github({ ...green, jobs: { 'mod (macos-latest, rounds)': conclusion } }))
+      assert.match(got.said, /mod \(macos-latest, rounds\) 是 [^\n]*：cart\.test\.ts\n/)
+      assert.equal(got.code, 1)
+    }
+    assert.match(ready(sha, ['--check'], github({ ...green, ms: 10_500 })).said, /mod \(windows-latest, rounds\)：tests\/cart\.test\.ts 「in the engine」用了 10\.5 秒/)
+  })
+
+  test('a file the engine killed for its time is said to be that, not a failed test, and is not green either', () => {
+    const sha = change({ 'hooks/cart.ts': 'export const total = () => 7\n' })
+    const green = { sha, mod: ['cart.test.ts', 'view.test.ts'] }
+    const killed = { ...green, conclusion: 'failure', killed: ['cart.test.ts'] }
+    const now = ready(sha, ['--check'], github(killed))
+    assert.equal(now.code, 1)
+    assert.match(now.said, /mod \(windows-latest\)：執行 1 的結論是 failure，這個檔跑超過 600 秒被引擎中斷（和另外 1 個檔同時跑），不是測試失敗，也不算通過：cart\.test\.ts\n/)
+    assert.match(now.said, /mod \(macos-latest\)：執行 1 的結論是 failure，這個工作本身有過：cart\.test\.ts view\.test\.ts\n/)
+    assert.doesNotMatch(now.said, /有測試失敗|did not load/)
+    assert.match(ready(sha, ['--check'], github({ ...killed, parts: { rounds: 'cart.test.ts', others: 'view.test.ts' } })).said, /（只有這一個檔在跑）/)
+    assert.match(ready(sha, ['--check'], github({ ...green, conclusion: 'failure' })).said, /mod \(windows-latest\)：執行 1 的結論是 failure，這裡有測試失敗：cart\.test\.ts view\.test\.ts\n/)
+    // Green since: still an item that needs its reason, in the same words.
+    const since = ready(sha, ['--check'], github(green, killed))
+    assert.equal(since.code, 1)
+    assert.match(since.said, /mod \(windows-latest\)：cart\.test\.ts 跑超過 600 秒被引擎中斷[^\n]*不是測試失敗/)
+    assert.equal(ready(sha, ['--check', ...reasonsFor(idsIn(since.said))], github(green, killed)).code, 0)
   })
 
   test('a chosen spec has to have run: left out everywhere, or with no result somewhere, stops; left out on one system is said', () => {

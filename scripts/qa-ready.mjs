@@ -252,6 +252,17 @@ export function limitFor(ts, before, after, changed, renamed) {
   }
 }
 
+/** What the engine says in place of a file's tests. */
+const NOT_LOADED = 'the file did not load'
+/** A file the engine killed for its time: no test of it failed, and none passed. */
+const killedSays = (job, file) => `跑超過 ${job.killed.get(file) / 1000} 秒被引擎中斷（${job.ran.size > 1 ? `和另外 ${job.ran.size - 1} 個檔同時跑` : '只有這一個檔在跑'}），不是測試失敗，也不算通過`
+/** The job of a run that had this test: try.yml runs the mod's tests in parts, one job each; before T-305 in one. */
+function jobOf(plan, { group, item: test }) {
+  const part = group.startsWith('mod ') && Object.entries(plan.tests ?? {}).find(([, files]) => files.split(' ').includes(test))?.[0]
+
+  return part ? group.replace(/\)$/, `, ${part})`) : group
+}
+
 /** What one run says of itself: its plan, and per job the times of its tests and the Claude Code it ran. */
 function readLog(log) {
   const plan = {}
@@ -261,15 +272,16 @@ function readLog(log) {
     if (!rest.length) continue
     const line = plain(rest.join('\t')).replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')
     if (name === 'plan') {
-      const said = /^(core|mod|systems)=(.*)$/.exec(line)
-      if (said) plan[said[1]] = said[1] === 'systems' ? JSON.parse(said[2]) : said[2].split(' ').filter(Boolean)
+      const said = /^(core|mod|systems|tests)=(.*)$/.exec(line)
+      if (said) plan[said[1]] = ['systems', 'tests'].includes(said[1]) ? JSON.parse(said[2]) : said[2].split(' ').filter(Boolean)
       continue
     }
-    if (!jobs.has(name)) jobs.set(name, { times: [], ran: new Map(), nested: new Set(), failed: new Set(), version: '', file: '', failedIn: '' })
+    if (!jobs.has(name)) jobs.set(name, { times: [], ran: new Map(), nested: new Set(), failed: new Set(), killed: new Map(), version: '', file: '', failedIn: '' })
     const job = jobs.get(name)
     let found
     const ran = (file, count) => job.ran.set(file, (job.ran.get(file) ?? 0) + count)
     if ((found = /^tests[\\/]([\w.-]+\.test\.ts):$/.exec(line))) ran((job.file = found[1]), 0)
+    else if ((found = /^ +it did not finish: its run passed (\d+) ms and was killed\b/.exec(line)) && job.failed.delete(`${job.file} ${NOT_LOADED}`)) job.killed.set(job.file, Number(found[1]))
     else if ((found = /^\((pass|fail)\) (.*?)(?: \[([\d.]+)(ms|s)\])?$/.exec(line))) {
       ran(job.file, 1)
       if (found[1] === 'fail') job.failed.add(`${job.file} ${found[2]}`)
@@ -330,10 +342,10 @@ export function runGate(gh, sha, wanted, version, at, limit) {
       }
       if (outcome === 'cancelled') notes.push(`${name} 被取消，不算失敗，也不算通過`)
       if (outcome === 'failure') {
-        const failed = [...log.jobs].flatMap(([job, one]) => [...one.failed].map(test => `${job}：${test}`))
+        const failed = [...log.jobs].flatMap(([job, one]) => [...[...one.failed].map(test => `${job}：${test}`), ...[...one.killed.keys()].map(file => `${job}：${file} ${killedSays(one, file)}`)])
         const red = jobs.filter(job => attemptSays(job.conclusion) === 'failure')
         // A job that failed with no test named in it: the job itself is what there is to say.
-        const nameless = red.filter(job => !log.jobs.get(job.name)?.failed.size).map(job => `${job.name}：結論是 ${job.conclusion}，紀錄裡沒有測試名稱`)
+        const nameless = red.filter(job => !log.jobs.get(job.name)?.failed.size && !log.jobs.get(job.name)?.killed.size).map(job => `${job.name}：結論是 ${job.conclusion}，紀錄裡沒有測試名稱`)
         const lines = [...failed, ...nameless]
         failures.push({ ...item(name, `的結論是 ${conclusion}`, lines.length ? lines : ['紀錄裡沒有失敗的工作或測試名稱'], String(run.databaseId), String(attempt), ...lines), run: run.databaseId, isLast: attempt === last })
       }
@@ -350,11 +362,21 @@ export function runGate(gh, sha, wanted, version, at, limit) {
       ...run,
       ...said,
       id: run.databaseId,
+      why({ group, item: test }) {
+        const name = jobOf(said.plan, { group, item: test })
+        const job = said.jobs.get(name)
+        if (job?.killed.has(test)) return `，這個檔${killedSays(job, test)}`
+        // node names no file for a failed test: what failed is said of the whole job.
+        if (job && [...job.failed].some(one => group.startsWith('core ') || one.startsWith(`${test} `))) return '，這裡有測試失敗'
+
+        return { success: '，這個工作本身有過', cancelled: '，這個工作被取消' }[results.get(name)] ?? ''
+      },
       said({ group, item: test }) {
         const [kind, on] = /^(\w+) \((.*)\)$/.exec(group).slice(1)
         if (!said.plan[kind]?.includes(test) || !said.plan.systems?.includes(on)) return null
-        const job = said.jobs.get(group)
-        if (results.get(group) !== 'success') return `的 ${group} 是 ${results.get(group) ?? '不存在'}`
+        const name = jobOf(said.plan, { group, item: test })
+        const job = said.jobs.get(name)
+        if (results.get(name) !== 'success') return `的 ${name} 是 ${results.get(name) ?? '不存在'}`
         if (kind === 'mod' && job?.version !== version) return `用的 Claude Code 是 ${job?.version || '看不出來'}，要 ${version}`
         if (!job?.ran.has(test)) return '的紀錄裡沒有它的結果'
         // Left out as a whole is no result of a failure: that it ran on another system is asked for below.
@@ -368,14 +390,14 @@ export function runGate(gh, sha, wanted, version, at, limit) {
   const { held, used, red } = greenFor(sha, cells, runs)
 
   const leftOut = new Map()
-  for (const { run, cell } of used) if (!run.jobs.get(cell.group).ran.get(cell.item)) leftOut.set(cell.item, [...(leftOut.get(cell.item) ?? []), cell.group])
+  for (const { run, cell } of used) if (!run.jobs.get(jobOf(run.plan, cell)).ran.get(cell.item)) leftOut.set(cell.item, [...(leftOut.get(cell.item) ?? []), cell.group])
   for (const [test, groups] of leftOut) {
     if (groups.length === SYSTEMS.length) held.push(`${test} 在三種系統上都整個略過，一個測試都沒跑`)
     else notes.push(`${test} 在 ${groups.join('、')} 整個略過`)
   }
 
   const slow = []
-  const jobs = new Map(used.map(({ run, cell }) => [`${run.id} ${cell.group}`, { run, job: cell.group }]))
+  const jobs = new Map(used.map(({ run, cell }) => [`${run.id} ${jobOf(run.plan, cell)}`, { run, job: jobOf(run.plan, cell) }]))
   for (const { run, job } of jobs.values()) {
     const { times, nested } = run.jobs.get(job)
     for (const one of times) {
