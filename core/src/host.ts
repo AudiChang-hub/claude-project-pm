@@ -60,6 +60,17 @@ export function systemProgram(name: string): string {
   return join(root ?? 'C:\\Windows', 'System32', name)
 }
 
+/**
+ * Windows' own PowerShell, and the one way it is started here (T-279): PowerShell loads a command's module from wherever
+ * PSModulePath names, also a folder written from where it stands, so it gets Windows' own modules alone.
+ */
+export function askPowerShell(command: string, timeout: number, done: (err: Error | null, out: string) => void) {
+  // The system takes the name in any letters: none of them is left beside ours.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'))
+  env.PSModulePath = systemProgram(join('WindowsPowerShell', 'v1.0', 'Modules'))
+  execFile(systemProgram(join('WindowsPowerShell', 'v1.0', 'powershell.exe')), ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout, env }, done)
+}
+
 /** Windows' own cmd.exe (systemProgram). */
 export function systemCmd(): string {
   return systemProgram('cmd.exe')

@@ -44,11 +44,20 @@ const LINUX = [
   'true',
 ].join('; ')
 
-/** The command that takes one look; `systemRoot` is Windows' folder, for its own PowerShell by its full path. */
-export function commandFor(system: System, systemRoot = 'C:\\Windows'): string[] {
-  if (system === 'windows') return [`${systemRoot.replace(/[\\/]+$/, '')}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, '-NoProfile', '-NonInteractive', '-Command', WINDOWS]
+/** A folder written in full on a disk of this computer's: no share, and nothing read from where a program stands. */
+const FOLDER = /^[A-Za-z]:(\\(?!\.\.?(\\|$))[^\\/:*?"<>|\u0000-\u001f]+)*\\?$/
 
-  return ['/bin/sh', '-c', system === 'macos' ? MACOS : LINUX]
+/**
+ * The command that takes one look; `systemRoot` is Windows' folder, for its own PowerShell by its full path, and
+ * C:\Windows where it is not a plain one. PowerShell loads a command's module from wherever PSModulePath names (T-279),
+ * and `$.process.run` can set a variable but take none away: the command itself names Windows' own modules first.
+ */
+export function commandFor(system: System, systemRoot = 'C:\\Windows'): string[] {
+  if (system !== 'windows') return ['/bin/sh', '-c', system === 'macos' ? MACOS : LINUX]
+  const home = `${(FOLDER.test(systemRoot) ? systemRoot : 'C:\\Windows').replace(/\\$/, '')}\\System32\\WindowsPowerShell\\v1.0`
+  const own = `$env:PSModulePath='${`${home}\\Modules`.replaceAll("'", "''")}'`
+
+  return [`${home}\\powershell.exe`, '-NoProfile', '-NonInteractive', '-Command', `${own};${WINDOWS}`]
 }
 
 // ── Reading its answer ──
