@@ -98,8 +98,8 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const ran = await own(ctx, mine ? { action: 'status', project: path } : isPm ? { ...input, take_over_from: agreed, by_mod: undefined } : input)
     // Another chat keeps the role until the user agreed: a question, and no failure (T-230).
     const out = ran.structured.error === 'has_pm' ? { ...ran, isError: false } : ran
-    if (out.structured.error === 'not_git') {
-      const [hasGit, isThere] = [(await ctx.run(['git', '--version'], ctx.cwd)) !== null, await isFolder(ctx, path)]
+    if (out.structured.error === 'not_git' || out.structured.error === 'no_git') {
+      const [hasGit, isThere] = [out.structured.error === 'not_git', await isFolder(ctx, path)]
 
       // Turning Git on is the one question among these.
       return { ...words(hasGit ? ct('antigravity.notGit', { path }) : ct('antigravity.noGit'), !isThere), ...(!isPm ? {} : hasGit && isThere ? NO_BOARD : quietly('')) }

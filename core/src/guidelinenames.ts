@@ -9,8 +9,10 @@ const GUIDELINES = /guideline|準則|准则|守則|守则/i
 /** What also names code or settings (rules.json, standard.ts, policy.py): held only as a document. */
 const RULES = /principle|convention|standard|(?:^|[^a-z])rules?(?![a-z])|polic(?:y|ies)|規範|规范|規則|规则|原則|原则/i
 
-/** A text document, or a name with no extension (RULES). */
-const DOCUMENT = /\.(?:mdx?|markdown|txt|rst|adoc)$|^[^.]+$/i
+const TEXT = /\.(?:mdx?|markdown|txt|rst|adoc)$/i
+
+/** Any other document, or a name with no extension (RULES). Not by its folder: a web page in C:/standard-shop is no guidelines. */
+const OTHER_DOCUMENT = /\.(?:mdc|org|rtf|html?|docx?|pdf)$|^[^.]+$/i
 
 const lastOf = (path: string) => path.trim().split(/[\\/]/).at(-1) ?? ''
 
@@ -18,8 +20,8 @@ const lastOf = (path: string) => path.trim().split(/[\\/]/).at(-1) ?? ''
 export function namesGuidelines(path: string): boolean {
   const name = lastOf(path)
 
-  return GUIDELINES.test(name) || (DOCUMENT.test(name) && RULES.test(name))
+  return GUIDELINES.test(name) || ((TEXT.test(name) || OTHER_DOCUMENT.test(name)) && RULES.test(name))
 }
 
-/** Whether a document stands in a folder whose path says so (docs/standards/git.md). */
-export const isInGuidelinesFolder = (path: string) => /\.\w+$/.test(path.trim()) && DOCUMENT.test(lastOf(path)) && (GUIDELINES.test(path) || RULES.test(path))
+/** Whether a text document stands in a folder whose path says so (docs/standards/git.md). */
+export const isInGuidelinesFolder = (path: string) => TEXT.test(path.trim()) && (GUIDELINES.test(path) || RULES.test(path))

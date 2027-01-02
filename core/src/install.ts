@@ -1100,7 +1100,7 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
       else {
         // What is listed is what may be written over (T-291): what an earlier look of this run saw stands.
         // Where init has put none in, one that is there by the next look came meanwhile.
-        if (!listedMcp.has(ie)) listedMcp.set(ie, existing.is === 'none' && !log.entries.some(e => e.kind === 'mcp') ? existing : await mcpNow(ie, ref.path, existing))
+        await listFirst(ie, 'mcp', async () => (existing.is === 'none' && !log.entries.some(e => e.kind === 'mcp') ? existing : mcpNow(ie, ref.path, existing)))
         changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
       }
     }
@@ -1153,7 +1153,10 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
   if (alias && alias !== aliasValue && !isOurAlias) notes.push(ct('init.aliasTaken', { command: `${command} skip "…"` }))
-  else changes.push({ kind: 'alias', repo: ref.path, value: aliasValue })
+  else {
+    await listFirst(ie, aliasIn(ref.path), async () => setTo(alias))
+    changes.push({ kind: 'alias', repo: ref.path, value: aliasValue })
+  }
   if (options.ci) {
     const workflow = join(ref.path, '.github', 'workflows', 'project-pm-qa.yml')
     const link = await linkOf(workflow)
@@ -1522,14 +1525,33 @@ export async function mcpNow(ie: InstallEnv, cwd: string, told?: Answer): Promis
   return answer.is === 'value' && answer.value && !isOfFolder(answer.value) ? { is: 'unknown', why: ct('install.mcpUnseen', { file: claudeJson(ie) }), said: answer.value } : { is: 'none' }
 }
 
-/** The server as it was when a run first listed that it would be replaced. */
-const listedMcp = new WeakMap<InstallEnv, McpNow>()
+/** What is set where init writes: the server, or the text of a git alias. */
+type SetNow = McpNow | { is: 'value'; value: string }
 
-/** Whether the server is still as it was listed. One that could not be told then was listed as that. */
-function isAsListed(listed: McpNow, now: McpNow): boolean {
+/** The server ('mcp'), and the git alias of each project (aliasIn), as they were when a run first listed that it would replace them. */
+const listedFirst = new WeakMap<InstallEnv, Map<string, SetNow>>()
+const aliasIn = (repo: string) => `alias ${repo}`
+const setTo = (alias: string | null): SetNow => (alias === null ? { is: 'none' } : { is: 'value', value: alias })
+
+/** Keeps how `what` is as it is listed; what an earlier look of this run saw stands. */
+async function listFirst(ie: InstallEnv, what: string, look: () => Promise<SetNow>) {
+  const listed = listedFirst.get(ie) ?? new Map<string, SetNow>()
+  listedFirst.set(ie, listed)
+  if (!listed.has(what)) listed.set(what, await look())
+}
+
+/** Throws `meanwhile` where `what`, looked at just before it is written, is not as it was listed (T-291). Said once: what is listed next is what is there then. */
+function sureAsListed(ie: InstallEnv, what: string, now: SetNow, meanwhile: Error) {
+  const listed = listedFirst.get(ie)?.get(what)
+  listedFirst.get(ie)?.delete(what)
+  if (listed && !isAsListed(listed, now)) throw meanwhile
+}
+
+/** Whether it is still as it was listed. A server that could not be told then was listed as that. */
+function isAsListed(listed: SetNow, now: SetNow): boolean {
   if (listed.is === 'unknown' && listed.said === undefined) return true
   // Whether it is connected now is no setting of it.
-  const plain = (one: McpNow) => (one.is === 'value' ? inFull(one.value) : one.is === 'unknown' ? (one.said ?? '').replace(/^\s*Status:.*$/m, '') : null)
+  const plain = (one: SetNow) => (one.is === 'value' ? (typeof one.value === 'string' ? one.value : inFull(one.value)) : one.is === 'unknown' ? (one.said ?? '').replace(/^\s*Status:.*$/m, '') : null)
 
   return listed.is === now.is && isDeepStrictEqual(plain(listed), plain(now))
 }
@@ -1723,10 +1745,10 @@ async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv, w
 
 /**
  * What a run did, for its way back. At the pre-push hook (T-127): moved a person's aside, where it is still, and put init's
- * own there. At the MCP server (T-149): began to replace it, and where it kept what Claude Code said of one it could not
- * read. `isBack`: this is that way back.
+ * own there. At the MCP server and the git alias: began to replace it (`isBegun`). At the server (T-149): where it kept
+ * what Claude Code said of one it could not read. `isBack`: this is that way back.
  */
-type Trace = { isMoved?: boolean; isPut?: boolean; isMcpBegun?: boolean; mcpSaid?: string; isBack?: boolean; late?: LateTextError }
+type Trace = { isMoved?: boolean; isPut?: boolean; isBegun?: boolean; mcpSaid?: string; isBack?: boolean; late?: LateTextError }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
 export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, trace: Trace = {}): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
@@ -1748,16 +1770,13 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       const now = await mcpNow(ie, ref.path, told)
       if (now.is === 'unknown' && now.said === undefined) throw now.isShut ? new Error(now.why) : new NoAnswerError(now.why)
       if (!trace.isBack) {
-        // Looked at again just before it is written (T-291). Said once: what is listed next is what is there then.
-        const listed = listedMcp.get(ie)
-        listedMcp.delete(ie)
-        if (listed && !isAsListed(listed, now)) throw new McpMeanwhileError()
+        sureAsListed(ie, 'mcp', now, new McpMeanwhileError())
         // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). Of one its file does
         // not show, that is what Claude Code says of it; where the file cannot be read, it is left alone (T-149).
         if (now.is === 'unknown') trace.mcpSaid = await keepText(MCP_SAID_COPY, now.said!, ie)
         else if (now.is === 'value' && mcpEdits(now.value, change.command).length) await keepMcp(now.value, ie)
       }
-      trace.isMcpBegun = true
+      trace.isBegun = true
       if (now.is !== 'none') await takeMcpOut(ie, claude, ref.path)
       const added = await ask(runClaude(ie), [claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, () => false, MCP_MS)
       // Done, and only its answer not read: it is there, as written.
@@ -1838,8 +1857,10 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     }
     case 'alias': {
       const before = await aliasOf(change.repo, ie.run)
+      sureAsListed(ie, aliasIn(change.repo), setTo(before), new AliasMeanwhileError())
       // As of the files: what it was is kept first (T-149).
       if (before !== null && before !== change.value) await keepText(ALIAS_COPY, before, ie)
+      trace.isBegun = true
       await setAlias(change.repo, before, change.value, ie.run)
       trace.isPut = true
 
@@ -2142,7 +2163,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
     case 'mcp': {
       const was = await mcpNow(ie, ref.path)
       /** One this run never began to replace is as it was (T-149). */
-      const ifBegun = (back: () => Promise<unknown>) => async () => (trace.isMcpBegun ? back() : undefined)
+      const ifBegun = (back: () => Promise<unknown>) => async () => (trace.isBegun ? back() : undefined)
       /** What is there by now is this run's, or nothing: another's is not taken back (T-291). */
       const isOthers = async () => {
         const now = await mcpInFile(ie)
@@ -2186,6 +2207,8 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return {
         what,
         back: async () => {
+          // One this run never began to write is as it was, or another program's, also where that set the same (T-291).
+          if (!trace.isBegun) return
           const now = await aliasOf(change.repo, ie.run)
           if (now === was) return
           // What another program set, before this run got to it or after, stays (T-278).

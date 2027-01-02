@@ -113,6 +113,9 @@ async function noProject(ctx: Ctx, input: Record<string, unknown>, asked: { is: 
 
   if (asked.is === 'unknown' && !asked.isMissing) return { text: await gitNoAnswer(asked, path), structured: { error: 'git_no_answer', path }, isError: true }
 
+  // No git that works on this computer: there is nothing to turn on for the project yet. Asked where this runs, as the folder named may not be there.
+  if ((await ctx.run(['git', '--version'], ctx.cwd)) === null) return { text: ct('error.noGit'), structured: { error: 'no_git', path }, isError: true }
+
   return { text: ct('error.notGit', { path }), structured: { error: 'not_git', path }, isError: true }
 }
 

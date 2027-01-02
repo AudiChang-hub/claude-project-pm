@@ -192,6 +192,127 @@ describe('what is the person\'s stays, and no answer ends soon (T-291)', () => {
     assert.ok(out.failed.at(-1)!.includes(ct('init.mcpMeanwhile')) && !out.failed.includes(ct('init.rolledBack')), out.failed.join('\n'))
   })
 
+  // ── The project's git alias, which goes the same way ──
+
+  const MINE = '!acme-mine'
+  const aliasNow = () => git(w.repo, 'config', '--local', '--default', '', '--get', 'alias.pm')
+  const setAlias = (value: string | null) => (value === null ? git(w.repo, 'config', '--local', '--unset', 'alias.pm') : git(w.repo, 'config', '--local', 'alias.pm', value))
+  const ofVersion = (version: string) => `!${shCommand([program(version)])}`
+  /** git as it is, counted where it is asked for the alias, and `then` run after each answer. */
+  const readingAlias = (then: (nth: number) => void = () => undefined) => {
+    const real = fakeClaude(w.home, hostWith())
+    const seen = { reads: 0, all: 0 }
+    const run: Run = async (argv, cwd, ...rest) => {
+      const out = await real(argv, cwd, ...rest)
+      if (argv[0] === 'git') seen.all++
+      if (argv[0] === 'git' && argv.includes('--get') && argv.includes('alias.pm')) then(++seen.reads)
+
+      return out
+    }
+
+    return { run, seen }
+  }
+
+  test('an alias changed or taken out after any look of an update nobody watches is not written over: it stops, is put back, and can be run again', async () => {
+    await setUpOlder()
+    const { run, seen } = readingAlias()
+    assert.equal((await update(ref, ie({ run }))).state, 'updated')
+    // After the last look it is written at once.
+    assert.ok(seen.reads >= 6, String(seen.reads))
+    for (const mine of [MINE, null, ofVersion(VERSION), ofVersion('0.0.9')]) {
+      for (let at = 1; at < seen.reads; at++) {
+        setAlias(null)
+        await remove()
+        await setUpOlder()
+        const out = await update(ref, ie({ run: readingAlias(nth => nth === at && setAlias(mine)).run }))
+        const where = `${mine} after look ${at}: ${JSON.stringify(out)}`
+        assert.equal(aliasNow(), mine ?? '', where)
+        assert.ok(['ask', 'failed'].includes(out.state), where)
+        if (out.state === 'failed') {
+          assert.ok(out.lines[0]!.includes(ct('init.aliasMeanwhile')) && out.lines.at(-1) === ct('init.rolledBack'), where)
+          assert.equal(entryNow()!.command, program(OLD), where)
+        }
+        assert.ok(!JSON.stringify(out).includes(MINE), where)
+        // Asked first, as any change of theirs, and then it goes through.
+        assert.deepEqual((await press()).failed, [], where)
+        assert.equal(aliasNow(), ofVersion(VERSION), where)
+      }
+    }
+  })
+
+  test('an alias that came after the first look of a first install stays, is said, and is the person\'s the next time', async () => {
+    const out = await press({ run: readingAlias(nth => nth === 1 && setAlias(MINE)).run })
+    assert.ok(out.failed.length === 1 && out.failed[0]!.includes(ct('init.aliasMeanwhile')), out.failed.join('\n'))
+    assert.equal(aliasNow(), MINE)
+    assert.ok(!(await inLog()).includes('alias'))
+    const again = await press()
+    assert.deepEqual(again.failed, [])
+    assert.ok(again.notes.some(note => note.includes('another git alias named pm')), again.notes.join('\n'))
+    assert.equal(aliasNow(), MINE)
+  })
+
+  test('an alias changed while the list was on screen is not written over; pressed again, it is what was listed', async () => {
+    await setUpOlder()
+    const same = ie()
+    await init(ref, same, { yes: false, ci: false }, () => undefined)
+    setAlias(MINE)
+    const run = () => init(ref, same, { yes: true, ci: false }, () => undefined)
+    const out = await run()
+    assert.ok(out.failed[0]?.includes(ct('init.aliasMeanwhile')), out.failed.join('\n'))
+    assert.equal(aliasNow(), MINE)
+    assert.deepEqual((await run()).failed, [])
+    assert.equal(aliasNow(), ofVersion(VERSION))
+  })
+
+  test('an alias pm set for the whole computer meanwhile is another one: it stays, and stops nothing', async () => {
+    await setUpOlder()
+    const file = join(w.root, 'global.gitconfig')
+    const before = process.env.GIT_CONFIG_GLOBAL
+    process.env.GIT_CONFIG_GLOBAL = file
+    try {
+      const out = await update(ref, ie({ run: readingAlias(nth => nth === 3 && git(w.repo, 'config', '--global', 'alias.pm', MINE)).run }))
+      assert.equal(out.state, 'updated', JSON.stringify(out))
+      assert.equal(git(w.repo, 'config', '--global', '--get', 'alias.pm'), MINE)
+      assert.equal(aliasNow(), ofVersion(VERSION))
+    } finally {
+      if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = before
+    }
+  })
+
+  test('where git gives no answer at the last look, the alias is taken for neither none nor the same', async () => {
+    await setUpOlder()
+    const counted = readingAlias()
+    assert.equal((await update(ref, ie({ run: counted.run }))).state, 'updated')
+    setAlias(null)
+    await remove()
+    await setUpOlder()
+    let [reads, writes] = [0, 0]
+    const real = fakeClaude(w.home, hostWith())
+    const run: Run = async (argv, cwd, ms, onFail) => {
+      const isAlias = argv[0] === 'git' && argv.includes('alias.pm')
+      if (isAlias && !argv.includes('--get')) writes++
+      // Without an answer from the look before the write on, as long as this run goes forward.
+      if (!isAlias || !argv.includes('--get') || ++reads < counted.seen.reads || reads > counted.seen.reads + 1) return real(argv, cwd, ms, onFail)
+      onFail?.('', null)
+
+      return null
+    }
+    const out = await update(ref, ie({ run }))
+    assert.equal(out.state, 'failed', JSON.stringify(out))
+    assert.ok(out.lines[0]!.includes('gave no answer') && out.lines.at(-1) === ct('init.rolledBack'), out.lines.join('\n'))
+    assert.deepEqual([writes, aliasNow()], [0, ofVersion(OLD)])
+    assert.equal((await update(ref, ie())).state, 'updated')
+  })
+
+  test('the way back leaves an alias another program set after this run had, and names it', async () => {
+    await setUpOlder()
+    const real = fakeClaude(w.home, hostWith())
+    const out = await press({ run: async (argv, ...rest) => (argv[2] === 'list' ? (setAlias(MINE), '') : real(argv, ...rest)) })
+    assert.equal(aliasNow(), MINE)
+    assert.ok(out.failed.at(-1)!.includes(ct('init.aliasMeanwhile')) && !out.failed.includes(ct('init.rolledBack')), out.failed.join('\n'))
+  })
+
   // ── No answer, and a slow one ──
 
   /** Claude Code taking `seconds(nth)` over its nth question, by a clock that runs ahead. Past its time it is stopped: with nothing done, or (`isDone`) done and its answer lost. */
@@ -313,14 +434,14 @@ describe('what is the person\'s stays, and no answer ends soon (T-291)', () => {
   // ── Which names are guidelines ──
 
   test('which file names are guidelines is one list for the core and the mod', () => {
-    const held = ['RULES', '開發規範.md', '軟體開發準則.md', '原則.txt', '規則.md', '守則', 'GUIDELINES.md', 'guidelines.json', 'dev-guideline.mdx', 'RULES.md', 'coding-standards.md', 'policies.rst', 'conventions.adoc', 'principles.markdown']
-    const free = ['rules.json', 'eslint-rules.js', 'standard.ts', 'policy.py', 'coupon.js', 'README.md', 'notes.md', 'ruler.md', 'overrules.md', 'conventional.ts', 'iam-policy.yaml', 'firestore.rules', '規則.ts']
+    const held = ['RULES', '開發規範.md', '軟體開發準則.md', '原則.txt', '規則.md', '守則', 'GUIDELINES.md', 'guidelines.json', 'dev-guideline.mdx', 'RULES.md', 'coding-standards.md', 'policies.rst', 'conventions.adoc', 'principles.markdown', 'rules.mdc', 'RULES.html', 'policy.htm', 'standards.rtf', 'rules.org', '開發規範.doc', '規則.docx', 'conventions.pdf']
+    const free = ['rules.json', 'eslint-rules.js', 'standard.ts', 'policy.py', 'coupon.js', 'README.md', 'notes.md', 'index.html', 'notes.docx', 'rules.css', 'ruler.md', 'overrules.md', 'conventional.ts', 'iam-policy.yaml', 'firestore.rules', '規則.ts']
     for (const folder of ['', 'docs/', 'C:\\work\\acme\\']) {
       for (const name of held) assert.ok(namesGuidelines(`${folder}${name}`) && looksLikeGuidelines(`${folder}${name}`), name)
       for (const name of free) assert.ok(!namesGuidelines(`${folder}${name}`) && !looksLikeGuidelines(`${folder}${name}`), name)
     }
     // The mod goes by the folder of a document too, as before.
-    assert.ok(looksLikeGuidelines('C:/rules/dev.md') && !looksLikeGuidelines('C:/rules/coupon.ts'))
+    assert.ok(looksLikeGuidelines('C:/rules/dev.md') && !looksLikeGuidelines('C:/standard-shop/index.html') && !looksLikeGuidelines('C:/rules/coupon.ts'))
   })
 })
 
