@@ -129,17 +129,21 @@ export function noticeOfCall(result: unknown): Notice | null {
  */
 const MARKER_LINE = /^(?:<|&lt;)[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s[^<>]{0,200})?\/(?:>|&gt;)$/i
 
-/** The marker lines a reply starts with, as they came; none for an ordinary reply, or one that holds nothing else (T-117). */
+/** What the harness says under such a line, and of a reply its own check found something in (T-295). */
+const MARKER_WORDS = /^(?:This agent|The (?:result|report) below)\b.*\b(?:not|never) (?:as )?instructions\b/i
+const CHECK_LINE = /^\[harness: subagent output\b.*\]$/i
+
+/** The lines the harness put before a reply, as they came; none for an ordinary reply, or one that holds nothing else (T-117, T-295). */
 export function markersOf(result: string): string[] {
   const lines = result.split('\n').map(line => line.trim()).filter(Boolean)
-  const real = lines.findIndex(line => !MARKER_LINE.test(line))
+  const real = lines.findIndex((line, i) => !MARKER_LINE.test(line) && !CHECK_LINE.test(line) && !(i > 0 && MARKER_WORDS.test(line)))
 
   return real > 0 ? lines.slice(0, real) : []
 }
 
 /**
- * A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. The marker lines the
- * harness puts before it are not it (markersOf).
+ * A reply's first line, as the brief asks an agent to write it: `[status, commit] summary`. The lines the harness puts
+ * before it are not it (markersOf).
  */
 export function firstLine(result: string): string {
   return clip(result.split('\n').filter(line => line.trim())[markersOf(result).length] ?? '', RESULT_LINE)
@@ -229,8 +233,8 @@ export function briefOf(detail: string | null, item: number | null, isIsolated: 
 }
 
 /**
- * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in, under
- * the marker lines the harness put before it: they tell the PM some of it may be written by others (T-117).
+ * A notification as the PM reads it: each known agent's reply cut to its first line and the file the rest is in. Where
+ * the harness put lines before it, that some of it may be written by others is said behind that line (T-117, T-295).
  * Anything else (a background command's notification, an agent the PM did not start) stays as it was.
  */
 export function shortNotices(text: string, known: Readonly<Record<string, AgentRecord>>): string {
@@ -241,7 +245,8 @@ export function shortNotices(text: string, known: Readonly<Record<string, AgentR
     if (!record || result === undefined) return whole
     // Under its first line: what it left that its report does not say (T-114), and who asks the person what it asks (T-256).
     const asks = record.state !== 'decide' || /^\[\s*blocked/i.test(firstLine(result)) ? '' : t(isAskingPerson(record) ? 'agent.onCard' : 'agent.toWords')
-    const line = [...markersOf(result), firstLine(result), leftText(record), asks].filter(Boolean).join('\n')
+    const first = [firstLine(result), markersOf(result).length ? t('agent.othersWords') : ''].filter(Boolean).join(' ')
+    const line = [first, leftText(record), asks].filter(Boolean).join('\n')
     const kept = record.detail ? `${line}\n${t('agent.detailLine', { path: record.detail })}` : line
 
     return whole.replace(/<result>[\s\S]*?<\/result>/, `<result>${kept}</result>`)

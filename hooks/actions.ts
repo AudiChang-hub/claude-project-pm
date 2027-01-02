@@ -1886,14 +1886,19 @@ async function endedAgent($: EngineInterface, one: AgentRecord, notice: AgentNot
   if (notice.interim) {
     // Waiting on its own background work, it has not ended: it runs on with no end, its words so far as its progress
     // and nothing saved or committed, until the final notice of the same task-id (T-69).
-    return { ...one, state: 'running', endedAt: undefined, result: line, ...usage }
+    // One that had ended and went on by itself runs from that end, as one sent a message does: see isFresh below.
+    return { ...one, state: 'running', endedAt: undefined, ...(one.endedAt !== undefined ? { resumedAt: one.endedAt } : {}), result: line, ...usage }
   }
   // In a round a SendMessage resumed (T-96), the file it was asked for counts only if written since: an agent sent a
   // message seldom writes it again, and the mod's own copy is the last round's reply.
   const isFresh = !!one.detail && (await $.fs.exists(one.detail)) && (one.resumedAt === undefined || (await mtimeOf($, one.detail)) >= one.resumedAt)
   let detail = isFresh ? one.detail : undefined
-  if (!detail && notice.result.trim() !== line) {
-    detail = `${await dataDir($)}/reports/agents/${notice.id}.md`
+  const copy = `${await dataDir($)}/reports/agents/${notice.id}.md`
+  // It ended before, and nothing told the mod that it went on (a message may reach it as it ends): a file from before
+  // that end, and the mod's own copy of any round, hold none of this reply (T-295).
+  const isOld = !!detail && (detail === copy || (one.endedAt !== undefined && (await mtimeOf($, detail)) < one.endedAt))
+  if ((!detail || isOld) && notice.result.trim() !== line) {
+    detail = copy
     try {
       await $.fs.write(detail, `${notice.result}
 `)
