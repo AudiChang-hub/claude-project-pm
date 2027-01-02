@@ -3,6 +3,8 @@ import { lstat, readFile } from 'node:fs/promises'
 import { basename, dirname, join, posix, resolve, win32 } from 'node:path'
 
 import { keyFile, projectKey } from '../../hooks/sessions'
+import type { Answer } from './asked'
+import { ask, gitConfigFile, isGitHeld, repoAbove, untilAnswered } from './asked'
 import type { Run } from './host'
 import { run as hostRun } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
@@ -30,6 +32,44 @@ export async function gitFolder(run: Run, which: string[], cwd: string, timeoutM
   const path = said.slice(option.length).trim()
 
   return path ? resolve(cwd, path) : null
+}
+
+/** gitFolder, with no answer told from none (T-278), and waited for a moment unless `isHasty`. "None" is only where no folder on the way up holds a repository: git says the same of one it cannot read. */
+export async function askGitFolder(run: Run, which: string[], cwd: string, { isHasty = false } = {}): Promise<Answer> {
+  const once = async (): Promise<Answer> => {
+    let asked: Answer = { is: 'none' }
+    const path = await gitFolder(async (argv, folder) => {
+      asked = await ask(run, argv, folder, async why => !why.isMissing && !(await repoAbove(cwd)))
+
+      return asked.is === 'value' ? asked.value : null
+    }, which, cwd)
+    if (path) return { is: 'value', value: path }
+
+    return (asked as Answer).is === 'value' ? { is: 'unknown', said: '', code: 0 } : asked
+  }
+
+  return isHasty ? once() : untilAnswered(once, { isHeld: () => isHeldAt(cwd) })
+}
+
+const isHeldAt = async (cwd: string) => isGitHeld(await configAbove(cwd))
+
+/** The settings file of the repository `cwd` is in, as the folders tell it; null where there is none. */
+export async function configAbove(cwd: string): Promise<string | null> {
+  const top = await repoAbove(cwd)
+
+  return top && gitConfigFile(top)
+}
+
+/** resolveProject, with no answer told from "in no repository" (T-278): for what the person runs, which waits for it a moment, and for the guidelines lock, which does not (`isHasty`). As many questions as that one while git answers. */
+export async function askProject(cwd: string, run: Run = hostRun, { isHasty = false } = {}): Promise<Answer<ProjectRef>> {
+  const common = await askGitFolder(run, ['--git-common-dir'], cwd, { isHasty })
+  if (common.is !== 'value') return common
+  if (basename(common.value) === '.git') return { is: 'value', value: projectRefOf(resolve(dirname(common.value)), cwd) }
+  const once = () => ask(run, ['git', 'rev-parse', '--show-toplevel'], cwd, async () => (await run(['git', 'rev-parse', '--is-inside-work-tree'], cwd)) === 'false')
+  const top = await (isHasty ? once() : untilAnswered(once, { isHeld: () => isHeldAt(cwd) }))
+  if (top.is === 'unknown') return top
+
+  return { is: 'value', value: projectRefOf(resolve((top.is === 'value' && top.value) || common.value), cwd) }
 }
 
 /**

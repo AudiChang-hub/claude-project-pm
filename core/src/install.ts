@@ -17,6 +17,8 @@ import { hookMayTell, installedCoreVersion, isOlderVersion } from '../../hooks/c
 import { LOOK_AGAIN_MS, projectIn } from '../../hooks/projectfile'
 import type { RemovedProject } from '../../hooks/pushhook'
 import { isTakenOut } from '../../hooks/pushhook'
+import type { Answer, NoAnswer } from './asked'
+import { NoAnswerError, ask, gitConfigFile, gitSays, isBusy, isGitHeld, isThere, untilAnswered } from './asked'
 import type { Run } from './host'
 import { childEnv, desktopClaude, noProgramsFromCurrentFolder, systemCmd } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
@@ -24,9 +26,8 @@ import { claudeDir, isModInstalled, isModOnCore } from './mod'
 import { ct } from './messages'
 import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
-import { gitFolder } from './project'
+import { askGitFolder } from './project'
 import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
-import { gitDirsOf } from './releases'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -172,6 +173,9 @@ function hookWithout(text: string, hasAside: boolean): string | null {
 /** A file that is there and cannot be read: it is never written over or taken for one that is not there (T-122). */
 export class UnreadFileError extends StoreError {}
 
+/** The system's reason; for a file in use, in plain words (T-278). */
+const whyUnread = (err: NodeJS.ErrnoException) => (err.code === 'EBUSY' ? ct('install.reasonBusy') : err.message)
+
 /** One that is not UTF-8 (T-126): written back it would be garbled. `bytes` is what it holds. */
 class NotUtf8Error extends UnreadFileError {
   constructor(
@@ -210,7 +214,7 @@ export async function textOf(file: string): Promise<string | null> {
     } catch (err) {
       // No file there: nothing, a folder on the way that is none, or a folder of that name.
       if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null
-      why = new UnreadFileError(ct('install.fileUnread', { file, reason: (err as Error).message }), { cause: err })
+      why = new UnreadFileError(ct('install.fileUnread', { file, reason: whyUnread(err as NodeJS.ErrnoException) }), { cause: err })
     }
     if (look) throw why
     await sleep(LOOK_AGAIN_MS[0]!)
@@ -282,14 +286,6 @@ async function linkedFile(file: string): Promise<string | null> {
 /** Writes a file of the project's or the person's; through a link, the file it leads to. */
 async function writeThrough(file: string, text: string) {
   await writeAtomic((await linkedFile(file)) ?? file, text, { isPrivate: false })
-}
-
-/** Whether anything has this name, a link that leads to nothing too; where the system will not say, something may (T-126). */
-async function isThere(file: string): Promise<boolean> {
-  return lstat(file).then(
-    () => true,
-    (err: NodeJS.ErrnoException) => !['ENOENT', 'ENOTDIR'].includes(err.code ?? ''),
-  )
 }
 
 /** The name a person's own pre-push hook is moved to for init's, which runs it from there. */
@@ -390,9 +386,6 @@ export const hookText = (hook: string) => onceFree(hook, () => lookedInto(hook))
  * only the forbidden one so, and says of one nobody else may touch now that it is busy.
  */
 const isForbidden = (file: string) => rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EPERM' || err.code === 'EACCES')
-
-/** Whether another program has `file` and lets nobody move it now (Windows), asked in the same way. */
-const isBusy = (file: string) => (process.platform === 'win32' ? rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EBUSY') : Promise.resolve(false))
 
 /** A HookHeldError for what failed while another program had `hook`, as long as it is still seen to; else the error itself. */
 const heldOr = async (hook: string, err: NodeJS.ErrnoException): Promise<Error> => (['EPERM', 'EACCES', 'EBUSY'].includes(err.code ?? '') && (err.code === 'EBUSY' || (await isBusy(hook))) && process.platform === 'win32' ? new HookHeldError(hook, err) : err)
@@ -842,58 +835,32 @@ async function hookTaken(file: string, text: string | null, command: string): Pr
 
 // ── git's alias for the check, in the project's own git settings ──
 
-/** Git could not read, or change, the project's settings file, or gave no answer (T-278): what it holds is not known, which is not that nothing is set. */
-class GitConfigError extends Error {}
-
-/** How long git's settings file is waited for while another program is seen to have it. */
-const GIT_HELD_MS = 3_000
-
 /**
- * Whether another program has git's settings file now: another git, which puts its lock beside it, or (Windows) one that
- * lets nobody move it.
- */
-async function isGitHeld(file: string): Promise<boolean> {
-  return (await isThere(`${file}.lock`)) || isBusy(file)
-}
-
-/**
- * Runs `git config --local` with `args` in `repo`, again where it fails (T-278): for a few seconds while another program
- * has the file, and three times at most while none is seen to, as one may have let go of it just now. So a file that is
- * broken, or not to be changed, holds nothing up. Where git gives no answer at all, which may take its whole time limit,
- * it is asked once more, and with `isOnce` not even that. `isSettled` is asked before each further try, and before this
- * gives up: nothing is left to do then. What git printed; null where the value asked for is not set, or there is no
- * such file. Not set is only what git itself says so, with exit 1 and not a word: no answer is no such thing.
+ * Runs `git config --local` with `args` in `repo`, again where it fails (T-278, untilAnswered). `isSettled`: nothing is
+ * left to do. What git printed; null where the value asked for is not set, or there is no such file; NoAnswerError where
+ * git cannot say, or do it. Not set is only what git itself says so, with exit 1 and not a word.
  */
 async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], { isSettled = async () => false, isOnce = false }: { isSettled?: () => Promise<boolean>; isOnce?: boolean } = {}): Promise<string | null> {
-  const started = Date.now()
   const isReading = args[0] === '--get'
-  let free = 0
-  let silent = 0
-  for (let attempt = 0; ; attempt++) {
-    const why: { reason: string; code: number | null }[] = []
-    const said = await run(['git', 'config', '--local', ...args], repo, undefined, (reason, code) => why.push({ reason, code }))
-    if (said !== null) return said
-    // A runner that never tells why (a test's) is taken at its word, as every null was before.
-    const { reason, code } = why[0] ?? { reason: '', code: 1 }
-    if (isReading && !reason && code === 1) return null
-    const file = await gitDirsOf(repo).then(dirs => dirs && join(dirs.common, 'config'), () => null)
-    if (isReading && (!file || !(await isThere(file)))) return null
-    const isHeld = !!file && (await isGitHeld(file))
-    if (!isHeld) free++
-    const isSilent = !reason && code === null
-    if (isSilent) silent++
-    const isOver = silent > (isOnce ? 0 : 1) || free > 3 || (!isSilent && Date.now() - started > GIT_HELD_MS)
-    if (!isOver) await sleep(Math.min(250, 50 * (attempt + 1)))
-    if (await isSettled()) return ''
-    if (!isOver) continue
-    if (file && isSilent) throw new GitConfigError(ct('init.gitNoAnswer', { file }))
-    if (!file || !reason) throw new GitConfigError(ct('init.gitRefused'))
-    throw new GitConfigError(ct(isHeld ? 'init.gitHeld' : 'init.gitCannot', { file, lock: `${file}.lock`, reason: reason.replace(/\s*\n\s*/g, ' ') }))
+  const isNotSet = async ({ said, code }: NoAnswer) => {
+    if (!isReading) return false
+    if (!said && code === 1) return true
+    const file = await gitConfigFile(repo)
+
+    return !!file && !(await isThere(file))
   }
+  const answer = await untilAnswered(() => ask(run, ['git', 'config', '--local', ...args], repo, isNotSet), {
+    isHeld: async () => isGitHeld(await gitConfigFile(repo)),
+    isOnce,
+    settled: async () => ((await isSettled()) ? { is: 'value', value: '' } : null),
+  })
+  if (answer.is === 'unknown') throw new NoAnswerError(await gitSays(answer, await gitConfigFile(repo)))
+
+  return answer.is === 'value' ? answer.value : null
 }
 
-/** The project's git alias pm, or null where it has none; GitConfigError where git cannot say, which is not the same. */
-const aliasOf = (repo: string, run: InstallEnv['run'], isOnce = false) => gitConfig(repo, ['--get', 'alias.pm'], run, { isOnce })
+/** The project's git alias pm, or null where it has none; NoAnswerError where git cannot say, which is not the same. */
+export const aliasOf = (repo: string, run: InstallEnv['run'], isOnce = false) => gitConfig(repo, ['--get', 'alias.pm'], run, { isOnce })
 
 /** Another program set the alias while this run was at it: what it set stays (T-278). */
 class AliasMeanwhileError extends Error {
@@ -990,27 +957,59 @@ function whereOursIs(now: string, wrote: string[], next: string | null): string 
   return rest.trim() ? rest : ''
 }
 
-const claudeOf = new WeakMap<InstallEnv, Promise<string | null>>()
+const claudeOf = new WeakMap<InstallEnv, Promise<Answer>>()
 
 /**
  * The Claude Code init and uninstall run: `claude` on PATH, else the one the desktop app bundles (desktopClaude: a
- * desktop user has no `claude` on PATH, T-50), by its full path; null when neither answers `--version`. Asked once per
- * InstallEnv.
+ * desktop user has no `claude` on PATH, T-50), by its full path; none where there is neither. One that is there and does
+ * not answer `--version` is no answer (T-278). Asked once per InstallEnv, until there is an answer.
  */
-export function claudeProgram(ie: InstallEnv, cwd: string): Promise<string | null> {
-  let found = claudeOf.get(ie)
-  if (!found) {
-    found = (async () => {
-      if ((await ie.run(['claude', '--version'], cwd, 15_000)) !== null) return 'claude'
-      const bundled = desktopClaude(ie.env)
+function askClaude(ie: InstallEnv, cwd: string): Promise<Answer> {
+  const known = claudeOf.get(ie)
+  if (known) return known
+  const version = (program: string) => untilAnswered(() => ask(ie.run, [program, '--version'], cwd, why => !!why.isMissing, 15_000))
+  const found = (async (): Promise<Answer> => {
+    const named = await version('claude')
+    if (named.is === 'value') return { is: 'value', value: 'claude' }
+    const bundled = desktopClaude(ie.env)
+    const own: Answer = bundled ? await version(bundled) : { is: 'none' }
+    if (own.is === 'value') return { is: 'value', value: bundled! }
+    const unknown = named.is === 'unknown' ? named : own
+    if (unknown.is === 'unknown') claudeOf.delete(ie)
 
-      return bundled && (await ie.run([bundled, '--version'], cwd, 15_000)) !== null ? bundled : null
-    })()
-    claudeOf.set(ie, found)
-  }
+    return unknown
+  })()
+  claudeOf.set(ie, found)
 
   return found
 }
+
+/** askClaude for what only runs it, and looks at what came of that: null where there is none, or it does not answer. */
+export async function claudeProgram(ie: InstallEnv, cwd: string): Promise<string | null> {
+  const found = await askClaude(ie, cwd)
+
+  return found.is === 'value' ? found.value : null
+}
+
+/** What `claude mcp get project-pm` says; '' where it fails though the file it keeps its servers in has one: a server of the person's is never taken for none (T-278). */
+function askMcp(ie: InstallEnv, claude: string, cwd: string): Promise<Answer> {
+  return untilAnswered(async () => {
+    const said = await ask(ie.run, [claude, 'mcp', 'get', 'project-pm'], cwd, () => false, MCP_MS)
+    if (said.is !== 'unknown') return said
+    try {
+      const file = claudeJson(ie)
+      const { mcpServers } = settingsIn(file, await textOf(file))
+      if (isRecord(mcpServers) && isRecord(mcpServers['project-pm'])) return { is: 'value', value: '' }
+    } catch {
+      return said
+    }
+
+    return said.code === null ? said : { is: 'none' }
+  })
+}
+
+/** Why Claude Code gave no answer, and what to do. */
+const claudeSays = ({ said }: NoAnswer) => ct(said ? 'init.claudeCannot' : 'init.claudeNoAnswer', { reason: said.replace(/\s*\n\s*/g, ' ') })
 
 /**
  * How Claude Code starts the MCP server: as `self`, except npx on Windows, which is a .cmd file that Claude Code
@@ -1025,10 +1024,16 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean; isForReal?: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null; hookRead: string | null }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean; isForReal?: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null; hookRead: string | null; left: string[] }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
+  /** What a first setup goes on without, as what it needs to know got no answer: it is said as not done (T-278). Over an older setup that stops the run, before anything is changed: the older part would stay. */
+  const left: string[] = []
+  const goWithout = (line: string, why: string) => {
+    if (log.entries.some(e => e.project === ref.key)) throw new NoAnswerError(why)
+    left.push(line)
+  }
   const repo = (await localRealpath(ref.path)) ?? ref.path
   // Asked while nothing is changed yet: a broken link stops init here (T-113).
   const linkOf = async (file: string): Promise<{ link?: Link }> => {
@@ -1041,7 +1046,8 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   if (ie.exe) changes.push({ kind: 'copy', file: bin, from: ie.exe })
   const command = shCommand(self)
   const claudeHome = claudeDir(ie)
-  const claude = await claudeProgram(ie, ref.path)
+  const found = await askClaude(ie, ref.path)
+  const claude = found.is === 'value' ? found.value : null
   const hasClaude = claude !== null
   // A desktop mod from v1.1 on uses the core's tools (E2): the MCP server and the hooks go in beside it (the hooks
   // stand aside in its desktop sessions). An older mod serves its own tools under the same names (3.7).
@@ -1049,21 +1055,23 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
   // Read first: settings that cannot be read, or understood, do not say that no mod is installed (T-126).
   const settings = settingsIn(settingsFile, await checkReadable(settingsFile))
   const isOldMod = isModInstalled(ie, settings) && !isModOnCore(ie, settings)
-  if (!hasClaude) notes.push(ct('init.noClaude'))
+  if (found.is === 'none') notes.push(ct('init.noClaude'))
+  else if (found.is === 'unknown') goWithout(ct('init.mcpLeft', { why: claudeSays(found) }), claudeSays(found))
   if (isOldMod) notes.push(ct('init.modInstalled'))
   else {
     // Without a claude command nothing is added for the mod to use: init.noClaude says how it goes on (T-164).
     if (hasClaude && isModInstalled(ie, settings)) notes.push(ct('init.modOnCore'))
     if (claude) {
-      const existing = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
-      if (existing !== null && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
+      const existing = await askMcp(ie, claude, ref.path)
+      if (existing.is === 'unknown') goWithout(ct('init.mcpLeft', { why: claudeSays(existing) }), claudeSays(existing))
+      else if (existing.is === 'value' && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
     }
     changes.push({ kind: 'hooks', file: settingsFile, command, ...(await linkOf(settingsFile)) })
   }
   // 2.1: the PM keeps nothing in the project, but a .project-pm/ folder someone made there must not reach git.
   const kept = await localRealpath(join(ref.path, '.project-pm'))
-  if (kept && existsSync(kept) && (await ie.run(['git', 'check-ignore', '-q', '.project-pm/'], ref.path)) === null) notes.push(ct('init.gitignoreHint'))
+  if (kept && existsSync(kept) && (await ask(ie.run, ['git', 'check-ignore', '-q', '.project-pm/'], ref.path, why => why.code === 1)).is === 'none') notes.push(ct('init.gitignoreHint'))
   // v1.0's section in AGENTS.md goes; CLAUDE.md gets the section itself, in place of v1.0's @AGENTS.md line when it has one.
   for (const old of retiredOf(log, ref)) {
     // Read now, as CLAUDE.md below: one that leads off this machine's disks, or cannot be read, stops init before anything is changed.
@@ -1089,16 +1097,21 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     if (skillNow !== null && wrote.length && whereOursIs(skillNow, wrote, text) === null) notes.push(ct('init.partChanged', { file: skill, end: END }))
     else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
   }
-  // Before the hooks folder: git tells neither while its settings file is in use, and this waits for it (T-278).
   const alias = await aliasOf(ref.path, ie.run)
-  const hooksDir = await gitHooksDir(ie, ref.path)
+  const folder = await hooksFolder(ie, ref.path)
+  if (folder.is === 'none') goWithout(ct('init.checkLeft', { why: ct('init.gitRefused') }), ct('init.gitRefused'))
+  else if (folder.is === 'unknown') {
+    const why = await gitSays(folder, await gitConfigFile(ref.path))
+    goWithout(ct('init.checkLeft', { why }), why)
+  }
+  const hooksDir = folder.is === 'value' ? folder.value : null
   const hook = hooksDir && join(hooksDir, 'pre-push')
   if (hook && options.isForReal) await tidyHook(hook, ie.now)
   const hookRead = hook && (await checkReadable(hook, log.entries.some(e => e.project === ref.key) ? hookText : lookedInto))
   if (hook) {
     const taken = await hookTaken(hook, hookRead, command)
     if (taken) notes.push(taken)
-    else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
+    else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir!, ref, ie)) })
   }
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
@@ -1117,11 +1130,19 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     }
   }
 
-  return { changes, notes, command, hook, hookRead }
+  return { changes, notes, command, hook, hookRead, left }
 }
 
-/** The folder git takes the hooks of the repository at `cwd` from now; null where it does not say. */
-const gitHooksDir = (ie: InstallEnv, cwd: string) => gitFolder(ie.run, ['--git-path', 'hooks'], cwd)
+/** The folder git takes the hooks of the repository at `cwd` from now. */
+const hooksFolder = (ie: InstallEnv, cwd: string) => askGitFolder(ie.run, ['--git-path', 'hooks'], cwd)
+
+/** hooksFolder where nothing can be told without it: null where there is none, NoAnswerError where git does not say. */
+async function gitHooksDir(ie: InstallEnv, cwd: string): Promise<string | null> {
+  const folder = await hooksFolder(ie, cwd)
+  if (folder.is === 'unknown') throw new NoAnswerError(await gitSays(folder, await gitConfigFile(cwd)))
+
+  return folder.is === 'value' ? folder.value : null
+}
 
 /** The core's version the project's settings start now (installedCoreVersion), by the hooks folder git uses and the settings folder Claude Code does (T-143). The desktop mod asks the same (hooks/setup.ts coreVersionNow). */
 export async function installedVersion(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<string | null> {
@@ -1132,13 +1153,14 @@ export async function installedVersion(ref: ProjectRef, ie: InstallEnv, log: Ins
 
 /** Where git's hooks folder lies when it is not the repository's own (core.hooksPath, T-107), for init to say; nothing when it is. */
 async function hooksWhere(hooksDir: string, ref: ProjectRef, ie: InstallEnv): Promise<{ where?: 'tree' | 'outside' }> {
-  const common = await gitFolder(ie.run, ['--git-common-dir'], ref.path)
+  const common = await askGitFolder(ie.run, ['--git-common-dir'], ref.path)
+  if (common.is === 'unknown') throw new NoAnswerError(await gitSays(common, await gitConfigFile(ref.path)))
   const isIn = (folder: string) => {
     const rel = relative(resolve(folder), resolve(hooksDir))
 
     return !isAbsolute(rel) && !/^\.\.(?:[\\/]|$)/.test(rel)
   }
-  if (!common || isIn(common)) return {}
+  if (common.is === 'none' || isIn(common.value)) return {}
 
   return { where: isIn(ref.path) ? 'tree' : 'outside' }
 }
@@ -1443,11 +1465,14 @@ export async function mcpNow(ie: InstallEnv, cwd: string): Promise<{ entry: Reco
   } catch (err) {
     return { unread: err instanceof Error ? err.message : String(err), isShut: true }
   }
-  const claude = await claudeProgram(ie, cwd)
+  const claude = await askClaude(ie, cwd)
+  if (claude.is === 'unknown') return { unread: claudeSays(claude) }
   const began = Date.now()
-  const said = claude && (await ie.run([claude, 'mcp', 'get', 'project-pm'], cwd, MCP_MS))
+  const answer = claude.is === 'value' ? await askMcp(ie, claude.value, cwd) : claude
+  if (answer.is === 'unknown') return { unread: claudeSays(answer) }
+  const said = answer.is === 'value' ? answer.value : null
   // No answer in time is not "there is none".
-  if (claude && said === null && Date.now() - began >= MCP_MS - 500) return { unread: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
+  if (claude.is === 'value' && said === null && Date.now() - began >= MCP_MS - 500) return { unread: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
 
   return said && !isOfFolder(said) ? { unread: ct('install.mcpUnseen', { file }) } : { entry: null }
 }
@@ -1632,21 +1657,24 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     }
     case 'mcp': {
       const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
-      const before = await ie.run([claude, 'mcp', 'get', 'project-pm'], ref.path, 20_000)
-      if (before !== null) {
+      const before = await askMcp(ie, claude, ref.path)
+      if (before.is === 'unknown') throw new NoAnswerError(claudeSays(before))
+      if (before.is === 'value') {
         // Taken out and added anew, it keeps nothing a person set in it: a copy is kept first (T-137). Of one its file does
         // not show, that is what Claude Code says of it; where the file cannot be read, it is left alone (T-149).
         const was = trace.isBack ? null : await mcpNow(ie, ref.path)
         if (was && 'unread' in was) {
           if (was.isShut) throw new Error(was.unread)
-          trace.mcpSaid = await keepText(MCP_SAID_COPY, before, ie)
+          trace.mcpSaid = await keepText(MCP_SAID_COPY, before.value, ie)
         } else if (was?.entry && mcpEdits(was.entry, change.command).length) await keepMcp(was.entry, ie)
         trace.isMcpBegun = true
         await ie.run([claude, 'mcp', 'remove', '--scope', 'user', 'project-pm'], ref.path, 20_000)
       }
       trace.isMcpBegun = true
       const added = await ie.run([claude, 'mcp', 'add', '--scope', 'user', 'project-pm', '--', ...change.command], ref.path, 20_000)
-      if (added === null) throw new Error(ct('init.mcpFailed'))
+      // Done, and only its answer not read: it is there, as written.
+      const now = added === null ? await mcpNow(ie, ref.path) : null
+      if (now && !('entry' in now && now.entry && !mcpEdits(now.entry, change.command).length)) throw new Error(ct('init.mcpFailed'))
 
       return { ...change, at, existed: false }
     }
@@ -2156,13 +2184,14 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
       if (found?.copy) copies.push(found.copy)
     }
   } catch (err) {
-    if (err instanceof HookHeldError) return { ...refuse(ct('install.fileUnread', { file: err.file, reason: (err.cause as Error).message })), isHeld: true }
-    if (err instanceof UnreadFileError || err instanceof GitConfigError) return refuse(err.message)
+    if (err instanceof HookHeldError) return { ...refuse(ct('install.fileUnread', { file: err.file, reason: whyUnread(err.cause as NodeJS.ErrnoException) })), isHeld: true }
+    if (err instanceof UnreadFileError || err instanceof NoAnswerError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
 
     return refuse(ct('init.brokenLink', { reason: err.message }))
   }
   const { changes, notes } = plan
+  if (!options.yes) notes.push(...plan.left)
   if (copies.length) notes.push(keptFirst(copies, ie))
   say(ct('init.heading', { project: ref.name, path: ref.path }))
   for (const change of changes) say(describe(change))
@@ -2199,7 +2228,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   let isHeld = false
   const wayBack: WayBack[] = []
   const applied: Done[] = []
-  const failed: string[] = []
+  const failed: string[] = [...plan.left]
   let retired = 0
   // What throws outside a single change (the log cannot be written, say) fails the run too, so an update is put back;
   // a first setup throws as before (its log keeps what was made, for uninstall).
@@ -2256,8 +2285,10 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     await writeLog(ie.env, log)
     // Claude Code must now list the server (no model, no cost).
     if (applied.some(d => d.kind === 'mcp')) {
-      const listed = await ie.run([(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, 60_000)
-      if (!listed || !listed.includes('project-pm')) {
+      const listed = await ask(ie.run, [(await claudeProgram(ie, ref.path)) ?? 'claude', 'mcp', 'list'], ref.path, () => false, 60_000)
+      // No answer is not that the server is not in the list: then the file Claude Code keeps it in tells (T-278).
+      const now = listed.is === 'unknown' ? await mcpNow(ie, ref.path) : null
+      if (now ? !('entry' in now && now.entry) : !(listed.is === 'value' && listed.value.includes('project-pm'))) {
         const entry = log.entries.find(e => e.kind === 'mcp')
         // One that cannot be taken out stays in the log, for uninstall (T-126).
         const left = entry ? await undo(entry, ie).then(() => null, (err: Error) => err.message) : null
@@ -2321,7 +2352,10 @@ function sameTarget(a: Done | Change, b: Done | Change): boolean {
  * (commandOfOwn). Nor one in a folder outside the project, which others may use too.
  */
 async function unrecordedHook(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promise<Done | null> {
-  const hooksDir = await gitHooksDir(ie, ref.path)
+  // With a record of its own it is not looked for: git need not say where, and a removal goes on (T-278).
+  const folder = await hooksFolder(ie, ref.path)
+  if (folder.is === 'unknown' && !hooksOf(log).some(own => own.project === ref.key)) throw new NoAnswerError(await gitSays(folder, await gitConfigFile(ref.path)))
+  const hooksDir = folder.is === 'value' ? folder.value : null
   if (!hooksDir || (await hooksWhere(hooksDir, ref, ie)).where === 'outside') return null
   const file = join(hooksDir, 'pre-push')
   const isRecorded = (await inPlaceOf(file, hooksOf(log))).length > 0
@@ -2500,8 +2534,13 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     }
     // A folder that leads off this machine's disks is not looked into.
     const isLocal = !!folder && !!(await localRealpath(folder).catch(() => null))
-    const hooksDir = isLocal ? await gitHooksDir(ie, folder) : null
-    const file = hooksDir && join(hooksDir, 'pre-push')
+    const where: Answer = isLocal ? await hooksFolder(ie, folder) : { is: 'none' }
+    // One with no record of its own, of which git does not say, counts where it has the alias: its pushes are not to lose the check in silence (T-278).
+    if (where.is === 'unknown' && !own && alias) {
+      users.push({ ...hook, project, at: alias.at, baseline: [] })
+      continue
+    }
+    const file = where.is === 'value' ? join(where.value, 'pre-push') : null
     if (file ? relative(await placeOf(file), place) !== '' : !own) continue
     if (own) users.push(own)
     else if (alias || (await aliasOf(folder!, ie.run).catch(() => '')) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })

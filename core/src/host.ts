@@ -17,8 +17,8 @@ export const GH_TIMEOUT_MS = 8_000
 /** What a command printed (trimmed) when it exits 0; null when it fails, is missing or takes too long. */
 export type Run = (argv: string[], cwd: string, timeoutMs?: number, onFail?: OnFail) => Promise<string | null>
 
-/** Told why a command failed (T-278): what it said on its error output, and its exit code; null for one that did not start, took too long, or was not read to its end (T-280). Every null `run` gives comes with it. */
-export type OnFail = (said: string, code: number | null) => void
+/** Told why a command failed (T-278): what it said on its error output, and its exit code; null for one that did not start, took too long, or was not read to its end (T-280). `isMissing`: there is no such program. Every null `run` gives comes with it. */
+export type OnFail = (said: string, code: number | null, isMissing?: boolean) => void
 
 const MAX_BUFFER = 16 * 1024 * 1024
 
@@ -32,7 +32,7 @@ function start(file: string, args: string[], options: ExecFileOptionsWithStringE
   const child = execFile(file, args, { windowsHide: true, maxBuffer: MAX_BUFFER, ...options }, (err, stdout, stderr) => {
     const isRead = !!child.stdout?.readableEnded
     if (!err && isRead) return resolve(String(stdout).trim())
-    onFail?.(String(stderr).trim(), isRead && child.stderr?.readableEnded && typeof err?.code === 'number' ? err.code : null)
+    onFail?.(String(stderr).trim(), isRead && child.stderr?.readableEnded && typeof err?.code === 'number' ? err.code : null, (err as NodeJS.ErrnoException | null)?.code === 'ENOENT' && !!(err as NodeJS.ErrnoException).syscall?.startsWith('spawn'))
     resolve(null)
   })
 }
@@ -68,8 +68,8 @@ export function systemCmd(): string {
 export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS, onFail) =>
   new Promise(resolve => {
     const [command, ...args] = argv
-    const notStarted = () => {
-      onFail?.('', null)
+    const notStarted = (isMissing = false) => {
+      onFail?.('', null, isMissing)
       resolve(null)
     }
     if (!command) return notStarted()
@@ -99,8 +99,8 @@ export const run: Run = (argv, cwd, timeoutMs = GIT_TIMEOUT_MS, onFail) =>
       // None: it may be a .cmd file, as npm installs every command there (claude.cmd), which a program started without a
       // shell is never found as (CI run 44723838413: init said Claude Code was missing).
       const batch = hasExt ? null : onPath(command, ['.cmd', '.bat'])
-      if (!batch) return notStarted()
-      runBatch(batch, args, timeoutMs, onFail).then(resolve, notStarted)
+      if (!batch) return notStarted(true)
+      runBatch(batch, args, timeoutMs, onFail).then(resolve, () => notStarted())
     } catch {
       notStarted()
     }

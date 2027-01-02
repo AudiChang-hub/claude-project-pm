@@ -25,7 +25,7 @@ import { hostSessionId, isModInstalled } from './mod'
 import { NotPlainPathError, NotSeenError, localRealpath, plainLocalPath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { gitPath, projectByFolders, resolveProject } from './project'
+import { askProject, gitPath, projectByFolders, resolveProject } from './project'
 import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile, sleep } from './store'
 import type { Actor, CoreProject } from './types'
 import { PM_TOOL, REPORT_TOOL, localMinute } from './tools'
@@ -356,15 +356,9 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
 
 /** The project the lock goes by: as git tells it, and where git did not answer, as the folders themselves do (T-280). */
 async function projectToLock(cwd: string, run: Run): Promise<ProjectRef | null> {
-  let isUnanswered = false
-  const ref = await resolveProject(cwd, async (argv, folder, timeoutMs) => {
-    const said = await run(argv, folder, timeoutMs)
-    if (said === null) isUnanswered = true
+  const asked = await askProject(cwd, run, { isHasty: true })
 
-    return said
-  })
-
-  return isUnanswered ? ((await projectByFolders(cwd)) ?? ref) : ref
+  return asked.is === 'value' ? asked.value : projectByFolders(cwd)
 }
 
 /** How long the lock waits before each further look at what could not be read: a program holds a file for a moment. */

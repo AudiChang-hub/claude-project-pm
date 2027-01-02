@@ -17,7 +17,7 @@ import { basename, dirname, join, relative } from 'node:path'
 
 import { isOlderVersion } from '../../hooks/coreversion'
 import type { Change, InstallEnv, InstallLog } from './install'
-import { BusyInstallError, HOOK_EVENTS, HookHeldError, SH_START, START, askLine, blockText, changedSince, hookEventsIn, hookText, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
+import { BusyInstallError, HOOK_EVENTS, HookHeldError, SH_START, START, aliasOf, askLine, blockText, changedSince, hookEventsIn, hookText, init, installedVersion, isSetUp, keptFirst, lookedInto, mcpNow, planInstall, readLog, recorded, textOf, underInstallLock } from './install'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { closedAtMissing, loadActors, paths, readJsonFile } from './store'
@@ -118,7 +118,7 @@ async function toAgree(ref: ProjectRef, ie: InstallEnv, log: InstallLog): Promis
       case 'alias': {
         if (!recorded(log, ref, 'alias', e => e.repo === change.repo)) return ct('update.askNew')
 
-        return (await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === null ? ct('update.askGone') : changed(change)
+        return (await aliasOf(change.repo, ie.run)) === null ? ct('update.askGone') : changed(change)
       }
       case 'retire':
         return ct('update.askNew')

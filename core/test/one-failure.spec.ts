@@ -21,7 +21,7 @@ import type { ProjectRef } from '../src/project'
 import { projectRefOf } from '../src/project'
 import { update } from '../src/update'
 import { VERSION } from '../src/version'
-import { fakeClaude, patchFs } from './helpers'
+import { fakeClaude, patchFs, quickClock } from './helpers'
 
 const OLD = 'project-pm-1.9.5'
 const NEW = `project-pm-${VERSION}`
@@ -181,10 +181,12 @@ async function every(job: Job, way: Way): Promise<string[]> {
               return Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, open '${String(args[0])}'`), { code: 'EBUSY' }))
             }) as never
           })
+    // Each wait ends at once: what is looked at here is what comes of it, and there are some thousand.
+    const clock = quickClock()
     const out = await job
       .run(ie)
       .catch((err: Error): Outcome => ({ said: err.message, isDone: false, hasWord: true }))
-      .finally(restore)
+      .finally(() => (clock.restore(), restore()))
     if (!seen.hit) {
       assert.ok(nth > 5, `${job.name}: only ${nth - 1} questions`)
       assert.ok(job.refuse || job.from === 'own' || out.isDone, out.said)

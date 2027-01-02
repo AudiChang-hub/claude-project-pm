@@ -1,4 +1,6 @@
 /** The commands beyond the MCP server, the board and the hooks: serve and open (the web board), init and uninstall, and the git checks. */
+import type { Answer } from './asked'
+import { NoAnswerError, gitSays } from './asked'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -15,9 +17,11 @@ import { BusyInstallError, UnreadFileError, describe, init, isSetUp, readLog, un
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import type { ProjectRef } from './project'
-import { resolveProject } from './project'
+import { askProject, configAbove, resolveProject } from './project'
 import { loadProject, paths } from './store'
+import type { UpdateResult } from './update'
 import { update } from './update'
+import { VERSION } from './version'
 
 /** How this program starts itself again: the single executable alone, or Node with its loader and the script. */
 export function selfCommand(...args: string[]): { command: string; args: string[] } {
@@ -126,9 +130,20 @@ const sayJson = (value: Record<string, unknown>) => process.stdout.write(`${JSON
 /** Why there is no project at `path`, in words: this computer has no git that works (T-168), or the folder is in no repository. */
 const whyNoProject = async (ask: Run, path: string) => ((await ask(['git', '--version'], path)) === null ? ct('error.noGit') : ct('error.notGit', { path }))
 
+/** Why git could not say which project this is, in words (T-278); null where it said, or said that there is none, or there is no git. */
+const whyUnknown = async (asked: Answer<ProjectRef>): Promise<string | null> => (asked.is === 'unknown' && !asked.isMissing ? gitSays(asked, await configAbove(process.cwd())) : null)
+
 COMMANDS.init = async args => {
   const isJson = args.includes('--json')
-  const ref = await resolveProject(process.cwd())
+  const asked = await askProject(process.cwd())
+  const why = await whyUnknown(asked)
+  if (why !== null) {
+    if (isJson) sayJson({ project: process.cwd(), changes: [], notes: [why], applied: 0, failed: [why] })
+    else process.stderr.write(`${why}\n`)
+
+    return 1
+  }
+  const ref = asked.is === 'value' ? asked.value : null
   if (!ref) {
     if (isJson) sayJson({ error: 'notGit' })
     else process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
@@ -147,7 +162,14 @@ COMMANDS.init = async args => {
 
 /** The desktop mod's automatic update (T-125), and what a press of Update runs first (T-137): one JSON line, UpdateResult. Exit code 1 only for one that failed. */
 COMMANDS.update = async () => {
-  const ref = await resolveProject(process.cwd())
+  const asked = await askProject(process.cwd())
+  const why = await whyUnknown(asked)
+  if (why !== null) {
+    sayJson({ state: 'failed', from: null, version: VERSION, lines: [why], notes: [] } satisfies UpdateResult)
+
+    return 1
+  }
+  const ref = asked.is === 'value' ? asked.value : null
   if (!ref) {
     sayJson({ error: 'notGit' })
 
@@ -196,7 +218,14 @@ export async function doubleClick(cwd: string, ie: InstallEnv, console: ClickCon
 
 /** What a double-click does, up to the wait before the window closes: its exit code, or null when the window was closed. */
 async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open: () => Promise<number>): Promise<number | null> {
-  const ref = await resolveProject(cwd)
+  const asked = await askProject(cwd, ie.run)
+  const unknown = asked.is === 'unknown' && !asked.isMissing ? await gitSays(asked, await configAbove(cwd)) : null
+  if (unknown !== null) {
+    console.write(unknown)
+
+    return 1
+  }
+  const ref = asked.is === 'value' ? asked.value : null
   const log = await readLog(ie.env)
   if (ref ? isSetUp(log, ref) : log.entries.length > 0) {
     console.write(ct('click.setUp'))
@@ -252,8 +281,17 @@ DOUBLE_CLICK.run = async () => {
 COMMANDS.uninstall = async args => {
   const isJson = args.includes('--json')
   const isYes = args.includes('--yes') || args.includes('-y')
-  const ref = await resolveProject(process.cwd())
+  const asked = await askProject(process.cwd())
   const ie = installEnv()
+  // With nothing set up on this computer there is nothing to take out, whatever git says.
+  const why = existsSync(paths(ie.env).installLog) ? await whyUnknown(asked) : null
+  if (why !== null) {
+    if (isJson) sayJson({ undone: 0, notes: [why], failed: [why] })
+    else process.stderr.write(`${why}\n`)
+
+    return 1
+  }
+  const ref = asked.is === 'value' ? asked.value : null
   const notes: string[] = []
   const collect = (text: string) => {
     if (text.startsWith('! ')) notes.push(text.slice(2))
@@ -265,7 +303,7 @@ COMMANDS.uninstall = async args => {
     undone = isYes && existsSync(paths(ie.env).installLog) ? await underInstallLock(ie.env, undo) : await undo()
   } catch (err) {
     // Without --json, the program's entry says it (main.ts).
-    if (!isJson || !(err instanceof UnreadFileError || err instanceof BusyInstallError)) throw err
+    if (!isJson || !(err instanceof UnreadFileError || err instanceof BusyInstallError || err instanceof NoAnswerError)) throw err
     sayJson({ undone: 0, notes: [err.message], failed: [err.message] })
 
     return 1
