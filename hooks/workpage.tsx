@@ -6,8 +6,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, AutoUpdate, LedgerItem, Meter, NewVersion, Session, Setup, Track, UpdateSteps } from '../types'
-import { agentName, agentStateText } from './agents'
-import { AGENT_STATUS, STATUS, agentTime, ago, backgroundText, cardSummary, clip, goneOf, goneStatusText, isGoneOpen, itemCode, openSteps, projectKey, sessionName, shownAgents } from './sessions'
+import { agentName, agentStateText, agentLine } from './agents'
+import { STATUS, agentStatus, agentTime, ago, backgroundText, cardSummary, clip, goneOf, goneStatusText, isGoneOpen, itemCode, openSteps, projectKey, sessionName, shownAgents } from './sessions'
 import { isAgentId, isSameId, qaText } from './qa'
 import type { QaShown } from './qa'
 import type { Project } from './sessions'
@@ -229,10 +229,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   const agentDetail = (one: AgentRecord) => (
     <Box key={`agent:${one.id}`} flexDirection="column" rowGap="xs">
       <Text key={`agentState:${one.id}`} size="footnote" wrap="wrap">
-        <Text color={STATUS[AGENT_STATUS[one.state]].color}>{agentWord(one)}</Text>
+        <Text color={STATUS[agentStatus(one)].color}>{agentWord(one)}</Text>
         <Text dimColor>{[one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')].map(m => `　·　${m}`).join('')}</Text>
       </Text>
-      {said(`agentSaid:${one.id}`, one.result ? clip(one.result, 160) : t('pane.agentWorking'))}
+      {said(`agentSaid:${one.id}`, clip(agentLine(one), 160) || t('pane.agentWorking'))}
       {one.tokens !== undefined && said(`agentUsage:${one.id}`, t('pane.agentUsage', { tokens: Math.round(one.tokens / 1000), tools: one.tools ?? 0 }))}
       {one.detail && <Box flexDirection="row">{detailButton(`agentDetail:${one.id}`, one.id, one.detail)}</Box>}
       {detail?.id === one.id && said(`agentDetailText:${one.id}`, detail.text)}
@@ -384,10 +384,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const live = active(project.sessions).filter(isFree)
     const ended = project.sessions.filter(one => isFree(one) && !live.includes(one)).sort(byRank)
     const agents = self?.projectKey === project.key ? listedAgents.filter(one => !hands.works.some(w => w.ref === `agent:${one.id}`) && !ledgers.some(({ item }) => isAgentId(item.owner) && isSameId(item.owner, `agent:${one.id}`))) : []
-    const states = [...live.map(statusOfOne), ...agents.map(one => AGENT_STATUS[one.state])]
+    const states = [...live.map(statusOfOne), ...agents.map(one => agentStatus(one))]
     const count = (...wanted: string[]) => states.filter(s => wanted.includes(s)).length
     const total = live.length + ended.length + agents.length
-    const isAllEnded = live.length === 0 && agents.every(one => AGENT_STATUS[one.state] === 'done')
+    const isAllEnded = live.length === 0 && agents.every(one => agentStatus(one) === 'done')
     const [waits, failed, caveats] = [count('asking'), count('failed', 'open', 'limit'), live.filter(one => !!caveatOfOne(one)).length]
     const notes: { text: string; color?: string }[] = [
       { text: total === 0 ? t('work.othersNone') : t(isAllEnded ? 'work.ended' : 'work.count', { n: total }) },
@@ -459,7 +459,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
           {fold(othersFold.key, t('work.others'), others.notes, othersFold.isOpen, othersFold.toggle)}
           {othersFold.isOpen &&
             others.agents.map(one =>
-              otherRow(`agent:${one.id}`, `otherAgent:${one.id}`, agentName(one), agentWord(one), STATUS[AGENT_STATUS[one.state]].color, agentTime(one, now), null, facts.row === `agent:${one.id}` && opened(`open:agent:${one.id}`, agentDetail(one))),
+              otherRow(`agent:${one.id}`, `otherAgent:${one.id}`, agentName(one), agentWord(one), STATUS[agentStatus(one)].color, agentTime(one, now), null, facts.row === `agent:${one.id}` && opened(`open:agent:${one.id}`, agentDetail(one))),
             )}
           {othersFold.isOpen &&
             others.sessions.map(one =>

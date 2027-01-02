@@ -4,7 +4,7 @@ import { atom, read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
-import { agentName, markedAgents } from './agents'
+import { agentName, isPmsToHandle, agentLine, markedAgents } from './agents'
 import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
@@ -210,7 +210,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
       }
     }),
     // While it is not known whether they still run, those that did are left out.
-    agents: shownAgents(myAgents, now, false).filter(one => !d.isAgentsUnsure || one.state !== 'running').map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    agents: shownAgents(myAgents, now, false).filter(one => !d.isAgentsUnsure || one.state !== 'running').map(one => ({ ref: one.id, name: agentName(one), state: isPmsToHandle(one) ? 'pm' : one.state, said: clip(agentLine(one), 160), time: agentTime(one, now) })),
     items: ledgers.map(({ project, item }) => {
       const qa = qaOfItem(item, project)
       const one = sessionOwner(item.owner)

@@ -270,8 +270,8 @@ export function sessionForm(status: CosmosSession['status'], isHandoff: boolean)
   return form[status] ?? 'dormant'
 }
 /** An agent's form; none for one that ended (done or dropped: its item flows back instead). */
-export function agentForm(state: AgentState): FormId | null {
-  const form: Partial<Record<AgentState, FormId>> = { running: 'running', verify: 'pod', decide: 'distress', failed: 'lesion', lost: 'lesion' }
+export function agentForm(state: AgentState | 'pm'): FormId | null {
+  const form: Partial<Record<AgentState | 'pm', FormId>> = { running: 'running', verify: 'pod', pm: 'pod', decide: 'distress', failed: 'lesion', lost: 'lesion' }
 
   return form[state] ?? null
 }

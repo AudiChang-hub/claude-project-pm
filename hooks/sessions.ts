@@ -2,11 +2,12 @@
 // who stopped with steps left, and what the PM was asked to keep track of.
 
 import type { AgentRecord, AgentState, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
-import { agentName, agentStateText, isInterimNotice, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
+import { agentLine, agentName, agentStateText, isAskingPerson, isInterimNotice, isPmsToHandle, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
 import { damagedText } from './projectfile'
 import { lostCheckText } from './pushhook'
+import { keptQuestion, parseQuestion, withQuestion, withoutQuestion } from '../core/src/question'
 import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
@@ -379,7 +380,7 @@ export function reportOf(input: Record<string, unknown>): Report | null {
   const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? clip(v, max) : undefined)
   const delivery = DELIVERIES.find(d => d === input.delivery)
   const commit = typeof input.commit === 'string' ? /\b[0-9a-f]{7,40}\b/i.exec(input.commit)?.[0]?.toLowerCase() : undefined
-  const report: Report = { status: status as ReportStatus, summary: text(input.summary, 300) ?? '' }
+  const report: Report = { status: status as ReportStatus, summary: withQuestion(text(input.summary, 300) ?? '', status === 'waiting_user' && typeof input.summary === 'string' ? parseQuestion(input.summary) : null) }
   if (delivery) report.delivery = delivery
   if (commit) report.commit = commit
   const ci = text(input.ci, 200)
@@ -440,7 +441,7 @@ export function reportWords(report: Report): string {
  */
 export function latestWords(track: Track): string {
   if (track.report) return reportWords(track.report)
-  const words = [track.recap ?? '', track.lastAnswer]
+  const words = [track.recap ?? '', withoutQuestion(track.lastAnswer)]
   // A recap written after the last turn ended belongs to the turn still going: it is the newer word.
   if ((track.recapAt ?? 0) > track.turnAt) words.reverse()
 
@@ -455,7 +456,7 @@ export function latestWords(track: Track): string {
  */
 export function quoteOf(track: Track | undefined, word: LastWord | undefined): string {
   const report = track?.report
-  if (report) return `[${[report.status, report.delivery, report.commit].filter(Boolean).join(', ')}] ${report.summary}`.trim()
+  if (report) return `[${[report.status, report.delivery, report.commit].filter(Boolean).join(', ')}] ${withoutQuestion(report.summary)}`.trim()
 
   return ciWords(track, word)
 }
@@ -492,7 +493,7 @@ export function closeTimeOf(was: Pick<LedgerItem, 'status' | 'closedAt'>, status
  * open or was closed before closings kept their time, or its report names a code its own ledger lacks.
  */
 export function closedAt(id: string, track: Track | undefined, ledger: readonly LedgerItem[], named: readonly LedgerItem[] = ledger): number | undefined {
-  const codes = track?.report ? itemCodesIn(`${track.report.summary} ${track.report.next ?? ''}`) : []
+  const codes = track?.report ? itemCodesIn(`${withoutQuestion(track.report.summary)} ${track.report.next ?? ''}`) : []
   // Not registered yet, or another project's: what it waits on may be open.
   if (codes.some(code => !named.some(item => item.id === code))) return undefined
   const tied = [...ledger.filter(item => isSameId(item.owner, id)), ...named.filter(item => codes.includes(item.id))]
@@ -1321,6 +1322,11 @@ function flatCut(text: string, max: number): string {
  * before the line, the line, and the end of what follows (a question) are kept.
  */
 export function keepAnswer(text: string, max: number): string {
+  // A question of it that a card can show stays readable as one, behind the rest (T-256).
+  return withQuestion(keepWords(text, max), parseQuestion(text))
+}
+
+function keepWords(text: string, max: number): string {
   // What the whole answer does not declare, a part of it on one line must not seem to.
   const quiet = (part: string) => (declaredOf(part) ? `… ${part}` : part)
   const line = deliveryLine(text)
@@ -1339,6 +1345,13 @@ export function keepAnswer(text: string, max: number): string {
 
   // Blank lines around it: another delivery line there is not one of a list with it.
   return [before, line.text, quiet(after)].filter(Boolean).join('\n\n')
+}
+
+/** Whether a last answer asks something: its question for a card while nobody answered it, or its words end on one. */
+function isAnswerAsking(answer: string): boolean {
+  const asked = keptQuestion(answer)
+
+  return asked ? !asked.answered : /[?？]\s*$/.test(answer)
 }
 
 /** Whether these words declare the work unfinished: in progress, or stuck. */
@@ -1543,7 +1556,7 @@ export function caveatOf(track: Track | undefined, push?: PushCheck): string | n
 function isReportedDoneBeside(track: Track, background: readonly BackgroundTask[]): boolean {
   const { report, reportAt = 0 } = track
   if (report?.status !== 'done' || report.delivery === 'pending') return false
-  const said = [report.summary, report.ci ? `CI ${report.ci}` : ''].filter(Boolean).join('\n')
+  const said = [withoutQuestion(report.summary), report.ci ? `CI ${report.ci}` : ''].filter(Boolean).join('\n')
 
   return background.every(task => task.at < reportAt) && !isCiPending(said) && !isDeclaredOpen(said) && declaredOf(said) !== 'pending'
 }
@@ -1602,9 +1615,9 @@ export function statusOf(
   if (track) {
     // The session's own report says where it stands; facts (git, GitHub) still check what it reported below.
     const reported = isClosed ? undefined : track.report?.status
-    if (reported === 'waiting_user') return 'asking'
+    if (reported === 'waiting_user' && !keptQuestion(track.report?.summary)?.answered) return 'asking'
     if (reported === 'in_progress' || reported === 'blocked') return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
-    if (!isClosed && (track.ask || (!track.report && /[?？]\s*$/.test(track.lastAnswer)))) return 'asking'
+    if (!isClosed && (track.ask || (!track.report && isAnswerAsking(track.lastAnswer)))) return 'asking'
     // Its delivery line says the work is in progress or stuck (T-106): unfinished, as a report that says so.
     if (!isSettled && isDeclaredOpen(latestWords(track))) return backgroundOf(track, now).length > 0 ? 'waiting' : 'open'
     // CI that has not finished is never done, however long ago the session stopped.
@@ -1619,7 +1632,7 @@ export function statusOf(
     // Only for a turn that left neither a report nor a wrap_up recap: one that did said where it stands, and the work it
     // waits on is tracked (its background commands and agents, above). Its words may well describe waiting (要等它完成
     // 才能結案) without doing any.
-    if (!track.report && !track.recap && WAITING.test(reportedText(track.lastAnswer)) && minutes < WAITING_MINUTES) return 'waiting'
+    if (!track.report && !track.recap && WAITING.test(reportedText(withoutQuestion(track.lastAnswer))) && minutes < WAITING_MINUTES) return 'waiting'
     if (openSteps(track).length > 0 && !isSettled) return 'open'
     // Not committed, pushed or released, however ticked its task list (wrap_up ticks every step).
     if (isUndelivered(latestWords(track), push) && !isSettled) return 'unreleased'
@@ -2033,7 +2046,7 @@ export function handoverSourceOf(
   const handing = others.filter(s => {
     const track = tracks[s.id]
 
-    return Object.keys(asked).some(id => isSameId(id, s.id)) || keyStateOf(track?.report, track?.lastAnswer) === 'handover'
+    return Object.keys(asked).some(id => isSameId(id, s.id)) || keyStateOf(track?.report, withoutQuestion(track?.lastAnswer ?? '')) === 'handover'
   })
   const codes = itemCodesIn(`${brief.title} ${brief.prompt}`)
   const owning = (s: Session) => ledger.some(item => codes.includes(item.id) && !!item.owner && isSameId(item.owner, s.id))
@@ -2426,8 +2439,8 @@ export function boardText(input: BoardInput): string {
     const name = input.isForPeople ? t('board.namePeople', { title }) : t('board.name', { title, id: r.one.id })
     // One line each: the quote is a pointer to the session's own report, which the Sessions section and its detail file hold.
     if (r.status === 'asking') {
-      const reported = r.track?.report?.status === 'waiting_user' ? r.track.report.summary || undefined : undefined
-      attention.push(t('board.attention.asking', { name, said: clip(r.track?.ask ?? reported ?? r.track?.lastAnswer ?? r.word?.said ?? '', QUOTE) }))
+      const reported = r.track?.report?.status === 'waiting_user' ? withoutQuestion(r.track.report.summary) || undefined : undefined
+      attention.push(t('board.attention.asking', { name, said: clip(r.track?.ask ?? reported ?? (r.track && withoutQuestion(r.track.lastAnswer)) ?? r.word?.said ?? '', QUOTE) }))
     }
     // An error ended its turn (T-98): that is why it stopped, not the steps it left. Not once its work items have all
     // left it (isHandedOff): its status does not go by the error then (statusOf), nor do the words (T-100).
@@ -2441,7 +2454,7 @@ export function boardText(input: BoardInput): string {
       // Unfinished by its own report (in progress, blocked) with every step ticked: its report's words, and no count of
       // steps to give, as the PM's notice says it (T-96, T-100). Only a report that says so: its status stands for a
       // summary it left empty.
-      else if (report?.status === 'in_progress' || report?.status === 'blocked') attention.push(t('board.attention.reportedOpen', { name, said: clip(report.summary || `[${report.status}]`, QUOTE) }))
+      else if (report?.status === 'in_progress' || report?.status === 'blocked') attention.push(t('board.attention.reportedOpen', { name, said: clip(withoutQuestion(report.summary) || `[${report.status}]`, QUOTE) }))
       // Or by the delivery line it ended with, in progress or stuck (T-106): its words.
       else if (isDeclaredOpen(ciWords(r.track, r.word))) attention.push(t('board.attention.reportedOpen', { name, said: clip(quoteOf(r.track, r.word), QUOTE) }))
       // Neither a step left nor a report that says so: a status only held while its transcript is read again (T-100).
@@ -2472,7 +2485,7 @@ export function boardText(input: BoardInput): string {
   const agents = input.agents ?? []
   for (const one of agents) {
     const name = agentName(one)
-    const line = clip(one.result ?? '', QUOTE)
+    const line = clip(agentLine(one), QUOTE)
     if (one.state === 'failed') attention.push(t('board.attention.agentFailed', { name, line }))
     if (one.state === 'lost') attention.push(t('board.attention.agentLost', { name }))
     if (one.state === 'decide') attention.push(t('board.attention.agentDecide', { name, line }))
@@ -2585,7 +2598,7 @@ export function boardText(input: BoardInput): string {
     lines.push('', t('board.section.agents'))
     const listedAgents = shownAgents(agents, now, input.isIncludingDone)
     for (const one of listedAgents) {
-      const line = one.result ? t('board.agentLine', { line: clip(one.result, QUOTE) }) : ''
+      const line = one.result ? t('board.agentLine', { line: clip(agentLine(one), QUOTE) }) : ''
       lines.push(t('board.agent', { state: agentStateText(one), name: agentName(one), id: one.id, time: agentTime(one, now), line }))
     }
     if (agents.length > listedAgents.length) lines.push(t('board.agentsHidden', { n: agents.length - listedAgents.length }))
@@ -2620,12 +2633,12 @@ export function boardText(input: BoardInput): string {
       const report = r.track.report
       if (report) {
         const next = report.next ? t('board.reportNext', { next: clip(report.next, NEXT) }) : ''
-        lines.push(t('board.report', { status: [report.status, report.delivery, report.commit, report.ci].filter(Boolean).join(', '), summary: clip(report.summary, SAID), next }))
+        lines.push(t('board.report', { status: [report.status, report.delivery, report.commit, report.ci].filter(Boolean).join(', '), summary: clip(withoutQuestion(report.summary), SAID), next }))
         if (report.detail) lines.push(t('board.reportDetail', { path: report.detail }))
       }
       // A report says where the work stands: the recap or answer beside it is the same turn's longer telling.
       if (!report && r.track.recap) lines.push(t('board.recap', { text: clip(r.track.recap, SAID) }))
-      else if (!report && r.track.lastAnswer) lines.push(t('board.answer', { text: clip(r.track.lastAnswer, SAID) }))
+      else if (!report && r.track.lastAnswer) lines.push(t('board.answer', { text: clip(withoutQuestion(r.track.lastAnswer), SAID) }))
       if (r.track.ask) lines.push(t('board.ask', { text: r.track.ask }))
       const background = backgroundText(r.track, now)
       if (background) lines.push(background)
@@ -2647,7 +2660,9 @@ export function emptyProject(key: string, name: string, path: string): ProjectFi
 // ── The pane's figures and words, shared with the web board (T-44) ──
 
 /** The session status an agent's state reads as: its color and meaning on the pane's diamonds and on the web board. */
-export const AGENT_STATUS: Record<AgentState, Status> = { running: 'running', verify: 'unreleased', decide: 'asking', failed: 'failed', lost: 'failed', done: 'done', dropped: 'done' }
+const AGENT_STATUS: Record<AgentState, Status> = { running: 'running', verify: 'unreleased', decide: 'asking', failed: 'failed', lost: 'failed', done: 'done', dropped: 'done' }
+/** The status of the same meaning for an agent: one that stopped is asking only where its question is the person's (T-256). */
+export const agentStatus = (one: Pick<AgentRecord, 'state' | 'result'>): Status => (isPmsToHandle(one) ? 'open' : AGENT_STATUS[one.state])
 
 export type Kpi = { running: number; runningAgents: number; asking: number; open: number }
 
@@ -2660,8 +2675,8 @@ export function kpiOf(statuses: Status[], agents: AgentRecord[]): Kpi {
   return {
     running: count('running', 'waiting') + runningAgents,
     runningAgents,
-    asking: count('asking') + agentCount('decide'),
-    open: count('open', 'ci', 'failed', 'limit', 'unreleased') + agentCount('verify', 'failed', 'lost'),
+    asking: count('asking') + agents.filter(isAskingPerson).length,
+    open: count('open', 'ci', 'failed', 'limit', 'unreleased') + agentCount('verify', 'failed', 'lost') + agents.filter(isPmsToHandle).length,
   }
 }
 
@@ -2673,9 +2688,10 @@ export function cardSummary(track: Track | undefined, word: LastWord | undefined
   if (track) {
     if (track.ask) return t('pane.question', { text: track.ask })
     // The session's own report, when it made one this turn: what it says it did and what is next.
-    if (track.report?.summary) return track.report.next ? `${track.report.summary} → ${track.report.next}` : track.report.summary
+    const summary = withoutQuestion(track.report?.summary ?? '')
+    if (summary) return track.report?.next ? `${summary} → ${track.report.next}` : summary
 
-    return track.recap || clip(track.lastAnswer, ANSWER_SHOWN) || (track.lastPrompt ? t('pane.instruction', { text: track.lastPrompt }) : t('pane.noReport'))
+    return track.recap || clip(withoutQuestion(track.lastAnswer), ANSWER_SHOWN) || (track.lastPrompt ? t('pane.instruction', { text: track.lastPrompt }) : t('pane.noReport'))
   }
   if (word?.error) return t('pane.cannotReadTranscript', { error: word.error })
 

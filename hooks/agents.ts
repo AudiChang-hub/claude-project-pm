@@ -4,6 +4,8 @@
 import type { AgentMark, AgentRecord, AgentState, LedgerItem } from '../types'
 import { t } from './messages'
 import { isSameId, qaBrief } from './qa'
+import { keptQuestion, parseQuestion, withQuestion, withoutQuestion } from '../core/src/question'
+import type { Kept } from '../core/src/question'
 
 /** One line, cut to `max` characters (the same as sessions.ts's clip, which imports this file). */
 function clip(text: string, max: number): string {
@@ -163,6 +165,33 @@ export function stateOf(status: string, line: string, isIsolated: boolean, isCut
 }
 
 /**
+ * What is kept of a reply (T-256): its first line and, where it waits for the person, its question in the standard form
+ * behind it. One the harness says others may have written some of (markersOf) asks nothing by itself: a press would make
+ * those words the person's, so the PM puts it in its own.
+ */
+export function keptReply(result: string, state: AgentState): string {
+  const line = firstLine(result)
+  const isAsking = state === 'decide' && /^\[\s*waiting_user\b/i.test(line) && !markersOf(result).length
+
+  return withQuestion(line, isAsking ? parseQuestion(result) : null)
+}
+
+/** The first line of an agent's reply, or its words so far, without the question kept behind it. */
+export const agentLine = (one: Pick<AgentRecord, 'result'>): string => withoutQuestion(one.result ?? '')
+
+/** The question an agent waits with, pressed already or not; null for one the PM has to put into words first. */
+export const questionOfAgent = (one: Pick<AgentRecord, 'state' | 'result'>): Kept | null => (one.state === 'decide' ? keptQuestion(one.result) : null)
+
+/**
+ * Whether an agent waits for the person (T-256): it stopped to ask, and its question is one a card can show and nobody
+ * answered yet. Any other that stopped (blocked, no question, answered) is the PM's to handle.
+ */
+export const isAskingPerson = (one: Pick<AgentRecord, 'state' | 'result'>): boolean => questionOfAgent(one)?.answered === null
+
+/** Whether an agent that stopped is the PM's to handle, not the person's. */
+export const isPmsToHandle = (one: Pick<AgentRecord, 'state' | 'result'>): boolean => one.state === 'decide' && !isAskingPerson(one)
+
+/**
  * An ended agent the PM's SendMessage set going again (T-96): running from `now`, with no end, and no words yet of this
  * round (the last round's reply was the PM's to read, and a running agent's line is its progress). One still running
  * only gets the message: it is left as it is.
@@ -319,6 +348,8 @@ export function isLeftUncommitted(one: Pick<AgentRecord, 'state' | 'commit' | 'i
 /** An agent's state as people read it; one to verify that has no commit says why there is none. */
 export function agentStateText(one: AgentRecord): string {
   if (isLeftUncommitted(one)) return t('agent.state.uncommitted')
+
+  if (isPmsToHandle(one)) return t('agent.state.pm')
 
   return t(one.state === 'verify' && !one.commit ? 'agent.state.unread' : `agent.state.${one.state}`)
 }

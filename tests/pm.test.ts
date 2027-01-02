@@ -2865,8 +2865,8 @@ test('T-96: an agent the PM sends its answer to runs again, and its next reply r
   expect(agents().map(a => a.state)).toEqual(['decide', 'decide'])
   const asking = await board()
   expect(asking).toMatch(/- \[Agent 待決定\] T-20 比較兩種匯出做法/)
-  // The pane's "waiting on you" counts them; the galaxy and the band draw each as a beacon.
-  expect(kpiOf([], agents() as never)).toMatchObject({ asking: 2, runningAgents: 0 })
+  // Neither reply has its question in the form a card can show (T-256): the pane counts them as the PM's, not as waiting on the person.
+  expect(kpiOf([], agents() as never)).toMatchObject({ asking: 0, open: 2, runningAgents: 0 })
   expect(agents().map(a => agentBody(a.state as never))).toEqual(['beacon', 'beacon'])
 
   // The PM passes the person's choice on: both run again, and nothing waits on the person.

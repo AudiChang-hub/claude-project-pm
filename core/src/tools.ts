@@ -7,14 +7,14 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { t } from '../../hooks/messages'
-import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, formerAgentBlocker, markedAgents, settledAgents, withMark } from '../../hooks/agents'
+import { agentBlocker, agentMarkRefusal, agentName, agentStateText, agentToMark, formerAgentBlocker, isPmsToHandle, agentLine, markedAgents, settledAgents, withMark } from '../../hooks/agents'
 import { isOlderVersion, serverCoreVersion } from '../../hooks/coreversion'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaKeptText, qaShown, qaText, qaUpdate } from '../../hooks/qa'
 import { progressOf } from '../../hooks/progress'
 import { damagedText } from '../../hooks/projectfile'
 import type { OpenBreakdown, QaShown } from '../../hooks/qa'
 import {
-  AGENT_STATUS,
+  agentStatus,
   STATUS,
   WORD_SHOWN,
   agentTime,
@@ -65,6 +65,7 @@ import {
   statusOf,
 } from '../../hooks/sessions'
 import type { BoardInput, GoneOwner, GoneSession, Kpi, Status } from '../../hooks/sessions'
+import { withoutQuestion } from './question'
 import type { AgentRecord, AgentState, CiCheck, HeldOwner, LastWord, PushCheck, Session, Step, Track } from '../../types'
 import { activeAt, projectSessions, trackOf } from './actors'
 import type { ProjectSessions } from './actors'
@@ -772,7 +773,7 @@ export type CosmosJson = Cosmos & {
   words: Record<'label' | 'hint' | 'legend' | 'code' | 'owner' | 'said' | 'next' | 'time' | 'close' | 'open', string>
 }
 
-/** `status`: the session status of the same meaning (AGENT_STATUS), whose rune the web board draws for it (T-63). */
+/** `status`: the session status of the same meaning (agentStatus), whose rune the web board draws for it (T-63). */
 export type AgentCard = { id: string; name: string; state: AgentState; status: Status; label: string; look: string; hex: string; time: string; meta: string[]; line: string; usage: string | null; isRunning: boolean }
 
 export type PaneJson = {
@@ -995,7 +996,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
         look: STATUS[status].color,
         hex: STATUS[status].hex,
         title: sessionName(s, track),
-        said: track ? clip(track.report?.summary || quoteOf(track, words[s.id]) || latestWords(track), 300) : clip(words[s.id]?.said ?? '', WORD_SHOWN),
+        said: track ? clip(withoutQuestion(track.report?.summary ?? '') || quoteOf(track, words[s.id]) || latestWords(track), 300) : clip(words[s.id]?.said ?? '', WORD_SHOWN),
         at: Math.max(actor ? activeAt(actor) : 0, Date.parse(s.lastActivityAt) || 0),
         plan: { done: plan.filter(p => p.status === 'completed').length, total: plan.length },
         steps: plan.map(p => p.status),
@@ -1024,19 +1025,19 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
     id: one.id,
     name: agentName(one),
     state: one.state,
-    status: AGENT_STATUS[one.state],
+    status: agentStatus(one),
     label: agentStateText(one),
-    look: STATUS[AGENT_STATUS[one.state]].color,
-    hex: STATUS[AGENT_STATUS[one.state]].hex,
+    look: STATUS[agentStatus(one)].color,
+    hex: STATUS[agentStatus(one)].hex,
     time: agentTime(one, now),
     meta: [one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')],
-    line: one.result ? clip(one.result, 160) : t('pane.agentWorking'),
+    line: clip(agentLine(one), 160) || t('pane.agentWorking'),
     usage: one.tokens !== undefined ? t('pane.agentUsage', { tokens: Math.round(one.tokens / 1000), tools: one.tools ?? 0 }) : null,
     isRunning: one.state === 'running',
   })
   /**
    * A work item's owner as the pane's row says it, with the color it marks it in; `ownerStatus`, the status whose rune
-   * the web board draws beside it (T-63): its session's, or its agent's as AGENT_STATUS reads it.
+   * the web board draws beside it (T-63): its session's, or its agent's as agentStatus reads it.
    */
   const paneOwner = (owner: string | null): { ownerLine: string; ownerLook: string | null; ownerAgentHex: string | null; ownerAgentRunning: boolean; ownerStatus: Status | null } => {
     const plain = { ownerAgentHex: null, ownerAgentRunning: false, ownerStatus: null }
@@ -1046,7 +1047,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
       if (agent) {
         const name = agentName(agent).replace(/^\s*T-\d+\s*/i, '')
 
-        return { ownerLine: t('pane.ownerAgent', { name, status: agentStateText(agent) }), ownerLook: null, ownerAgentHex: STATUS[AGENT_STATUS[agent.state]].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: AGENT_STATUS[agent.state] }
+        return { ownerLine: t('pane.ownerAgent', { name, status: agentStateText(agent) }), ownerLook: null, ownerAgentHex: STATUS[agentStatus(agent)].hex, ownerAgentRunning: agent.state === 'running', ownerStatus: agentStatus(agent) }
       }
 
       return { ownerLine: t('pane.ownerGone'), ownerLook: 'warning', ...plain }
@@ -1093,7 +1094,7 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
           codes: openItems.filter(item => isSameId(item.owner, a.id)).map(item => itemCode(item.id)),
         }
       }),
-    agents: listedAgents.map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    agents: listedAgents.map(one => ({ ref: one.id, name: agentName(one), state: isPmsToHandle(one) ? 'pm' : one.state, said: clip(agentLine(one), 160), time: agentTime(one, now) })),
     items: openItems.map(item => {
       const shown = qaShown(item, isDelivered(item.owner))
       // How far along its steps it is, from the same facts as the PM's band (hooks/view.tsx, T-116).

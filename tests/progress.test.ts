@@ -87,7 +87,9 @@ test('a failed QA, a failed CI and an owner that stopped are said, and never at 
   expect(said(work(), { qa: 'pass', session: by('open', after), ci: green })).toBe('85 stopped')
   // Waiting on the person.
   expect(said(work(), { qa: null, session: by('asking', after) })).toBe('25 asking')
-  expect(said(work({ owner: 'agent:a1' }), { qa: null, agent: agent('decide') })).toBe('25 asking')
+  expect(said(work({ owner: 'agent:a1' }), { qa: null, agent: { ...agent('decide'), result: '[waiting_user] x\nQUESTION: Which?\n- A :: a\n- B :: b' } })).toBe('25 asking')
+  // Stopped without a question a card can show: the PM's to handle (T-256).
+  expect(said(work({ owner: 'agent:a1' }), { qa: null, agent: agent('decide') })).toBe('25 stopped')
   // An owner merely idle for long after QA passed holds nothing.
   expect(said(work(), { qa: 'pass', session: by('stale', after) })).toBe('85 qaPassed')
 })

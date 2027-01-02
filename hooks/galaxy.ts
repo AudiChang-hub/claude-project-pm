@@ -123,13 +123,14 @@ export function sessionBody(status: Status, isHandoff: boolean): BodyType {
 }
 
 /** An agent's body by its state; a done or dropped one is none (the comet goes once it is done). */
-export function agentBody(state: AgentState): BodyType | null {
+export function agentBody(state: CosmosAgent['state']): BodyType | null {
   switch (state) {
     case 'running':
       return 'comet'
     case 'decide':
       return 'beacon'
     case 'verify':
+    case 'pm':
       return 'whitedwarf'
     case 'failed':
     case 'lost':
@@ -149,7 +150,8 @@ export function itemBody(kind: OpenKind): BodyType {
 /** A session in sight: `said` its last report, `next` what is next, `time` how long ago, `codes` the items it owns. */
 export type CosmosSession = { ref: string; name: string; status: Status; isHandoff: boolean; background: number; said: string; next: string; time: string; codes: string[] }
 /** An agent the PM started, listed. */
-export type CosmosAgent = { ref: string; name: string; state: AgentState; said: string; time: string }
+/** `pm`: it stopped, and what it stopped at is the PM's to handle (agents.ts isPmsToHandle). */
+export type CosmosAgent = { ref: string; name: string; state: AgentState | 'pm'; said: string; time: string }
 /** An open work item: `uid` names it among every project shown, `owner` its owner's id (a session's, `agent:…`, or null), `ownerName` as people read it; `progress` how far along its steps it is (T-116), absent where the caller does not say. */
 export type CosmosItem = { uid: string; code: string; title: string; kind: OpenKind; owner: string | null; ownerName: string; said: string; progress?: Progress }
 /**

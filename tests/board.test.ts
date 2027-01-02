@@ -122,7 +122,7 @@ for (const lang of LANGS)
 test('the others that run, wait, failed or have something left are said beside their count (T-179)', async () => {
   setLang('zh-TW')
   const state = acmeState()
-  state.agents = [agent('x1', '看退貨規則', null), agent('x2', '問運費', null, { state: 'decide', result: '運費要含稅嗎？' }), agent('x3', '找舊圖', null, { state: 'failed' })]
+  state.agents = [agent('x1', '看退貨規則', null), agent('x2', '問運費', null, { state: 'decide', result: '[waiting_user] 運費\nQUESTION: 運費要含稅嗎？\n- 含稅 :: 數字大一點\n- 不含稅 :: 結帳時再加' }), agent('x3', '找舊圖', null, { state: 'failed' })]
   const pane = await pretend(state).pane()
   // The one that runs is in the list itself (T-286).
   expect(pane.words('work:agent:x1')).toContain(`看退貨規則${t('work.step.started')}`)
