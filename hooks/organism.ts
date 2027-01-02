@@ -269,12 +269,17 @@ export function sessionForm(status: CosmosSession['status'], isHandoff: boolean)
 
   return form[status] ?? 'dormant'
 }
-/** An agent's form; none for one that ended (done or dropped: its item flows back instead). */
-export function agentForm(state: AgentState | 'pm'): FormId | null {
-  const form: Partial<Record<AgentState | 'pm', FormId>> = { running: 'running', verify: 'pod', pm: 'pod', decide: 'distress', failed: 'lesion', lost: 'lesion' }
-
-  return form[state] ?? null
+/** Each state of an agent that is drawn: its form, and its word. In one table, so that no state has one without the other (T-309). */
+const AGENT_LOOK: Partial<Record<AgentState | 'pm', { form: FormId; word: MessageKey }>> = {
+  running: { form: 'running', word: 'organism.agent.running' },
+  verify: { form: 'pod', word: 'organism.agent.verify' },
+  pm: { form: 'pod', word: 'organism.agent.pm' },
+  decide: { form: 'distress', word: 'organism.agent.decide' },
+  failed: { form: 'lesion', word: 'organism.agent.failed' },
+  lost: { form: 'lesion', word: 'organism.agent.lost' },
 }
+/** An agent's form; none for one that ended (done or dropped: its item flows back instead). */
+export const agentForm = (state: AgentState | 'pm'): FormId | null => AGENT_LOOK[state]?.form ?? null
 /** The forms that need the person: they are drawn nearest the body and always named. */
 const ATTENTION: readonly FormId[] = ['distress', 'lesion', 'pod']
 
@@ -1109,9 +1114,10 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     everyNode.push({ key: `s${i}`, ref: one.ref, name: one.name, form, isAgent: false, word, art: formArt(form, false, { background: one.background, seed: one.name, key: `s${i}` }), items: owned(one.ref, false), isAttention: false, isNear: false, x: 0, y: 0 })
   })
   input.agents.forEach((one, i) => {
-    const form = agentForm(one.state)
-    if (!form) return
-    const state = t(`organism.agent.${one.state}` as MessageKey)
+    const look = AGENT_LOOK[one.state]
+    if (!look) return
+    const { form } = look
+    const state = t(look.word)
     const code = agentCode(one)
     everyNode.push({ key: `a${i}`, ref: one.ref, name: one.name, form, isAgent: true, word: code ? `${code} ${state}` : state, art: formArt(form, true, { seed: one.name, key: `a${i}` }), items: owned(one.ref, true), isAttention: false, isNear: false, x: 0, y: 0 })
   })
@@ -1310,7 +1316,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
     if (got) words += got
     else if (n.isAgent && n.word.includes(' ')) {
       // An agent's word without its code, where the whole does not fit.
-      const short = t(`organism.agent.${input.agents[Number(n.key.slice(1))]!.state}` as MessageKey)
+      const short = t(AGENT_LOOK[input.agents[Number(n.key.slice(1))]!.state]!.word)
       const again = labelOf(n.x, n.y, n.art.half, short, fill, n.isAttention, out) ?? (n.isAttention ? leadered(n, short, fill) : null)
       if (again) words += again
       dropped.push(again ? n.word.split(' ')[0]! : n.word)

@@ -1,11 +1,11 @@
 // The band above the prompt: the project's creature on the PM's own session, and "no PM yet" on another one.
 
 import { atom, read, update } from 'claude-code'
-import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
+import type { ElementConstructor, EngineInterface, HookFailure, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
 import type { Me, ProjectFile, ProjectTrouble } from '../types'
 import { itemCode, keyFile } from './sessions'
-import { claimOffered, dataDir, dismissBand, hideBand, openBoard, readJson, rememberBoard, startPmSession } from './actions'
+import { claimOffered, dataDir, dismissBand, hideBand, openBoard, readJson, reason, rememberBoard, startPmSession } from './actions'
 import { continuePm } from './continue'
 import { t } from './messages'
 import { blockedText } from './projectfile'
@@ -18,10 +18,12 @@ import { bandWidth } from './sky'
 import { EVOLVE_S, PULSE_S, SPACE, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
+import type { PaneInputs, PaneModel } from './boardmodel'
 export { forgetPmSeen } from './boardmodel'
 import { bandLines, bodyRows, clipCells } from './bandwords'
 import type { Said } from './bandwords'
 import { FILL, barSvg, partsOf } from './paneparts'
+import type { PaneInput } from './paneparts'
 import { hearApp } from './turns'
 import { readWorkFacts, workPage } from './workpage'
 
@@ -66,6 +68,63 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
   return { evolve, pulse }
 }
 
+// ── When something of it cannot be drawn (T-309) ──
+
+/** Characters the app takes in no words: one of them, in a title say, and it leaves out the whole row. */
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g
+const shown = (text: string) => text.replace(CONTROL, '')
+
+/** The fault noted last, by its part: the band is drawn again and again, and says each once. */
+const faults = new Map<string, string>()
+/**
+ * Why a part was not drawn: in the log and, as the desktop app keeps none, in band-fault.json beside the mod's data. The
+ * app itself leaves such a row out without a word. Never fails.
+ */
+async function noteFault($: EngineInterface, part: 'creature' | 'band' | 'board', why: string) {
+  if (faults.get(part) === why) return
+  faults.set(part, why)
+  $.ui.log(`project-pm: ${part} not drawn: ${why}`)
+  try {
+    await $.fs.write(`${await dataDir($)}/band-fault.json`, JSON.stringify({ part, reason: why, at: await $.clock.now() }))
+  } catch {
+    // The log has it.
+  }
+}
+
+/** One line in the place of what cannot be drawn, or is not read yet, with the way to the board. */
+function plainRow($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, words: string, hasBoard: boolean) {
+  const { Box, Text, Button } = $.ui.resolve(e)
+
+  return (
+    <Box key="pm:plain" flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs" alignItems="center">
+      <Text size="footnote" wrap="wrap">
+        <Text weight="semibold">{t('band.title')}</Text>
+        <Text>{`　${words}`}</Text>
+      </Text>
+      {hasBoard && <Button key="band:board" plain label={t('band.toBoard')} onPress={() => showWaiting($)} />}
+    </Box>
+  )
+}
+
+/** Why a hook failed, as the app tells its `.catch`. */
+export const faultOf = (failure: HookFailure) => `${failure.kind}: ${failure.message ?? '-'}`
+
+/** What stands above the prompt when renderBand failed, however it did: it threw, the app refused its tree, or it took too long. */
+export async function renderBandPlain<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>, why: string) {
+  await noteFault($, 'band', why)
+  const self = await read($, me)
+
+  return e.props.hasSurvey || !self?.isPm || self.isScratch ? pass() : plainRow($, e, t('band.plain'), true)
+}
+
+/** The same of the board. */
+export async function renderPanePlain($: EngineInterface, e: PaneInput, why: string) {
+  await noteFault($, 'board', why)
+  const { Text } = $.ui.resolve(e)
+
+  return <Text wrap="wrap">{t('pane.plain')}</Text>
+}
+
 // ── The band ──
 
 /** A press of what waits: the board's first page, where it stands first. */
@@ -91,11 +150,39 @@ const GOLD = '#f2cd7a'
 /** The title's most in a narrow band, in cells: with what of it, two lines or so. */
 const TITLE_CELLS = 34
 
+/** The project's creature as it is now, with how it has grown, and the New Year's line. */
+async function creatureOf($: EngineInterface, inputs: PaneInputs, { cosmosInput }: PaneModel, file: ProjectFile, condition: Condition | null, isBig: boolean, width: number) {
+  const key = inputs.self!.projectKey
+  const now = inputs.now
+  const growth = growthOf(file.ledger, file.releases, inputs.myAgents.map(a => a.id), file.agentMarks ?? [], now)
+  const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
+  const { evolve, pulse } = await onceOf($, key, growth, now, done)
+  // The turn of the year (T-210): the small creature's alone, and its switch is asked on these two days only.
+  const newYearNow = isBig ? null : newYearDay(now)
+  const newYear = newYearNow && (await isNewYearNowOn($)) ? newYearNow : null
+  const greeting = newYear ? newYearLine(newYear, file.ledger) : ''
+  const draw = (age: (at: number) => number) =>
+    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, width, {
+      view: isBig ? 'big' : 'small',
+      evolve: evolve && { from: evolve.from, age: age(evolve.at) },
+      pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
+      condition,
+      newYear: newYear?.day,
+    }).leaf
+  // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
+  const plain = draw(() => 0)
+  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.alt}|${plain.source}`
+  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
+
+  return { leaf: bandDrawn.leaf, rows: isBig ? bodyRows(cosmosInput, growth, key, condition) : [], greeting }
+}
+
 /**
  * The PM's band (T-88, T-92, T-179): its project as a small creature beside two lines of words, with how much of the
  * work is done; 展開 shows it large, with how it has grown and how it is. The person collapses it all with the band's own
- * [-]. Only where the surface draws an Svg, and once the sessions were read; one that draws none has its body in words
- * alone (bodyWords, T-160), and nothing where nothing of it can be read.
+ * [-]. Only where the surface draws an Svg: one that draws none has its body in words alone (bodyWords, T-160), and
+ * nothing where nothing of it can be read. Before the chats were read it says so, and a creature that cannot be drawn
+ * leaves the words (T-309).
  */
 async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePrompt', RenderSurface>, pass: () => Promise<R>) {
   const els = $.ui.resolve(e)
@@ -108,38 +195,25 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
     return condition ? bodyWords($, e, condition) : pass()
   }
   const inputs = await readPaneInputs($)
-  if (inputs.state.fetchedAt === 0 || !inputs.self) return pass()
+  if (!inputs.self) return pass()
+  const file = inputs.files[inputs.self.projectKey]
+  if (inputs.state.fetchedAt === 0 && inputs.state.error) return plainRow($, e, t('band.unread'), true)
+  if (inputs.state.fetchedAt === 0 || !file) return plainRow($, e, t('band.reading'), false)
   const model = paneModel(inputs, 'project')
   const { cosmosInput } = model
-  const key = inputs.self.projectKey
-  const file = inputs.files[key]
-  if (!file) return pass()
   const now = inputs.now
-  const growth = growthOf(file.ledger, file.releases, inputs.myAgents.map(a => a.id), file.agentMarks ?? [], now)
-  const done = file.ledger.filter(i => i.status === 'done').map(i => ({ code: itemCode(i.id), at: i.closedAt ?? i.updatedAt })).sort((a, b) => a.at - b.at)
-  const { evolve, pulse } = await onceOf($, key, growth, now, done)
   const isBig = (await read($, isBandOpen)) === true
   // Between the card's borders and its own room; the narrowest band is narrower than a picture of all in one was.
   const width = Math.min(bandWidth(e.props.bodyColumns), Math.floor(e.props.bodyColumns * 7.2)) - 24
   const isBeside = width >= BESIDE_AT
   const condition = conditionOf(noted, now)
-  // The turn of the year (T-210): the small creature's alone, and its switch is asked on these two days only.
-  const newYearNow = isBig ? null : newYearDay(now)
-  const newYear = newYearNow && (await isNewYearNowOn($)) ? newYearNow : null
-  const greeting = newYear ? newYearLine(newYear, file.ledger) : ''
-  const draw = (age: (at: number) => number) =>
-    organismBand(cosmosInput, growth, key, file.name || inputs.self!.projectName, isBeside ? BIG_W : width, {
-      view: isBig ? 'big' : 'small',
-      evolve: evolve && { from: evolve.from, age: age(evolve.at) },
-      pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
-      condition,
-      newYear: newYear?.day,
-    }).leaf
-  // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
-  const plain = draw(() => 0)
-  const mark = `${evolve?.at ?? ''}|${pulse?.at ?? ''}|${plain.alt}|${plain.source}`
-  if (bandDrawn?.mark !== mark) bandDrawn = { mark, leaf: draw(at => (now - at) / 1000) }
-  const leaf = bandDrawn.leaf
+  const creature = await creatureOf($, inputs, model, file, condition, isBig, isBeside ? BIG_W : width).catch(async err => {
+    await noteFault($, 'creature', reason(err))
+
+    return null
+  })
+  const leaf = creature?.leaf
+  const greeting = creature?.greeting ?? ''
   const { Box, Text, Button } = els
   const facts = await readWorkFacts($, now)
   // What the board's 要你處理 holds, so that both say the same.
@@ -148,7 +222,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const percent = model.hasRatio ? Math.round(model.ratio * 100) : null
   const isRight = e.props.bodyColumns >= RIGHT_AT
 
-  const picture = <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+  const picture = leaf && <Svg key={leaf.key} source={shown(leaf.source)} alt={shown(leaf.alt)} width={leaf.width} height={leaf.height} isInteractive />
   /** One line: what it is about gives way, what of it is always whole; narrow, the two wrap. */
   const line = (key: string, about: string, of: Said) =>
     isRight ? (
@@ -156,14 +230,14 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
         {about && (
           <Box flexShrink={1}>
             <Text size="footnote" wrap="truncate-end">
-              {about}
+              {shown(about)}
             </Text>
           </Box>
         )}
         {of.text && (
           <Box key={`${key}:what`} flexShrink={about ? 0 : 1}>
             <Text size="footnote" color={of.color} wrap={about ? 'truncate-end' : 'wrap'}>
-              {of.text}
+              {shown(of.text)}
             </Text>
           </Box>
         )}
@@ -171,8 +245,8 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
     ) : (
       <Box key={key}>
         <Text size="footnote" wrap="wrap">
-          {clipCells(about, TITLE_CELLS)}
-          {of.text && <Text color={of.color}>{of.text}</Text>}
+          {clipCells(shown(about), TITLE_CELLS)}
+          {of.text && <Text color={of.color}>{shown(of.text)}</Text>}
         </Text>
       </Box>
     )
@@ -191,7 +265,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
       {(title || what.text) && line('band:what', title, what)}
       {asks.length > 0 && (
         <Box key="band:see" flexDirection="row">
-          <Button key="band:waiting" plain label={asks.some(one => one.title === title) ? t('band.see') : t('band.seeWhich', { title: clipCells(asks[0]!.title, TITLE_CELLS) })} onPress={() => showWaiting($)} />
+          <Button key="band:waiting" plain label={asks.some(one => one.title === title) ? t('band.see') : t('band.seeWhich', { title: clipCells(shown(asks[0]!.title), TITLE_CELLS) })} onPress={() => showWaiting($)} />
         </Box>
       )}
       {more === 'continue' ? (
@@ -238,7 +312,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
 
   const about = (
     <Box key="band:about" flexDirection="column">
-      {bodyRows(cosmosInput, growth, key, condition).map(one => (
+      {(creature?.rows ?? []).map(one => (
         <Box key={`band:${one.key}`} flexDirection="row" columnGap="sm">
           <Box width={ROW_NAME} flexShrink={0}>
             <Text size="footnote" dimColor>
