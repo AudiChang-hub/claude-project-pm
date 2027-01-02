@@ -31,8 +31,30 @@ export function named(text, files, folder, ending) {
   return [...new Set(found)]
 }
 
-/** What to run, from what was typed. */
-export function plan({ coreSpecs, modTests, systems, version }, files) {
+/**
+ * The part of ci.yml (`flow`, its text) that each of `tests` runs in: the files of one part run side by side, and the
+ * engine kills a file that takes too long that way (T-305). Read from the list there, so that there is no second one.
+ */
+export function parts(tests, flow) {
+  const list = /^ *case "\$file" in\n([^]*?)^ *esac$/m.exec(flow.replaceAll('\r\n', '\n'))?.[1].trimEnd().split('\n') ?? []
+  const rules = list.map(line => {
+    const [, patterns, part] = /^ *([\w./*-]+(?: \| [\w./*-]+)*)\) part=([\w-]+) ;;$/.exec(line) ?? []
+    if (!part) throw new Error(`ci.yml: cannot read which tests are one part: ${line.trim()}`)
+
+    return { part, patterns: patterns.split(' | ').map(one => new RegExp(`^${one.replace(/[.+]/g, '\\$&').replaceAll('*', '.*')}$`)) }
+  })
+  const found = {}
+  for (const test of tests) {
+    const part = rules.find(rule => rule.patterns.some(pattern => pattern.test(`tests/${test}`)))?.part
+    if (!part) throw new Error(`ci.yml names no part for tests/${test}`)
+    found[part] = [...(found[part] ?? []), test]
+  }
+
+  return Object.fromEntries(Object.entries(found).map(([part, files]) => [part, files.join(' ')]))
+}
+
+/** What to run, from what was typed. `flow` is the text of ci.yml. */
+export function plan({ coreSpecs, modTests, systems, version }, files, flow) {
   const core = named(coreSpecs, files.core, 'core/test', '.spec.ts')
   const mod = named(modTests, files.mod, 'tests', '.test.ts')
   if (!core.length && !mod.length) throw new Error('Name at least one test file')
@@ -46,7 +68,9 @@ export function plan({ coreSpecs, modTests, systems, version }, files) {
     return `${word}-latest`
   })
 
-  return { core: core.join(' '), built: core.filter(file => BUILT.includes(file)).join(' '), mod: mod.join(' '), systems: JSON.stringify(on.length ? on : ['ubuntu-latest']) }
+  const tests = parts(mod, flow)
+
+  return { core: core.join(' '), built: core.filter(file => BUILT.includes(file)).join(' '), mod: mod.join(' '), systems: JSON.stringify(on.length ? on : ['ubuntu-latest']), parts: JSON.stringify(Object.keys(tests)), tests: JSON.stringify(tests) }
 }
 
 /** The files of `folder` that `tests` need: themselves, and what they import there, however deep. */
@@ -82,7 +106,7 @@ function main([command, ...paths]) {
   const [folder] = paths
   if (command === 'plan') {
     const { CORE_SPECS: coreSpecs, MOD_TESTS: modTests, SYSTEMS: systems, ASKED_VERSION: version } = process.env
-    const got = plan({ coreSpecs, modTests, systems, version }, { core: readdirSync(join(ROOT, 'core', 'test')), mod: readdirSync(join(ROOT, 'tests')) })
+    const got = plan({ coreSpecs, modTests, systems, version }, { core: readdirSync(join(ROOT, 'core', 'test')), mod: readdirSync(join(ROOT, 'tests')) }, readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8'))
     const lines = Object.entries(got).map(([name, value]) => `${name}=${value}\n`).join('')
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines)
     process.stdout.write(lines)

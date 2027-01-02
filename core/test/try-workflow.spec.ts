@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url'
 
 import { parse } from 'yaml'
 
+const { parts } = (await import(new URL('../scripts/try-plan.mjs', import.meta.url).href)) as { parts: (tests: string[], flow: string) => Record<string, string> }
+
 type Step = { name?: string; if?: string; uses?: string; run?: string; env?: Record<string, string> }
 type Job = { if?: string; needs?: string; permissions?: Record<string, string>; 'timeout-minutes'?: number; env?: Record<string, string>; outputs?: Record<string, string>; steps?: Step[] }
 type Workflow = { on: Record<string, any>; permissions: unknown; concurrency: Record<string, unknown>; jobs: Record<string, Job> }
@@ -41,8 +43,36 @@ describe('chosen tests on a branch (T-267)', () => {
   }
 
   test('the files named, in any of their spellings, on the systems named', () => {
-    assert.equal(run(['plan'], { CORE_SPECS: 'store, core/test/prepush.spec.ts  store.spec.ts', MOD_TESTS: 'tests/pm.test.ts autoupdate autoupdate.rounds', SYSTEMS: 'windows ubuntu' }).output, 'core=store.spec.ts prepush.spec.ts\nbuilt=prepush.spec.ts\nmod=pm.test.ts autoupdate.test.ts autoupdate.rounds.test.ts\nsystems=["windows-latest","ubuntu-latest"]\n')
-    assert.equal(run(['plan'], { MOD_TESTS: 'band' }).output, 'core=\nbuilt=\nmod=band.test.ts\nsystems=["ubuntu-latest"]\n')
+    assert.equal(run(['plan'], { CORE_SPECS: 'store, core/test/prepush.spec.ts  store.spec.ts', MOD_TESTS: 'tests/pm.test.ts autoupdate autoupdate.rounds', SYSTEMS: 'windows ubuntu' }).output, 'core=store.spec.ts prepush.spec.ts\nbuilt=prepush.spec.ts\nmod=pm.test.ts autoupdate.test.ts autoupdate.rounds.test.ts\nsystems=["windows-latest","ubuntu-latest"]\nparts=["pm","autoupdate","rounds"]\ntests={"pm":"pm.test.ts","autoupdate":"autoupdate.test.ts","rounds":"autoupdate.rounds.test.ts"}\n')
+    assert.equal(run(['plan'], { MOD_TESTS: 'band' }).output, 'core=\nbuilt=\nmod=band.test.ts\nsystems=["ubuntu-latest"]\nparts=["others"]\ntests={"others":"band.test.ts"}\n')
+    assert.match(run(['plan'], { CORE_SPECS: 'store' }).output, /\nparts=\[\]\ntests=\{\}\n$/)
+  })
+
+  test("the mod's tests run in ci.yml's own parts, one job each: no job has more of them side by side (T-305)", () => {
+    const folder = new URL('../../tests/', import.meta.url)
+    const names = [...readdirSync(folder).filter(name => name.endsWith('.test.ts')), 'pm.test.ts', 'pm.acme.test.ts', 'pmacme.test.ts', 'autoupdate.acme.test.ts', 'acme.test.ts']
+    const got = JSON.parse(/^tests=(.*)$/m.exec(run(['plan'], { MOD_TESTS: names.filter(name => !name.includes('acme')).join(' ') }).output)![1]!) as Record<string, string>
+    const ci = read('ci.yml').jobs.test as Job & { strategy: { matrix: { part: string[] } } }
+    for (const part of ci.strategy.matrix.part) {
+      // What ci.yml's own step keeps, run as GitHub runs it.
+      const at = join(root, part)
+      mkdirSync(join(at, 'tests'), { recursive: true })
+      for (const name of names) writeFileSync(join(at, 'tests', name), '')
+      writeFileSync(join(root, 'step.sh'), step(read('ci.yml'), 'test', 'Keep the tests of this part').run!)
+      const out = spawnSync(bashPath(), ['--noprofile', '--norc', '-e', join(root, 'step.sh')], { cwd: at, env: { ...process.env, PART: part }, encoding: 'utf8', windowsHide: true })
+      assert.equal(out.status, 0, out.stderr)
+      const kept = readdirSync(join(at, 'tests')).sort()
+      assert.ok(kept.length, part)
+      assert.deepEqual(names.filter((name, i) => names.indexOf(name) === i && parts([name], text('ci.yml'))[part]).sort(), kept)
+      assert.deepEqual(got[part]!.split(' ').sort(), kept.filter(name => !name.includes('acme')))
+    }
+    assert.deepEqual(Object.keys(got).sort(), [...ci.strategy.matrix.part].sort())
+    const mod = flow.jobs.mod as Job & { strategy: { matrix: Record<string, string> } }
+    assert.deepEqual(mod.strategy.matrix, { os: '${{ fromJSON(needs.plan.outputs.systems) }}', part: '${{ fromJSON(needs.plan.outputs.parts) }}' })
+    assert.equal(mod.env!.MOD_TESTS, '${{ fromJSON(needs.plan.outputs.tests)[matrix.part] }}')
+    for (const name of ['parts', 'tests']) assert.equal(flow.jobs.plan!.outputs![name], `\${{ steps.plan.outputs.${name} }}`)
+    // A list that cannot be read, or that leaves a file out, is an error and no smaller run.
+    for (const flawed of ['', text('ci.yml').replace('part=pm ;;', 'part=$(id) ;;'), text('ci.yml').replace(/^ *\*\) part=.*\n/m, '')]) assert.throws(() => parts(['band.test.ts'], flawed), /^Error: ci\.yml/)
   })
 
   test('nothing named, a name that is none of our tests or a system there is not ends the run', () => {

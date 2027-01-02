@@ -40,6 +40,8 @@ jobs:
       built: ${{ steps.plan.outputs.built }}
       mod: ${{ steps.plan.outputs.mod }}
       systems: ${{ steps.plan.outputs.systems }}
+      parts: ${{ steps.plan.outputs.parts }}
+      tests: ${{ steps.plan.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,12 +153,14 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.systems) }}
+        # The parts of ci.yml, as far as the tests named are in them. All 36 files in one job were too many side by
+        # side: the engine killed the heavy ones, each past the 600 s it gives a file (T-305).
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     runs-on: ${{ matrix.os }}
-    # Room for a whole group at once, which the gate before QA can ask for (T-305): core.yml takes 40 on Windows.
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
-      MOD_TESTS: ${{ needs.plan.outputs.mod }}
+      MOD_TESTS: ${{ fromJSON(needs.plan.outputs.tests)[matrix.part] }}
     defaults:
       run:
         shell: bash
