@@ -762,11 +762,11 @@ test('T-266: what the PM keeps when it compacts says the same in both languages,
   try {
     setLang('zh-TW')
     const zh = t('context.compactInstructions')
-    for (const part of ['負責的 Session', '還沒回覆的問題', '決定和偏好', '正在等誰', '試過不行', '查證過的和只是推測的', '最多一句', '先前摘要', '2,000 個詞']) expect(zh).toContain(part)
+    for (const part of ['負責的 Session', '還沒回覆的問題', '決定和偏好', '准和不准做的事', '正在等誰', '試過不行', '查證過的和只是推測的', '最多一句', '先前摘要', '2,000 個詞']) expect(zh).toContain(part)
     expect(zh.length).toBeLessThan(240)
     setLang('en')
     const en = t('context.compactInstructions')
-    for (const part of ['who owns each', 'unanswered questions', 'decisions and preferences', 'reports being waited on', 'did not work, and why', 'checked and what is only assumed', 'one line each at most', 'earlier summary', '2,000 words']) expect(en).toContain(part)
+    for (const part of ['who owns each', 'unanswered questions', 'decisions and preferences', 'allowed or forbade', 'reports being waited on', 'did not work, and why', 'checked and what is only assumed', 'one line each at most', 'earlier summary', '2,000 words']) expect(en).toContain(part)
     expect(en.length).toBeLessThan(760)
   } finally {
     setLang(was)
