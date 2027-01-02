@@ -18,7 +18,7 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
-const codeOf = (id: number) => `T-${String(id).padStart(2, '0')}`
+export const codeOf = (id: number) => `T-${String(id).padStart(2, '0')}`
 
 /**
  * Whether two ids name the same owner or checker: compared trimmed and in any case, so `LOCAL_OPEN` or ` agent:A1 `

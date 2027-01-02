@@ -207,6 +207,8 @@ export type AgentRecord = {
   item: number | null
   /** Its agent type (subagent_type). */
   type: string
+  /** The level of the model it runs on (haiku, sonnet, opus, fable), as the engine said; absent in older records (T-182). */
+  model?: string
   /** It works in a git worktree of its own. */
   isolated: boolean
   state: AgentState

@@ -6,6 +6,8 @@
 
 Project PM 以 Claude Code 為優先：新功能會先在那裡做好、測過，這個版本再盡量跟上。[目前各自能用到什麼](../README.zh-TW.md#支援平台)
 
+這裡沒有的：在 Claude Code 桌面版，PM 派出的 Agent 啟動時不帶工作用不到的工具，也可以用比較便宜的模型。在 Antigravity，子代理啟動時帶什麼、用哪個模型由 Antigravity 決定，Project PM 不去改它。
+
 ## 需要準備
 
 - Antigravity。
