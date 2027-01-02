@@ -2,13 +2,13 @@
 // record that says a turn began (Track.turnStartedAt) is no proof: only a turn that ends in the ordinary way clears it,
 // and one cut off with its process leaves it behind. Who may say so, of this chat: the last turn.start or turn.complete
 // of this process, and the app's own word since then (`isWorking`, which only the strip is given). Of any other chat, and
-// of this one until either is heard: the app's list of chats, as this process was told it. That list also ends a turn
-// whose end was never told, where the strip says nothing of it: once it was asked well after the turn began.
+// of this one until either is heard: the app's list of chats, as this process was told it. Of this chat too the
+// app's newest word wins: that list, once it was asked well after the turn's last news and the strip's last word.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Me, Sessions, TurnNow } from '../types'
+import type { Me, Session, Sessions, TurnNow } from '../types'
 import { BEHIND_MS } from './sessions'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -19,8 +19,8 @@ const turnNow = atom({ plugin: 'project-pm', key: 'turnNow' } as const, null as 
 /** When this process began, as far as the mod saw; 0 while that is not known (a mod updated in the middle of one). */
 const processAt = atom({ plugin: 'project-pm', key: 'processAt' } as const, 0)
 
-/** The app's last word on this chat's turn, and after which start or end it was said: it stands until the next one. */
-let appWord: { isWorking: boolean; after: string } | null = null
+/** The app's last word on this chat's turn, after which start or end it was said, and when: anew each time the strip is drawn. */
+let appWord: { isWorking: boolean; after: string; at: number } | null = null
 /** When this process last asked the app for the list that `sessions` holds (0: not yet); one that is no news is not written there again. */
 let listAskedAt = 0
 /** Forgets both (a test's fresh start). */
@@ -28,13 +28,8 @@ export function forgetAppWord() {
   appWord = null
   listAskedAt = 0
 }
-/** The app answered with its list of chats, asked for at `at`. */
-export function noteListAsked(at: number) {
-  listAskedAt = at
-}
-
 const markOf = (turn: TurnNow | null) => (turn ? `${turn.id}|${turn.isOn}` : '')
-const ownWord = (turn: TurnNow | null) => (appWord && appWord.after === markOf(turn) ? appWord.isWorking : turn?.isOn)
+const wordOn = (turn: TurnNow | null) => (appWord?.after === markOf(turn) ? appWord : null)
 
 /** A turn of this chat begins, or ends, however it does: Esc and an error end one too. */
 export async function noteTurn($: EngineInterface, id: string, isOn: boolean) {
@@ -50,14 +45,27 @@ export async function noteProcess($: EngineInterface) {
 }
 
 /**
- * This chat's turn, as this process heard of it; undefined where it did not. One that began and was not told to end is
- * over where the app's list says so, unless that was asked so soon after the start that it may tell of a moment before.
+ * Whether this chat's turn runs, as this process heard of it; undefined where it did not. The app's list is the newer
+ * word once it was asked so long after the turn's start (or end) and the strip's word that it tells of no moment before.
  */
 function ownNow(turn: TurnNow | null, self: string | null, state: Sessions): boolean | undefined {
-  const own = ownWord(turn)
-  if (!own || !turn || appWord?.after === markOf(turn) || state.isOld) return own
+  const word = wordOn(turn)
+  const own = word ? word.isWorking : turn?.isOn
+  const since = Math.max(turn?.at ?? 0, word?.at ?? 0)
+  const listed = state.isOld ? undefined : state.list.find(one => one.id === self)
 
-  return !(listAskedAt - turn.at >= BEHIND_MS && state.list.some(one => one.id === self && !one.isRunning))
+  return own !== undefined && listed && since > 0 && listAskedAt - since >= BEHIND_MS ? listed.isRunning : own
+}
+
+/**
+ * The app answered with its list of chats, asked for at `at`. Where it says otherwise of this chat than is drawn, both
+ * are drawn again: a strip that still stands says its word anew, long before the list would be the newer one.
+ */
+export async function noteListAsked($: EngineInterface, list: Session[], at: number) {
+  const self = (await read($, me))?.id ?? null
+  const before = ownNow(await read($, turnNow), self, await read($, sessions))
+  listAskedAt = at
+  if (before !== undefined && list.some(one => one.id === self && one.isRunning !== before)) $.ui.invalidate('ui.render')
 }
 
 /** The app's word on this chat's turn, as the strip is given it: heard whatever is drawn there. */
@@ -65,7 +73,7 @@ export async function hearApp($: EngineInterface, isWorking: boolean | undefined
   if (isWorking === undefined) return
   const turn = await read($, turnNow)
   const before = ownNow(turn, (await read($, me))?.id ?? null, await read($, sessions))
-  appWord = { isWorking, after: markOf(turn) }
+  appWord = { isWorking, after: markOf(turn), at: await $.clock.now() }
   // The board is not given the word, and nothing may be written while the strip is drawn: it is drawn again.
   if ((before ?? false) !== isWorking) $.ui.invalidate('ui.render')
 }

@@ -1553,7 +1553,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
     // What the boards last showed is held before the list says a session stopped (T-100): see holdActed.
     if (isNews) await holdActed($, held.list, asked)
     if (isNews || (pane?.isShown && pane.isPlaced)) await update($, sessions, () => ({ list, fetchedAt: started, error: null }))
-    noteListAsked(askedAt)
+    await noteListAsked($, list, askedAt)
     const steps = [
       () => readTracks($, list),
       () => readProjects($, list),

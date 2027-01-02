@@ -248,6 +248,34 @@ test('a turn that runs is not taken for over while the strip has the app say so,
   await board.unmount()
 })
 
+for (const [word, isRunning] of [[true, false], [false, true]] as const)
+  for (const isOpen of [false, true])
+    test(`the strip said ${word ? 'that it runs' : 'that none runs'} and is drawn no more: the app's list, asked well after, is the newer word${isOpen ? ', on a board that stands open too' : ''} (T-286)`, { ...ZH, timeoutMs: 120_000 }, async ($, on) => {
+      const w = made($, on, { sessions: [...QUIET, pmChat(isRunning)] })
+      await $.session.start(START)
+      await w.clock.advance(2_000)
+      await $.turn.start({ turnId: 'one' } as never)
+      await w.band(word)
+      const ui = isOpen ? await w.mount('Pane', PANE_PROPS) : null
+      const board = async () => (ui ? ((await textsOf(ui)).join('|').includes(t('band.pm')) ? 'pm' : 'nobody') : await w.pane())
+      if (word) expect(await board()).toBe('pm')
+      await w.clock.advance(4 * MINUTE)
+      await board()
+      await w.clock.advance(61_000)
+      const is = isRunning ? 'pm' : 'nobody'
+      for (let i = 0; i < 5; i++) {
+        expect(await board()).toBe(is)
+        await w.clock.advance(5 * MINUTE)
+      }
+      await w.clock.advance(150 * MINUTE)
+      expect(await board()).toBe(is)
+      // The strip is back: what the app says there now is newer than its list.
+      await w.band(word)
+      await w.clock.advance(61_000)
+      expect(await board()).toBe(word ? 'pm' : 'nobody')
+      await ui?.unmount()
+    })
+
 for (const props of [{ hasSurvey: true }, { surface: 'terminal' }])
   test(`the app's word is heard where the strip draws something else: ${JSON.stringify(props)} (T-286)`, ZH, async ($, on) => {
     const { surface = 'desktop', ...more } = props as { surface?: string }
