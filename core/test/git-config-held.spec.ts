@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
@@ -162,7 +163,8 @@ for (const lang of LANGS) {
 
     /** Git's answer that never comes in time: it is ended at its limit, or has answered and is read too late (T-280). */
     const unanswered: Record<string, Run> = {
-      'git takes too long': (argv, cwd, _limit, onFail) => hostRun(argv, cwd, 1, onFail),
+      // One that sleeps past its limit, whatever it is asked: a real answer may come within a millisecond (Linux).
+      'git takes too long': (_argv, _cwd, _limit, onFail) => hostRun(['git', '-c', 'alias.acme-slow=!sleep 2', 'acme-slow'], tmpdir(), 150, onFail),
       'its answer is read too late': async (argv, cwd, _limit, onFail) => {
         // Node looks at its timers next, and not at what git said.
         await new Promise(next => setImmediate(next))
