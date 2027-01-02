@@ -17,7 +17,7 @@ import { ct } from '../messages'
 import { localRealpath, plainLocalPath } from '../localpath'
 import type { ProjectRef } from '../project'
 import { allProjects, loadProject } from '../store'
-import { boardTool as progressOf, refusedFor, roleText } from '../tools'
+import { boardTool as progressOf, gitNoAnswer, refusedFor, roleText } from '../tools'
 import { boardPage } from './page'
 
 type Json = Record<string, unknown>
@@ -67,7 +67,9 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
   const showBoard = async (ctx: Ctx, input: Json): Promise<Json> => {
     const path = typeof input.project === 'string' ? input.project.trim() : ''
     if (!path) return words(ct('antigravity.shownAny'))
-    const ref = await projectOf(ctx, { project: path })
+    const asked = await projectOf(ctx, { project: path })
+    if (asked.is === 'unknown' && !asked.isMissing) return words(await gitNoAnswer(asked, path), true)
+    const ref = asked.is === 'value' ? asked.value : null
     const isKept = !!ref && (await allProjects(ctx.env)).kept.some(p => p.key === ref.key)
     if (!isKept) return words(ct('antigravity.shownNone', { path }))
     current = ref.key
@@ -90,7 +92,7 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     // The PM already: who it is and its rules once more, and nothing is written (T-230).
     const mine = isClaim ? await ownProject(ctx, path) : null
     const from = typeof input.handover_from === 'string' ? input.handover_from.trim() : ''
-    const ref = path ? await projectOf(ctx, { project: path }) : null
+    const ref = path ? await toldProject(ctx, path) : null
     // `takeOver: true`, the user's yes, is for the PM this chat's last claim was refused for, and for no other (T-252).
     const agreed = input.takeOver === true && !from && ref ? refusedFor(ctx, ref) : undefined
     const ran = await own(ctx, mine ? { action: 'status', project: path } : isPm ? { ...input, take_over_from: agreed, by_mod: undefined } : input)
@@ -214,9 +216,16 @@ function plainText(ctx: Ctx, out: ToolResult, action: unknown, from: string): st
   return text
 }
 
+/** The project in `path` where git tells it; null where there is none, or no answer: the tool called beside this says which (T-287). */
+async function toldProject(ctx: Ctx, path: string): Promise<ProjectRef | null> {
+  const asked = await projectOf(ctx, { project: path })
+
+  return asked.is === 'value' ? asked.value : null
+}
+
 /** The project in `path` for the page where it has a record, else '': the page can show no other (T-250). */
 async function keptKey(ctx: Ctx, path: string): Promise<string> {
-  const key = (await projectOf(ctx, { project: path }))?.key
+  const key = (await toldProject(ctx, path))?.key
 
   return key && (await allProjects(ctx.env)).kept.some(p => p.key === key) ? key : ''
 }
@@ -230,7 +239,7 @@ async function isFolder(ctx: Ctx, path: string): Promise<boolean> {
 
 /** The project in `path` when the calling chat is its PM already, or null (also where that cannot be read: the claim then says why). */
 async function ownProject(ctx: Ctx, path: string): Promise<ProjectRef | null> {
-  const ref = await projectOf(ctx, { project: path })
+  const ref = await toldProject(ctx, path)
   const project = ref && (await loadProject(ref, ctx.env).catch(() => null))
 
   return ref && project?.pmId === ctx.actor && !project.isDismissed ? ref : null

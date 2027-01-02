@@ -1719,6 +1719,8 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       const prior = await hookText(change.file)
       const taken = await hookTaken(change.file, prior, change.command)
       if (taken) throw new Error(taken)
+      // Asked before anything is changed: it may get no answer (T-287).
+      const baseline = await remoteTips(ref.path, ie.run)
       const isOursAlready = prior !== null && prior.includes(SH_START)
       const isMoved = !isOursAlready && (await isThere(change.file))
       // Ours already, with the record of how it came there gone (init keeps an older record's word, T-122): one that
@@ -1750,7 +1752,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
 
       const { where: _where, ...kept } = change
 
-      return { ...kept, at, existed: isMoved || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key, isMoved }
+      return { ...kept, at, existed: isMoved || hasAside, baseline, project: ref.key, isMoved }
     }
     case 'alias': {
       const before = await aliasOf(change.repo, ie.run)

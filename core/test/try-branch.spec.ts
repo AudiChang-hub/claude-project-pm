@@ -17,7 +17,7 @@ import { ASKED_ONCE, askCi, boardFacts, checkPush, newFacts, newLook } from '../
 import { ct } from '../src/messages'
 import { checkPrePush, pushedUnchecked, remoteTips, skipPush } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import { changeProject, loadProject } from '../src/store'
 import { ledgerTool } from '../src/tools'
 import type { World } from './helpers'

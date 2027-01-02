@@ -60,35 +60,27 @@ export async function configAbove(cwd: string): Promise<string | null> {
   return top && gitConfigFile(top)
 }
 
-/** resolveProject, with no answer told from "in no repository" (T-278): for what the person runs, which waits for it a moment, and for the guidelines lock, which does not (`isHasty`). As many questions as that one while git answers. */
+/**
+ * The project `cwd` is in: a value; none, where it is in no git repository (a folder without git has no ledger); or no
+ * answer, which is not the same (T-278, T-287). Any worktree maps to the repository's main folder through the common git
+ * directory. A moment is waited for an answer, but where `isHasty`.
+ */
 export async function askProject(cwd: string, run: Run = hostRun, { isHasty = false } = {}): Promise<Answer<ProjectRef>> {
   const common = await askGitFolder(run, ['--git-common-dir'], cwd, { isHasty })
   if (common.is !== 'value') return common
   if (basename(common.value) === '.git') return { is: 'value', value: projectRefOf(resolve(dirname(common.value)), cwd) }
-  const once = () => ask(run, ['git', 'rev-parse', '--show-toplevel'], cwd, async () => (await run(['git', 'rev-parse', '--is-inside-work-tree'], cwd)) === 'false')
+  const once = () => ask(run, ['git', 'rev-parse', '--show-toplevel'], cwd, async ({ said }) => /must be run in a work tree/.test(said) || (await run(['git', 'rev-parse', '--is-inside-work-tree'], cwd)) === 'false')
   const top = await (isHasty ? once() : untilAnswered(once, { isHeld: () => isHeldAt(cwd) }))
   if (top.is === 'unknown') return top
 
   return { is: 'value', value: projectRefOf(resolve((top.is === 'value' && top.value) || common.value), cwd) }
 }
 
-/**
- * The project `cwd` is in, or null outside a git repository (a folder without git has no ledger). Any worktree maps
- * to the repository's main folder through the common git directory.
- */
-export async function resolveProject(cwd: string, run: Run = hostRun): Promise<ProjectRef | null> {
-  const common = await gitFolder(run, ['--git-common-dir'], cwd)
-  if (!common) return null
-  let path: string
-  if (basename(common) === '.git') path = dirname(common)
-  else {
-    // A bare repository or an unusual layout: the top of the folder asked about stands for it.
-    const top = await run(['git', 'rev-parse', '--show-toplevel'], cwd)
-    path = top || common
-  }
-  path = resolve(path)
+/** The project as git tells it, and where git did not answer, as the folders themselves do (T-280): for what goes on either way (the hooks, the board's first page). */
+export async function likelyProject(cwd: string, run: Run = hostRun): Promise<ProjectRef | null> {
+  const asked = await askProject(cwd, run, { isHasty: true })
 
-  return projectRefOf(path, cwd)
+  return asked.is === 'value' ? asked.value : projectByFolders(cwd)
 }
 
 /**

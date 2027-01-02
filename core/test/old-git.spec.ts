@@ -12,7 +12,7 @@ import type { Run } from '../src/host'
 import type { InstallEnv } from '../src/install'
 import { init, readLog, uninstall } from '../src/install'
 import { pushCheckGone } from '../src/prepush'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import type { World } from './helpers'
 import { fakeClaude, git, hostWith, world } from './helpers'
 

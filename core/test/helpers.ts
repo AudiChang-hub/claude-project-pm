@@ -16,6 +16,8 @@ import { newCtx } from '../src/context'
 import type { Run } from '../src/host'
 import { run as hostRun } from '../src/host'
 import { forgetLogin } from '../src/identity'
+import type { ProjectRef } from '../src/project'
+import { askProject } from '../src/project'
 
 export const LANGS: Lang[] = ['zh-TW', 'en']
 
@@ -24,6 +26,14 @@ export const NOW = Date.parse('2026-11-19T12:00:00.000Z')
 /** git and gh, with gh answering nothing (no network in tests) unless `gh` is given. */
 export function hostWith(gh: (argv: string[]) => string | null = () => null): Run {
   return async (argv, cwd, ...more) => (argv[0] === 'gh' ? gh(argv) : hostRun(argv, cwd, ...more))
+}
+
+/** The project `cwd` is in, or null in none: what a test knows that git answers. The program itself has to say what it does where git does not (askProject, T-287). */
+export async function resolveProject(cwd: string, run?: Run): Promise<ProjectRef | null> {
+  const asked = await askProject(cwd, run)
+  if (asked.is === 'unknown') throw new Error(`git gave no answer about ${cwd}: ${asked.said}`)
+
+  return asked.is === 'value' ? asked.value : null
 }
 
 export function git(cwd: string, ...args: string[]): string {

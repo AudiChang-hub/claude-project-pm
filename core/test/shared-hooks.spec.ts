@@ -15,7 +15,7 @@ import { init, isGoneFrom, nameIn, readLog, uninstall, writeLog } from '../src/i
 import { ct } from '../src/messages'
 import { prePushHook, prePushInstalled } from '../src/prepush'
 import type { ProjectRef } from '../src/project'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import { boardTool, ledgerTool } from '../src/tools'
 import { update } from '../src/update'
 import { VERSION } from '../src/version'

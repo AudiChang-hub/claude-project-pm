@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { projectGuidelinesFile, readGuidelines } from '../src/hook'
 import type { ProjectRef } from '../src/project'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import type { World } from './helpers'
 import { PROBE_HOST, git, watchFs, world } from './helpers'
 

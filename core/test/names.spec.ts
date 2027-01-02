@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { setLang } from '../../hooks/messages'
 import { sessionName, shortId } from '../../hooks/sessions'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import type { ProjectRef } from '../src/project'
 import { changeActor } from '../src/store'
 import { boardCommand } from '../src/cli'

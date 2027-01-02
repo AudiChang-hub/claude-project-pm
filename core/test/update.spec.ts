@@ -17,7 +17,7 @@ import type { InstallEnv } from '../src/install'
 import { BusyInstallError, END, START, init, readLog, uninstall, underInstallLock, writeLog } from '../src/install'
 import { ct } from '../src/messages'
 import type { ProjectRef } from '../src/project'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import { STALE_LOCK_MS, paths } from '../src/store'
 import type { Actor } from '../src/types'
 import { update } from '../src/update'
@@ -907,7 +907,7 @@ for (const lang of LANGS) {
         import { appendFileSync } from 'node:fs'
         const { fakeClaude, hostWith } = await import(${url('./helpers.ts')})
         const { update } = await import(${url('../src/update.ts')})
-        const { resolveProject } = await import(${url('../src/project.ts')})
+        const { resolveProject } = await import(${url('./helpers.ts')})
         const real = fakeClaude(process.env.ACME_HOME, hostWith())
         const run = async (argv, cwd, ms) => {
           if (argv[0] === 'claude' && argv[2] === 'add') appendFileSync(${JSON.stringify(added)}, 'add\\n')

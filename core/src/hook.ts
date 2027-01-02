@@ -25,7 +25,7 @@ import { hostSessionId, isModInstalled } from './mod'
 import { NotPlainPathError, NotSeenError, localRealpath, plainLocalPath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { askProject, gitPath, projectByFolders, resolveProject } from './project'
+import { gitPath, likelyProject } from './project'
 import { RecordShutError, changeActor, loadActor, loadProject, readJsonFile, sleep } from './store'
 import type { Actor, CoreProject } from './types'
 import { PM_TOOL, REPORT_TOOL, localMinute } from './tools'
@@ -93,7 +93,7 @@ export async function runHook(tool: string, event: string, input: HookInput, env
   // In the desktop app the session's own id (local_…), as the mod and the core's MCP server name it.
   const id = desktop ?? `${tool}:${session}`
   const cwd = input.cwd || process.cwd()
-  const ref = event === 'PreToolUse' ? await projectToLock(cwd, run) : await resolveProject(cwd, run)
+  const ref = await likelyProject(cwd, run)
   // A folder outside git has no ledger and no board: nothing to keep.
   if (!ref) return null
   const base = (old: Actor | null): HookActor => ({ ...(old ?? { id, tool, title: '', cwd, lastSeenAt: now }), id, tool, cwd: old?.cwd ?? cwd, projectKey: ref.key, lastSeenAt: now })
@@ -352,13 +352,6 @@ async function preToolUse(id: string, ref: ProjectRef, input: HookInput, env: No
   if (!reason) return null
 
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why ? `${reason}\n\n${ct('hook.projectUnreadable', { why })}` : reason } }
-}
-
-/** The project the lock goes by: as git tells it, and where git did not answer, as the folders themselves do (T-280). */
-async function projectToLock(cwd: string, run: Run): Promise<ProjectRef | null> {
-  const asked = await askProject(cwd, run, { isHasty: true })
-
-  return asked.is === 'value' ? asked.value : projectByFolders(cwd)
 }
 
 /** How long the lock waits before each further look at what could not be read: a program holds a file for a moment. */

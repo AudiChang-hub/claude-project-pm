@@ -10,7 +10,7 @@ import type { Run } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import { gitDirsOf } from './releases'
-import { sleep } from './store'
+import { NoAnswerError, sleep } from './store'
 
 /** Why there is no answer: what the program said and its exit code, null for one that took too long or did not start; `isMissing` where there is no such program; `isHeld` where another program was seen to have the file. */
 export type NoAnswer = { is: 'unknown'; said: string; code: number | null; isMissing?: boolean; isHeld?: boolean }
@@ -91,6 +91,34 @@ export async function repoAbove(cwd: string): Promise<string | null> {
   }
 
   return null
+}
+
+/** What git says of a file it could not read, as another program has it or nobody let it: not that there is no such thing. */
+const UNREAD = /permission denied|access is denied|unable to (access|open)|could not (open|lock)|unable to read config|resource busy|being used by another|input\/output error/i
+
+/**
+ * `run` for git questions whose answer something hangs on (T-287): null is only git's own "no"; where it gives no answer
+ * this throws NoAnswerError, so that it is never read as one. Without a word it is not asked again: that took the whole time limit.
+ */
+export const surely = (run: Run): Run => async (argv, cwd, timeoutMs) => {
+  const config = async () => {
+    const top = await repoAbove(cwd)
+
+    return top && gitConfigFile(top)
+  }
+  const once = () => ask(run, argv, cwd, why => why.code !== null && !why.isMissing && !UNREAD.test(why.said), timeoutMs)
+  const answer = await untilAnswered(once, { isHeld: async () => isGitHeld(await config()), isOnce: true })
+  if (answer.is === 'unknown') throw new NoAnswerError(await whyNoAnswer(answer, await config()))
+
+  return answer.is === 'value' ? answer.value : null
+}
+
+/** Why git gave no answer, where its settings file is not what was asked about: whole sentences, to put before what follows from it. */
+export async function whyNoAnswer(why: NoAnswer, config: string | null): Promise<string> {
+  if (why.isMissing) return ct('error.noGit')
+  if (why.isHeld && why.said && config) return gitSays(why, config)
+
+  return why.said ? ct('git.said', { reason: why.said.replace(/\s*\n\s*/g, ' ') }) : ct('git.silent')
 }
 
 /** Why git gave no answer about the repository whose settings file is `config`, and what to do about it. */

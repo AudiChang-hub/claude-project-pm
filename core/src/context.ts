@@ -5,8 +5,9 @@ import type { Run } from './host'
 import { run as hostRun } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
 import { initLang } from './messages'
+import type { Answer } from './asked'
 import type { ProjectRef } from './project'
-import { resolveProject } from './project'
+import { askProject } from './project'
 
 export type Ctx = {
   /** The calling session's actor id (1.5). */
@@ -44,22 +45,22 @@ export function newCtx(part: Partial<Ctx> & { actor: string; tool: string }): Ct
 
 /**
  * The project a call is about (3.1): its `project` folder; else the first of the client's roots that is in a git
- * repository; else the folder the server runs in.
+ * repository; else the folder the server runs in. One git gives no answer about is not passed over for the next (T-287).
  */
-export async function projectOf(ctx: Ctx, input: Record<string, unknown>): Promise<ProjectRef | null> {
+export async function projectOf(ctx: Ctx, input: Record<string, unknown>): Promise<Answer<ProjectRef>> {
   if (typeof input.project === 'string' && input.project.trim()) {
     // The model writes `project`: git starts only in a plain folder on this machine's disks, reached through no link
     // that leads off them (\\host\share would be connected to before the person allowed anything: localpath.ts).
     // Tools answer any other path with error.remotePath.
     const project = plainLocalPath(input.project.trim(), ctx.cwd)
-    if (project === null || !(await localRealpath(project).then(() => true, () => false))) return null
+    if (project === null || !(await localRealpath(project).then(() => true, () => false))) return { is: 'none' }
 
-    return resolveProject(project, ctx.run)
+    return askProject(project, ctx.run)
   }
   for (const folder of (await ctx.roots?.()) ?? []) {
-    const ref = await resolveProject(folder, ctx.run)
-    if (ref) return ref
+    const asked = await askProject(folder, ctx.run)
+    if (asked.is === 'value' || (asked.is === 'unknown' && !asked.isMissing)) return asked
   }
 
-  return resolveProject(ctx.cwd, ctx.run)
+  return askProject(ctx.cwd, ctx.run)
 }
