@@ -57,6 +57,7 @@ function world(on: On, given: Partial<World> = {}): World {
   on('session.info', () => ({ value: { platform: 'windows' as const, isHosted: false, transcriptPath: '' } }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: 'C:\\home\\.claude\\plugins\\data\\project-pm' } }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('agent.register', (_$, e) => ({ value: { agent: `project-pm:${e.name}` } }))
   on('tool.register', ($, e) => ({ value: { tool: `mcp__project-pm__${e.name}` } }))
   on('tool.list', () => ({ value: [] }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: {}, rateLimits: [] } }) as never)

@@ -1339,6 +1339,7 @@ for (const lang of ['zh-TW', 'en'] as const) {
   const options = { options: { language: lang } } as const
 
   test(`T-51 (${lang}): not set up, the pane gets the program, checks it, shows the init list and Set up; one press sets it up, and Remove setup undoes it`, options, async ($, on) => {
+    on('agent.register', (_$, e) => ({ value: { agent: `project-pm:${e.name}` } }))
     const { ui, world: w } = await setupPane($, on, 'fine')
     expect(w.logs).toEqual([])
     expect(await ui.find({ type: 'Text', text: words.intro })).toBeDefined()
