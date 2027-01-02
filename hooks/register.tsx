@@ -80,7 +80,7 @@ import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendRe
 import { answersIn, endOwn, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
-import { renderBand } from './band'
+import { faultOf, renderBand, renderBandPlain, renderPanePlain } from './band'
 import { renderPane } from './view'
 import { agentEnded, heldCall, spentMinutes, stepAnswered, stepBegan } from './waits'
 import type { HeldInput } from './waits'
@@ -940,6 +940,7 @@ export const register: Register = (on, options) => {
 
   // ── Drawing ──
 
-  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => renderBand($, e, () => next(e)))
-  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => renderPane($, e))
+  // Without an answer here the app leaves out a row, or a board, that failed, and says so nowhere (T-309).
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => renderBand($, e, () => next(e))).catch(($, e, next) => renderBandPlain($, e, () => next(e), faultOf(next.error)))
+  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => renderPane($, e)).catch(($, e, next) => renderPanePlain($, e, faultOf(next.error)))
 }
