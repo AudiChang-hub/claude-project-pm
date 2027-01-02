@@ -674,7 +674,9 @@ for (const lang of ['zh-TW', 'en'] as const) {
       if (isBySelf) w.store.set(`appliedByItself:${KEY}`, { to: '1.2.0', at: at - 5_000 })
       w.files.set(LOG, logAt([newMcp, at], [newHook, at]))
       await pass(clock, 6 * MINUTE)
-      expect([await isShown(ui, texts.done), await isShown(ui, upgraded), updates(w)]).toEqual([isBySelf, !isBySelf, 0])
+      // The card says only that it is updated (T-285); which of the two it was is kept, with when, for what follows.
+      const kept = w.store.get(`appliedByItself:${KEY}`) as { at: number }
+      expect([await isShown(ui, texts.done), kept.at > 0, updates(w)]).toEqual([true, isBySelf, 0])
       await ui.unmount()
     })
   }

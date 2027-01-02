@@ -850,6 +850,11 @@ test('T-48: both compactions failing, the PM hands itself over on the person\'s 
   expect(JSON.parse(files.get(settings)!)).toEqual({ permissions: { allow: ['Bash(npm test)'] }, autoCompactWindow: 300_000 })
   expect(mine().autoCompactSet).toMatchObject({ before })
   await clock.advance(400)
+  // Done: nothing is left for the person (T-285). The Work page neither lists nor counts it; the button that takes it back is on the Settings page.
+  expect([!!(await ui.find({ type: 'Text', text: t('context.buttonDone') })), !!(await ui.find({ key: 'autocompact:undo' }))]).toEqual([false, false])
+  await ui.press({ key: 'tab:settings' })
+  expect((await ui.find({ key: 'tab:work' }))?.props.label).toBe(t('tab.work'))
+  expect(await ui.find({ type: 'Text', text: t('context.buttonDone') })).toBeDefined()
   await ui.press({ key: 'autocompact:undo' })
   expect(files.get(settings)).toBe(before)
   expect(mine().autoCompactSet).toBeUndefined()

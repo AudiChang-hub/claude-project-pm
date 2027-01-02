@@ -6,7 +6,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import { MESSAGES } from '../hooks/messages'
-import { HOUR, KEY, LOG, MINUTE, NOW, START, newerLog, paneOf, pass, row, world } from './autoupdate.shared'
+import { HOUR, KEY, LOG, MINUTE, NOW, OWN_TRACK, START, newerLog, paneOf, pass, row, track, world } from './autoupdate.shared'
 
 const LEFT = 'C:/Users/dev/Projects/Acme Shop/.git/hooks/pre-push.before is your own hook: put it back by hand'
 /** The core's log as an update at `at` left it. */
@@ -127,6 +127,22 @@ for (const [lang, words] of [
     const ui = await paneOf($)
     await pass(clock, 6 * MINUTE)
     expect([await shows(ui, words.first), await shows(ui, words.reopen), await asksOnWork(ui)]).toEqual([false, false, false])
+    await ui.unmount()
+  })
+
+  t('compaction that is set already asks for nothing: it and its way back are on the Settings page', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const w = world(on, { sessions: [row('local_a')] })
+    w.files.set(LOG, logAt(NOW - HOUR))
+    w.files.set(OWN_TRACK, track('local_pm', { autoCompactSet: { path: 'C:/Users/dev/Projects/Acme Shop/.claude/settings.local.json', before: null, at: NOW - MINUTE } }))
+    await $.session.start(START)
+    const ui = await paneOf($)
+    await pass(clock, MINUTE)
+    const done = MESSAGES[lang]['context.buttonDone']
+    expect([await shows(ui, done), !!(await ui.find({ key: 'autocompact:undo' }))]).toEqual([true, true])
+    expect((await ui.find({ key: 'tab:work' }))?.props.label).toBe(MESSAGES[lang]['tab.work'])
+    await ui.press({ key: 'tab:work' })
+    expect([await shows(ui, done), !!(await ui.find({ key: 'autocompact:undo' }))]).toEqual([false, false])
     await ui.unmount()
   })
 
