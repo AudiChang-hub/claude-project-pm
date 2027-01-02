@@ -123,8 +123,11 @@ test('the others that run, wait, failed or have something left are said beside t
   setLang('zh-TW')
   const state = acmeState()
   state.agents = [agent('x1', '看退貨規則', null), agent('x2', '問運費', null, { state: 'decide', result: '運費要含稅嗎？' }), agent('x3', '找舊圖', null, { state: 'failed' })]
-  const words = (await pretend(state).pane()).words('fold:others')
-  for (const said of [t('work.running', { n: 1 }), t('work.asking', { n: 1 }), t('work.failed', { n: 1 })]) expect(words).toContain(said)
+  const pane = await pretend(state).pane()
+  // The one that runs is in the list itself (T-286).
+  expect(pane.words('work:agent:x1')).toContain(`看退貨規則${t('work.step.started')}`)
+  const words = pane.words('fold:others')
+  for (const said of [t('work.asking', { n: 1 }), t('work.failed', { n: 1 })]) expect(words).toContain(said)
 })
 
 test('all projects: one part for each, set out alike, and no part of setup (T-179)', async () => {
@@ -294,6 +297,7 @@ for (const lang of LANGS)
       setLang(lang)
       const empty = acmeState()
       projectOf(empty).ledger = []
+      empty.agents = []
       ;(empty.sessions as { list: { id: string }[] }).list = (empty.sessions as { list: { id: string }[] }).list.filter(one => one.id === 'local_pm')
       const at = async (setup: Partial<Setup>, more: object = {}) => pretend({ ...empty, setup: setupAt(setup), ...more }).pane({ surface })
       const pane = await at({ phase: 'fetching' })
@@ -503,7 +507,7 @@ for (const lang of LANGS)
     setLang(lang)
     const steps = Object.keys(MESSAGES['zh-TW']).filter(key => key.startsWith('work.step.')).map(key => key.slice('work.step.'.length))
     for (const step of steps) expect([typeof t(`work.step.${step}` as 'work.step.asking'), typeof needRank(step as 'asking')]).toEqual(['string', 'number'])
-    expect(steps.length).toBe(15)
+    expect(steps.length).toBe(16)
     for (const surface of SURFACES) {
       const pane = await pretend().pane({ surface })
       expect(pane.all.indexOf(pane.find('asks')!)).toBeLessThan(pane.all.indexOf(pane.find(`item:${KEY}:7`)!))

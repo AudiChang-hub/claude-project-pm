@@ -13,6 +13,9 @@ const LANGS = ['zh-TW', 'en'] as const
 const chat = (id: string, minutes: number, isRunning = false): Session => ({ id, title: `Acme ${id}`, cwd: PATH, isRunning, lastActivityAt: new Date(NOW - minutes * MINUTE).toISOString(), isPinned: false, hasOpenPr: false })
 type World = { ledger?: LedgerItem[]; agents?: AgentRecord[]; chats?: Session[]; tracks?: Record<string, Track>; pm?: Partial<Track>; meter?: object; isUnsure?: boolean; isWorking?: boolean }
 
+/** What the list may say in place of rows (a Text's key is not kept when drawn, so by its words). */
+const EMPTY: MessageKey[] = ['work.empty', 'work.none', 'work.unread', 'band.pm', 'band.ci', 'band.unsure']
+
 /** What the three say of one world: the strip's first lines, the list's count, rows and words, and the creature's mood. */
 async function told({ ledger = [item(9, 'Acme shop')], agents = [], chats = [], tracks = {}, pm = {}, meter = {}, isUnsure = false, isWorking = false }: World) {
   forgetContinue()
@@ -39,7 +42,7 @@ async function told({ ledger = [item(9, 'Acme shop')], agents = [], chats = [], 
   return {
     p, pane, alt, mood, rows,
     lead: band.words('band:lead'), doing: band.words('band:doing'), button: band.has('band:continue'),
-    doingCount: pane.words(`h:doing:${KEY}`), none: pane.words(`none:${KEY}`),
+    doingCount: pane.words(`h:doing:${KEY}`), none: EMPTY.map(key => t(key)).find(words => pane.words(`section:${KEY}`).includes(words)) ?? '',
     waiting: pane.has('fold:waiting'), others: pane.words('fold:others'), list: pane.words(`section:${KEY}`),
   }
 }
@@ -87,8 +90,9 @@ for (const lang of LANGS)
       words.forEach((word, i) => expect(said.rows[i]).toContain(word()))
       expect(said.mood).toContain(t('band.mood.thriving', { n }))
       expect(said.alt).toContain(t('organism.why.thriving', { n }))
-      // Each is said once: none is counted again among the other chats.
-      expect(said.others).not.toContain(t('work.running', { n: 1 }))
+      // Each is said once: of the other chats only the PM's own is left.
+      expect(said.others).toContain(t('work.count', { n: 1 }))
+      expect(said.others).not.toContain(t('work.count', { n: 2 }))
       for (const step of ['qaFailed', 'waitingQa'] as const) {
         expect(said.list).not.toContain(t(`work.step.${step}` as MessageKey))
         expect(said.alt).not.toContain(t(`progress.step.${step}` as MessageKey))
@@ -108,7 +112,8 @@ const NOT: [string, World, Quiet][] = [
   ['a command the PM left on for an hour', { pm: left(60) }, { lead: () => t('band.stalled', { n: 1 }), button: true, none: () => t('work.none'), mood: sleepy }],
   ['a command the PM left a moment ago', { pm: left(5) }, { lead: () => t('band.pm'), none: () => t('band.pm'), mood: awake }],
   ['the PM itself', { isWorking: true, pm: { turnStartedAt: NOW - MINUTE } }, { lead: () => t('band.pm'), none: () => t('band.pm'), mood: awake }],
-  ['the tests on GitHub', { ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, CI) } }, { lead: () => t('band.ci'), rows: [() => t('work.step.waitingCi')], mood: awake }],
+  ['the tests on GitHub', { ledger: [item(9, 'shop', 's1', qa('pass'))], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, CI) } }, { lead: () => t('band.ci'), rows: [() => t('work.step.waitingCi')], mood: awake }],
+  ['the tests on GitHub, and its check is still to come', { ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, CI) } }, { lead: () => t('band.ci'), rows: [() => t('work.step.waitingQa')], mood: awake }],
   ['an item waits for the person', { ledger: [item(9, 'shop', 's1')], chats: [chat('s1', 5)], tracks: { s1: track('s1', 'Acme', 5, { ask: 'Acme?' }) } }, { lead: () => `${t('band.idle')}${t('band.joiner')}${t('band.waiting', { n: 1 })}`, rows: [() => t('work.step.asking')], mood: () => t('band.mood.restless', { n: 1 }) }],
   ['the quota is used up', { meter: OUT }, { lead: () => t('band.idle'), none: () => t('work.none'), mood: sleepy }],
   ['an agent that was cut off', { ledger: [item(9, 'shop', 'agent:a')], agents: [agent('a', 'T-9 shop', 9, { state: 'lost', endedAt: NOW - 20 * MINUTE })] }, { lead: () => t('band.stalled', { n: 1 }), button: true, rows: [() => t('work.step.stopped')], mood: () => t('band.mood.sick', { n: 1 }) }],
@@ -142,6 +147,12 @@ test('the row of one without an item opens to what it is at, and an item\'s to a
   await two.pane.press(`ledger:${KEY}:9`)
   const open = await two.p.pane()
   expect([open.has('agent:a'), open.has('agent:b')]).toEqual([true, true])
+})
+
+test('in a narrow band the percent and its word stay in one piece (T-286)', async () => {
+  setLang('en')
+  const part = (await pretend().band({ bodyColumns: 30 })).find('band:percent')
+  expect([part?.props?.flexShrink, JSON.stringify(part).includes('"truncate-end"')]).toEqual([0, true])
 })
 
 test('a number named only to compare with is not what is worked on (T-286)', async () => {

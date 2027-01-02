@@ -82,9 +82,11 @@ test('the pane shows the project, and archives after a confirm', ZH, async ($, o
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 40 } },
   } as never)
   expect(await ui.find({ type: 'Text', text: 'Acme 商店後台' })).toBeDefined()
-  // The other chats are folded away, and one at work has nothing to archive it with (T-179).
-  expect(await ui.find({ key: 'row:local_run' })).toBeUndefined()
+  // One at work is in the list itself (T-286), with nothing to archive it with; the other chats are folded away (T-179).
+  expect(await ui.find({ key: 'work:local_run' })).toBeDefined()
+  expect(await ui.find({ key: 'row:local_ask' })).toBeUndefined()
   await ui.press({ key: 'fold:others' })
+  expect(await ui.find({ key: 'row:local_ask' })).toBeDefined()
   expect(await ui.find({ key: 'row:local_run' })).toBeDefined()
   expect(await ui.find({ key: 'archive:local_run' })).toBeUndefined()
   // Its row says what is left once it is open.
@@ -2800,8 +2802,9 @@ test("the PM's agents: in the background, in a worktree unless they only read, f
     requestId: 'project-pm',
     props: { title: 'PM', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 60 } },
   } as never)
-  // The one at work without an item is counted, with the session that is, where the other chats are folded, and listed there.
-  expect(String((await ui.find({ key: 'fold:others' }))?.text)).toContain('4 個・2 個執行中')
+  // The one at work without an item is in the list itself, with the session that is (T-286); the other chats are folded.
+  expect(String((await ui.find({ key: `section:${projectKey(PROJECT)}` }))?.text)).toContain('進行中3')
+  expect(String((await ui.find({ key: 'fold:others' }))?.text)).toContain('2 個')
   expect(await ui.find({ key: 'agent:a1' })).toBeUndefined()
   await ui.press({ key: `ledger:${projectKey(PROJECT)}:1` })
   // An item's agent is in the item's row, opened: its owner, its state, what it used and its detail file.

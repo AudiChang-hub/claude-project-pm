@@ -240,7 +240,7 @@ test('after a restart an agent still written as running is not at work until tha
   setLang('zh-TW')
   const s = scene({ ledger: [item(9, 'shop', 'agent:a')], agents: [agent('a', 'T-9 shop', 9)], more: { isAgentsUnsure: true } })
   const said = await s.draw()
-  expect([said.lead, said.doing, said.button]).toEqual([t('band.idle'), '', false])
+  expect([said.lead, said.doing, said.button]).toEqual([t('band.unsure'), '', false])
   s.put('isAgentsUnsure', false)
   expect((await s.draw()).lead).toBe(t('band.doing', { n: 1 }))
   // Lost: nobody does it, and the PM may be asked.

@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { GONE_MS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
 import { progressOf } from './progress'
@@ -14,6 +14,11 @@ import type { GoneOwner, Project, Status } from './sessions'
 import { t } from './messages'
 import { contextOf, getThresholds, hasWorkLeft, needsHandoff } from './context'
 import type { CosmosInput } from './galaxy'
+import { quotaOutNow } from './condition'
+import { turnsOf } from './continue'
+import { NO_METER } from './meter'
+import { handsOf, isAwake, withWorks, worksOf } from './whodoes'
+import type { WorkFacts } from './whodoes'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -29,9 +34,19 @@ const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as Agen
 const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
+const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
+const continueAt = atom({ plugin: 'project-pm', key: 'continueAt' } as const, 0)
+const isAgentsUnsure = atom({ plugin: 'project-pm', key: 'isAgentsUnsure' } as const, false)
 
-/** What the pane and the band read to draw the board and its galaxy. */
-export async function readPaneInputs($: EngineInterface) {
+/** When a turn of the PM's was last seen to run: its record says that the turn ended a moment after the app does. */
+let pmSeenAt = 0
+/** Forgets it (a test's fresh start). */
+export function forgetPmSeen() {
+  pmSeenAt = 0
+}
+
+/** What the pane and the band read to draw the board and its galaxy; `isWorking` is the app's word on this chat's own turn, where it gives one. */
+export async function readPaneInputs($: EngineInterface, isWorking?: boolean) {
   const self = await read($, me)
   const state = await read($, sessions)
   const words = await read($, lastWords)
@@ -48,7 +63,13 @@ export async function readPaneInputs($: EngineInterface) {
   const held = await read($, heldOwners)
   const now = await $.clock.now()
 
-  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now }
+  // The PM's own turns (T-286): as this chat knows them where it is the PM.
+  const pmId = (self && files[self.projectKey]?.pmId) ?? (self?.isPm ? self.id : null)
+  const pmTrack = await turnsOf($, pmId)
+  const isPmInTurn = (self?.isPm ? isWorking : undefined) ?? (pmTrack?.turnStartedAt !== undefined && now - pmTrack.turnStartedAt < GONE_MS)
+  if (isPmInTurn) pmSeenAt = now
+
+  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now, pmId, pmTrack, isPmInTurn, isUnsure: !!self?.isPm && (await read($, isAgentsUnsure)), usage: await read($, meter), askedAt: await read($, continueAt) }
 }
 export type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -57,7 +78,7 @@ export type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
  * the project's history, for the view asked (`view`: one project, or all of them).
  */
 export function paneModel(d: PaneInputs, view: Scope) {
-  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now } = d
+  const { self, state, words, all, ci, push, files, wrong, myAgents, liveFigures, gone, held, now, pmId, pmTrack } = d
   // Every project's ledger: an owner may work from another project's folder.
   const allItems = Object.values(files).flatMap(file => file.ledger)
   const settled = (id: string) => settledAt(id, allItems)
@@ -182,7 +203,8 @@ export function paneModel(d: PaneInputs, view: Scope) {
         codes: ledgers.filter(({ item }) => isSameId(item.owner, one.id)).map(({ item }) => itemCode(item.id)),
       }
     }),
-    agents: shownAgents(myAgents, now, false).map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
+    // While it is not known whether they still run, those that did are left out.
+    agents: shownAgents(myAgents, now, false).filter(one => !d.isUnsure || one.state !== 'running').map(one => ({ ref: one.id, name: agentName(one), state: one.state, said: one.result ? clip(one.result, 160) : '', time: agentTime(one, now) })),
     items: ledgers.map(({ project, item }) => {
       const qa = qaOfItem(item, project)
       const one = sessionOwner(item.owner)
@@ -197,10 +219,42 @@ export function paneModel(d: PaneInputs, view: Scope) {
     ratio: hasRatio ? ratio : null,
   }
 
+  // ── Who is at work (T-286, whodoes.ts): the strip, the list and the creature all go by it ──
+  /** Whether a command it left running is young enough to be its work (a test run): a server left on for hours is not. */
+  const isBackgroundFresh = (track: Track | undefined) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000)
+  const pm = sessionOwner(pmId)
+  const pmStatus = pm && statusOfOne(pm)
+  const facts: WorkFacts = {
+    items: cosmosInput.items,
+    agents: myAgents,
+    scope: `${self?.projectKey}:`,
+    isUnsure: d.isUnsure,
+    chats: state.list
+      .filter(one => isOwner(one) ? one.id !== pmId : everyone.includes(one) && !Object.values(files).some(file => file.pmId === one.id))
+      .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: one.isRunning || isBackgroundFresh(all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
+  }
+  const hands = handsOf(
+    {
+      ...facts,
+      isPmWorking: d.isPmInTurn || isBackgroundFresh(pmTrack),
+      pmEndedAt: Math.max(pmTrack?.turnAt ?? 0, pmSeenAt),
+      isCi: everyone.some(one => statusOfOne(one) === 'ci'),
+      isOut: quotaOutNow(d.usage, now) !== null,
+      limitText: pm && pmStatus === 'limit' ? labelOf(pm, pmStatus) : null,
+      askedAt: d.askedAt,
+      pmTurnAt: Math.max(pmTrack?.turnAt ?? 0, pmTrack?.turnStartedAt ?? 0, pmSeenAt),
+    },
+    worksOf(facts, now),
+    now,
+  )
+  // The PM's own items go on as long as it does.
+  cosmosInput.items = withWorks(cosmosInput.items, hands.works, item => hands.pm === 'now' && isSameId(item.owner, pmId))
+  cosmosInput.atWork = { count: hands.count, isAwake: isAwake(hands), isUnsure: hands.isUnsure }
+
   /** How far along an open item is, and its step (progress.ts): the same as the creature's organs say. */
   const progressOfItem = (item: LedgerItem, project: Project): Progress =>
     cosmosInput.items.find(one => one.uid === `${project.key}:${item.id}`)?.progress ?? { percent: 0, step: 'unassigned' }
 
-  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem }
+  return { allItems, settled, statusOfOne, labelOf, caveatOfOne, groups, isAll, shown, everyone, ledgers, byRank, isOwner, active, items, itemsDone, agentOwner, sessionOwner, qaOfItem, whoIs, breakdown, steps, stepsDone, isByItems, ratio, hasRatio, kpi, runningAgents, pmFile, role, handoffAt, ownerNameOf, cosmosInput, progressOfItem, hands }
 }
 export type PaneModel = ReturnType<typeof paneModel>
