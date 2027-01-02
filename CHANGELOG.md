@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.20.0] - 2027-01-03
+
+### Added
+- The PM's agents start lean. In the Claude Code desktop app, an agent for ordinary work or QA leaves out the descriptions of connectors, browser tools and skills: on a computer with five connectors about 11,000 tokens before the work begins, where it was about 38,000. An agent whose work needs one of them stops and says so, and the PM sends it out again with every tool (T-312)
+- The PM can name a model that fits each piece of work, such as a cheaper one for a lookup or a small fix, and the program holds the bounds: none is dearer than your chat's unless you name it in your latest message, and QA is never on a weaker model than the agent whose work it checks, up to the model of the PM's own chat. The board shows which model each agent used (T-182)
+
+### Fixed
+- A question the PM itself asks you is now on its board too, in "Needs you", and stays there through background notices, a restart and a tidied-up chat. A question written only in its last sentences is found by its form: now and then one is missed, or a sentence that asks nothing is listed (T-308)
+
 ## [1.19.1] - 2027-01-03
 
 ### Changed
