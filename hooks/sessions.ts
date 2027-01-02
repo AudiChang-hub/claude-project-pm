@@ -11,7 +11,7 @@ import type { Actor } from '../core/src/types'
 import { isAgentId, isSameId, openBreakdown, qaAttention, qaShown, qaText } from './qa'
 import { DEFAULT_THRESHOLDS, compactedLine, contextLine, contextOf, effectiveTokens, handoverFromOf, hasWorkLeft, needsHandoff, tokensText } from './context'
 import type { ContextMark, Thresholds } from './context'
-import { isOnRemote, remoteRefs } from './trybranch'
+import { isOnRemote, isTryBranch, remoteRefs } from './trybranch'
 
 export type { GoneOwner, GoneSession, Status } from '../types'
 
@@ -539,17 +539,37 @@ export function ciTarget(text: string): { run: string } | { sha: string } | null
   return shas[0] ? { sha: shas[0] } : null
 }
 
-/** What GitHub's runs for a commit (or one run) come to: any still going is pending, any failed is failure. */
-export type CiRun = { status?: string; conclusion?: string | null; workflowName?: string }
+/** A run on GitHub. Where it comes from (event, headBranch, path) is asked only of those called Try (withOrigin). */
+export type CiRun = { status?: string; conclusion?: string | null; workflowName?: string; event?: string; headBranch?: string | null; path?: string }
+
+/**
+ * Whether a run is the chosen tests somebody started by hand on a branch for testing (.github/workflows/try.yml, T-271),
+ * which stand for no CI. By all three, never by its name: a project may call a check of its own Try.
+ */
+const isTryRun = (r: CiRun): boolean => r.event === 'workflow_dispatch' && isTryBranch(`refs/heads/${r.headBranch ?? ''}`) && r.path?.split('@')[0] === '.github/workflows/try.yml'
+
+/**
+ * `runs` with where they come from, where one of them is called Try; the others need no second question. gh's own list
+ * has no field for a workflow's file, GitHub's API has. `which`: the same runs as that API names them. Null without an answer.
+ */
+export async function withOrigin(runs: CiRun[], which: string, gh: (argv: string[]) => Promise<string | null>): Promise<CiRun[] | null> {
+  if (!runs.some(r => r.workflowName === 'Try')) return runs
+  const fields = '[(.workflow_runs // [.])[] | {status, conclusion, workflowName: .name, event, headBranch: .head_branch, path}]'
+  const out = await gh(['gh', 'api', `repos/{owner}/{repo}/actions/runs${which}`, '--jq', fields])
+
+  return out === null ? null : (JSON.parse(out) as CiRun[])
+}
 
 /**
  * What GitHub's runs for a commit (or one run) come to: any still going is pending, any failed is failure.
  *
  * A cancelled run is not a failure. One whose workflow has another run on the same commit (re-run, or run
  * again after it was called off) is left out; a workflow whose runs were all cancelled never finished, so
- * the commit has not passed either: unknown, and a newer commit or the words decide.
+ * the commit has not passed either: unknown, and a newer commit or the words decide. Tests tried on a branch for
+ * testing are not looked at (isTryRun).
  */
-export function ciVerdict(runs: CiRun[]): CiCheck['state'] {
+export function ciVerdict(all: CiRun[]): CiCheck['state'] {
+  const runs = all.filter(r => !isTryRun(r))
   const isCancelled = (r: CiRun) => r.status === 'completed' && r.conclusion === 'cancelled'
   const workflow = (r: CiRun) => r.workflowName ?? ''
   const counted = runs.filter(r => !isCancelled(r))

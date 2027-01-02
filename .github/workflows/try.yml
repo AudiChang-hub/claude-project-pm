@@ -54,6 +54,7 @@ jobs:
           CORE_SPECS: ${{ inputs.core_specs }}
           MOD_TESTS: ${{ inputs.mod_tests }}
           SYSTEMS: ${{ inputs.systems }}
+          ASKED_VERSION: ${{ inputs.claude_code_version }}
         run: node core/scripts/try-plan.mjs plan
 
   core:
@@ -92,16 +93,26 @@ jobs:
         env:
           # ci-template-live.spec.ts needs Linux; any other leaves it unread.
           PROJECT_PM_TEMPLATE_LIVE: ${{ runner.os == 'Linux' && '1' || '' }}
+          # What is shown stays node's own; how many tests ran, by file, goes to a file for the last step. Not left
+          # in the environment, which the tests see.
+          REPORT: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/try-plan.mjs --test-reporter-destination=${{ runner.temp }}/ran-source.txt
         run: |
           read -ra specs <<< "$SPECS"
-          node --import tsx --test --test-timeout=600000 "${specs[@]/#/test/}"
+          read -ra report <<< "$REPORT"
+          unset REPORT
+          node --import tsx --test --test-timeout=600000 "${report[@]}" "${specs[@]/#/test/}"
       # From PowerShell: core.yml says why (T-274).
       - name: Test the source (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          REPORT: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/try-plan.mjs --test-reporter-destination=${{ runner.temp }}/ran-source.txt
         run: |
-          $specs = -split $env:SPECS | ForEach-Object { "test/$_" }
-          node --import tsx --test --test-timeout=600000 @specs
+          # @(…): a single file is no list otherwise, and would go on letter by letter.
+          $specs = @(-split $env:SPECS | ForEach-Object { "test/$_" })
+          $report = @(-split $env:REPORT)
+          Remove-Item Env:REPORT
+          node --import tsx --test --test-timeout=600000 @report @specs
       # The specs core.yml also runs against the built program; binary.spec.ts runs on nothing else.
       - name: Build the bundle and the single executable
         if: needs.plan.outputs.built != ''
@@ -109,12 +120,25 @@ jobs:
       - name: Install Claude Code's command line
         if: needs.plan.outputs.built != ''
         run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: The version asked for is the one installed
+        if: needs.plan.outputs.built != '' && inputs.claude_code_version != ''
+        run: |
+          said="$(claude --version)"
+          echo "$said"
+          [ "${said%% *}" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::Claude Code $CLAUDE_CODE_VERSION was asked for, and ${said%% *} is installed"; exit 1; }
       - name: Test the built program
         if: needs.plan.outputs.built != ''
+        env:
+          REPORT: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/try-plan.mjs --test-reporter-destination=${{ runner.temp }}/ran-built.txt
         run: |
           exe="$PWD/dist/project-pm"; [ -f "$exe.exe" ] && exe="$exe.exe"
           read -ra specs <<< "$BUILT"
-          PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 "${specs[@]/#/test/}"
+          read -ra report <<< "$REPORT"
+          unset REPORT
+          PROJECT_PM_BIN="$exe" node --import tsx --test --test-timeout=600000 "${report[@]}" "${specs[@]/#/test/}"
+      # Every test left out is green for node: a file for Linux only, on another system (T-271).
+      - name: Some test ran
+        run: node scripts/try-plan.mjs ran "$RUNNER_TEMP/ran-source.txt" "$RUNNER_TEMP/ran-built.txt"
 
   mod:
     needs: plan
@@ -144,7 +168,7 @@ jobs:
         run: |
           said="$(claude --version)"
           echo "$said"
-          [ "${said%% *}" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::another Claude Code version was asked for"; exit 1; }
+          [ "${said%% *}" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::Claude Code $CLAUDE_CODE_VERSION was asked for, and ${said%% *} is installed"; exit 1; }
       - name: Validate the plugin
         run: claude plugin validate .
       - name: Keep the tests named
@@ -161,3 +185,5 @@ jobs:
           echo "Totals (exit code $code):"
           grep -E '^ *[0-9]+ (pass|fail|skip|todo)$|^Ran [0-9]+ tests? ' "$out" || echo "::warning::The tests ended without their totals."
           exit "$code"
+      - name: Some test ran
+        run: node core/scripts/try-plan.mjs ran-mod "$RUNNER_TEMP/plugin-test.txt"

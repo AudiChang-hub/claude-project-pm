@@ -7,7 +7,7 @@ import { t } from '../../hooks/messages'
 import { stepWord } from '../../hooks/progress'
 import type { ProgressStep } from '../../hooks/progress'
 import type { Ctx } from '../src/context'
-import { toolDefinitions } from '../src/mcp'
+import { McpSession, toolDefinitions } from '../src/mcp'
 import { ct } from '../src/messages'
 import type { Run } from '../src/host'
 import type { Done } from '../src/install'
@@ -540,6 +540,38 @@ for (const lang of LANGS) {
         assert.equal((await pmTool(w.ctx('local_me'), yes('local_third', { by_mod: true }))).structured.error, 'has_pm')
         assert.equal((await pmTool(mod, yes('local_old', { by_mod: true }))).structured.before, 'local_old')
         assert.ok(!JSON.stringify(toolDefinitions(w.env)).includes('by_mod'))
+      })
+
+      test('`by_mod` from a program that has no mod is the model\'s own: refused first, and told no id (T-271)', async () => {
+        await pmTool(w.ctx('local_old'), { action: 'claim' })
+        const connect = async (name: string) => {
+          const session = new McpSession({ cwd: w.repo, env: w.env, run: hostWith(), now: () => NOW })
+          await session.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name } } })
+
+          return async (args: Record<string, unknown>) => {
+            const { result } = (await session.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pm', arguments: args } })) as unknown as { result: { isError: boolean; content: { text: string }[] } }
+
+            return { isError: result.isError, text: result.content[0]!.text }
+          }
+        }
+        for (const name of ['codex-mcp-client', 'Codex', 'acme-tool', '']) {
+          const call = await connect(name)
+          const status = await call({ action: 'status', by_mod: true })
+          assert.deepEqual([status.isError, status.text.includes('local_old')], [false, false], name)
+          assert.equal((await call(yes('local_old', { by_mod: true }))).isError, true, name)
+          assert.equal(await pmNow(), 'local_old', name)
+        }
+        // After the refusal the name counts, as for any other; `by_mod` beside it changes nothing.
+        const call = await connect('codex-mcp-client')
+        await call({ action: 'claim' })
+        assert.equal((await call(yes('local_old', { by_mod: true }))).isError, false)
+        const now = await pmNow()
+        assert.match(now!, /^codex-mcp-client:/)
+        // The mod's own call comes over Claude Code's connection, in the desktop app and in a terminal: one is enough.
+        const mod = await connect('claude-code')
+        assert.ok((await mod({ action: 'status', by_mod: true })).text.includes(now!))
+        assert.equal((await mod(yes(now!, { by_mod: true }))).isError, false)
+        assert.match((await pmNow())!, /^claude-code:/)
       })
 
       test('status says which tool the PM is in, and no id; the PM reads its own', async () => {

@@ -227,6 +227,37 @@ describe('branches for testing only (T-267)', { timeout: 600_000 }, () => {
     assert.deepEqual(await held('origin', 'main:feature'), [sha], 'Try')
   })
 
+  test('a fetch that takes only branches with one ending: its try/ is kept under a name that ends where the star does (T-271)', async () => {
+    const sha = commit()
+    const clear = () => g('for-each-ref', '--format=%(refname)', 'refs/remotes').split('\n').filter(one => one && one !== 'refs/remotes/origin/main').forEach(name => g('update-ref', '--no-deref', '-d', name))
+    for (const [spec, branch, kept] of [
+      ['+refs/heads/*/x:refs/remotes/origin/*/x', 'try/x', 'origin/try/x'],
+      ['+refs/heads/*/x:refs/remotes/origin/*/x', 'try/acme/x', 'origin/try/acme/x'],
+      ['+refs/*/x:refs/remotes/origin/*/x', 'try/x', 'origin/heads/try/x'],
+      ['+refs/heads/*ry/x:refs/remotes/origin/*-tests', 'try/x', 'origin/t-tests'],
+      ['+refs/heads/*try/x:refs/remotes/origin/acme*-tests', 'try/x', 'origin/acme-tests'],
+    ] as const) {
+      g('config', 'remote.origin.fetch', spec)
+      send('origin', `main:${branch}`)
+      g('fetch', '-q')
+      // Git itself says where it put it.
+      assert.equal(g('for-each-ref', '--format=%(refname:strip=2)', `refs/remotes/${kept}`), kept, spec)
+      assert.deepEqual(await held('origin', 'main:feature'), [sha], `${spec} ${branch}`)
+      send('origin', `:${branch}`)
+      clear()
+    }
+    // Under the same settings, one that is no branch for testing is pushed work.
+    for (const branch of ['acme/x', 'my/try/x']) {
+      g('config', 'remote.origin.fetch', '+refs/heads/*/x:refs/remotes/origin/*/x')
+      send('origin', `main:${branch}`)
+      g('fetch', '-q')
+      assert.equal(g('for-each-ref', '--format=%(refname:strip=2)', `refs/remotes/origin/${branch}`), `origin/${branch}`)
+      assert.deepEqual(await held('origin', 'main:feature'), [], branch)
+      send('origin', `:${branch}`)
+      clear()
+    }
+  })
+
   test('many branches for testing are no command too long', async () => {
     const sha = commit()
     const refs = Array.from({ length: 1500 }, (_, i) => `create refs/remotes/origin/try/a-long-name-for-an-acme-test-${i} ${sha}`).join('\n')
@@ -358,4 +389,68 @@ describe('branches for testing only (T-267)', { timeout: 600_000 }, () => {
       assert.ok(said.includes('try/'))
       assert.ok([...said].length <= { 'zh-TW': 250, en: 509 }[lang], String([...said].length))
     })
+})
+
+describe('the chosen tests started by hand on try/… are no CI of their commit (T-271)', () => {
+  const SHA = '3fa1c2e9d84b07a6c5e1f2039b8d7c6a5e4f3d21'
+  const WORDS = '已推上 `3fa1c2e`，CI 還在跑。'
+  type Row = { workflowName: string; status: string; conclusion: string | null; event: string; headBranch: string; path: string }
+  const row = (workflowName: string, conclusion: string | null, more: Partial<Row> = {}): Row => ({ workflowName, status: conclusion ? 'completed' : 'in_progress', conclusion, event: 'push', headBranch: 'main', path: `.github/workflows/${workflowName.toLowerCase()}.yml`, ...more })
+  const tried = (conclusion: string | null, more: Partial<Row> = {}) => row('Try', conclusion, { event: 'workflow_dispatch', headBranch: 'try/coupon', ...more })
+
+  /** GitHub with these runs of the commit, by the commands that ask for them; `view`: the one a run's number names. */
+  const github = (rows: Row[], { view, api = true }: { view?: Row; api?: boolean } = {}) => {
+    const asked: string[] = []
+    const pick = (one: Row, fields: string) => Object.fromEntries(fields.split(',').map(name => [name, name === 'headSha' ? SHA : (one as Record<string, unknown>)[name]]))
+    const run: Run = async argv => {
+      if (argv[0] === 'git') return argv[1] === 'rev-parse' ? SHA : argv[1] === 'log' ? `${SHA} 1` : null
+      asked.push(argv.join(' '))
+      const fields = argv[argv.indexOf('--json') + 1]!
+      if (argv[1] === 'run') return JSON.stringify(argv[2] === 'view' ? pick(view!, fields) : rows.slice(0, 20).map(one => pick(one, fields)))
+      if (!api) return null
+      // gh api: the folder's own repository, and the words of its --jq as they are measured to come back.
+      assert.match(argv[2]!, /^repos\/\{owner\}\/\{repo\}\/actions\/runs(\/123456789|\?head_sha=3fa1c2e9d84b07a6c5e1f2039b8d7c6a5e4f3d21&per_page=100)$/)
+
+      return JSON.stringify(argv[2]!.includes('/123456789') ? [view] : rows)
+    }
+
+    return { asked, state: async (words = WORDS) => (await askCi(newFacts(run), '/acme', words, 2_000)).state }
+  }
+
+  test('alone it says nothing of the CI, passed, failed or still running; beside CI and Core, they decide', async () => {
+    for (const conclusion of ['success', 'failure', 'cancelled', null]) assert.equal(await github([tried(conclusion)]).state(), 'unknown', String(conclusion))
+    assert.equal(await github([tried('success'), tried('failure')]).state(), 'unknown')
+    for (const conclusion of ['success', 'failure', 'cancelled', null]) {
+      assert.equal(await github([tried(conclusion), row('CI', 'success'), row('Core', 'success')]).state(), 'success', String(conclusion))
+      assert.equal(await github([row('CI', 'failure'), tried(conclusion), row('Core', 'success')]).state(), 'failure', String(conclusion))
+      assert.equal(await github([row('CI', null), tried(conclusion)]).state(), 'pending', String(conclusion))
+    }
+    // More of them than one list holds: the CI behind them is found.
+    assert.equal(await github([...Array.from({ length: 25 }, () => tried('success')), row('CI', 'failure')]).state(), 'failure')
+  })
+
+  test('a project\'s own check that is called Try counts as any other: no red light is hidden', async () => {
+    for (const more of [{ event: 'push' }, { event: 'pull_request' }, { headBranch: 'main' }, { headBranch: 'my/try/coupon' }, { headBranch: 'try' }, { path: '.github/workflows/verify.yml' }, { path: '.github/workflows/sub-try.yml' }]) {
+      assert.equal(await github([tried('failure', more), row('CI', 'success')]).state(), 'failure', JSON.stringify(more))
+      assert.equal(await github([tried('success', more)]).state(), 'success', JSON.stringify(more))
+    }
+    // And one of another name from the same file.
+    assert.equal(await github([tried('failure', { workflowName: 'Acme checks' }), row('CI', 'success')]).state(), 'failure')
+  })
+
+  test('a run named by its number: a Try says nothing, and its commit is asked', async () => {
+    const words = 'run 123456789 還在跑，等 CI。'
+    assert.equal(await github([tried('success')], { view: tried('success') }).state(words), 'unknown')
+    assert.equal(await github([tried('failure')], { view: tried('failure') }).state(words), 'unknown')
+    assert.equal(await github([tried('failure'), row('CI', 'success')], { view: tried('failure') }).state(words), 'success')
+    assert.equal(await github([], { view: row('CI', 'success') }).state(words), 'success')
+    assert.equal(await github([], { view: tried('success', { event: 'push' }) }).state(words), 'success')
+  })
+
+  test('GitHub is asked once more only where a run is called Try, and no answer to that is no verdict', async () => {
+    const plain = github([row('CI', 'success')])
+    assert.equal(await plain.state(), 'success')
+    assert.deepEqual(plain.asked, [`gh run list --commit ${SHA} --limit 20 --json status,conclusion,workflowName`])
+    for (const conclusion of ['success', 'failure']) assert.equal(await github([tried(conclusion), row('CI', 'success')], { api: false }).state(), 'unknown')
+  })
 })

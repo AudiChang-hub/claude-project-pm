@@ -85,6 +85,7 @@ import {
   shortId,
   statusOf,
   undeliveredOf,
+  withOrigin,
 } from './sessions'
 import { cosmosAfter } from './galaxy'
 import { isAgentId, isSameId, qaKeptText, qaUpdate } from './qa'
@@ -1026,8 +1027,9 @@ async function askRun($: EngineInterface, cwd: string, id: string): Promise<{ st
   const out = await run($, ['gh', 'run', 'view', id, '--json', 'status,conclusion,workflowName,headSha'], cwd, GH_TIMEOUT_MS)
   try {
     const one = out === null ? null : (JSON.parse(out) as CiRun & { headSha?: string })
+    const runs = one && (await withOrigin([one], `/${id}`, argv => run($, argv, cwd, GH_TIMEOUT_MS)))
 
-    return one ? { state: ciVerdict([one]), sha: typeof one.headSha === 'string' ? one.headSha : null } : { state: 'unknown', sha: null }
+    return one ? { state: ciVerdict(runs ?? []), sha: typeof one.headSha === 'string' ? one.headSha : null } : { state: 'unknown', sha: null }
   } catch {
     return { state: 'unknown', sha: null }
   }
@@ -1038,7 +1040,7 @@ async function askCommit($: EngineInterface, cwd: string, sha: string): Promise<
   try {
     const runs: unknown = out === null ? null : JSON.parse(out)
 
-    return Array.isArray(runs) ? ciVerdict(runs as CiRun[]) : 'unknown'
+    return Array.isArray(runs) ? ciVerdict((await withOrigin(runs as CiRun[], `?head_sha=${sha}&per_page=100`, argv => run($, argv, cwd, GH_TIMEOUT_MS))) ?? []) : 'unknown'
   } catch {
     return 'unknown'
   }

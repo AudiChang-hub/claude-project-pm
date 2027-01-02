@@ -603,14 +603,16 @@ const seatIn = (ctx: Ctx, ref: ProjectRef) => `${ctx.actor}\n${ref.key}`
  * store sees to it (changeProject), for every caller alike (T-252). Else the answer says who the PM is, and to ask; only
  * after that answer does the name count. Whether the user was then asked, no text can prove.
  * `by_mod`, in no description: the desktop mod, which asks the person itself (hooks/actions.ts askForRole) and takes this
- * argument out of the model's own calls. Its first claim counts, and it is told the PM's id.
+ * argument out of the model's own calls. Its first claim counts, and it is told the PM's id. The mod runs in Claude Code
+ * alone: over any other tool's connection (Codex) the argument is the model's own, and says nothing (T-271). In a
+ * terminal's Claude Code without the mod it is the model's own too, which nothing here can tell from the mod's.
  */
 export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
   const ref = await projectOf(ctx, input)
   if (!ref) return notGit(ctx, input)
-  const isMod = input.by_mod === true
+  const isMod = input.by_mod === true && ctx.tool === 'claude-code'
   try {
     if (action === 'claim') {
       // A PM's own hand-over (T-48): only the session the old PM started takes over from it, and only while it is the PM.

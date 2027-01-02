@@ -3,7 +3,7 @@
  * checkPush) with the engine's process runner swapped for the core's. Answers are kept in memory: the MCP server
  * lives as long as its session and asks again only when an answer is too old to stand.
  */
-import { betterCi, ciTargets, ciVerdict, isCiPending, isPushedContent, ownCommitOf, undeliveredOf } from '../../hooks/sessions'
+import { betterCi, ciTargets, ciVerdict, isCiPending, isPushedContent, ownCommitOf, undeliveredOf, withOrigin } from '../../hooks/sessions'
 import type { CiRun, Git } from '../../hooks/sessions'
 import { isOnRemote, newerTips, notPushed } from '../../hooks/trybranch'
 import type { CiCheck, PushCheck } from '../../types'
@@ -46,8 +46,9 @@ async function askRun(f: Facts, cwd: string, id: string): Promise<{ state: CiChe
   const out = await f.run(['gh', 'run', 'view', id, '--json', 'status,conclusion,workflowName,headSha'], cwd, GH_TIMEOUT_MS)
   try {
     const one = out === null ? null : (JSON.parse(out) as CiRun & { headSha?: string })
+    const runs = one && (await withOrigin([one], `/${id}`, argv => f.run(argv, cwd, GH_TIMEOUT_MS)))
 
-    return one ? { state: ciVerdict([one]), sha: typeof one.headSha === 'string' ? one.headSha : null } : { state: 'unknown', sha: null }
+    return one ? { state: ciVerdict(runs ?? []), sha: typeof one.headSha === 'string' ? one.headSha : null } : { state: 'unknown', sha: null }
   } catch {
     return { state: 'unknown', sha: null }
   }
@@ -58,7 +59,7 @@ async function askCommit(f: Facts, cwd: string, sha: string): Promise<CiCheck['s
   try {
     const runs: unknown = out === null ? null : JSON.parse(out)
 
-    return Array.isArray(runs) ? ciVerdict(runs as CiRun[]) : 'unknown'
+    return Array.isArray(runs) ? ciVerdict((await withOrigin(runs as CiRun[], `?head_sha=${sha}&per_page=100`, argv => f.run(argv, cwd, GH_TIMEOUT_MS))) ?? []) : 'unknown'
   } catch {
     return 'unknown'
   }
