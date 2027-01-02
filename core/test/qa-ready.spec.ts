@@ -338,6 +338,31 @@ describe('the gates before an acceptance round (T-305)', () => {
     assert.match(got.said, /\[擋下\] 改到的和測試有關的檔案：1 個要理由，0 個有[^\n]*\n {2}- 修改 tests\/vendor（\+1 −1 行）/)
   })
 
+  test('a file whose name holds a colon can be given its reason; a path it does not ask for still cannot', () => {
+    // Made in git alone: Windows takes no such name in a folder.
+    const names = ['tests/a：b.json', 'tests/a:b.json', 'tests/a:b.json: old']
+    git('checkout', '-qf', base)
+    const commit = (text: string) => {
+      const blob = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], { input: text, encoding: 'utf8', windowsHide: true }).trim()
+      for (const name of names) git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},${name}`)
+
+      return git('commit-tree', git('-c', 'core.protectNTFS=false', 'write-tree'), '-p', base, '-m', 'colons')
+    }
+    const [from, to] = [commit('1\n'), commit('2\n')]
+    git('read-tree', base)
+    const ask = (...reasons: string[]) => {
+      let said = ''
+      const code = main(['7', '--range', `${from}..${to}`, '--ledger', ledger, ...reasons.flatMap(text => ['--reason', text])], { cwd: root, out: (text: string) => (said += `${text}\n`) })
+
+      return { code, said }
+    }
+    assert.match(ask().said, /3 個要理由，0 個有/)
+    const got = ask(`${names[0]}: The full-width one.`, `${names[1]}：The other: with colons.`, `${names[2]}: The longest one.`)
+    assert.match(got.said, /\[通過\] 改到的和測試有關的檔案：3 個要理由，3 個有/)
+    assert.match(got.said, /理由：The other: with colons\.\n/)
+    for (const text of ['tests/a:c.json: No such file.', `${names[1]}:`, `${names[1]} without one`]) assert.equal(ask(text).code, 2, text)
+  })
+
   test('without a ledger that says the criteria there is no brief', () => {
     const sha = change({ 'hooks/view.ts': 'export const view = 5\n' })
     let said = ''

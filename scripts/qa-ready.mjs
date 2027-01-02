@@ -352,14 +352,11 @@ const USAGE = '用法：node scripts/qa-ready.mjs <工作編號>... --range <bas
 
 export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) {
   const options = { items: [], check: false }
-  const reasons = new Map()
+  const typed = []
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--check') options.check = true
     else if (argv[i] === '--reason') {
-      const [, id, why] = /^\s*([^:：]+?)\s*[:：]\s*([^]*\S)\s*$/.exec(argv[++i] ?? '') ?? []
-      if (!id || why.replace(/\s/g, '').length < 5) return (out(`--reason 要寫成 "<路徑或編號>: <理由>"，每一項各寫一句：${argv[i] ?? '（沒有內容）'}\n${USAGE}`), 2)
-      if (reasons.has(id)) return (out(`${id} 有兩個理由，留一個。`), 2)
-      reasons.set(id, why)
+      typed.push(argv[++i])
     } else if (['--range', '--ledger'].includes(argv[i])) options[argv[i].slice(2)] = argv[++i]
     else if (/^(T-)?\d+$/i.test(argv[i])) options.items.push(Number(argv[i].replace(/^T-/i, '')))
     else return (out(`看不懂 ${argv[i]}\n${USAGE}`), 2)
@@ -388,6 +385,19 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
   const tests = testFiles(changed)
   const lines = numstat(git, base, sha)
   const asked = tests.filter(one => !one.isNew)
+  // A path that asks for a reason first, the longest first, as it may hold a colon itself; else up to the first colon.
+  const paths = asked.map(one => one.from).sort((a, b) => b.length - a.length)
+  const reasons = new Map()
+  for (const text of typed) {
+    const line = (text ?? '').trim()
+    const path = paths.find(one => line.startsWith(one) && /^\s*[:：]/.test(line.slice(one.length)))
+    // What stands before the colon (nothing, where a known path was taken off) and the reason after it.
+    const [, id, why = ''] = (path ? /^(\s*)[:：]\s*([^]*)$/.exec(line.slice(path.length)) : /^([^:：]+?)\s*[:：]\s*([^]*)$/.exec(line)) ?? []
+    const key = path ?? id
+    if (!key || why.replace(/\s/g, '').length < 5) return (out(`--reason 要寫成 "<路徑或編號>: <理由>"，每一項各寫一句：${text ?? '（沒有內容）'}\n${USAGE}`), 2)
+    if (reasons.has(key)) return (out(`${key} 有兩個理由，留一個。`), 2)
+    reasons.set(key, why)
+  }
   const strays = [...reasons.keys()].filter(key => !ID.test(key) && !asked.some(one => one.from === key))
   if (strays.length) return (out(`這些理由的路徑不在要理由的清單裡：${strays.join('、')}（改名的檔案寫原來的路徑，新檔不用理由）`), 2)
   const version = /claude_code_version \|\| '([\d.]+)'/.exec(after.read('.github/workflows/ci.yml'))?.[1] ?? '2.1.328'
