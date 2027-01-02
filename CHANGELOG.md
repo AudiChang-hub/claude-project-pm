@@ -15,6 +15,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - That check now fails when your project uses a package known to be malicious, such as chalk 5.6.1. It names the package and its version, and says what to do next. Such packages have no risk score, so they used to be listed as not blocking (T-264)
 - A project that has this check already keeps the old one until `project-pm init --ci --yes` is run in it again (T-247)
 - In Claude Code, the AI can no longer change your development guidelines file without asking you because the computer was too busy to answer, or a settings file could not be read. Project PM now holds that one change back, and says why and what to do next. Other files can be changed as usual, also while a settings file stays damaged (T-280)
+- In Antigravity on Windows, an update of the plugin that was cut off halfway (the computer was switched off, for example) is now put right as soon as Antigravity starts again. Now and then nothing was done, and it took one more start: Windows had given the number of the ended update to another program, which looked like an update still running, or an antivirus program had a file open for a moment. Files you changed or added yourself are kept, also when a folder cannot be read for a moment (T-279)
 
 ## [1.17.0] - 2027-01-02
 
