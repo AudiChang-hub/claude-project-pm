@@ -1,6 +1,5 @@
 // Checks before an acceptance round that hold for any repository (T-305), kept apart from what is this project's own
-// (qa-ready.mjs). Pure: lists come in, findings go out; no git, no file reads, no processes. Whether the tests became
-// weaker is test-changes.mjs.
+// (qa-ready.mjs). Pure: lists come in, findings go out; no git, no file reads, no processes.
 
 const LEFTOVER = [
   [/(^|\/)(node_modules|dist|build|coverage|__pycache__|\.pytest_cache|\.next|\.cache)\/|\.(pyc|tsbuildinfo)$/, '快取或建置結果'],

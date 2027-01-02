@@ -1,52 +1,35 @@
 // The gates before an acceptance round (T-305): this project's own tool, no part of the plugin. It hands out the brief
 // for QA only when everything is green, and it never pushes, starts a run or publishes anything.
-//   node scripts/qa-ready.mjs <item>... --range <base>..<sha> [--reason "<id>: <text>"]... [--check] [--ledger <file>]
-// Without --check: which tests the range affects (worked out from its files), what its files give away, and the
-// `gh workflow run try.yml` line to start. With --check: the runs of exactly <sha> are read from GitHub (their real
-// conclusion and the time each test took), and the brief follows. What may have weakened a test, and a failure before the
-// green, is an item with an id: each needs a reason of its own, which the brief repeats as the developer's claim.
+//   node scripts/qa-ready.mjs <item>... --range <base>..<sha> [--reason "<path or id>: <text>"]... [--check] [--ledger <file>]
+// Without --check: what the range's files give away and the `gh workflow run try.yml` line to start, always with every
+// test. With --check: the runs of exactly <sha> are read from GitHub (their real conclusion and the time each test
+// took), and the brief follows. It does not judge whether a change to a test is harmless: every file on the side of the
+// tests that was there before and was touched needs a reason of its own, which the brief repeats as the developer's
+// claim, for QA to read the diff. So do a picture not drawn again and a failure before the green, by their id.
 // Exit code: 0 the brief is printed, 1 held, 2 not run.
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { needed } from '../core/scripts/try-plan.mjs'
 import { attemptSays, greenFor, leftovers } from './gate-checks.mjs'
-import { isAmongTests, item, testChanges } from './test-changes.mjs'
-import { UNKNOWN_MS, bestFor, limitsOf, readsOf } from './test-reads.mjs'
 
 const SYSTEMS = ['ubuntu', 'macos', 'windows']
 const MIB = 1024 * 1024
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-
-/** The TypeScript and YAML parsers of core/: this checkout's, or the main one's where a worktree has none installed. */
-let loaded
-export function parsers() {
-  if (loaded) return loaded
-  const main = () => /^worktree (.*)$/m.exec(execFileSync('git', ['-C', ROOT, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }))[1]
-  for (const folder of [() => ROOT, main]) {
-    try {
-      const need = createRequire(join(folder(), 'core', 'package.json'))
-
-      return (loaded = { ts: need('typescript'), yaml: need('yaml') })
-    } catch {
-      // Not installed there: said below where neither has them.
-    }
-  }
-  throw new Error('找不到 typescript 和 yaml：先在 core/ 執行 npm ci')
-}
+/** An item that no path names, let through by a reason under its id. `same`: what the id is made of, where not the lines. */
+const ID = /^[0-9a-f]{6}$/
+const item = (file, head, lines = [], ...same) => ({ id: createHash('sha1').update([file, head, ...(same.length ? same : lines)].join('\0')).digest('hex').slice(0, 6), file, head, lines })
 
 // ---------------------------------------------------------------------------------------------------------- git
 
 /** The repository as it stands at a commit, read from git alone: a replay of an old range needs no checkout. */
-function tree(repo, sha, more = []) {
+function tree(repo, sha) {
   const git = (args, options) => execFileSync('git', ['-C', repo, '-c', 'core.quotepath=off', ...args], { maxBuffer: 256 * MIB, windowsHide: true, ...options })
   const files = git(['ls-tree', '-r', '-z', '--name-only', sha]).toString().split('\0').filter(Boolean)
-  const wanted = new Set(more)
-  const code = files.filter(file => (/\.(tsx?|mjs|cjs|js|json|ya?ml)$/.test(file) || isAmongTests(file) || wanted.has(file)) && !file.includes('\n'))
+  const code = files.filter(file => /\.(tsx?|mjs|cjs|js|json|ya?ml)$/.test(file) && !file.includes('\n'))
   // One process for all of them: one each takes most of a minute on Windows.
   const out = git(['cat-file', '--batch'], { input: code.map(file => `${sha}:${file}\n`).join('') })
   const texts = new Map()
@@ -74,98 +57,45 @@ function changes(git, base, sha) {
   return out
 }
 
-// ------------------------------------------------------------------------------------------------- 1. selection
+// ------------------------------------------------------------------------------------------------ 1. the tests
 
 const isCoreSpec = file => /^core\/test\/[^/]+\.spec\.ts$/.test(file)
 const isModTest = file => /^tests\/[^/]+\.test\.ts$/.test(file)
 
-/** What the tests read by a path: for each, the files, and why they cannot all be worked out. Its helpers' count as its own. */
-function byPath(ts, tests, imports, { files, read }, cwd) {
-  const known = new Map()
-  const of = file => known.get(file) ?? known.set(file, readsOf(ts, file, read(file), files, cwd)).get(file)
+/** Every test there is, read from the folders; `out`: what is named as a test and try.yml cannot be given. */
+export function allTests(files) {
+  const names = is => files.filter(is).map(file => posix.basename(file)).sort()
+  const out = files.filter(file => /^(core\/test|tests)\/.*\.(spec|test)\.[cm]?[jt]sx?$/.test(file) && !isCoreSpec(file) && !isModTest(file))
 
-  return new Map(tests.map(test => {
-    const own = [...imports.get(test)].filter(file => posix.dirname(file) === posix.dirname(test)).map(file => [file, of(file)])
-    const paths = new Set(own.flatMap(([, one]) => one.paths))
-    // The whole repository, or all of a folder.
-    const found = files.filter(file => paths.has('.') || paths.has(file) || [...paths].some(path => file.startsWith(`${path}/`)))
-    const unclear = own.find(([, one]) => one.unknown)
-
-    return [test, { found, unknown: unclear ? `${unclear[0] === test ? '' : `${posix.basename(unclear[0])} `}${unclear[1].unknown}` : '' }]
-  }))
+  return { core: names(isCoreSpec), mod: names(isModTest), out }
 }
 
-/** A spec that starts the program, which then loads what no import of the spec names. */
-const STARTS_THE_PROGRAM = /serverCommand\(|src\/main\.ts|src\/antigravity\/main\.ts|PROJECT_PM_BIN|dist\//
-/** A mod test that runs in the engine: the engine loads every hook of the plugin, not only what the test imports. */
-const IN_THE_ENGINE = /\(\s*\$\s*[,)]|\$\s*=>/
+// ------------------------------------------------------------------------------------------ the tests touched
 
-export function select(ts, at, changed) {
-  const { files, read } = at
-  const has = new Set(files)
-  const closure = file => needed([file], '.', read, files)
-  const core = files.filter(isCoreSpec)
-  const mod = files.filter(isModTest)
-  const built = /BUILT = \[(.*)\]/.exec(read('core/scripts/try-plan.mjs'))?.[1].match(/[\w-]+\.spec\.ts/g) ?? []
-  const imports = new Map([...core, ...mod].map(test => [test, new Set(closure(test))]))
-  // A file the range deleted is read no less.
-  const all = { files: [...new Set([...files, ...changed.map(one => one.from)])], read }
-  const reads = new Map([...byPath(ts, core, imports, all, 'core'), ...byPath(ts, mod, imports, all, '.')])
-  const paths = new Map([...reads].map(([test, { found }]) => [test, new Set(found.length < 200 ? found.flatMap(file => (/\.(tsx?|mjs|js)$/.test(file) ? closure(file) : [file])) : found)]))
-  const starters = core.filter(spec => built.includes(posix.basename(spec)) || STARTS_THE_PROGRAM.test(read(spec)))
-  const engine = mod.filter(test => [...imports.get(test)].filter(file => file.startsWith('tests/')).some(file => IN_THE_ENGINE.test(read(file))))
-  const loaded = new Set(has.has('hooks/register.tsx') ? closure('hooks/register.tsx') : [])
-  const inProgram = new Set(['core/src/main.ts', 'core/src/antigravity/main.ts'].filter(file => has.has(file)).flatMap(closure))
+/** What has to do with testing, whatever is in it. */
+const TEST_SIDE = /^(core\/test|tests|core\/scripts|\.github\/workflows)\/|(^|\/)(package\.json|tsconfig[^/]*\.json|\.npmrc|\.node-version)$/
 
-  const picked = { core: new Set(), mod: new Set() }
-  const why = new Map()
-  const take = (group, tests, reason, file) => {
-    if (!tests.length) return
-    for (const test of tests) picked[group].add(test)
-    if (!why.has(reason)) why.set(reason, { files: new Set(), tests: new Set() })
-    why.get(reason).files.add(file)
-    for (const test of tests) why.get(reason).tests.add(test)
+/** Of git's list of changes, those on the side of the tests. `isNew`: not there before, listed and no reason asked. */
+export const testFiles = changed =>
+  changed.filter(one => TEST_SIDE.test(one.file) || TEST_SIDE.test(one.from)).map(one => ({ ...one, isNew: one.status === 'A' || one.status === 'C' }))
+
+/** Lines added and removed, by the file's name at the end of the range; '-' where git counts none. */
+function numstat(git, base, sha) {
+  const parts = git(['diff', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', base, sha]).split('\0')
+  const out = new Map()
+  for (let i = 0; i < parts.length; i++) {
+    const [added, removed, ...path] = parts[i].split('\t')
+    if (removed === undefined) continue
+    // A renamed file: its two names come after, each on its own.
+    const file = path.join('\t') || parts[(i += 2)]
+    out.set(file, `+${added} −${removed}`)
   }
-  const unread = []
 
-  for (const file of new Set(changed.flatMap(one => (one.status === 'R' ? [one.from, one.file] : [one.file])))) {
-    if (isCoreSpec(file) || isModTest(file)) {
-      if (has.has(file)) take(isCoreSpec(file) ? 'core' : 'mod', [file], '改到的測試自己', file)
-      continue
-    }
-    const byImport = { core: core.filter(spec => imports.get(spec).has(file)), mod: mod.filter(test => imports.get(test).has(file)) }
-    const named = { core: core.filter(spec => paths.get(spec).has(file)), mod: mod.filter(test => paths.get(test).has(file)) }
-    take('core', byImport.core, 'import 找得到', file)
-    take('mod', byImport.mod, 'import 找得到', file)
-    take('core', named.core, '測試依路徑讀它', file)
-    take('mod', named.mod, '測試依路徑讀它', file)
-    const reached = byImport.core.length + byImport.mod.length + named.core.length + named.mod.length > 0
-    const whole = (group, reason) => take(group, group === 'core' ? core : mod, `整組 ${group}：${reason}`, file)
-
-    if (file.startsWith('core/')) {
-      if (/^core\/(src\/(web|panel)|templates|antigravity|shims)\//.test(file)) whole('core', '打包或安裝時帶進程式的檔案，import 看不到')
-      else if (/^core\/(package(-lock)?\.json|tsconfig\.json|\.node-version)$/.test(file)) whole('core', '整個 core 的建置設定')
-      else if (!reached) whole('core', '沒有 import 或路徑找得到用它的測試，無法確定')
-      if (/^core\/(src|templates|scripts|package|tsconfig)/.test(file)) take('core', starters, '測試會啟動做好的程式，import 看不到', file)
-    } else if (/^(hooks|types|\.claude-plugin|tests)\//.test(file)) {
-      if (loaded.has(file) || /^(hooks\/hooks\.json|\.claude-plugin\/|types\/)/.test(file)) take('mod', engine, '引擎會載入整個外掛的 hooks，在引擎裡跑的測試全部要跑', file)
-      else if (!reached) whole('mod', '沒有 import 找得到用它的測試，無法確定')
-      if (file.startsWith('.claude-plugin/')) whole('mod', '外掛的設定檔')
-      if (inProgram.has(file)) take('core', starters, '做好的程式裡也有這個檔案', file)
-    } else if (file.startsWith('.github/')) {
-      take('core', core.filter(spec => read(spec).includes('.github')), '讀 .github 的測試', file)
-    } else if (!reached) {
-      if (file.startsWith('scripts/')) whole('core', '沒有測試讀這支腳本，無法確定')
-    }
-    if (![...why.values()].some(one => one.files.has(file))) unread.push(file)
-  }
-  // Whatever changed: what these read is not to be seen from their code.
-  const unknown = [...reads].filter(([, one]) => one.unknown).map(([test, one]) => [test, one.unknown])
-  for (const [test] of unknown) picked[isCoreSpec(test) ? 'core' : 'mod'].add(test)
-  const names = set => [...set].map(file => posix.basename(file)).sort()
-
-  return { core: names(picked.core), mod: names(picked.mod), why, unknown, unread, all: { core: core.length, mod: mod.length } }
+  return out
 }
+
+const HOW = { A: '新增', M: '修改', D: '刪除', R: '改名', C: '複製', T: '類型改變' }
+const named = (one, lines) => `${HOW[one.status] ?? one.status} ${one.status === 'R' ? `${one.from} → ` : ''}${one.file}（${lines.get(one.file) ?? '?'} 行）`
 
 // ----------------------------------------------------------------------------------------------------- 4. files
 
@@ -195,60 +125,108 @@ function stale(after, changed) {
 }
 
 /** What the range's files give away. `stop`: no reason lets it through. `items`: each let through by a reason of its own. */
-function fileGate(git, after, changed, base, sha, tests) {
+function fileGate(git, after, changed, base, sha) {
   // Every commit of the range, not only its two ends: what one adds and the next takes out stays in the history.
   const added = new Set(git(['log', '--format=', '--name-only', '--no-renames', '--diff-filter=AM', '-z', `${base}..${sha}`]).split('\0').map(file => file.replace(/^\n+/, '')).filter(Boolean))
   const own = stale(after, changed)
 
-  return { stop: [...leftovers([...added], OWN_LEFTOVERS), ...own.stop, ...tests.stop], items: [...tests.items, ...own.items] }
+  return { stop: [...leftovers([...added], OWN_LEFTOVERS), ...own.stop], items: own.items }
 }
 
 // --------------------------------------------------------------------------------------- 2 and 3. GitHub's runs
 
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, '')
 const NODE_MS = 600_000
-/** The limit of a test that says none, as the commands at a commit set it. */
+/** The limit of a core test that says none, as the commands at a commit set it. */
 const usualMs = at => Math.min(...[...`${at.read('.github/workflows/try.yml')} ${at.read('core/package.json')}`.matchAll(/--test-timeout[= ](\d+)/g)].map(m => Number(m[1])).filter(Boolean), NODE_MS)
+/** Claude Code's own limit for a test of a mod; also what holds where a limit cannot be read. */
+const ENGINE_MS = 5000
+
+const NUMBER = String.raw`\d[\d_]*(?:\s*\*\s*\d[\d_]*)*`
+const product = text => text.split('*').reduce((all, one) => all * Number(one.replaceAll('_', '')), 1)
+/** A call that makes a test or a suite: its function, its title where written out, and the start of its options. */
+const CALL = /(?<![\w.])(?:t\.)?(test|it|kitTest|describe|suite)(?:\.\w+)?\(\s*(?:(['"`])((?:\\.|\$\{(?:[^{}`]|`[^`]*`)*\}|(?!\2)[^\\])*)\2|[A-Za-z_][\w.]*)\s*,\s*(\{)?/g
+
+/** What stands between the brace at `at` and the one that closes it. */
+function braced(text, at) {
+  let depth = 0
+  let end = at
+  for (; end < text.length; end++) if ((depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0) === 0) break
+
+  return text.slice(at + 1, end)
+}
 
 /**
- * The limit a test is judged by, asked by its name and the files it can be from: the one it had at the start of the
- * range, or its own where it is new, or lower now. `before` is null where there is no earlier state.
+ * The limits one file names, read from its text: by title (`${…}` stands for anything), those of calls whose title
+ * is not written out (`shared`), and the titles of suites. `constants`: the numbers a limit may be named by.
  */
-export function limitFor(ts, before, after, changed, renamed) {
+function limitsIn(text, constants) {
+  const titled = []
+  const shared = []
+  const suites = []
+  for (const found of text.matchAll(CALL)) {
+    const [whole, call, , title, brace] = found
+    const said = /\btimeout(?:Ms)?\b(?:\s*:\s*([^,}\n]+))?/.exec(brace ? braced(text, found.index + whole.length - 1) : '')
+    const value = said && (said[1]?.trim() ?? said[0])
+    const ms = said ? (new RegExp(`^${NUMBER}$`).test(value) ? product(value) : (constants.get(value) ?? ENGINE_MS)) : undefined
+    const words = title?.split(/\$\{(?:[^{}`]|`[^`]*`)*\}/).map(part => part.replace(/\\(.)/g, '$1'))
+    const weight = words?.join('').length
+    const pattern = weight ? new RegExp(`^${words.map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^]*')}$`) : undefined
+    if (call === 'describe' || call === 'suite') pattern && suites.push(pattern)
+    else if (pattern) titled.push({ pattern, weight, ms })
+    else if (ms !== undefined) shared.push(ms)
+  }
+
+  return { titled, shared, suites, replaces: /\bconst test = /.test(text) }
+}
+
+/**
+ * The limit a test is judged by, asked by its name and the files it can be from: the smaller of what those files said
+ * of that name at the start of the range and say now, or the usual one. A file that is new is asked about in every
+ * test file the range touched, so that a test that moved keeps its limit.
+ */
+export function limitFor(before, after, changed) {
   const cameFrom = new Map(changed.filter(one => one.status === 'R').map(one => [one.file, one.from]))
+  const isTest = file => isCoreSpec(file) || isModTest(file)
+  const was = new Set(before.files.filter(isTest))
+  const touched = changed.map(one => one.from).filter(file => was.has(file))
   const known = new Map()
   const of = (at, test) => {
     const key = `${at === after} ${test}`
     if (!known.has(key)) {
-      const texts = needed([test], '.', at.read, at.files).filter(file => posix.dirname(file) === posix.dirname(test)).map(file => ({ file, text: at.read(file) }))
-      known.set(key, limitsOf(ts, texts, isCoreSpec(test) ? usualMs(at) : UNKNOWN_MS))
+      const constants = new Map()
+      for (const file of needed([test], '.', at.read, at.files).filter(file => posix.dirname(file) === posix.dirname(test))) {
+        for (const [, name, ms, limit, its] of at.read(file).matchAll(new RegExp(String.raw`\b(?:const|let)\s+(\w+)\s*=\s*(${NUMBER})|\b(\w*[Tt]imeout\w*)\s*=\s*(${NUMBER})`, 'g')))
+          constants.set(name ?? limit, Math.min(product(ms ?? its), constants.get(name ?? limit) ?? Infinity))
+      }
+      known.set(key, limitsIn(at.read(test), constants))
     }
 
     return known.get(key)
   }
-  const wasTests = before.files.filter(file => isCoreSpec(file) || isModTest(file))
-  const has = new Set(wasTests)
-  const moved = () => wasTests.filter(file => changed.some(one => one.from === file))
-  const one = (name, test) => {
-    const now = of(after, test)
-    const mine = bestFor(now.titled, name)
-    const from = cameFrom.get(test) ?? test
-    const old = has.has(from) ? of(before, from) : undefined
-    const source = mine && ([...renamed].find(([title, was]) => title === mine.source && was.file === test)?.[1].old ?? mine.source)
-    // By its words, under the name it had, or in the file it came from.
-    const was = old && (mine ? old.titled.filter(other => other.source === source).sort((a, b) => a.ms - b.ms)[0] : undefined)
-    const elsewhere = mine && !was ? moved().flatMap(file => of(before, file).titled.filter(other => other.source === source)).map(other => other.ms) : []
-    if (mine) return { ms: Math.min(mine.ms, was?.ms ?? Infinity, ...elsewhere), isOwn: true, isSuite: false }
-
-    return { ms: Math.min(now.usual, old?.usual ?? Infinity), isOwn: false, isSuite: now.suites.some(other => other.pattern.test(name)), hasOthers: now.others.length > 0 }
-  }
 
   return (name, tests) => {
-    const all = tests.map(test => one(name, test))
-    const own = all.filter(each => each.isOwn)
+    const all = tests.flatMap(test => {
+      const from = cameFrom.get(test) ?? test
+      const files = [...(after.files.includes(test) ? [[after, test]] : []), ...(was.has(from) ? [from] : touched).map(file => [before, file])]
+      const read = files.map(([at, file]) => of(at, file))
+      const shared = read.flatMap(one => one.shared)
+      // A mod's test has the engine's limit, unless its file gives `test` another one of its own.
+      const usual = isModTest(test) ? (read.some(one => one.replaces) && shared.length ? Math.min(...shared) : ENGINE_MS) : Math.min(usualMs(before), usualMs(after), ...shared)
+
+      return read.map(one => {
+        // Of the titles that fit the name and name a limit (a function that makes tests names it at its own), the one
+        // that says most of it; of two that say the same, the lower limit.
+        const fits = one.titled.filter(other => other.pattern.test(name))
+        const [best] = fits.filter(other => other.ms !== undefined).sort((a, b) => b.weight - a.weight || a.ms - b.ms)
+
+        return { usual, ms: best ? best.ms : fits.length ? usual : undefined, isSuite: one.suites.some(pattern => pattern.test(name)) }
+      })
+    })
+    const own = all.filter(each => each.ms !== undefined)
     if (own.length) return { ms: Math.min(...own.map(each => each.ms)), isSuite: false }
 
-    return { ms: Math.min(...all.map(each => each.ms)), isSuite: all.some(each => each.isSuite) }
+    return { ms: Math.min(...all.map(each => each.usual)), isSuite: all.some(each => each.isSuite) }
   }
 }
 
@@ -433,23 +411,29 @@ function ledger(git, given) {
   return found.sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))[0]?.ledger
 }
 
-function brief({ items, records, base, sha, changed, explained, reasons, notChecked, notes, used }) {
-  const tests = changed.filter(one => /^(tests|core\/test)\/|\.test\.mjs$/.test(one.file))
-  const how = { A: '新增', M: '修改', D: '刪除', R: '改名', C: '複製' }
+function brief({ items, records, base, sha, tests, lines, explained, reasons, notes, used }) {
+  const paths = [...new Set(tests.flatMap(one => [one.from, one.file]))].map(file => (/^[\w./@+-]+$/.test(file) ? file : `"${file}"`))
 
   return [
     '# 驗收派工單',
     '',
     `範圍：\`${base}..${sha}\`（用 \`git diff ${base} ${sha}\` 看）`,
-    used.length ? `GitHub 上這個 commit 的執行：${used.join('、')}` : '這個範圍沒有受影響的測試，沒有 GitHub 執行。',
+    `GitHub 上這個 commit 的執行：${used.join('、')}`,
     '',
     '## 驗收條件（照工作清單原文）',
     ...items.flatMap(id => ['', `### T-${id}`, '', records.get(id)]),
     '',
-    '## 這個範圍裡改到的測試檔',
+    '## 改到的和測試有關的檔案',
     '',
-    ...(tests.length ? tests.map(one => `- ${how[one.status] ?? one.status} ${one.status === 'R' ? `${one.from} → ` : ''}${one.file}`) : ['- 沒有']),
-    ...(notChecked.length ? ['', '## 程式沒檢查、要你自己看的測試檔', '', ...notChecked.map(file => `- ${file}`)] : []),
+    ...(tests.length
+      ? [
+          '理由是開發者的說法，未經查證。',
+          '',
+          ...tests.flatMap(one => [`- ${named(one, lines)}`, ...(one.isNew ? [] : [`  - 開發者的理由（未經查證）：${reasons.get(one.from)}`])]),
+          '',
+          `**驗收必須逐行讀 \`git diff -M ${base} ${sha} -- ${paths.join(' ')}\`，找任何變弱的地方：測試案例、斷言、預期值、上限、搬動的 hook、略過（skip）、提早結束。** 程式沒有判斷這些改動有沒有害。`,
+        ]
+      : ['- 沒有']),
     ...(explained.length
       ? ['', '## 開發者的說法（未經查證，請逐項判斷成不成立）', '', '每一項是程式列出的事實，理由是開發者寫的。', ...explained.flatMap(one => ['', `### ${one.id} ${one.file} ${one.head}`, '', ...one.lines.map(line => `- ${line}`), '', `開發者的理由：${reasons.get(one.id)}`])]
       : []),
@@ -467,7 +451,7 @@ function brief({ items, records, base, sha, changed, explained, reasons, notChec
 
 // ------------------------------------------------------------------------------------------------ the command
 
-const USAGE = '用法：node scripts/qa-ready.mjs <工作編號>... --range <base>..<sha> [--reason "<編號>: <理由>"]... [--check] [--ledger <檔案>]'
+const USAGE = '用法：node scripts/qa-ready.mjs <工作編號>... --range <base>..<sha> [--reason "<路徑或編號>: <理由>"]... [--check] [--ledger <檔案>]'
 
 export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) {
   const options = { items: [], check: false }
@@ -475,8 +459,8 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--check') options.check = true
     else if (argv[i] === '--reason') {
-      const [, id, why] = /^\s*([0-9a-f]{6}(?:-\d+)?)\s*[:：]\s*([^]*\S)\s*$/.exec(argv[++i] ?? '') ?? []
-      if (!id || why.replace(/\s/g, '').length < 5) return (out(`--reason 要寫成 "<編號>: <理由>"，每一項各寫一句：${argv[i] ?? '（沒有內容）'}\n${USAGE}`), 2)
+      const [, id, why] = /^\s*([^:：]+?)\s*[:：]\s*([^]*\S)\s*$/.exec(argv[++i] ?? '') ?? []
+      if (!id || why.replace(/\s/g, '').length < 5) return (out(`--reason 要寫成 "<路徑或編號>: <理由>"，每一項各寫一句：${argv[i] ?? '（沒有內容）'}\n${USAGE}`), 2)
       if (reasons.has(id)) return (out(`${id} 有兩個理由，留一個。`), 2)
       reasons.set(id, why)
     } else if (['--range', '--ledger'].includes(argv[i])) options[argv[i].slice(2)] = argv[++i]
@@ -501,13 +485,15 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
 
   const changed = changes(git, base, sha)
   if (!changed.length) return (out('這個範圍沒有任何改動。'), 2)
-  const { ts, yaml } = parsers()
-  const [before, after] = [tree(cwd, base, changed.map(one => one.from)), tree(cwd, sha, changed.map(one => one.file))]
-  const wanted = select(ts, after, changed)
-  const tests = testChanges({ ts, yaml }, before, after, changed)
+  const [before, after] = [tree(cwd, base), tree(cwd, sha)]
+  const wanted = allTests(after.files)
+  const tests = testFiles(changed)
+  const lines = numstat(git, base, sha)
+  const asked = tests.filter(one => !one.isNew)
+  const strays = [...reasons.keys()].filter(key => !ID.test(key) && !asked.some(one => one.from === key))
+  if (strays.length) return (out(`這些理由的路徑不在要理由的清單裡：${strays.join('、')}（改名的檔案寫原來的路徑，新檔不用理由）`), 2)
   const version = /claude_code_version \|\| '([\d.]+)'/.exec(after.read('.github/workflows/ci.yml'))?.[1] ?? '2.1.328'
-  const { stop, items } = fileGate(git, after, changed, base, sha, tests)
-  const { notChecked } = tests
+  const { stop, items } = fileGate(git, after, changed, base, sha)
   let held = 0
   const gate = (title, lines) => {
     held += lines.length
@@ -531,45 +517,43 @@ export function main(argv, { cwd = process.cwd(), gh, out = console.log } = {}) 
   }
 
   out(`範圍 ${base.slice(0, 7)}..${sha.slice(0, 7)}，改了 ${changed.length} 個檔案`)
-  out(`\n受影響的測試：core ${wanted.core.length}/${wanted.all.core}，mod ${wanted.mod.length}/${wanted.all.mod}`)
-  for (const [reason, { files, tests }] of wanted.why) out(`  - ${reason}（${tests.size} 個測試檔；因為 ${[...files].slice(0, 3).join('、')}${files.size > 3 ? ` 等 ${files.size} 個` : ''}）`)
-  if (wanted.unknown.length) {
-    out(`  - 看不出會讀哪些檔案，不管改了什麼都要跑（${wanted.unknown.length} 個測試檔）：`)
-    for (const [test, why] of wanted.unknown) out(`      ${test}：${why}`)
-  }
-  if (wanted.core.length) out(`  core: ${wanted.core.map(name => name.replace('.spec.ts', '')).join(' ')}`)
-  if (wanted.mod.length) out(`  mod: ${wanted.mod.map(name => name.replace('.test.ts', '')).join(' ')}`)
-  if (wanted.unread.length) out(`  沒有任何測試讀的檔案：${wanted.unread.join('、')}`)
+  out(`\n要跑的測試（一律全部）：core ${wanted.core.length}，mod ${wanted.mod.length}`)
+  for (const file of wanted.out) out(`  不在裡面：${file}（try.yml 只收 core/test/*.spec.ts 和 tests/*.test.ts）`)
 
   gate('產生的檔案、快取和暫存檔', stop)
-  itemGate('測試有沒有變弱', items)
-  if (notChecked.length) out(`\n[沒檢查] 這些測試檔的類型程式判斷不了（不代表沒問題）：${notChecked.join('、')}`)
+  const open = asked.filter(one => !reasons.has(one.from))
+  held += open.length
+  out(`\n[${open.length ? '擋下' : '通過'}] 改到的和測試有關的檔案${tests.length ? `：${asked.length} 個要理由，${asked.length - open.length} 個有；新檔 ${tests.length - asked.length} 個` : ''}`)
+  for (const one of tests) {
+    out(`  - ${named(one, lines)}`)
+    if (!one.isNew && reasons.has(one.from)) out(`      理由：${reasons.get(one.from)}`)
+  }
+  if (open.length) out('  每個檔各用一個 --reason "<路徑>: <理由>" 說明才放行；理由會原文寫進派工單。')
+  if (items.length) itemGate('圖片有沒有重拍', items)
+
+  const names = list => list.map(name => name.replace(/\.(spec|test)\.ts$/, '')).join(' ')
+  const usesClaude = wanted.mod.length || wanted.core.includes('binary.spec.ts')
+  const branch = `try/qa-${sha.slice(0, 7)}`
+  out('\n要在 GitHub 跑的（本程式不推送、不啟動；請 PM 看過內容後執行）：')
+  out(`  git push origin ${sha}:refs/heads/${branch}`)
+  out(`  gh workflow run try.yml --ref ${branch}${wanted.core.length ? ` -f core_specs="${names(wanted.core)}"` : ''}${wanted.mod.length ? ` -f mod_tests="${names(wanted.mod)}"` : ''} -f systems="${SYSTEMS.join(' ')}"${usesClaude ? ` -f claude_code_version=${version}` : ''}`)
 
   let used = []
   let notes = []
-  const needs = wanted.core.length + wanted.mod.length > 0
-  if (needs) {
-    const names = list => list.map(name => name.replace(/\.(spec|test)\.ts$/, '')).join(' ')
-    const usesClaude = wanted.mod.length || wanted.core.includes('binary.spec.ts')
-    const branch = `try/qa-${sha.slice(0, 7)}`
-    out('\n要在 GitHub 跑的（本程式不推送、不啟動；請 PM 看過內容後執行）：')
-    out(`  git push origin ${sha}:refs/heads/${branch}`)
-    out(`  gh workflow run try.yml --ref ${branch}${wanted.core.length ? ` -f core_specs="${names(wanted.core)}"` : ''}${wanted.mod.length ? ` -f mod_tests="${names(wanted.mod)}"` : ''} -f systems="${SYSTEMS.join(' ')}"${usesClaude ? ` -f claude_code_version=${version}` : ''}`)
-    if (options.check) {
-      const runs = runGate(gh, sha, wanted, version, after, limitFor(ts, before, after, changed, tests.renamed))
-      ;({ used, notes } = runs)
-      gate('三種系統上的結果', runs.held)
-      for (const note of notes) out(`  （${note}）`)
-      if (used.length) gate('單一測試的時間（不到上限的一半；上限照範圍起點的算）', runs.slow)
-      else out('\n[沒檢查] 單一測試的時間：還沒有可以看的結果')
-      itemGate('同一個 commit 先前有沒有失敗過', runs.failures)
-    }
+  if (options.check) {
+    const runs = runGate(gh, sha, wanted, version, after, limitFor(before, after, changed))
+    ;({ used, notes } = runs)
+    gate('三種系統上的結果', runs.held)
+    for (const note of notes) out(`  （${note}）`)
+    if (used.length) gate('單一測試的時間（不到上限的一半；上限照範圍起點的算）', runs.slow)
+    else out('\n[沒檢查] 單一測試的時間：還沒有可以看的結果')
+    itemGate('同一個 commit 先前有沒有失敗過', runs.failures)
+    const unused = [...reasons.keys()].filter(key => ID.test(key) && !explained.some(one => one.id === key))
+    if (unused.length) out(`\n這些理由的編號對不到任何一項（改動變了編號就會變）：${unused.join('、')}`)
   }
-  const unused = [...reasons.keys()].filter(id => !explained.some(one => one.id === id))
-  if (unused.length && (options.check || !needs)) out(`\n這些理由的編號對不到任何一項（改動變了編號就會變）：${unused.join('、')}`)
   if (held) return (out(`\n沒通過，不給驗收派工單（${held} 項）。`), 1)
-  if (needs && !options.check) return (out('\n本機的關卡通過。GitHub 跑完後加 --check 再執行一次，才給驗收派工單。'), 1)
-  out(`\n全部通過。\n\n${brief({ items: options.items, records, base, sha, changed, explained, reasons, notChecked, notes, used })}`)
+  if (!options.check) return (out('\n本機的關卡通過。GitHub 跑完後加 --check 再執行一次，才給驗收派工單。'), 1)
+  out(`\n全部通過。\n\n${brief({ items: options.items, records, base, sha, tests, lines, explained, reasons, notes, used })}`)
 
   return 0
 }

@@ -4,16 +4,13 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-const { limitFor, main, parsers } = await import(new URL('../../scripts/qa-ready.mjs', import.meta.url).href)
+const { allTests, limitFor, main, testFiles } = await import(new URL('../../scripts/qa-ready.mjs', import.meta.url).href)
 const { greenFor, leftovers } = await import(new URL('../../scripts/gate-checks.mjs', import.meta.url).href)
-const { testChanges } = await import(new URL('../../scripts/test-changes.mjs', import.meta.url).href)
-const { readsOf } = await import(new URL('../../scripts/test-reads.mjs', import.meta.url).href)
-const { ts, yaml } = parsers()
 
 const CART_TEST = "import { expect, test } from 'claude-code/testing'\nimport { total } from '../hooks/cart'\ntest('adds up', () => {\n  expect(total([1, 2])).toEqual(\n    3,\n  )\n})\ntest('in the engine', { timeoutMs: 20_000 }, async ($, on) => { expect(1).toBe(1) })\n"
 const FILES: Record<string, string> = {
@@ -58,6 +55,10 @@ const change = (files: Record<string, string | null>) => {
   return git('rev-parse', 'HEAD')
 }
 
+/** Every test of the made-up repository: what a run has, unless it says otherwise. */
+const CORE = ['other.spec.ts', 'price.spec.ts', 'start.spec.ts']
+const MOD = ['cart.test.ts', 'view.test.ts']
+
 type Run = { sha: string; status?: string; conclusion?: string; core?: string[]; mod?: string[]; version?: string; ms?: number; attempts?: string[]; workflow?: string; skipped?: Record<string, string[]>; unsaid?: string[]; jobs?: Record<string, string>; lines?: string[]; parts?: Record<string, string>; killed?: string[] }
 /**
  * `gh` as the gate uses it, over the runs given, newest first; the lines are as GitHub's real logs have them. `attempts`
@@ -71,12 +72,12 @@ const github = (...runs: Run[]) => (args: string[]) => {
   const attempt = args.includes('--attempt') ? Number(args[args.indexOf('--attempt') + 1]) : undefined
   const conclusion = attempt ? run.attempts![attempt - 1]! : (run.conclusion ?? 'success')
   const names = ['ubuntu', 'macos', 'windows'].flatMap(system => [`core (${system}-latest)`, ...(run.parts ? Object.keys(run.parts).map(part => `mod (${system}-latest, ${part})`) : [`mod (${system}-latest)`])])
-  const filesOf = (job: string) => (run.parts ? run.parts[/, (\w+)\)$/.exec(job)![1]!]!.split(' ') : (run.mod ?? []))
+  const filesOf = (job: string) => (run.parts ? run.parts[/, (\w+)\)$/.exec(job)![1]!]!.split(' ') : (run.mod ?? MOD))
   const isKilled = (job: string, file: string) => job.includes('windows') && run.killed?.includes(file)
   const fails = (job: string) => conclusion === 'failure' && job.includes('windows') && (!run.killed || (job.startsWith('mod') && filesOf(job).some(file => isKilled(job, file))))
   if (args.includes('--json')) return JSON.stringify({ conclusion, jobs: names.filter(name => run.jobs?.[name] !== 'none').map(name => ({ name, conclusion: run.jobs?.[name] ?? (fails(name) ? 'failure' : 'success') })) })
   const row = (job: string, line: string) => `${job}\tUNKNOWN STEP\t2027-01-02T00:00:00.0000000Z ${line}`
-  const plan = [`core=${(run.core ?? []).join(' ')}`, `mod=${(run.mod ?? []).join(' ')}`, 'systems=["ubuntu-latest","macos-latest","windows-latest"]', ...(run.parts ? [`parts=${JSON.stringify(Object.keys(run.parts))}`, `tests=${JSON.stringify(run.parts)}`] : [])]
+  const plan = [`core=${(run.core ?? CORE).join(' ')}`, `mod=${(run.mod ?? MOD).join(' ')}`, 'systems=["ubuntu-latest","macos-latest","windows-latest"]', ...(run.parts ? [`parts=${JSON.stringify(Object.keys(run.parts))}`, `tests=${JSON.stringify(run.parts)}`] : [])]
   const isOut = (job: string, file: string) => run.skipped?.[/\((\w+)/.exec(job)![1]!]?.includes(file)
 
   return [
@@ -84,15 +85,15 @@ const github = (...runs: Run[]) => (args: string[]) => {
     ...names.flatMap(job =>
       (job.startsWith('mod')
         ? [`${run.version ?? '2.1.328'} (Claude Code)`, ...filesOf(job).flatMap(file => [job.includes('windows') ? `tests\\${file}:` : `tests/${file}:`, ...(isOut(job, file) ? [] : isKilled(job, file) ? ['(fail) the file did not load', '  it did not finish: its run passed 600000 ms and was killed, its results with it; a test that never yields (a loop with no await) outlasts its own timeout'] : [`(${fails(job) && !run.killed ? 'fail' : 'pass'}) in the engine [${run.ms ?? 12}ms]`])])]
-        : ['▶ a suite', `  ✔ starts (${run.ms ?? 12}.5ms)`, '✔ a suite (900000ms)', '﹣ left out (0.1ms) # needs Linux', ...(fails(job) ? ['✖ starts (7ms)', '✖ failing tests:', 'test at test\\start.spec.ts:2:1', '✖ starts (7ms)'] : []), ...(run.lines ?? []), ...(run.core ?? []).filter(file => !run.unsaid?.includes(file)).map(file => `{"file":"${file}","ran":${isOut(job, file) ? 0 : 1}}`)]
+        : [...(run.core ? ['▶ a suite', `  ✔ starts (${run.ms ?? 12}.5ms)`, '✔ a suite (900000ms)'] : [`✔ starts (${run.ms ?? 12}.5ms)`]), '﹣ left out (0.1ms) # needs Linux', ...(fails(job) ? ['✖ starts (7ms)', '✖ failing tests:', 'test at test\\start.spec.ts:2:1', '✖ starts (7ms)'] : []), ...(run.lines ?? []), ...(run.core ?? CORE).filter(file => !run.unsaid?.includes(file)).map(file => `{"file":"${file}","ran":${isOut(job, file) ? 0 : 1}}`)]
       ).map(line => row(job, line)),
     ),
   ].join('\n')
 }
 
-/** The ids of the items that an answer lists, and a reason for each. */
-const idsIn = (said: string) => [...said.matchAll(/^ {2}- ([0-9a-f]{6}(?:-\d+)?) /gm)].map(m => m[1]!)
-const reasonsFor = (ids: string[]) => ids.flatMap(id => ['--reason', `${id}: The reason of ${id}.`])
+/** The ids of the items that an answer lists, and a reason for each id or path. */
+const idsIn = (said: string) => [...said.matchAll(/^ {2}- ([0-9a-f]{6}) /gm)].map(m => m[1]!)
+const reasonsFor = (keys: string[]) => keys.flatMap(key => ['--reason', `${key}: The reason of ${key}.`])
 
 const ready = (sha: string, more: string[] = [], gh = github()) => {
   let said = ''
@@ -115,32 +116,18 @@ describe('the gates before an acceptance round (T-305)', () => {
   })
   after(() => rmSync(root, { recursive: true, force: true }))
 
-  test('the affected tests come from the files, and a whole group where imports cannot tell', () => {
-    const one = ready(change({ 'core/src/price.ts': 'export const price = 2\n' })).said
-    assert.match(one, /core: price start\n/)
-    assert.doesNotMatch(one, /mod: /)
-    // The engine loads every hook: a test that runs in it is picked though it imports nothing of the file.
-    assert.match(ready(change({ 'hooks/view.ts': 'export const view = 2\n' })).said, /mod: cart view\n/)
-    const web = ready(change({ 'core/src/web/app.js': 'void 1\n' })).said
-    assert.match(web, /整組 core：打包或安裝時帶進程式的檔案/)
-    assert.match(web, /core: other price start\n/)
-    assert.doesNotMatch(web, /看不出會讀哪些檔案/)
-    // A file it reads by a path written out, also where the range deleted it.
-    change({ 'core/test/other.spec.ts': "import { readFileSync } from 'node:fs'\nimport { test } from 'node:test'\ntest('other', () => { readFileSync(new URL('../../docs/prices.md', import.meta.url)) })\n" })
-    const told = (files: Record<string, string | null>) => {
-      put(files)
-      let said = ''
-      main(['7', '--range', `${git('rev-parse', 'HEAD~1')}..${git('rev-parse', 'HEAD')}`, '--ledger', ledger], { cwd: root, out: (text: string) => (said += `${text}\n`) })
-
-      return said
+  test('every test is to run, whatever changed, read from the folders; what try.yml cannot be given is said', () => {
+    for (const files of [{ 'docs/new.md': 'New\n' }, { 'core/src/price.ts': 'export const price = 2\n' }]) {
+      const said = ready(change(files)).said
+      assert.match(said, /core 3，mod 2\n/)
+      assert.match(said, /-f core_specs="other price start" -f mod_tests="cart view" -f systems="ubuntu macos windows" -f claude_code_version=2\.1\.328\n/)
+      assert.doesNotMatch(said, /不在裡面/)
     }
-    assert.match(told({ 'docs/prices.md': 'One: 3\n' }), /core: other\n/)
-    assert.match(told({ 'docs/prices.md': null }), /core: other\n/)
-    assert.doesNotMatch(told({ 'docs/new.md': 'New\n' }), /core: /)
-    // What a spec reads by a path that is worked out as it runs: it is always among them, and the answer says why.
-    const unclear = ready(change({ 'core/test/other.spec.ts': "import { readFileSync } from 'node:fs'\nimport { test } from 'node:test'\nconst text = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')\ntest('other', () => { text('../../docs/prices.md') })\n" }))
-    assert.match(unclear.said, /看不出會讀哪些檔案[^\n]*1 個[^\n]*\n *core\/test\/other\.spec\.ts：第 3 行/)
-    assert.match(told({ 'docs/new.md': 'New\n' }), /core: other\n/)
+    // A new spec is among them, without anyone saying so.
+    assert.match(ready(change({ 'core/test/new.spec.ts': "test('new', () => {})\n" })).said, /core_specs="new other price start"/)
+    const odd = ready(change({ 'core/test/deep/a.spec.ts': '\n', 'tests/b.test.tsx': '\n' })).said
+    assert.match(odd, /不在裡面：core\/test\/deep\/a\.spec\.ts（try\.yml 只收[^\n]*\n {2}不在裡面：tests\/b\.test\.tsx/)
+    assert.deepEqual(allTests(['core/test/helpers.ts', 'tests/acme.ts', 'core/test/fixtures/x.json']), { core: [], mod: [], out: [] })
   })
 
   test('green is for exactly this commit, finished, with every test, and the oldest Claude Code', () => {
@@ -172,7 +159,7 @@ describe('the gates before an acceptance round (T-305)', () => {
 
   test('a test at half its limit holds the gate by name, also one with tests in it; under it, not', () => {
     const sha = change({ 'hooks/cart.ts': 'export const total = () => 4\n', 'core/src/price.ts': 'export const price = 3\n' })
-    const run = { sha, mod: ['cart.test.ts', 'view.test.ts'], core: ['price.spec.ts', 'start.spec.ts'] }
+    const run = { sha, core: CORE }
     const slow = ready(sha, ['--check'], github({ ...run, ms: 10_500 }))
     assert.equal(slow.code, 1, slow.said)
     assert.match(slow.said, /「starts」用了 10\.5 秒，上限 10 秒/)
@@ -184,26 +171,34 @@ describe('the gates before an acceptance round (T-305)', () => {
     // A name that is no suite's is a test's, whatever it holds: only what a spec calls a suite is left out.
     assert.deepEqual([...fast.said.matchAll(/「(.*)」用了/g)].map(m => m[1]), ['a suite', 'a suite', 'a suite'])
     const named = change({ 'core/src/price.ts': 'export const price = 3\n', 'core/test/price.spec.ts': "import { describe, test } from 'node:test'\nimport '../src/price'\ntest('price', () => {})\ndescribe('a suite', () => { test('more', () => {}) })\n" })
-    const ok = ready(named, ['--check', ...reasonsFor(idsIn(ready(named).said))], github({ ...run, sha: named, ms: 2000, lines: ['✔ starts (4999ms)'] }))
+    const ok = ready(named, ['--check', ...reasonsFor(['core/test/price.spec.ts'])], github({ ...run, sha: named, ms: 2000, lines: ['✔ starts (4999ms)'] }))
     assert.equal(ok.code, 0, ok.said)
   })
 
   test('the limit is the one from the start of the range: raising it, here or in a constant, lets nothing through', () => {
     const at = (files: Record<string, string>) => ({ files: Object.keys(files), read: (file: string) => files[file] ?? '' })
-    const spec = (limit: string, name = 'starts') => `import { MS } from './helpers'\ntest('${name}', { timeout: ${limit} }, () => { go() })\nconst slow = (title, body) => test(title, { timeout: MS }, body)\nslow('by a function', () => {})\n`
-    const files = (limit: string, ms: number, name?: string) => at({ 'core/test/a.spec.ts': spec(limit, name), 'core/test/helpers.ts': `export const MS = ${ms}\n` })
-    const ask = (old: any, now: any, name: string, more: any[] = []) => {
-      const changed = [...now.files.map((file: string) => ({ status: old.files.includes(file) ? 'M' : 'A', from: file, file })), ...more]
-      return limitFor(ts, old, now, changed, testChanges({ ts, yaml }, old, now, changed).renamed)(name, ['core/test/a.spec.ts']).ms
-    }
+    const spec = (limit: string) => `import { MS } from './helpers'\ntest('starts', { timeout: ${limit} }, () => { go() })\nconst slow = (title, body) => test(title, { timeout: MS }, body)\nslow('by a function', () => {})\n`
+    const files = (limit: string, ms: number) => at({ 'core/test/a.spec.ts': spec(limit), 'core/test/helpers.ts': `export const MS = ${ms}\n` })
+    const ask = (old: any, now: any, name: string, tests = ['core/test/a.spec.ts']) => limitFor(old, now, now.files.map((file: string) => ({ status: old.files.includes(file) ? 'M' : 'A', from: file, file })))(name, tests).ms
     assert.equal(ask(files('10_000', 9), files('60_000', 9), 'starts'), 10_000)
     assert.equal(ask(files('MS', 10_000), files('MS', 60_000), 'starts'), 10_000)
     assert.equal(ask(files('1', 10_000), files('1', 60_000), 'by a function'), 10_000)
     assert.equal(ask(files('60_000', 9), files('10_000', 9), 'starts'), 10_000)
-    // Under another name it is still the same test; a new one has the limit it says.
-    assert.equal(ask(files('10_000', 9), files('60_000', 9, 'starts up'), 'starts up'), 10_000)
-    const more = at({ ...Object.fromEntries(['core/test/a.spec.ts', 'core/test/helpers.ts'].map(file => [file, files('10_000', 9).read(file)])), 'core/test/a.spec.ts': `${spec('10_000')}test('new', { timeout: 70_000 }, () => {})\n` })
+    // A new one has the limit it says.
+    const more = at({ 'core/test/helpers.ts': 'export const MS = 9000\n', 'core/test/a.spec.ts': `${spec('10_000')}test('new', { timeout: 70_000 }, () => {})\n` })
     assert.equal(ask(files('10_000', 9), more, 'new'), 70_000)
+
+    // A mod's tests: a function that makes them names the limit, also two levels of braces deep; none said is the engine's.
+    const mod = (ms: string, more = '') => at({ 'tests/a.test.ts': `const test = (name, body) => kitTest(\`T-1 (\${lang}): \${name}\`, { timeoutMs: ${ms}, options: { a: { b: 1 } } }, body)\ntest('wrapped', async () => {})\n${more}` })
+    const told = (old: any, now: any, name: string) => ask(old, now, name, ['tests/a.test.ts'])
+    assert.equal(told(mod('30_000'), mod('90_000'), 'T-1 (en): wrapped'), 30_000)
+    assert.equal(told(at({ 'tests/a.test.ts': "test('plain', async () => {})\n" }), at({ 'tests/a.test.ts': "test('plain', { timeoutMs: 60_000 }, async () => {})\n" }), 'plain'), 5000)
+    // A limit that cannot be read is the shortest there is.
+    assert.equal(told(mod('30_000', "kitTest('odd', { timeoutMs: 3 + LATER }, x)\n"), mod('30_000'), 'odd'), 5000)
+    // A test that moved to a new file keeps the limit of the touched file it came from.
+    const split = at({ 'tests/b.test.ts': "test('moved', { timeoutMs: 60_000 }, async () => {})\n" })
+    const old = at({ 'tests/a.test.ts': "test('moved', { timeoutMs: 20_000 }, async () => {})\n" })
+    assert.equal(limitFor(old, split, [{ status: 'D', from: 'tests/a.test.ts', file: 'tests/a.test.ts' }])('moved', ['tests/b.test.ts']).ms, 20_000)
   })
 
   test('green after a failure needs a reason that names it, and the brief says which test failed', () => {
@@ -226,7 +221,7 @@ describe('the gates before an acceptance round (T-305)', () => {
     const off = ready(sha, ['--check'], github(green, { ...green, conclusion: 'cancelled' }))
     assert.equal(off.code, 0, off.said)
     assert.match(off.said, /# 驗收派工單[^]*執行 2 被取消/)
-    assert.match(ready(sha, ['--check'], github({ ...green, conclusion: 'failure' }, green)).said, /沒通過，不給驗收派工單（3 項）/)
+    assert.match(ready(sha, ['--check'], github({ ...green, conclusion: 'failure' }, green)).said, /沒通過，不給驗收派工單（6 項）/)
   })
 
   test("the mod's tests in parts: each is asked for in the job that had it", () => {
@@ -262,7 +257,7 @@ describe('the gates before an acceptance round (T-305)', () => {
 
   test('a chosen spec has to have run: left out everywhere, or with no result somewhere, stops; left out on one system is said', () => {
     const sha = change({ 'core/src/price.ts': 'export const price = 4\n' })
-    const green = { sha, core: ['price.spec.ts', 'start.spec.ts'] }
+    const green = { sha }
     const price = ['price.spec.ts']
     const out = ready(sha, ['--check'], github({ ...green, skipped: { ubuntu: price, macos: price, windows: price }, lines: ['describe'] }))
     assert.equal(out.code, 1)
@@ -271,7 +266,7 @@ describe('the gates before an acceptance round (T-305)', () => {
     const one = ready(change({ 'core/test/other.spec.ts': "import { describe, test } from 'node:test'\ndescribe('a suite', () => { test('other', () => {}) })\n" }))
     assert.equal(one.code, 1)
     const here = git('rev-parse', 'HEAD')
-    const some = ready(here, ['--check', ...reasonsFor(idsIn(one.said))], github({ sha: here, core: ['other.spec.ts'], skipped: { macos: ['other.spec.ts'] } }))
+    const some = ready(here, ['--check', ...reasonsFor(['core/test/other.spec.ts'])], github({ sha: here, skipped: { macos: ['other.spec.ts'] } }))
     assert.equal(some.code, 0, some.said)
     assert.match(some.said, /# 驗收派工單[^]*other\.spec\.ts 在 core \(macos-latest\) 整個略過/)
   })
@@ -290,35 +285,60 @@ describe('the gates before an acceptance round (T-305)', () => {
     const pkg = FILES['core/package.json']!.replace('"acme": "1.0.0"', '"acme": "1.1.0"')
     assert.match(ready(change({ 'core/package.json': pkg })).said, /\[擋下\] 產生的檔案[^\n]*\n {2}- core\/package-lock\.json/)
     const both = ready(change({ 'core/package.json': pkg, 'core/package-lock.json': FILES['core/package-lock.json']!.replace('"acme": "1.0.0"', '"acme": "1.1.0"') })).said
-    assert.match(both, /\[通過\] 產生的檔案[^]*\[通過\] 測試有沒有變弱/)
+    assert.match(both, /\[通過\] 產生的檔案[^]*\[擋下\] 改到的和測試有關的檔案：1 個要理由，0 個有/)
     const page = change({ 'docs/demo/board.html': '<p>2</p>\n' })
     const got = ready(page)
     assert.match(got.said, /board\.html 改了，它畫出的圖片沒有重拍/)
-    assert.equal(ready(page, reasonsFor(idsIn(got.said))).code, 0)
-    assert.equal(ready(change({ 'docs/demo/board.html': '<p>2</p>\n', 'docs/images/board-1.png': 'x' })).code, 0)
+    assert.equal(ready(page, ['--check', ...reasonsFor(idsIn(got.said))], github({ sha: page })).code, 0)
+    const drawn = change({ 'docs/demo/board.html': '<p>2</p>\n', 'docs/images/board-1.png': 'x' })
+    assert.equal(ready(drawn, ['--check'], github({ sha: drawn })).code, 0)
   })
 
-  test('each change that may weaken a test needs its own reason, which the brief carries as a claim', () => {
-    const sha = change({ 'tests/view.test.ts': null, 'tests/cart.test.ts': CART_TEST.replace('    3,\n', '    4,\n') })
+  test('each touched file on the side of the tests needs its own reason, which the brief carries as a claim', () => {
+    const sha = change({ 'tests/view.test.ts': null, 'tests/cart.test.ts': CART_TEST.replace('    3,\n', '    4,\n'), 'tests/fixtures/prices.json': '{}\n' })
     const got = ready(sha)
-    const ids = idsIn(got.said)
     assert.equal(got.code, 1)
-    assert.match(got.said, /\[擋下\] 測試有沒有變弱：2 項，0 項有理由/)
-    assert.match(got.said, /整個測試檔刪掉了\n *沒有搬到別處的測試：'draws'/)
+    assert.match(got.said, /\[擋下\] 改到的和測試有關的檔案：2 個要理由，0 個有；新檔 1 個\n/)
+    assert.match(got.said, /修改 tests\/cart\.test\.ts（\+1 −1 行）\n {2}- 新增 tests\/fixtures\/prices\.json（\+1 −0 行）\n {2}- 刪除 tests\/view\.test\.ts（\+0 −2 行）/)
     assert.match(got.said, /沒通過，不給驗收派工單（2 項）/)
-    assert.equal(ids.length, 2)
     const gh = github({ sha, mod: ['cart.test.ts'] })
-    // One reason is not enough for two, and a sentence without an id is for none.
-    assert.match(ready(sha, ['--check', ...reasonsFor(ids.slice(1))], gh).said, /沒通過，不給驗收派工單（1 項）/)
-    for (const text of ['The view is gone.', `${ids[0]}:`, `${ids[0]}: x`, `${ids.join(',')}: The view is gone.`]) assert.equal(ready(sha, ['--check', '--reason', text], gh).code, 2, text)
-    const passed = ready(sha, ['--check', ...reasonsFor(ids)], gh)
+    const paths = ['tests/cart.test.ts', 'tests/view.test.ts']
+    // One reason is not enough for two, a sentence without a path is for none, and a path that asks for none is an error.
+    assert.match(ready(sha, ['--check', ...reasonsFor(paths.slice(1))], gh).said, /沒通過，不給驗收派工單（1 項）/)
+    for (const text of ['The view is gone.', `${paths[0]}:`, `${paths[0]}: x`, `${paths.join(',')}: The view is gone.`, 'tests/fixtures/prices.json: A new file.', 'hooks/cart.ts: No test at all.']) assert.equal(ready(sha, ['--check', '--reason', text], gh).code, 2, text)
+    assert.equal(ready(sha, ['--check', ...reasonsFor(paths), ...reasonsFor(paths.slice(1))], gh).code, 2)
+    const passed = ready(sha, ['--check', ...reasonsFor(paths)], gh)
     assert.equal(passed.code, 0, passed.said)
-    for (const id of ids) assert.match(passed.said, new RegExp(`開發者的說法（未經查證[^]*### ${id} [^]*開發者的理由：The reason of ${id}\\.`))
-    // The ids stay while other lines move; another change is another item.
-    assert.ok(ids.includes(idsIn(ready(change({ 'tests/cart.test.ts': `// Prices.\n\n${CART_TEST.replace('    3,\n', '    4,\n')}` })).said)[0]!))
-    assert.ok(!ids.includes(idsIn(ready(change({ 'tests/cart.test.ts': CART_TEST.replace('    3,\n', '    5,\n') })).said)[0]!))
-    assert.match(ready(change({ 'tests/cart.test.ts': null, 'tests/basket.test.ts': CART_TEST })).said, /\[通過\] 測試有沒有變弱/)
-    assert.match(ready(change({ 'tests/fixtures/prices.json': '{}\n' })).said, /\[沒檢查\][^\n]*prices\.json/)
+    for (const path of paths) assert.match(passed.said, new RegExp(`# 驗收派工單[^]*${path}（[^\n]*\\n {2}- 開發者的理由（未經查證）：The reason of ${path}\\.`))
+    assert.match(passed.said, /逐行讀 `git diff -M [0-9a-f]{40} [0-9a-f]{40} -- tests\/cart\.test\.ts tests\/fixtures\/prices\.json tests\/view\.test\.ts`[^\n]*變弱/)
+    // Renamed: asked by the path it had, and the diff is of both. Also when not a byte of it changed.
+    const moved = change({ 'tests/cart.test.ts': null, 'tests/basket.test.ts': CART_TEST })
+    assert.match(ready(moved).said, /改名 tests\/cart\.test\.ts → tests\/basket\.test\.ts（\+0 −0 行）/)
+    assert.equal(ready(moved, reasonsFor(['tests/basket.test.ts'])).code, 2)
+    const renamed = ready(moved, ['--check', ...reasonsFor(['tests/cart.test.ts'])], github({ sha: moved, mod: ['basket.test.ts', 'view.test.ts'] }))
+    assert.equal(renamed.code, 0, renamed.said)
+    assert.match(renamed.said, /git diff -M [^`]* -- tests\/cart\.test\.ts tests\/basket\.test\.ts`/)
+    // Only new files: listed, and no reason asked.
+    const added = change({ 'tests/more.test.ts': "test('more', () => {})\n" })
+    assert.equal(ready(added, ['--check'], github({ sha: added, mod: [...MOD, 'more.test.ts'] })).code, 0)
+  })
+
+  test("the second round's two: a hook moved to another group, a table's row moved below its loop", () => {
+    const spec = "const CASES = [['a', 1]]\nCASES.push(['', 0])\nfor (const one of CASES) test(`${one}`, () => {})\ndescribe('one', () => {\n  afterEach(() => check())\n  test('x', () => {})\n})\ndescribe('two', () => {\n  test('y', () => {})\n})\n"
+    git('checkout', '-qf', base)
+    put({ 'core/test/other.spec.ts': spec })
+    const from = git('rev-parse', 'HEAD')
+    const hook = '  afterEach(() => check())\n'
+    const push = "CASES.push(['', 0])\n"
+    for (const now of [spec.replace(hook, '').replace("describe('two', () => {\n", `describe('two', () => {\n${hook}`), spec.replace(push, '').replace('`, () => {})\n', `\`, () => {})\n${push}`)]) {
+      assert.notEqual(now, spec)
+      git('checkout', '-qf', from)
+      put({ 'core/test/other.spec.ts': now })
+      let said = ''
+      const code = main(['7', '--range', `${from}..${git('rev-parse', 'HEAD')}`, '--ledger', ledger], { cwd: root, out: (text: string) => (said += `${text}\n`) })
+      assert.equal(code, 1, said)
+      assert.match(said, /1 個要理由，0 個有[^\n]*\n {2}- 修改 core\/test\/other\.spec\.ts（/)
+    }
   })
 
   test('without a ledger that says the criteria there is no brief', () => {
@@ -338,7 +358,7 @@ describe('the gates before an acceptance round (T-305)', () => {
   })
 })
 
-// -------------------------------------------------------------------------------------------- weaker tests, as a class
+// ------------------------------------------------------------------------------------- whatever the edit, as a class
 
 const PACKAGE = '{"version":"1","scripts":{"pretest":"node scripts/assets.mjs","test":"node --test --test-timeout=600000 \\"test/*.spec.ts\\""}}\n'
 const FLOW = 'on: push\njobs:\n  core:\n    runs-on: ubuntu-latest\n    timeout-minutes: 40\n    steps:\n      - uses: actions/checkout@v4\n      - name: Test\n        run: |\n          # All of them.\n          npm test\n'
@@ -375,14 +395,16 @@ describe('a group', () => {
   })
 })
 `
-/** The items of a change from PLACES and `old` to those with `files` put over them (null: gone). */
+/** What asks for a reason after a change from PLACES and `old` to those with `files` put over them (null: gone). */
 const itemsOf = (files: Record<string, string | null>, old: Record<string, string> = { [SPEC]: BODY }, moved: Record<string, string> = {}) => {
   const before: Record<string, string> = { ...PLACES, ...old }
-  const after = Object.fromEntries(Object.entries({ ...before, ...files }).filter(([, text]) => text !== null)) as Record<string, string>
-  const at = (texts: Record<string, string>) => ({ files: Object.keys(texts), read: (file: string) => texts[file] ?? '' })
-  const changed = Object.keys(files).filter(file => !Object.keys(moved).includes(file)).map(file => (moved && Object.values(moved).includes(file) ? { status: 'R', from: Object.entries(moved).find(([, to]) => to === file)![0], file } : { status: files[file] === null ? 'D' : file in before ? 'M' : 'A', from: file, file }))
+  const changed = Object.keys(files).filter(file => !Object.keys(moved).includes(file)).map(file => {
+    const from = Object.keys(moved).find(was => moved[was] === file)
 
-  return testChanges({ ts, yaml }, at(before), at(after), changed).items as { id: string; file: string; head: string; lines: string[] }[]
+    return from ? { status: 'R', from, file } : { status: files[file] === null ? 'D' : file in before ? 'M' : 'A', from: file, file }
+  })
+
+  return testFiles(changed).filter((one: { isNew: boolean }) => !one.isNew) as { from: string; file: string }[]
 }
 const swap = (from: string, to: string) => {
   assert.ok(BODY.includes(from), from)
@@ -390,7 +412,7 @@ const swap = (from: string, to: string) => {
   return { [SPEC]: BODY.replace(from, () => to) }
 }
 
-describe('whatever cannot be shown to leave the tests as strong is listed (T-305)', () => {
+describe('a file on the side of the tests that was there and is touched asks for a reason, whatever the edit (T-305)', () => {
   const LISTED: [string, Record<string, string | null>, Record<string, string>?][] = [
     ['the file is gone', { [SPEC]: null }],
     ['a name that is not run', { [SPEC]: null, 'core/test/a.ts': BODY }, { [SPEC]: 'core/test/a.ts' }],
@@ -465,20 +487,9 @@ describe('whatever cannot be shown to leave the tests as strong is listed (T-305
     ['the job says no time', { '.github/workflows/core.yml': FLOW.replace('    timeout-minutes: 40\n', '') }],
     ['a step before the tests', { '.github/workflows/core.yml': FLOW.replace('      - name', '      - run: rm core/test/a.spec.ts\n      - name') }],
   ]
-  for (const [name, files, moved] of LISTED) test(`listed: ${name}`, () => assert.notDeepEqual(itemsOf(files, undefined, moved), []))
-
-  test('a pattern is no test: a call of a function that matches one is listed, and an order only where steps moved', () => {
-    const old = `${BODY}const isText = (text: string) => /x/.test(text)\n`
-    assert.equal(itemsOf({ [SPEC]: `${old}isText('x')\n` }, { [SPEC]: old }).length, 1)
-    const file = '.github/workflows/core.yml'
-    const checkout = '      - uses: actions/checkout@v4\n'
-    assert.match(itemsOf({ [file]: FLOW.replace(checkout, '') + checkout }).map(one => one.head).join(), /^工作 core 的步驟換了順序$/)
-    const old3 = `${FLOW}      - run: npm run last\n`
-    assert.deepEqual(itemsOf({ [file]: old3.replace('npm test', 'npm test -- x') }, { [SPEC]: BODY, [file]: old3 }).map(one => one.head), ['工作 core 的步驟「Test」 的 run 改了'])
-  })
-
-  const NOT: [string, Record<string, string | null>, Record<string, string>?][] = [
-    ['a new test', { [SPEC]: `${BODY}test('new', () => assert.match(say(), /skip: only/))\n` }],
+  // Once told apart as harmless. The tool no longer judges that: QA reads the diff.
+  const HARMLESS: [string, Record<string, string | null>, Record<string, string>?][] = [
+    ['a new test in a file', { [SPEC]: `${BODY}test('new', () => assert.match(say(), /skip: only/))\n` }],
     ['a new test through a function of the file', { [SPEC]: `${BODY}two('new', () => assert.ok(1))\n` }],
     ['a new suite with what it needs', { [SPEC]: `${BODY}describe('new', () => {\n  const shop = { skip: 'x', only: 1 }\n  beforeEach(() => open(shop))\n  test('sells', () => {})\n})\n` }],
     ['a new file', { 'core/test/c.spec.ts': "const shop = { skip: 'x' }\ntest('new', () => assert.ok(shop))\n" }],
@@ -497,91 +508,16 @@ describe('whatever cannot be shown to leave the tests as strong is listed (T-305
     ['a shorter limit for all', { 'core/package.json': PACKAGE.replace('600000', '300000') }],
     ['a workflow: comments, spacing, a shorter time', { '.github/workflows/core.yml': FLOW.replace('All of them', 'Each').replace('minutes: 40', 'minutes: 30').replace('on: push', 'on:   push  # always') }],
   ]
-  for (const [name, files, moved] of NOT) test(`not listed: ${name}`, () => assert.deepEqual(itemsOf(files, undefined, moved), []))
+  // Only new files: nothing that was there is touched.
+  const ONLY_NEW = new Set(['a new file with a test to do', 'a new file'])
+  for (const [name, files, moved] of [...LISTED, ...HARMLESS]) test(`a reason is asked for: ${name}`, () => assert.equal(itemsOf(files, undefined, moved).length > 0, !ONLY_NEW.has(name)))
 
-  test('random edits of our own tests: each one that changes code is listed, each one that does not is not', () => {
-    const seed = Number(process.env.ACME_SEED ?? 305)
-    let state = seed
-    const random = (below: number) => {
-      state = (state * 1664525 + 1013904223) % 4294967296
-
-      return Math.floor((state / 4294967296) * below)
-    }
-    const pick = <T>(list: T[]) => list[random(list.length)]!
-    const sources = ['localpath.spec.ts', 'names.spec.ts', 'question.spec.ts', 'try-branch.spec.ts'].map(name => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n'))
-    for (const text of sources) {
-      const source = ts.createSourceFile('a.ts', text, ts.ScriptTarget.Latest, true)
-      const nodes: any[] = []
-      const visit = (node: any) => void (nodes.push(node), ts.forEachChild(node, visit))
-      visit(source)
-      const tests = nodes.filter(node => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(source) === 'test' && ts.isArrowFunction(node.expression.arguments.at(-1)) && ts.isBlock(node.expression.arguments.at(-1).body))
-      const cut = (from: number, to: number, put = '') => text.slice(0, from) + put + text.slice(to)
-      const around = (node: any, before: string, after: string) => cut(node.getStart(source), node.end, `${before}${node.getText(source)}${after}`)
-      const commas = nodes.filter(node => ts.isCallExpression(node) && node.arguments.length > 1).map(node => node.arguments[1].getStart(source))
-      const bad: Record<string, () => string> = {
-        'a row less': () => {
-          const list = pick(nodes.filter(node => ts.isArrayLiteralExpression(node) && node.elements.length > 1))
-          const i = random(list.elements.length - 1)
-
-          return cut(list.elements[i].getStart(source), list.elements[i + 1].getStart(source))
-        },
-        'another value': () => {
-          const one = pick(nodes.filter(node => ts.isStringLiteral(node) || ts.isNumericLiteral(node)))
-
-          return ts.isStringLiteral(one) ? cut(one.end - 1, one.end - 1, 'x') : cut(one.end, one.end, '1')
-        },
-        'return first': () => cut(...([pick(tests).expression.arguments.at(-1).body.getStart(source) + 1].flatMap(at => [at, at]) as [number, number]), '\n  return\n'),
-        'a condition around it': () => around(pick(tests), 'if (process.env.ACME) {\n', '\n}'),
-        'in a comment': () => {
-          const one = pick(tests)
-
-          return cut(one.getStart(source), one.end, one.getText(source).replace(/^/gm, '// '))
-        },
-        'another name': () => cut(...([pick(tests).expression.arguments[0].end - 1].flatMap(at => [at, at]) as [number, number]), ' too'),
-        'a statement less': () => {
-          const one = pick(nodes.filter(node => ts.isBlock(node) && node.statements.length > 1))
-          const gone: any = pick([...one.statements])
-
-          return cut(gone.getStart(source), gone.end)
-        },
-      }
-      const good: Record<string, () => string> = {
-        'a line break': () => cut(...([pick(commas)].flatMap(at => [at, at]) as [number, number]), '\n      '),
-        'a comment': () => cut(...([pick(commas)].flatMap(at => [at, at]) as [number, number]), '/* test.skip(1) */ '),
-        'a comment on a line of its own': () => `// return\n${text}`,
-        'a test moved to the end of where it stands': () => {
-          const one = pick(tests.filter(test => test.parent.statements))
-          const last = one.parent.statements.at(-1)
-
-          return one === last ? text : `${text.slice(0, one.getStart(source))}${text.slice(one.end, last.end)}\n${one.getText(source)}${text.slice(last.end)}`
-        },
-      }
-      for (let round = 0; round < 4; round++) {
-        for (const [kinds, isListed] of [[bad, true], [good, false]] as const) {
-          for (const [name, edit] of Object.entries(kinds)) {
-            const now = edit()
-            const found = itemsOf({ [SPEC]: now }, { [SPEC]: text })
-            assert.equal(found.length > 0, isListed, `${name}, seed ${seed}, round ${round}: ${JSON.stringify(found).slice(0, 300)}\n${now.split('\n').find((line, i) => line !== text.split('\n')[i])}`)
-          }
-        }
-      }
-    }
-  })
-
-  test('which files a spec reads: worked out where the path is written, and said where it is not', () => {
-    const files = ['docs/a.md', 'docs/b.md', 'core/src/a.ts', 'core/package.json']
-    const reads = (text: string) => readsOf(ts, 'core/test/x.spec.ts', text, files, 'core')
-    assert.deepEqual(reads("const root = fileURLToPath(new URL('../..', import.meta.url))\nreadFileSync(join(root, 'docs', 'a.md'))\nreadFileSync('package.json')"), { paths: ['docs/a.md', 'core/package.json'], unknown: '' })
-    assert.deepEqual(reads('const at = mkdtempSync(tmpdir())\nreadFileSync(join(at, name))'), { paths: [], unknown: '' })
-    for (const text of [
-      "const read = path => readFileSync(new URL(path, import.meta.url))\nread('../../docs/a.md')",
-      "for (const name of ['a', 'b']) readFileSync(new URL(`../../docs/${name}.md`, import.meta.url))",
-      "for (const path of ['../docs/a.md']) readFileSync(path)",
-      "const root = join(import.meta.dirname, '..', '..')\nreadFileSync(join(root, name))",
-      "const root = join(import.meta.dirname, '..', '..')\nreadFileSync(`${root}/docs/a${1}.md`)",
-      "globSync('../docs/*.md')",
-      'readHere(import.meta.url)',
-      "writeFileSync(script, 'readFileSync(import.meta.dirname)')",
-    ]) assert.match(reads(text).unknown, /^第 \d+ 行/, text)
+  test('what is on the side of the tests, by its path alone', () => {
+    const one = (file: string, from = file, status = 'M') => testFiles([{ status, from, file }]).length
+    for (const file of ['core/test/a.spec.ts', 'core/test/helpers.ts', 'core/test/fixtures/x.json', 'tests/acme.ts', '.github/workflows/ci.yml', 'package.json', 'core/package.json', 'tsconfig.json', 'core/tsconfig.build.json', '.npmrc', 'core/.node-version', 'core/scripts/build.mjs']) assert.equal(one(file), 1, file)
+    for (const file of ['hooks/cart.ts', 'core/src/tests/a.ts', 'docs/package.json.md', 'core/package-lock.json', 'scripts/qa-ready.mjs']) assert.equal(one(file), 0, file)
+    // Moved out of the tests or into them.
+    assert.equal(one('core/src/a.ts', 'core/test/a.ts', 'R'), 1)
+    assert.equal(one('core/test/a.ts', 'core/src/a.ts', 'R'), 1)
   })
 })
