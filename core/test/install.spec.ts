@@ -3150,7 +3150,7 @@ require('node:module').syncBuiltinESMExports()
 
     test('it cannot be renamed either: a failure that stays recorded, nothing deletes it later, and the next try takes it away', { timeout: 120_000 }, async () => {
       // Another program has it open, and lets nobody rename or delete it meanwhile.
-      const holder = await start(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', "$held = [IO.File]::Open($env:ACME_FILE, 'Open', 'Read', 'Read'); 'held'; Start-Sleep 100"], { ...w.env, ACME_FILE: file })
+      const holder = await start(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', "$held = [IO.File]::Open($env:ACME_FILE, 'Open', 'Read', 'Read'); 'held'; Start-Sleep 100"], { ...w.env, ACME_FILE: file, PSModuleAnalysisCachePath: join(w.root, 'powershell-cache') })
       await new Promise(done => holder.stdout!.once('data', done))
       const first = uninstallItself()
       try {

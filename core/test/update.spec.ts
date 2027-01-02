@@ -24,6 +24,7 @@ import { update } from '../src/update'
 import { VERSION } from '../src/version'
 import type { World } from './helpers'
 import { LANGS, fakeClaude, git, hostWith, patchFs, world } from './helpers'
+import { shellEnv } from './holding'
 
 const OLD = '1.2.0'
 
@@ -270,7 +271,7 @@ for (const lang of LANGS) {
 
     /** Another program opens the hook and lets nobody else change it, as a virus scanner may: until `end`. */
     const holder = async () => {
-      const child = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${hook()}','Open','Read','Read'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
+      const child = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${hook()}','Open','Read','Read'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'], env: shellEnv(w.root) })
       await new Promise(next => child.stdout.once('data', next))
 
       return async () => {
@@ -313,7 +314,7 @@ for (const lang of LANGS) {
     /** A program that opens the hook, or its second name, as it is told, and lets others do no more with it than `share` says; for `ms`, or until `free`. */
     const gate = async () => {
       const script = `while ($l = [Console]::In.ReadLine()) { $p = $l.Split('|'); if ($p[0] -eq 'free') { if ($f) { $f.Close() }; $f = $null } else { $f = [IO.File]::Open($p[0], 'Open', 'Read', $p[1]) }; 'done'; if ($p[2]) { Start-Sleep -Milliseconds $p[2]; $f.Close(); $f = $null } }`
-      const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['pipe', 'pipe', 'inherit'] })
+      const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['pipe', 'pipe', 'inherit'], env: shellEnv(w.root) })
       const ask = (line: string) => new Promise(next => (child.stdout.once('data', next), child.stdin.write(`${line}\n`)))
 
       return { hold: (file: string, share: string, ms = '') => ask(`${file}|${share}|${ms}`), free: () => ask('free'), end: () => new Promise(done => (child.on('close', done), child.stdin.end())) }

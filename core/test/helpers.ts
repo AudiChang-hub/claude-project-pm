@@ -23,7 +23,7 @@ export const NOW = Date.parse('2026-11-19T12:00:00.000Z')
 
 /** git and gh, with gh answering nothing (no network in tests) unless `gh` is given. */
 export function hostWith(gh: (argv: string[]) => string | null = () => null): Run {
-  return async (argv, cwd, timeoutMs) => (argv[0] === 'gh' ? gh(argv) : hostRun(argv, cwd, timeoutMs))
+  return async (argv, cwd, ...more) => (argv[0] === 'gh' ? gh(argv) : hostRun(argv, cwd, ...more))
 }
 
 export function git(cwd: string, ...args: string[]): string {
@@ -128,8 +128,8 @@ export function fakeClaude(home: string, rest: Run = hostWith(), { installed = t
   const read = (): { mcpServers?: Record<string, { command: string; args: string[]; env?: Record<string, string> }> } & Record<string, unknown> => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {})
   const write = (data: Record<string, unknown>) => writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
 
-  return async (argv, cwd, timeoutMs) => {
-    if (argv[0] !== 'claude') return rest(argv, cwd, timeoutMs)
+  return async (argv, cwd, ...options) => {
+    if (argv[0] !== 'claude') return rest(argv, cwd, ...options)
     if (!installed) return null
     const [, a, b, ...more] = argv
     if (a === '--version') return '2.1.326 (Claude Code)'

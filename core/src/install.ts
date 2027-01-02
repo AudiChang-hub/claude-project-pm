@@ -26,6 +26,7 @@ import { HOOK_MARKER, hookRecords, remoteTips } from './prepush'
 import type { ProjectRef } from './project'
 import { gitFolder } from './project'
 import { STALE_LOCK_MS, StoreError, closedAtMissing, fillClosedAt, flush, paths, readJsonFile, renameOver, retryHeld, sleep, withLock, writeAtomic } from './store'
+import { gitDirsOf } from './releases'
 import { ciTemplate } from './templates'
 import { REPORT_TOOL } from './tools'
 import { VERSION } from './version'
@@ -327,10 +328,17 @@ async function isMovedAside(hook: string): Promise<boolean> {
   return later > -10 && later < MOVED_WITHIN_MS
 }
 
-/** Whether a hook that is not init's to the letter has the name `hook`: one that appeared since init moved a person's aside. */
+/**
+ * Whether a hook that is not init's to the letter has the name `hook`: one that appeared since init moved a person's
+ * aside. It throws where nobody may read it now: whose it is is not known then (T-273).
+ */
 async function isOtherHook(hook: string): Promise<boolean> {
   if (!(await isThere(hook))) return false
-  const text = await lookedInto(hook).catch(() => null)
+  const text = await hookText(hook).catch((err: unknown) => {
+    if (!(err instanceof NotUtf8Error)) throw err
+
+    return null
+  })
 
   return text === null || commandOfOwn(text) === null
 }
@@ -383,8 +391,15 @@ export const hookText = (hook: string) => onceFree(hook, () => lookedInto(hook))
  */
 const isForbidden = (file: string) => rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EPERM' || err.code === 'EACCES')
 
+/** Whether another program has `file` and lets nobody move it now (Windows), asked in the same way. */
+const isBusy = (file: string) => (process.platform === 'win32' ? rename(file, file).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'EBUSY') : Promise.resolve(false))
+
+/** A HookHeldError for what failed while another program had `hook`, as long as it is still seen to; else the error itself. */
+const heldOr = async (hook: string, err: NodeJS.ErrnoException): Promise<Error> => (['EPERM', 'EACCES', 'EBUSY'].includes(err.code ?? '') && (err.code === 'EBUSY' || (await isBusy(hook))) && process.platform === 'win32' ? new HookHeldError(hook, err) : err)
+
 /** Why init's hook could not be replaced, in plain words: in use, or not to be changed by this account; anything else with the system's reason. */
 async function whyNotReplaced(file: string, err: NodeJS.ErrnoException): Promise<Error> {
+  if (err instanceof HookHeldError) return err
   if (err.code === 'ENOENT') return new HookGoneError(ct('init.hookGone', { file }), { cause: err })
   if (!['EPERM', 'EACCES', 'EBUSY', 'EROFS'].includes(err.code ?? '')) return new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
 
@@ -414,6 +429,20 @@ class HookLeftError extends Error {
   }
 }
 
+/** What another program wrote into the hook as it was replaced could not be put back: it is in `copy` (T-273). The new hook is in place. */
+class LateTextError extends Error {
+  constructor(
+    readonly file: string,
+    readonly copy: string,
+    cause: unknown,
+  ) {
+    super(ct('init.lateText', { file, copy }), { cause })
+  }
+}
+
+/** How long a hook is tried for that another program opens and lets go again and again (T-273). */
+const REPLACE_MS = 4_000
+
 /** A name beside `hook` that nothing has, for a moment. */
 const besideOf = (hook: string) => `${hook}.${process.pid}.${randomBytes(4).toString('hex')}`
 
@@ -432,7 +461,7 @@ async function alsoNamed(from: string, to: string) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err
   }
   if (found.isSymbolicLink()) await symlink(await readlink(from), to)
-  else await copyFile(from, to, constants.COPYFILE_EXCL)
+  else await onceFree(from, () => copyFile(from, to, constants.COPYFILE_EXCL))
   await lutimes(to, found.atime, found.mtime)
 }
 
@@ -441,6 +470,19 @@ async function isSameHook(a: string, b: string): Promise<boolean> {
   const [to, other] = await Promise.all([a, b].map(file => readlink(file).catch(() => null)))
 
   return to !== null || other !== null ? to === other : isSameFile(a, b)
+}
+
+/** Whether a hook still holds what was given the name `aside` too, by what the system tells of a file nobody may read: one file, or a copy, which has its time and size. */
+async function isStillThere(hook: string, aside: string): Promise<boolean> {
+  try {
+    if (await isOneFile(hook, aside)) return true
+    const [one, copy] = [await stat(hook), await stat(aside)]
+    if (await isBusy(hook)) return one.size === copy.size && Math.abs(one.mtimeMs - copy.mtimeMs) < 10
+  } catch {
+    // A link that leads to nothing, say.
+  }
+
+  return isSameHook(hook, aside).catch(() => false)
 }
 
 /** Takes what has the name `hook` away where `isIt` says that is what may go; anything else gets the name back, and it is false. */
@@ -462,15 +504,15 @@ async function takeAway(hook: string, isIt: (held: string) => Promise<boolean>):
 /** Moves a person's hook aside, over nothing that has that name by now, nor with another hook that has taken its place (T-127). */
 async function moveAside(hook: string) {
   const aside = asideOf(hook)
-  await alsoNamed(hook, aside).catch((err: NodeJS.ErrnoException) => {
-    throw err.code === 'EEXIST' ? new Error(ct('init.hookTaken', { file: hook, aside })) : err
+  await alsoNamed(hook, aside).catch(async (err: NodeJS.ErrnoException) => {
+    throw err.code === 'EEXIST' ? new Error(ct('init.hookTaken', { file: hook, aside })) : await heldOr(hook, err)
   })
   try {
     if (await takeAway(hook, held => isSameHook(held, aside))) return
   } catch (err) {
-    // Not to be moved: it has its own name still, and that one alone again.
-    if (await isSameHook(hook, aside).catch(() => false)) await unlink(aside)
-    throw err
+    // Not to be moved: it has its own name still, and that one alone again, also where nobody may read it now (T-273).
+    if (await isStillThere(hook, aside)) await retryHeld(() => unlink(aside))
+    throw await heldOr(hook, err as NodeJS.ErrnoException)
   }
   throw new HookLeftError(new OtherHookError(), ct('uninstall.asideStays', { aside, file: hook }))
 }
@@ -490,6 +532,7 @@ const isEmpty = async (file: string) => (await lstat(file)).isFile() && !(await 
  */
 async function nameHook(from: string, hook: string) {
   const second = besideOf(hook)
+  let isStuck = false
   await (await open(second, 'wx')).close()
   try {
     await alsoNamed(second, hook).catch((err: NodeJS.ErrnoException) => {
@@ -500,7 +543,7 @@ async function nameHook(from: string, hook: string) {
         if (!(await isEmpty(hook).catch(() => false))) throw new OtherHookError()
       })
     } catch (err) {
-      await takeAway(hook, isEmpty)
+      await takeAway(hook, isEmpty).catch(() => (isStuck = true))
       throw err
     }
     if (await isEmpty(second)) return
@@ -508,8 +551,108 @@ async function nameHook(from: string, hook: string) {
     await renameOver(second, hook)
     throw new OtherHookError()
   } finally {
-    await unlink(second).catch(() => {})
+    // An empty file another program keeps here: the second name is how the next setting up knows it for init's (T-273).
+    if (!isStuck) await unlink(second).catch(() => {})
   }
+}
+
+/** The names besideOf gave, the file writeAtomic fills for one of them included: whose process, and whether it is that file. */
+const LEFT = /^\.(\d+)\.[0-9a-f]{8}(\.\d+\.[0-9a-f]{8}\.tmp)?$/
+
+/** The names beside `hook` that a run of init's gave (besideOf). */
+async function namesBeside(hook: string): Promise<{ file: string; pid: number; isHalf: boolean }[]> {
+  const names = await readdir(dirname(hook)).catch(() => [] as string[])
+
+  return names.flatMap(name => {
+    const found = name.startsWith(basename(hook)) ? LEFT.exec(name.slice(basename(hook).length)) : null
+
+    return found ? [{ file: join(dirname(hook), name), pid: Number(found[1]), isHalf: !!found[2] }] : []
+  })
+}
+
+/** The second name of the empty file that holds the hook's name for init's (nameHook), where another program kept that from being finished (T-273); null for any other hook, a person's empty one too. */
+async function placeHeld(hook: string): Promise<string | null> {
+  if (!(await isEmpty(hook).catch(() => false))) return null
+  for (const { file } of await namesBeside(hook)) if ((await isEmpty(file).catch(() => false)) && (await isStillThere(hook, file))) return file
+
+  return null
+}
+
+/** Takes such an empty file away, both names; it throws while another program still has it. */
+async function clearPlace(hook: string) {
+  const second = await placeHeld(hook)
+  if (!second) return
+  await takeAway(hook, isEmpty).catch(async (err: NodeJS.ErrnoException) => {
+    throw await heldOr(hook, err)
+  })
+  await unlink(second).catch(() => {})
+}
+
+/** Whether the hook and the one moved aside are the one file, with both names: a setting up was stopped between the two (T-273). Nothing is lost with either name. */
+async function isAsideToo(hook: string): Promise<boolean> {
+  const aside = asideOf(hook)
+  try {
+    return [await lstat(hook), await lstat(aside)].every(one => one.isFile()) && (await isOneFile(hook, aside))
+  } catch {
+    return false
+  }
+}
+
+/** Whether the process with this id runs, as far as the system says; one of another account's does. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+}
+
+/** How old a name of a run's must be before it is taken for a leftover, by whether its process runs: another may have its number by now. */
+const LEFT_MS = { ended: 60_000, runs: 3_600_000 }
+
+/**
+ * Takes away the names an earlier run left beside init's hook as it was ended by force (T-271), or could not take away
+ * itself; with `ownOnly`, those of this run alone. What another run may still be at work with is left, and so is what
+ * holds anything that is not in the hook, or in the one moved aside: a person's words, say. The hook is not touched.
+ */
+async function clearLeft(file: string, now: number, ownOnly = false) {
+  const hook = (await linkedFile(file).catch(() => null)) ?? file
+  const second = await placeHeld(hook)
+  const bare = (text: string | null) => (text?.includes(SH_START) ? hookWith(text, 'acme') : null)
+  for (const { file: left, pid, isHalf } of await namesBeside(hook)) {
+    // The next setting up knows the empty file in the hook's place by it.
+    if (left === second) continue
+    try {
+      if (pid !== process.pid && (ownOnly || now - (await lstat(left)).ctimeMs < LEFT_MS[isRunning(pid) ? 'runs' : 'ended'])) continue
+      const isInits = async () => {
+        const text = await lookedInto(left)
+        if (text !== null && commandOfOwn(text) !== null) return true
+
+        return bare(text) !== null && bare(text) === bare(await lookedInto(hook))
+      }
+      const isOurs = isHalf || (await isEmpty(left)) || (await isOneFile(left, hook).catch(() => false)) || (await isInits().catch(() => false)) || (await isSameHook(left, asideOf(hook)).catch(() => false))
+      if (isOurs) await retryHeld(() => unlink(left))
+    } catch {
+      // In use, or gone: the next run looks again.
+    }
+  }
+}
+
+/**
+ * Puts right what an earlier setting up left at the hook as another program had it, or as it was ended by force, before
+ * anything is planned (T-273): an empty file of init's in the hook's place, a person's hook still aside for it, or the
+ * one file with both names.
+ */
+async function tidyHook(hook: string, now: number) {
+  if (await placeHeld(hook)) {
+    const isMoved = await isMovedAside(hook)
+    await clearPlace(hook)
+    if (isMoved) await nameHook(asideOf(hook), hook)
+  }
+  if (await isAsideToo(hook)) await unlink(asideOf(hook))
+  await clearLeft(hook, now)
 }
 
 /** Puts init's hook where there is none now, whole at once as writeAtomic does, with its `mode` from the start: git passes over one it may not execute (T-125). */
@@ -518,8 +661,9 @@ async function putHook(hook: string, text: string, mode = 0o755) {
   try {
     await writeAtomic(temp, text, { isPrivate: false })
     if (process.platform !== 'win32') await chmod(temp, mode)
-    await nameHook(temp, hook).catch((err: Error) => {
-      throw err instanceof OtherHookError ? err : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
+    await nameHook(temp, hook).catch(async (err: Error) => {
+      const why = await heldOr(hook, err as NodeJS.ErrnoException)
+      throw [OtherHookError, HookHeldError].some(kind => why instanceof kind) ? why : new StoreError(ct('error.cannotWrite', { reason: err.message }), { cause: err })
     })
   } finally {
     await unlink(temp).catch(() => {})
@@ -553,7 +697,10 @@ async function replaceHook(file: string, was: string, text: string, run: Install
   const isOne = await isOneFile(hook, own)
   let opened: Awaited<ReturnType<typeof open>> | null = null
   let tries = 0
+  let isKept = false
+  const until = Date.now() + REPLACE_MS
   const check = async () => {
+    if (Date.now() > until) throw new HookHeldError(hook, new Error('EBUSY'))
     if (!(await isOwn(hook))) throw (await isThere(hook)) ? new OtherHookError() : new HookGoneError(ct('init.hookGone', { file: hook }))
     // Windows may not rename over a file that is open, this one included: then without that last look.
     if (opened && ++tries > 5) {
@@ -591,13 +738,16 @@ async function replaceHook(file: string, was: string, text: string, run: Install
       if (now.mtimeMs === mtimeMs && now.size === size) return
       why = err
     }
-    await renameOver(own, hook)
+    await renameOver(own, hook).catch((err: unknown) => {
+      isKept = true
+      throw new LateTextError(hook, own, err)
+    })
     throw why
   } finally {
     await opened?.close()
     // Held shut, it is known by its second name.
     const isBack = isMarked && (await isOwn(hook).catch(() => isOneFile(hook, own).catch(() => false)))
-    for (const one of [temp, own]) await retryHeld(() => unlink(one)).catch(() => {})
+    for (const one of isKept ? [temp] : [temp, own]) await retryHeld(() => unlink(one)).catch(() => {})
     if (isBack) await chmod(hook, had).catch(() => {})
   }
 }
@@ -635,15 +785,16 @@ async function hookInTheWay(changes: Change[], ie: InstallEnv): Promise<Error | 
   return null
 }
 
-/** Whether two names are of one file, and not of a copy. */
+/** Whether two names are of one file, and not of a copy. One that has no second name is not, whatever number a file system gives it. */
 async function isOneFile(a: string, b: string): Promise<boolean> {
   const [one, other] = [await stat(a, { bigint: true }), await stat(b, { bigint: true })]
 
-  return one.ino === other.ino && one.dev === other.dev
+  return one.nlink > 1n && one.ino === other.ino && one.dev === other.dev
 }
 
 /** Gives a person's hook init moved aside its name again, over init's own at most: never over another one there now (T-126). */
 async function nameBack(hook: string) {
+  await clearPlace(hook)
   if (await isOtherHook(hook)) throw new OtherHookError()
   const own = besideOf(hook)
   const hasOwn = await isThere(hook)
@@ -669,7 +820,10 @@ async function nameBack(hook: string) {
 async function howToNameBack(hook: string, reason: string): Promise<string> {
   const at = { aside: asideOf(hook), file: hook }
 
-  return (await isOtherHook(hook)) ? ct('uninstall.asideStays', at) : ct('init.asideStuck', { ...at, reason })
+  return isOtherHook(hook).then(
+    isOther => (isOther ? ct('uninstall.asideStays', at) : ct('init.asideStuck', { ...at, reason })),
+    () => ct('init.asideHeld', at),
+  )
 }
 
 /**
@@ -680,10 +834,83 @@ async function howToNameBack(hook: string, reason: string): Promise<string> {
 async function hookTaken(file: string, text: string | null, command: string): Promise<string | null> {
   if (text?.includes(SH_START)) return hookWith(text, command) === null ? ct('init.hookChanged', { file, line: runCheck(command) }) : null
   if (!(await isThere(file))) return null
-  if (await isThere(asideOf(file))) return ct('init.hookTaken', { file, aside: asideOf(file) })
+  if ((await isThere(asideOf(file))) && !(await placeHeld(file)) && !(await isAsideToo(file))) return ct('init.hookTaken', { file, aside: asideOf(file) })
   const isRunningIt = text?.split('\n').some(line => !/^\s*#/.test(line) && line.includes('pre-push.local'))
 
   return isRunningIt ? ct('init.hookRunsLocal', { file }) : null
+}
+
+// ── git's alias for the check, in the project's own git settings ──
+
+/** Git could not read, or change, the project's settings file, or gave no answer (T-278): what it holds is not known, which is not that nothing is set. */
+class GitConfigError extends Error {}
+
+/** How long git's settings file is waited for while another program is seen to have it. */
+const GIT_HELD_MS = 3_000
+
+/**
+ * Whether another program has git's settings file now: another git, which puts its lock beside it, or (Windows) one that
+ * lets nobody move it.
+ */
+async function isGitHeld(file: string): Promise<boolean> {
+  return (await isThere(`${file}.lock`)) || isBusy(file)
+}
+
+/**
+ * Runs `git config --local` with `args` in `repo`, again where it fails (T-278): for a few seconds while another program
+ * has the file, and three times at most while none is seen to, as one may have let go of it just now. So a file that is
+ * broken, or not to be changed, holds nothing up. Where git gives no answer at all, which may take its whole time limit,
+ * it is asked once more, and with `isOnce` not even that. `isSettled` is asked before each further try, and before this
+ * gives up: nothing is left to do then. What git printed; null where the value asked for is not set, or there is no
+ * such file. Not set is only what git itself says so, with exit 1 and not a word: no answer is no such thing.
+ */
+async function gitConfig(repo: string, args: string[], run: InstallEnv['run'], { isSettled = async () => false, isOnce = false }: { isSettled?: () => Promise<boolean>; isOnce?: boolean } = {}): Promise<string | null> {
+  const started = Date.now()
+  const isReading = args[0] === '--get'
+  let free = 0
+  let silent = 0
+  for (let attempt = 0; ; attempt++) {
+    const why: { reason: string; code: number | null }[] = []
+    const said = await run(['git', 'config', '--local', ...args], repo, undefined, (reason, code) => why.push({ reason, code }))
+    if (said !== null) return said
+    // A runner that never tells why (a test's) is taken at its word, as every null was before.
+    const { reason, code } = why[0] ?? { reason: '', code: 1 }
+    if (isReading && !reason && code === 1) return null
+    const file = await gitDirsOf(repo).then(dirs => dirs && join(dirs.common, 'config'), () => null)
+    if (isReading && (!file || !(await isThere(file)))) return null
+    const isHeld = !!file && (await isGitHeld(file))
+    if (!isHeld) free++
+    const isSilent = !reason && code === null
+    if (isSilent) silent++
+    const isOver = silent > (isOnce ? 0 : 1) || free > 3 || (!isSilent && Date.now() - started > GIT_HELD_MS)
+    if (!isOver) await sleep(Math.min(250, 50 * (attempt + 1)))
+    if (await isSettled()) return ''
+    if (!isOver) continue
+    if (file && isSilent) throw new GitConfigError(ct('init.gitNoAnswer', { file }))
+    if (!file || !reason) throw new GitConfigError(ct('init.gitRefused'))
+    throw new GitConfigError(ct(isHeld ? 'init.gitHeld' : 'init.gitCannot', { file, lock: `${file}.lock`, reason: reason.replace(/\s*\n\s*/g, ' ') }))
+  }
+}
+
+/** The project's git alias pm, or null where it has none; GitConfigError where git cannot say, which is not the same. */
+const aliasOf = (repo: string, run: InstallEnv['run'], isOnce = false) => gitConfig(repo, ['--get', 'alias.pm'], run, { isOnce })
+
+/** Another program set the alias while this run was at it: what it set stays (T-278). */
+class AliasMeanwhileError extends Error {
+  constructor() {
+    super(ct('init.aliasMeanwhile'))
+  }
+}
+
+/** Sets the project's git alias pm to `to`, or takes it out (null), where it is `from` still. */
+async function setAlias(repo: string, from: string | null, to: string | null, run: InstallEnv['run']) {
+  const isSettled = async () => {
+    const now = await aliasOf(repo, run, true)
+    if (now !== to && now !== from) throw new AliasMeanwhileError()
+
+    return now === to
+  }
+  await gitConfig(repo, to === null ? ['--unset', 'alias.pm'] : ['alias.pm', to], run, { isSettled })
 }
 
 /** What goes between a file's own text and a section added after it: a blank line, and no more than needed. */
@@ -798,7 +1025,7 @@ export function binPath(env: NodeJS.ProcessEnv): string {
 }
 
 /** Every change init would make for this project, why some it would not, and how the settings start this program. */
-export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null; hookRead: string | null }> {
+export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean; isForReal?: boolean }): Promise<{ changes: Change[]; notes: string[]; command: string; hook: string | null; hookRead: string | null }> {
   const changes: Change[] = []
   const notes: string[] = []
   const log = await readLog(ie.env)
@@ -862,15 +1089,17 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
     if (skillNow !== null && wrote.length && whereOursIs(skillNow, wrote, text) === null) notes.push(ct('init.partChanged', { file: skill, end: END }))
     else changes.push({ kind: 'whole', file: skill, text, ...skillLink, ...(wrote.length ? { wrote } : {}) })
   }
+  // Before the hooks folder: git tells neither while its settings file is in use, and this waits for it (T-278).
+  const alias = await aliasOf(ref.path, ie.run)
   const hooksDir = await gitHooksDir(ie, ref.path)
   const hook = hooksDir && join(hooksDir, 'pre-push')
+  if (hook && options.isForReal) await tidyHook(hook, ie.now)
   const hookRead = hook && (await checkReadable(hook, log.entries.some(e => e.project === ref.key) ? hookText : lookedInto))
   if (hook) {
     const taken = await hookTaken(hook, hookRead, command)
     if (taken) notes.push(taken)
     else changes.push({ kind: 'prepush', file: hook, command, ...(await hooksWhere(hooksDir, ref, ie)) })
   }
-  const alias = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], ref.path)
   const aliasValue = `!${command}`
   const isOurAlias = log.entries.some(e => e.kind === 'alias' && e.repo === ref.path)
   if (alias && alias !== aliasValue && !isOurAlias) notes.push(ct('init.aliasTaken', { command: `${command} skip "…"` }))
@@ -1303,7 +1532,7 @@ export async function changedSince(change: Change, ref: ProjectRef, ie: InstallE
     }
     case 'alias': {
       const old = recorded(log, ref, 'alias', e => e.repo === change.repo)
-      const now = old ? await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo) : null
+      const now = old ? await aliasOf(change.repo, ie.run) : null
 
       return now === null || now === old!.value || now === change.value ? null : { why: ct('update.askEdited'), copy: ALIAS_COPY }
     }
@@ -1385,7 +1614,7 @@ async function howToPutMcpBack(entry: Record<string, unknown>, ie: InstallEnv, w
  * own there. At the MCP server (T-149): began to replace it, and where it kept what Claude Code said of one it could not
  * read. `isBack`: this is that way back.
  */
-type Trace = { isMoved?: boolean; isPut?: boolean; isMcpBegun?: boolean; mcpSaid?: string; isBack?: boolean }
+type Trace = { isMoved?: boolean; isPut?: boolean; isMcpBegun?: boolean; mcpSaid?: string; isBack?: boolean; late?: LateTextError }
 
 /** Applies one change and says what it left for uninstall; `prior` is the file's text just before, `isMoved` whether a person's hook was moved aside now, `isOurs` whether init's part was told in a file it writes whole, `note` what there is to say (none is logged). */
 export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, trace: Trace = {}): Promise<Done & { prior?: string | null; isMoved?: boolean; isOurs?: boolean; note?: string }> {
@@ -1478,6 +1707,7 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
         if (!isOursAlready && process.platform !== 'win32') await chmod(change.file, 0o755)
       } catch (err) {
         // Without init's hook, git would run none: the person's gets its name back (T-126).
+        if (err instanceof LateTextError) [trace.isPut, trace.late] = [true, err]
         const left = isMoved ? await nameBack(change.file).then(() => null, (stuck: Error) => howToNameBack(change.file, stuck.message)) : null
         if (left !== null) throw new HookLeftError(err as Error, left)
         trace.isMoved = false
@@ -1489,11 +1719,11 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
       return { ...kept, at, existed: isMoved || hasAside, baseline: await remoteTips(ref.path, ie.run), project: ref.key, isMoved }
     }
     case 'alias': {
-      const before = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+      const before = await aliasOf(change.repo, ie.run)
       // As of the files: what it was is kept first (T-149).
       if (before !== null && before !== change.value) await keepText(ALIAS_COPY, before, ie)
-      const set = await ie.run(['git', 'config', '--local', 'alias.pm', change.value], change.repo)
-      if (set === null) throw new Error('git config alias.pm failed')
+      await setAlias(change.repo, before, change.value, ie.run)
+      trace.isPut = true
 
       return { ...change, at, existed: before !== null, ...(before !== null ? { before } : {}), project: ref.key }
     }
@@ -1659,15 +1889,20 @@ export async function undo(done: Done, ie: InstallEnv): Promise<string | void> {
       return
     }
     case 'alias': {
-      const now = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], done.repo)
+      const now = await aliasOf(done.repo, ie.run)
       if (now !== done.value) return
       // One that is init's own was there because the record of it was lost (T-126).
       const before = done.before !== done.value ? done.before : undefined
-      const change = before !== undefined ? ['alias.pm', before] : ['--unset', 'alias.pm']
-      if ((await ie.run(['git', 'config', '--local', ...change], done.repo)) !== null) return
-      if (before === undefined) throw new ByHandError(ct('uninstall.aliasLeft', { command: `git config --local ${change.join(' ')}` }))
-      // The value may hold a key: where it is kept is said, never the value (T-151).
-      throw new ByHandError(ct('uninstall.aliasNotBack', { how: await howToSetAlias(before, ie) }))
+      try {
+        return await setAlias(done.repo, now, before ?? null, ie.run)
+      } catch (err) {
+        // Another program's own by now: as one that was there when this was asked.
+        if (err instanceof AliasMeanwhileError) return
+        const why = (err as Error).message
+        if (before === undefined) throw new ByHandError(`${why} ${ct('uninstall.aliasLeft', { command: 'git config --local --unset alias.pm' })}`)
+        // The value may hold a key: where it is kept is said, never the value (T-151).
+        throw new ByHandError(`${why} ${ct('uninstall.aliasNotBack', { how: await howToSetAlias(before, ie) })}`)
+      }
     }
     case 'retire':
       return
@@ -1809,7 +2044,7 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return { what, back: ifBegun(() => undo({ ...change, at: ie.now }, ie)), how: async () => '' }
     }
     case 'alias': {
-      const was = await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)
+      const was = await aliasOf(change.repo, ie.run)
 
       const args = was === null ? ['--unset', 'alias.pm'] : ['alias.pm', was]
       // The command holds the value: said only where that is init's own, as one of the person's may hold a key (T-149).
@@ -1818,8 +2053,15 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
       return {
         what,
         back: async () => {
-          if ((await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], change.repo)) === was) return
-          if ((await ie.run(['git', 'config', '--local', ...args], change.repo)) === null) throw new Error(ct('init.gitRefused'))
+          const now = await aliasOf(change.repo, ie.run)
+          if (now === was) return
+          // What another program set, before this run got to it or after, stays (T-278).
+          if (now !== change.value) {
+            if (trace.isPut) throw new AliasMeanwhileError()
+
+            return
+          }
+          await setAlias(change.repo, now, was, ie.run)
         },
         how: async () =>
           isOwn
@@ -1866,6 +2108,8 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
             else if (now !== prior && now !== put) throw new OtherHookError()
             else if (now !== prior) await replaceHook(change.file, put, prior, ie.run, mode ?? undefined)
             if (mode !== null) await chmod(change.file, mode)
+            // All but what was written into it meanwhile, which is beside it.
+            if (trace.late) throw trace.late
 
             return
           }
@@ -1874,9 +2118,10 @@ async function undoStepOf(change: Change, ie: InstallEnv, ref: ProjectRef, log: 
           if (mode !== null && process.platform !== 'win32') await chmod(change.file, mode)
         },
         how: async () => {
+          if (trace.late) return ct('init.howLateText', { copy: trace.late.copy, file: change.file })
           if (!(await isMovedAside())) return howToPutBack(ie, change.file, prior)
 
-          return (await isOtherHook(change.file)) ? ct('uninstall.asideStays', { aside, file: change.file }) : ct('init.howCopy', { copy: aside, file: change.file })
+          return (await isOtherHook(change.file).catch(() => false)) ? ct('uninstall.asideStays', { aside, file: change.file }) : ct('init.howCopy', { copy: aside, file: change.file })
         },
       }
     }
@@ -1900,7 +2145,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   const asks: string[] = []
   const copies: string[] = []
   try {
-    plan = await planInstall(ref, ie, { ci: options.ci })
+    plan = await planInstall(ref, ie, { ci: options.ci, isForReal: options.yes })
     log = await readLog(ie.env)
     // As with each file above: where Claude Code keeps the MCP server cannot be read, what is set in it could be neither
     // told nor kept, so init stops here (T-149).
@@ -1912,7 +2157,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
     }
   } catch (err) {
     if (err instanceof HookHeldError) return { ...refuse(ct('install.fileUnread', { file: err.file, reason: (err.cause as Error).message })), isHeld: true }
-    if (err instanceof UnreadFileError) return refuse(err.message)
+    if (err instanceof UnreadFileError || err instanceof GitConfigError) return refuse(err.message)
     if (!(err instanceof BrokenLinkError)) throw err
 
     return refuse(ct('init.brokenLink', { reason: err.message }))
@@ -1940,11 +2185,16 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
   // Set up already (an older core's update, T-74): what fails takes every change of this run back, so no half of it stays.
   const before: InstallLog = JSON.parse(JSON.stringify(log)) as InstallLog
   const isReinstall = log.entries.some(e => e.project === ref.key)
+  /** What could not be taken away as the hook was replaced, by now perhaps (T-273). */
+  const clearOwn = async () => {
+    for (const change of changes) if (change.kind === 'prepush') await clearLeft(change.file, ie.now, true)
+  }
   const inTheWay = isReinstall && process.platform === 'win32' ? await hookInTheWay(changes, ie) : null
   if (inTheWay) {
+    await clearOwn()
     say(inTheWay.message)
 
-    return { applied: [], notes, failed: [inTheWay.message, ct('init.rolledBack')], changes: listed, asks, ...(inTheWay instanceof HookHeldError ? { isHeld: true } : {}) }
+    return { applied: [], notes, failed: [inTheWay.message, inTheWay instanceof LateTextError ? ct('init.howLateText', { copy: inTheWay.copy, file: inTheWay.file }) : ct('init.rolledBack')], changes: listed, asks, ...(inTheWay instanceof HookHeldError ? { isHeld: true } : {}) }
   }
   let isHeld = false
   const wayBack: WayBack[] = []
@@ -2033,7 +2283,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
         await back()
       } catch (err) {
         // The system's own reason, where the error holds one.
-        const { message } = err instanceof Error ? (err.cause instanceof Error ? err.cause : err) : { message: String(err) }
+        const { message } = err instanceof Error ? (err.cause instanceof Error && !(err instanceof HookHeldError || err instanceof LateTextError) ? err.cause : err) : { message: String(err) }
         left.push(ct('init.notPutBack', { what, reason: message, how: await how() }))
       }
     }
@@ -2051,6 +2301,7 @@ export async function init(ref: ProjectRef, ie: InstallEnv, options: { yes: bool
       : 0
     if (filled) say(ct('init.filledClosedAt', { items: filled }))
   }
+  await clearOwn()
   say(failed.length ? ct('init.partly', { n: isReinstall ? 0 : applied.length + retired, failed: failed.join('\n') }) : ct('init.done', { n: applied.length + retired }))
 
   return { applied, notes, failed, changes: listed, asks, ...(isHeld && isReinstall ? { isHeld } : {}) }
@@ -2253,7 +2504,7 @@ async function otherUsersOf(hook: HookDone, ie: InstallEnv, log: InstallLog, gon
     const file = hooksDir && join(hooksDir, 'pre-push')
     if (file ? relative(await placeOf(file), place) !== '' : !own) continue
     if (own) users.push(own)
-    else if (alias || (await ie.run(['git', 'config', '--local', '--get', 'alias.pm'], folder!)) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })
+    else if (alias || (await aliasOf(folder!, ie.run).catch(() => '')) !== null) users.push({ ...hook, file: file!, project, at: (alias ?? text)!.at, baseline: await remoteTips(folder!, ie.run) })
   }
 
   return users

@@ -10,3 +10,5 @@ core/src/web/assets.generated.ts
 core/src/templates.generated.ts
 # What the mod draws of the made-up project, written by docs/demo/draw.mjs for the README's pictures.
 docs/demo/drawn.js
+# What PowerShell notes beside the sources where a test starts it without a home folder (T-273).
+core/Microsoft/
