@@ -112,16 +112,64 @@ describe('a form slightly off', () => {
 })
 
 describe('what is not for a person', () => {
-  test('a mark of a reply and a commit number are on no card', () => {
+  test('taking a commit number out could change what is said: the words stay', () => {
+    for (const words of ['Ship it (3fa1c2e: tested; 9bd0e11: not tested)?', '要併入嗎（3fa1c2e：已測；9bd0e11：未測）？']) {
+      const one = parseQuestion(block(`QUESTION: ${words}`, `- A :: ${words}`, '- B :: b', SAFE))!
+      assert.deepEqual([one.text, one.options[0]!.follows], [words, words])
+      assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+    }
+  })
+  /** What `run` gave, having ended soon; generous, for a busy machine. */
+  const soon = <T>(run: () => T): T => {
+    const at = performance.now()
+    const got = run()
+    assert.ok(performance.now() - at < 500, `${Math.round(performance.now() - at)} ms`)
+
+    return got
+  }
+  const MB = 1 << 20
+  const long: [string, string][] = [
+    ['3,000 nested brackets', `${'('.repeat(3000)}${')'.repeat(3000)}`],
+    ['40,000 nested brackets', `${'['.repeat(40_000)}${']'.repeat(40_000)}`],
+    ...['[', '(', ' ', '`', '*'].map(sign => [`1 MB of "${sign}"`, `a${sign.repeat(MB)}b`] as [string, string]),
+  ]
+  for (const [name, text] of long)
+    test(`ends soon, without a card, and who wrote it is told: ${name}`, () => {
+      for (const reply of [block(`QUESTION: ${text}`, DAY, MONTH), block(ASKED, `- ${text} :: a`, MONTH), block(ASKED, DAY, `- B :: ${text}`), `問題：哪一個？\n- ${text} :: a\n- B :: b`, block(`**QUESTION: ${text}**`, DAY, MONTH)]) {
+        assert.equal(soon(() => parseQuestion(reply)), null)
+        assert.equal(soon(() => isFormOff(reply)), true)
+      }
+      for (const kept of [text, `${HEAD}\nQUESTION: ${text}`, `${HEAD}\nQUESTION: q\n- ${text} :: a`]) {
+        assert.equal(soon(() => keptQuestion(kept)), null)
+        soon(() => withoutQuestion(kept))
+      }
+      soon(() => parseQuestion(text))
+    })
+  test('many lines, blanks in each, and a long report around a question end soon too', () => {
+    for (const line of [`QUESTION${' '.repeat(630)}x`, `- ${' '.repeat(630)}\u2028`, `RISK: none${' '.repeat(620)}x`, ''])
+      soon(() => parseQuestion(block(ASKED, DAY, MONTH) + `\n${line}`.repeat(Math.ceil(MB / 10 / (line.length + 1)))))
+    const report = `${HEAD}\n${'word '.repeat(MB / 5)}\n\n${ASKED}\n${DAY}\n${MONTH}\n${SAFE}`
+    const one = soon(() => parseQuestion(report))!
+    assert.deepEqual(one, parseQuestion(GOOD))
+    assert.deepEqual(soon(() => keptQuestion(withQuestion(report, one)))?.question, one)
+    assert.equal(soon(() => withoutQuestion(withQuestion(report, one))), report)
+  })
+  test('brackets a card can hold are shown, and read again the same', () => {
+    const words = `${'['.repeat(70)}x${']'.repeat(70)}`
+    const one = parseQuestion(block(`QUESTION: ${words}`, '- A :: a', '- B :: b', SAFE))!
+    assert.equal(one.text, words)
+    assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
+  })
+  test('a reply’s own mark is on no card, a commit number stays', () => {
     const one = parseQuestion(block('QUESTION: Merge 3fa1c2e [waiting_user]?', '- Yes (`3fa1c2e4`) :: commit 3fa1c2e goes in, 20261017 stays', '- [waiting_user, 3fa1c2e] Later :: the defaced page and #a1b2c3d4 stay', SAFE))!
-    assert.equal(one.text, 'Merge?')
-    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['Yes', 'commit goes in, 20261017 stays'], ['Later', 'the defaced page and #a1b2c3d4 stay']])
+    assert.equal(one.text, 'Merge 3fa1c2e?')
+    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['Yes (`3fa1c2e4`)', 'commit 3fa1c2e goes in, 20261017 stays'], ['Later', 'the defaced page and #a1b2c3d4 stay']])
     assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
   })
   test('every other bracket stays as written, also a longer one that opens like the waiting mark', () => {
     const one = parseQuestion(block('QUESTION: Should [done] rows be hidden?', '- [pass] only :: [blocked by QA] rows stay [in_progress]', '- [done, 3fa1c2e] Both :: [waiting_user, by Acme] stays', SAFE))!
     assert.equal(one.text, 'Should [done] rows be hidden?')
-    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['[pass] only', '[blocked by QA] rows stay [in_progress]'], ['[done] Both', '[waiting_user, by Acme] stays']])
+    assert.deepEqual(one.options.map(o => [o.label, o.follows]), [['[pass] only', '[blocked by QA] rows stay [in_progress]'], ['[done, 3fa1c2e] Both', '[waiting_user, by Acme] stays']])
     assert.deepEqual(keptQuestion(withQuestion(HEAD, one))?.question, one)
   })
   const shownOf = (written: string) => {
@@ -130,34 +178,38 @@ describe('what is not for a person', () => {
 
     return one.text
   }
-  for (const [written, shown] of [
-    ['Merge [3fa1c2e] now?', 'Merge now?'],
-    ['Merge (done, 3fa1c2e) now?', 'Merge (done) now?'],
-    ['合併（已測，3fa1c2e）嗎？', '合併（已測）嗎？'],
-    ['Merge [3fa1c2e, done] now?', 'Merge [done] now?'],
-    ['Merge [commit 3fa1c2e] now?', 'Merge now?'],
-    ['Merge [commit: 3fa1c2e] now?', 'Merge now?'],
-    ['合併【提交 3fa1c2e】嗎？', '合併嗎？'],
-    ['Merge [done, 3fa1c2e, 9bd0e11] now?', 'Merge [done] now?'],
-    ['Merge [done: 3fa1c2e] now?', 'Merge [done] now?'],
-    ['Merge [waiting_user, 3fa1c2e, 9bd0e11] now?', 'Merge now?'],
-    ['Merge ([3fa1c2e]) now?', 'Merge now?'],
-    ['Merge [done (3fa1c2e)] now?', 'Merge [done] now?'],
-    ['Merge [see 3fa1c2e] now?', 'Merge [see] now?'],
-    ['Pick [a, b] (c)?', 'Pick [a, b] (c)?'],
-    ['Keep [done, 1234567]?', 'Keep [done, 1234567]?'],
-    ['Keep () and [ a ,, b ] of 3fa1c2e?', 'Keep () and [ a ,, b ] of?'],
-  ] as const)
-    test(`a bracket is a list: ${written}`, () => assert.equal(shownOf(written), shown))
+  for (const written of [
+    'Merge [3fa1c2e] now?',
+    'Merge (done, 3fa1c2e) now?',
+    '合併（已測，3fa1c2e）嗎？',
+    'Merge [3fa1c2e, done] now?',
+    'Merge [commit 3fa1c2e] now?',
+    'Merge [commit: 3fa1c2e] now?',
+    '合併【提交 3fa1c2e】嗎？',
+    'Merge [done, 3fa1c2e, 9bd0e11] now?',
+    'Merge [done: 3fa1c2e] now?',
+    'Merge ([3fa1c2e]) now?',
+    'Merge [done (3fa1c2e)] now?',
+    'Merge [see 3fa1c2e] now?',
+    'Pick [a, b] (c)?',
+    'Keep [done, 1234567]?',
+    'Keep () and [ a ,, b ] of 3fa1c2e?',
+  ])
+    test(`stays as written: ${written}`, () => assert.equal(shownOf(written), written))
+  for (const mark of ['[waiting_user]', '`[waiting_user]`', '**[waiting_user]**', '[waiting_user, 3fa1c2e]', '[waiting_user，3fa1c2e, 9bd0e11]', '[WAITING_USER, 3fa1c2e, 9bd0e11, 1a2b3c4]'])
+    test(`a reply’s own mark goes: ${mark}`, () => {
+      assert.equal(shownOf(`Merge ${mark} now?`), 'Merge now?')
+      assert.equal(shownOf(`Merge ${mark}?`), 'Merge?')
+      assert.equal(shownOf(`${mark} **Merge** ${mark}`), 'Merge')
+    })
   test('a longer mark than the waiting one stays, and is risky', () => {
     const one = parseQuestion(block(ASKED, '- [waiting_user, deletes all rows] Yes :: today', MONTH, SAFE))!
     assert.equal(one.options[0]!.label, '[waiting_user, deletes all rows] Yes')
     assert.equal(one.isRisky, true)
   })
-  test('whatever a bracket holds, a commit number leaves nothing of itself behind', () => {
+  test('whatever a bracket holds, it stays as written; only the waiting mark with numbers goes', () => {
     const marks = [['[', ']'], ['(', ')'], ['（', '）'], ['［', '］'], ['【', '】']]
     const numbers = ['3fa1c2e', 'commit 9bd0e11', '`1a2b3c4`']
-    const edge = /[[(（［【]\s*[,，、;；:：]|[,，、;；:：]\s*[\])）］】]/
     for (const [open, close] of marks)
       for (const sign of [', ', '，', '、', '; ', '；', ': ', '：'])
         for (const words of [[], ['done'], ['已測', 'waiting_user'], ['waiting_user']])
@@ -166,17 +218,19 @@ describe('what is not for a person', () => {
               const items = [...words.slice(0, at), ...numbers.slice(0, count), ...words.slice(at)]
               const written = `Merge ${open}${items.join(sign)}${close} now?`
               if (!items.length) continue
-              const shown = shownOf(written)
-              assert.doesNotMatch(shown, /\[\s*\]|\(\s*\)|（\s*）|［\s*］|【\s*】|\s\s|3fa1c2e|9bd0e11|1a2b3c4|commit/, written)
-              assert.doesNotMatch(shown, edge, written)
-              if (!count && !(words.join() === 'waiting_user' && '[［【'.includes(open!))) assert.equal(shown, written)
-              for (const word of words) if (word !== 'waiting_user') assert.ok(shown.includes(word), written)
+              // The mark: first, and behind it only bare numbers after a comma.
+              const isMark = open === '[' && words.join() === 'waiting_user' && (count === 0 || at === 1 && count === 1 && [', ', '，'].includes(sign))
+              assert.equal(shownOf(written), isMark ? 'Merge now?' : written, written)
             }
   })
   test('where nothing else tells two options apart there is no card, and who wrote it is told', () => {
-    const reply = block('QUESTION: Which one?', '- 3fa1c2e :: a', '- 9bd0e11 :: b')
+    const reply = block('QUESTION: Which one?', '- [waiting_user] A :: a', '- A :: b')
     assert.equal(parseQuestion(reply), null)
     assert.equal(isFormOff(reply), true)
+  })
+  test('two options that are commit numbers differ as written, and make a card', () => {
+    const one = parseQuestion(block('QUESTION: Which one?', '- 3fa1c2e :: a', '- 9bd0e11 :: b', SAFE))
+    assert.deepEqual(one?.options.map(o => o.label), ['3fa1c2e', '9bd0e11'])
   })
 })
 
