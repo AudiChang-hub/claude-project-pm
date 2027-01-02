@@ -19,7 +19,7 @@ import { EVOLVE_S, PULSE_S, SPACE, evolutionAfter, growthOf, organismBand, seenO
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
 import type { PaneInputs, PaneModel } from './boardmodel'
-import { handsOf } from './whodoes'
+import { handsOf, isAwake as isAwakeNow } from './whodoes'
 import { bandLines, bodyRows, clipCells } from './bandwords'
 import type { Said } from './bandwords'
 import { FILL, barSvg, partsOf } from './paneparts'
@@ -161,6 +161,9 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const width = Math.min(bandWidth(e.props.bodyColumns), Math.floor(e.props.bodyColumns * 7.2)) - 24
   const isBeside = width >= BESIDE_AT
   const condition = conditionOf(noted, now)
+  const { hands, turnSeen } = await readHands($, inputs, model, e.props.isWorking)
+  // Resting for the battery it sleeps, whoever still finishes something.
+  const isAwake = !condition?.sleep && isAwakeNow(hands)
   // The turn of the year (T-210): the small creature's alone, and its switch is asked on these two days only.
   const newYearNow = isBig ? null : newYearDay(now)
   const newYear = newYearNow && (await isNewYearNowOn($)) ? newYearNow : null
@@ -171,6 +174,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
       evolve: evolve && { from: evolve.from, age: age(evolve.at) },
       pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
       condition,
+      isAwake,
       newYear: newYear?.day,
     }).leaf
   // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
@@ -182,7 +186,6 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const facts = await readWorkFacts($, now)
   // What the board's 要你處理 holds, so that both say the same.
   const { asks } = workPage($, partsOf($, e), inputs, model, facts)
-  const { hands, turnSeen } = await readHands($, inputs, model, e.props.isWorking)
   const { lead, doing, more, title, what } = bandLines(cosmosInput.items, asks, condition, noted, now, hands)
   const percent = model.hasRatio ? Math.round(model.ratio * 100) : null
   const isRight = e.props.bodyColumns >= RIGHT_AT
@@ -269,7 +272,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
 
   const about = (
     <Box key="band:about" flexDirection="column">
-      {bodyRows(cosmosInput, growth, key, condition).map(one => (
+      {bodyRows(cosmosInput, growth, key, condition, isAwake).map(one => (
         <Box key={`band:${one.key}`} flexDirection="row" columnGap="sm">
           <Box width={ROW_NAME} flexShrink={0}>
             <Text size="footnote" dimColor>

@@ -37,6 +37,12 @@ export type Hands = {
   isAsked: boolean
 }
 
+/**
+ * Whether the creature in the band stays awake, as the words beside it say somebody is at work or GitHub's tests are
+ * waited for. With the quota used up, a turn that just ended is nobody's work.
+ */
+export const isAwake = (hands: Hands) => hands.count > 0 || hands.pm === 'now' || hands.isCi || (hands.pm === 'just' && !hands.isOut)
+
 /** The codes a description leads with, and whether it is a QA agent's: `T-12、T-13 QA`. itemOf reads the first alone. */
 export function readDescription(description: string): { codes: number[]; isQa: boolean } {
   const first = itemOf(description)

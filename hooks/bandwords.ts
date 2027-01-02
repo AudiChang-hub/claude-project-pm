@@ -12,6 +12,7 @@ import { fmtK, genomeOf, moodOf, mutationOf, needOf, nextOf, stageName, traitsOf
 import type { Growth } from './organism'
 import { isBatteryLow } from './power'
 import { isHeldBack, isUnderWay, needRank } from './progress'
+import { isSameId } from './qa'
 import { minutesText, workText } from './whodoes'
 import type { Hands } from './whodoes'
 
@@ -59,8 +60,11 @@ function outText(usage: Meter, now: number): string | null {
   return isWeek ? t('band.weekOutUntil', { time: `${day.getMonth() + 1}/${day.getDate()} ${clockTime(one.resetsAt)}` }) : t('band.foodOutUntil', { time: clockTime(one.resetsAt) })
 }
 
-/** What goes on, or why nothing does, as the first line opens (T-286); without `hands`, by how far the items are. */
-function leadOf(items: CosmosInput['items'], isAsking: boolean, hands: Hands | null): { text: string; more: BandLines['more'] } {
+/**
+ * What goes on, or why nothing does, as the first line opens (T-286); without `hands`, by how far the items are.
+ * `idle` are the open items that do not wait for the person.
+ */
+function leadOf(items: CosmosInput['items'], idle: CosmosInput['items'], isAsking: boolean, hands: Hands | null): { text: string; more: BandLines['more'] } {
   const said = (text: string, more: BandLines['more'] = null) => ({ text, more })
   const doing = hands ? hands.count : items.filter(one => one.progress && isUnderWay(one.progress.step)).length
   if (doing) return said(t('band.doing', { n: doing }))
@@ -68,11 +72,11 @@ function leadOf(items: CosmosInput['items'], isAsking: boolean, hands: Hands | n
   if (hands.pm === 'now') return said(t('band.pm'))
   if (!items.length) return said(t('band.idle'))
   if (hands.isCi) return said(t('band.ci'))
-  if (isAsking || hands.isOut || hands.isUnsure) return said(t('band.idle'))
+  if ((isAsking && !idle.length) || hands.isOut || hands.isUnsure) return said(t('band.idle'))
   // Between two turns: what comes next is on its way, and "nobody" would only flash.
   if (hands.pm === 'just' && !hands.isAsked) return said(t('band.pm'))
 
-  return said(t('band.stalled', { n: items.length }), hands.isAsked ? 'asked' : 'continue')
+  return said(t('band.stalled', { n: idle.length }), hands.isAsked ? 'asked' : 'continue')
 }
 
 /** The lines. `asks` is what the board's 要你處理 holds, by its rows' keys and titles; `hands` who is at work now (whodoes.ts). */
@@ -85,13 +89,16 @@ export function bandLines(items: CosmosInput['items'], asks: readonly { key: str
   if (condition?.sleep) return { lead: [{ text: t('band.asleep'), color: 'warning' }, ...waiting], doing, more: null, title: '', what: { text: battery ? t('band.asleepUntil', { percent: battery.percent }) : condition.sleep.short } }
 
   const asking = items.find(one => one.progress?.step === 'asking')
-  const first = leadOf(items, !!asking || waits.some(isReply), hands)
+  const idle = items.filter(one => one.progress?.step !== 'asking' && !waits.some(w => isReply(w) && isSameId(w.key, `ask:${one.owner}`)))
+  const first = leadOf(items, idle, !!asking || waits.some(isReply), hands)
   const lead: Said[] = [{ text: first.text }, ...waiting]
   const say = (title: string, what: Said): BandLines => ({ lead, doing, more: first.more, title, what })
   const about = (title: string, step: string, color: string) => say(title, { text: t('band.of', { what: t(`work.step.${step}` as MessageKey) }), color })
-  if (asking) return about(asking.title, 'asking', 'warning')
+  // The line about what waits stays, so that the PM was asked is said above it.
+  const beside = (lines: BandLines): BandLines => (first.more === 'asked' && !doing ? { ...lines, doing: { title: '', what: { text: t('band.continued') } } } : lines)
+  if (asking) return beside(about(asking.title, 'asking', 'warning'))
   const reply = waits.find(isReply)
-  if (reply) return say(reply.title, { text: '' })
+  if (reply) return beside(say(reply.title, { text: '' }))
 
   const out = outText(usage, now) ?? hands?.limitText
   if (out) return say('', { text: out, color: 'warning' })
@@ -114,11 +121,11 @@ export function bandLines(items: CosmosInput['items'], asks: readonly { key: str
 }
 
 /** How the creature has grown and how it is, a name and its words a row: what the big one is opened for. */
-export function bodyRows(input: CosmosInput, growth: Growth, key: string, condition: Condition | null): (Said & { key: string; name: string })[] {
+export function bodyRows(input: CosmosInput, growth: Growth, key: string, condition: Condition | null, isAwake = false): (Said & { key: string; name: string })[] {
   const next = nextOf(growth.X)
-  const [mood, n] = moodOf(vitalsOf(input))
+  const [mood, n] = moodOf(vitalsOf(input), isAwake)
   const cells = condition?.cells ?? []
-  const colors = { sick: 'error', restless: 'warning', thriving: 'success', sleepy: undefined }
+  const colors = { sick: 'error', restless: 'warning', thriving: 'success', sleepy: undefined, awake: undefined }
 
   return [
     { key: 'growth', name: t('band.growth'), text: t('band.grows', { stage: stageName(growth.stage, true), k: fmtK(growth.K), need: needOf(next.X - growth.X), next: stageName(next.stage, true) }) },
