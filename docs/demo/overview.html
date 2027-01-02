@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The v1.17.0 one-page overview at the top of the READMEs, as a static page to capture.
+  The v1.18.0 one-page overview at the top of the READMEs, as a static page to capture.
   Built on the v0.8.0 design canvas "Project PM v0.8.0 一頁圖解" and the v0.9.0 QA layer. v1.0 added the
   two ways in (the desktop app through the mod, the CLI through the core's MCP server and hooks) and the
   core. v1.1 has the desktop mod use the core too (E2, docs/design/v1-core.md 2.4 and 3.7), so both ways
@@ -59,6 +59,7 @@
   v1.15.1 (T-236) has the fix of the open board there.
   v1.16.0 (T-224, T-229, T-230) has the PM chat in Antigravity that stays the PM there.
   v1.17.0 (T-252) has "Be the PM" in Claude Code there.
+  v1.18.0 (T-286) has the strip that says who is at work there.
 
   Views:  overview.html?lang=en      docs/images/overview.png
           overview.html?lang=zh-TW   docs/images/overview-zh-TW.png
@@ -247,7 +248,7 @@ const COPY = {
       ['Usage', 'shows your quota, this computer and where the tokens went.', 'red'],
       ['Settings', 'has the setup, automatic updates, power saving and the web board, which keeps the galaxy and the cosmic timeline.', 'blue'],
     ],
-    fixes: ['In Claude Code too:', 'say “Be the PM” and the board opens beside the chat. It asks before it takes over from another PM.'],
+    fixes: ['See who is at work:', 'what is being done and for how long, or why nothing moves. Nobody on it? Press “Ask PM to continue”.'],
     costsTitle: 'Quota first · cost per hand-off, input-equivalent tokens',
     stats: [
       ['18k', 'Open session,<br>active in the last hour', 'measured'],
@@ -289,7 +290,7 @@ const COPY = {
       ['「用量」頁', '看額度、這台電腦，以及用量花在哪裡。', 'red'],
       ['「設定」頁', '有專案設定、自動更新、省電模式和網頁看板。網頁看板保留星系和宇宙年表。', 'blue'],
     ],
-    fixes: ['Claude Code 也一樣：', '說「當 PM」，看板就在對話旁邊打開；已經有別的 PM 時，會先問你。'],
+    fixes: ['看得到誰在做：', '正在做什麼、做了多久，停著時也說為什麼；沒人在做時，按一下「叫 PM 繼續」。'],
     costsTitle: '額度優先 · 每次派工的成本（等值輸入 tokens）',
     stats: [
       ['1.8 萬', '1 小時內有活動的<br>既有 Session', '實測'],
@@ -337,7 +338,7 @@ const ICON = {
 document.getElementById('poster').innerHTML = `
   <div class="row head">
     <div>
-      <div class="eyebrow">PROJECT PM · v1.17.0</div>
+      <div class="eyebrow">PROJECT PM · v1.18.0</div>
       <h1>${c.title}</h1>
     </div>
     <div class="row legend"><span><i class="dot"></i>Session</span><span><i class="diamond"></i>Agent</span></div>
@@ -380,7 +381,7 @@ document.getElementById('poster').innerHTML = `
     <div class="app dark"><div class="pane" id="work">${DRAWN[lang].work}</div></div>
   </div>
 
-  <div class="row fixes"><span class="badge">v1.17.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
+  <div class="row fixes"><span class="badge">v1.18.0</span><div><b>${c.fixes[0]}</b>${lang === 'zh-TW' ? '' : ' '}${c.fixes[1]}</div></div>
 
   <div class="costs">
     <h2>${dot(c.costsTitle)}</h2>
