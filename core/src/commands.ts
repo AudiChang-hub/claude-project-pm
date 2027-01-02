@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import type { Answer, NoAnswer } from './asked'
-import { askGit, gitSays, isNoGit, whyNoAnswer } from './asked'
+import { askGit, gitSays, isNoGit, repoAbove, whyNoAnswer } from './asked'
 import { COMMANDS, DOUBLE_CLICK } from './cli'
 import type { Run } from './host'
 import { run, systemProgram } from './host'
@@ -135,13 +135,22 @@ const whyNoProject = async (run: Run, path: string, asked?: Answer) => {
   return git.is === 'none' ? ct('error.noGit') : ct('error.notGit', { path })
 }
 
-/** Why git could not say which project this is, in words (T-278); null where it said, or said that there is none, or there is no git. */
-const whyUnknown = async (asked: Answer<ProjectRef>): Promise<string | null> => (asked.is === 'unknown' && !asked.isMissing ? gitSays(asked, await configAbove(process.cwd())) : null)
+/** Why git could not say which project `cwd` is in, in words (T-278); null where it said, or said that there is none, or there is no git that works. */
+const whyUnknown = async (asked: Answer<ProjectRef>, cwd: string): Promise<string | null> => (asked.is === 'unknown' && !isNoGit(asked) ? gitSays(asked, await configAbove(cwd)) : null)
+
+/** whyUnknown for what goes on in a folder of no project: where `cwd` is in a repository, no git that works is a reason too, as it is in one then and nobody can say which (T-291). */
+const whyStopped = async (asked: Answer<ProjectRef>, cwd: string): Promise<string | null> => (asked.is === 'unknown' && isNoGit(asked) && (await repoAbove(cwd)) ? ct('error.noGit') : whyUnknown(asked, cwd))
+
+/** That there is no project here, for the desktop mod, in the line it reads; why, in words, beside it. */
+async function sayNoProject() {
+  sayJson({ error: 'notGit' })
+  process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
+}
 
 COMMANDS.init = async args => {
   const isJson = args.includes('--json')
   const asked = await askProject(process.cwd())
-  const why = await whyUnknown(asked)
+  const why = await whyUnknown(asked, process.cwd())
   if (why !== null) {
     if (isJson) sayJson({ project: process.cwd(), changes: [], notes: [why], applied: 0, failed: [why] })
     else process.stderr.write(`${why}\n`)
@@ -150,7 +159,7 @@ COMMANDS.init = async args => {
   }
   const ref = asked.is === 'value' ? asked.value : null
   if (!ref) {
-    if (isJson) sayJson({ error: 'notGit' })
+    if (isJson) await sayNoProject()
     else process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
 
     return 1
@@ -168,7 +177,7 @@ COMMANDS.init = async args => {
 /** The desktop mod's automatic update (T-125), and what a press of Update runs first (T-137): one JSON line, UpdateResult. Exit code 1 only for one that failed. */
 COMMANDS.update = async () => {
   const asked = await askProject(process.cwd())
-  const why = await whyUnknown(asked)
+  const why = await whyStopped(asked, process.cwd())
   if (why !== null) {
     sayJson({ state: 'failed', from: null, version: VERSION, lines: [why], notes: [] } satisfies UpdateResult)
 
@@ -176,7 +185,7 @@ COMMANDS.update = async () => {
   }
   const ref = asked.is === 'value' ? asked.value : null
   if (!ref) {
-    sayJson({ error: 'notGit' })
+    await sayNoProject()
 
     return 1
   }
@@ -224,7 +233,7 @@ export async function doubleClick(cwd: string, ie: InstallEnv, console: ClickCon
 /** What a double-click does, up to the wait before the window closes: its exit code, or null when the window was closed. */
 async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open: () => Promise<number>): Promise<number | null> {
   const asked = await askProject(cwd, ie.run)
-  const unknown = asked.is === 'unknown' && !asked.isMissing ? await gitSays(asked, await configAbove(cwd)) : null
+  const unknown = await whyStopped(asked, cwd)
   if (unknown !== null) {
     console.write(unknown)
 
@@ -290,7 +299,7 @@ COMMANDS.uninstall = async args => {
   const asked = await askProject(process.cwd())
   const ie = installEnv()
   // With nothing set up on this computer there is nothing to take out, whatever git says.
-  const why = existsSync(paths(ie.env).installLog) ? await whyUnknown(asked) : null
+  const why = existsSync(paths(ie.env).installLog) ? await whyStopped(asked, process.cwd()) : null
   if (why !== null) {
     if (isJson) sayJson({ undone: 0, notes: [why], failed: [why] })
     else process.stderr.write(`${why}\n`)
@@ -338,8 +347,8 @@ async function readStdin(): Promise<string> {
 export async function checkPush(cwd: string, input: string, host: Run = run, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number; stderr: string }> {
   const asked = await askProject(cwd, host)
   if (asked.is === 'value') return prePushHook(asked.value, input, host, env)
-  // git gave no answer, which the next try may well get: the push waits for that (T-287).
-  if (asked.is === 'unknown' && !asked.isMissing) return { code: 1, stderr: ct('push.held', { reason: await whyNoAnswer(asked, await configAbove(cwd)) }) }
+  // git gave no answer, which the next try may well get: the push waits for that (T-287). No git that works is none then either: waiting would stop every push.
+  if (asked.is === 'unknown' && !isNoGit(asked)) return { code: 1, stderr: ct('push.held', { reason: await whyNoAnswer(asked, await configAbove(cwd)) }) }
 
   // Nowhere to keep it for the board, but never in silence.
   return { code: 0, stderr: ct('push.noProject') }

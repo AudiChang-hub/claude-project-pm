@@ -8,6 +8,7 @@
  */
 import { stat } from 'node:fs/promises'
 
+import { askGit, isNoGit } from '../asked'
 import { boardData, projectsData } from '../boarddata'
 import type { Ctx, ToolResult } from '../context'
 import { projectOf } from '../context'
@@ -68,7 +69,12 @@ export function antigravityApp(more: { tools: () => Json[]; call: (ctx: Ctx, nam
     const path = typeof input.project === 'string' ? input.project.trim() : ''
     if (!path) return words(ct('antigravity.shownAny'))
     const asked = await projectOf(ctx, { project: path })
-    if (asked.is === 'unknown' && !asked.isMissing) return words(await gitNoAnswer(asked, path), true)
+    if (asked.is === 'unknown') {
+      // No git that works is told from a folder that is gone by what git says of itself.
+      const git = isNoGit(asked) ? await askGit(ctx.run) : asked
+      if (git.is === 'unknown') return words(await gitNoAnswer(git, path), true)
+      if (git.is === 'none') return words(ct('antigravity.noGit'))
+    }
     const ref = asked.is === 'value' ? asked.value : null
     const isKept = !!ref && (await allProjects(ctx.env)).kept.some(p => p.key === ref.key)
     if (!isKept) return words(ct('antigravity.shownNone', { path }))

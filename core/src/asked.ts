@@ -43,8 +43,9 @@ const isSilent = ({ said, code }: NoAnswer) => !said && code === null
 /**
  * Asks with `once` until there is an answer: for a few seconds while another program is seen to have the file (`isHeld`),
  * and three times more at most while none is, as one may have let go of it just now. So what is broken, or not allowed,
- * holds nothing up. Where nothing at all is said, which may take the whole time limit, it is asked once more, and with
- * `isOnce` not even that. `settled` is asked before each further try, and before this gives up: an answer is enough then.
+ * holds nothing up, nor does a program that is not there. Where nothing at all is said, which may take the whole time
+ * limit, it is asked once more, and with `isOnce` not even that. `settled` is asked before each further try, and before
+ * this gives up: an answer is enough then.
  */
 export async function untilAnswered<T>(once: () => Promise<Answer<T>>, { isHeld = async () => false, isOnce = false, settled = async () => null }: { isHeld?: () => Promise<boolean>; isOnce?: boolean; settled?: () => Promise<Answer<T> | null> } = {}): Promise<Answer<T>> {
   const started = Date.now()
@@ -56,7 +57,7 @@ export async function untilAnswered<T>(once: () => Promise<Answer<T>>, { isHeld 
     const held = await isHeld()
     if (!held) free++
     if (isSilent(answer)) silent++
-    const isOver = !!answer.isMissing || silent > (isOnce ? 0 : 1) || free > 3 || (!isSilent(answer) && Date.now() - started > HELD_MS)
+    const isOver = isNoGit(answer) || silent > (isOnce ? 0 : 1) || free > 3 || (!isSilent(answer) && Date.now() - started > HELD_MS)
     if (!isOver) await sleep(Math.min(250, 50 * (attempt + 1)))
     const enough = await settled()
     if (enough) return enough
@@ -116,7 +117,7 @@ export const surely = (run: Run): Run => async (argv, cwd, timeoutMs) => {
 
     return top && gitConfigFile(top)
   }
-  const once = () => ask(run, argv, cwd, why => why.code !== null && !why.isMissing && !UNREAD.test(why.said), timeoutMs)
+  const once = () => ask(run, argv, cwd, why => why.code !== null && !isNoGit(why) && !UNREAD.test(why.said), timeoutMs)
   const answer = await untilAnswered(once, { isHeld: async () => isGitHeld(await config()), isOnce: true })
   if (answer.is === 'unknown') throw new NoAnswerError(await whyNoAnswer(answer, await config()))
 
@@ -125,7 +126,7 @@ export const surely = (run: Run): Run => async (argv, cwd, timeoutMs) => {
 
 /** Why git gave no answer, where its settings file is not what was asked about: whole sentences, to put before what follows from it. */
 export async function whyNoAnswer(why: NoAnswer, config: string | null): Promise<string> {
-  if (why.isMissing) return ct('error.noGit')
+  if (isNoGit(why)) return ct('error.noGit')
   if (why.isHeld && why.said && config) return gitSays(why, config)
 
   return why.said ? ct('git.said', { reason: why.said.replace(/\s*\n\s*/g, ' ') }) : ct('git.silent')
@@ -133,7 +134,7 @@ export async function whyNoAnswer(why: NoAnswer, config: string | null): Promise
 
 /** Why git gave no answer about the repository whose settings file is `config`, and what to do about it. */
 export async function gitSays(why: NoAnswer, config: string | null): Promise<string> {
-  if (why.isMissing) return ct('error.noGit')
+  if (isNoGit(why)) return ct('error.noGit')
   if (config && isSilent(why)) return ct('init.gitNoAnswer', { file: config })
   if (!config || !why.said) return ct('init.gitRefused')
   const lock = `${config}.lock`

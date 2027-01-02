@@ -4,18 +4,26 @@
  * programs are started as before, and a folder that is in no project is said to be in none.
  */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
-import { checkPush, skipAt } from '../src/commands'
+import { antigravityApp } from '../src/antigravity/apps'
+import { surely } from '../src/asked'
+import { checkPush, doubleClick, skipAt } from '../src/commands'
 import type { Run } from '../src/host'
+import type { InstallEnv } from '../src/install'
+import { init, readLog } from '../src/install'
+import { McpSession } from '../src/mcp'
 import { ct } from '../src/messages'
 import { pushCheckGone, remoteTips } from '../src/prepush'
 import { projectRefOf } from '../src/project'
 import { changeProject, loadProject } from '../src/store'
 import { boardTool, ledgerTool, pmTool, reportTool } from '../src/tools'
+import { VERSION } from '../src/version'
 import type { World } from './helpers'
-import { LANGS, hostWith, quickClock, world } from './helpers'
+import { LANGS, fakeClaude, hostWith, quickClock, serverCommand, world } from './helpers'
 
 const DENIED = "fatal: unable to access '.git/config': Permission denied"
 /** How git fails: without a word (too slow, or not started), or in words that are about reading a file. */
@@ -186,6 +194,110 @@ for (const lang of LANGS) {
         assert.equal(skip.code, want.code, `${row}, skip: ${skip.said}`)
         if (want.said) assert.equal(skip.said, want.said, `${row}, skip`)
       }
+    })
+
+    describe('no git that works, in every command', () => {
+      const STAND_IN = 'xcode-select: note: No developer tools were found, requesting install.'
+      const noGitRun = (fail: [string, number | null, boolean?], starts: string[][] = []): Run => async (argv, cwd, ms, onFail) => {
+        if (argv[0] !== 'git') return fakeClaude(w.home, hostWith())(argv, cwd, ms, onFail)
+        starts.push(argv)
+        onFail?.(...fail)
+
+        return null
+      }
+      const KINDS: [string, [string, number | null, boolean?]][] = [
+        ['program missing', ['', null, true]],
+        ['Mac stand-in', [STAND_IN, 1]],
+        ['Mac stand-in, developer tools gone', ['xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)', 1]],
+      ]
+      const ie = (run: Run = fakeClaude(w.home, hostWith())): InstallEnv => ({ env: w.env, run, home: w.home, self: [join(w.root, 'project-pm.exe')], exe: null, now: Date.now() })
+      const setUp = async () => assert.deepEqual((await init(projectRefOf(w.repo), ie(), { yes: true, ci: false }, () => undefined)).failed, [])
+      /** What a double-click says, and whether it opened the board. */
+      const click = async (cwd: string, run: Run) => {
+        const said: string[] = []
+        let isOpen = false
+        const code = await doubleClick(cwd, ie(run), { write: text => said.push(text), enter: async () => true }, async () => ((isOpen = true), 0))
+
+        return { code, said, isOpen }
+      }
+      /** A folder for PATH with no git in it, or with one that only says that Mac's developer tools are not there. */
+      const pathWith = (isStandIn: boolean) => {
+        const bin = join(w.root, isStandIn ? 'stand-in' : 'empty')
+        mkdirSync(bin)
+        if (isStandIn && process.platform === 'win32') writeFileSync(join(bin, 'git.cmd'), `@echo ${STAND_IN} 1>&2\r\n@exit /b 1\r\n`)
+        else if (isStandIn) writeFileSync(join(bin, 'git'), `#!/bin/sh\necho '${STAND_IN}' >&2\nexit 1\n`, { mode: 0o755 })
+
+        return bin
+      }
+      const program = (cwd: string, path: string, ...words: string[]) =>
+        new Promise<{ code: number | null; out: string; err: string }>(done => {
+          const { command, args } = serverCommand(...words)
+          const env = Object.fromEntries(Object.entries(w.env).filter(([key]) => !/^path$/i.test(key)))
+          const child = spawn(command, args, { cwd, env: { ...env, HOME: w.home, USERPROFILE: w.home, PATH: path, PROJECT_PM_LANG: lang }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+          let [out, err] = ['', '']
+          child.stdout.on('data', (part: Buffer) => (out += String(part)))
+          child.stderr.on('data', (part: Buffer) => (err += String(part)))
+          child.on('close', code => done({ code, out: out.trim(), err: err.trim() }))
+        })
+
+      for (const isStandIn of [false, true])
+        test(`init, update and uninstall, run as the program: ${isStandIn ? 'Mac stand-in' : 'program missing'}`, { timeout: 120_000 }, async () => {
+          await setUp()
+          const before = JSON.stringify(await readLog(w.env))
+          const bin = pathWith(isStandIn)
+          const noGit = ct('error.noGit')
+          const notGit = JSON.stringify({ error: 'notGit' })
+          const failed = { state: 'failed', from: null, version: VERSION, lines: [noGit], notes: [] }
+          const ROWS: [string[], string, { code: number; out?: unknown; err?: string }][] = [
+            [['init'], w.repo, { code: 1, out: '', err: noGit }],
+            [['init'], w.home, { code: 1, out: '', err: noGit }],
+            // The line the desktop mod reads stays as it was; the words are beside it.
+            [['init', '--json'], w.repo, { code: 1, out: notGit, err: noGit }],
+            [['init', '--json'], w.home, { code: 1, out: notGit, err: noGit }],
+            [['update'], w.repo, { code: 1, out: JSON.stringify(failed), err: '' }],
+            [['update'], w.home, { code: 1, out: notGit, err: noGit }],
+            [['uninstall', '--yes'], w.repo, { code: 1, out: '', err: noGit }],
+            [['uninstall', '--yes', '--json'], w.repo, { code: 1, out: JSON.stringify({ undone: 0, notes: [noGit], failed: [noGit] }), err: '' }],
+            // In no project there is nothing of one to take out, and no need of git to say so.
+            [['uninstall', '--yes'], w.home, { code: 0, out: ct('uninstall.nothing'), err: '' }],
+          ]
+          for (const [words, cwd, want] of ROWS) {
+            const { code, out, err } = await program(cwd, bin, ...words)
+            assert.deepEqual({ code, out, err }, want, `${words.join(' ')} in ${cwd}`)
+          }
+          assert.equal(JSON.stringify(await readLog(w.env)), before)
+        })
+
+      for (const [kind, fail] of KINDS)
+        test(`a double-click, the check before a push, and the board in Antigravity: ${kind}`, async () => {
+          const starts: string[][] = []
+          const run = noGitRun(fail, starts)
+          const said = { code: 1, said: [ct('error.noGit'), ct('click.close')], isOpen: false }
+          for (const cwd of [w.repo, w.home]) {
+            assert.deepEqual(await click(cwd, run), said, cwd)
+            // A wait brings no git: the push is let through, said to be unchecked.
+            assert.deepEqual(await checkPush(cwd, input, run, w.env), { code: 0, stderr: ct('push.noProject') }, cwd)
+            const session = new McpSession({ cwd: w.home, env: { ...w.env, PROJECT_PM_LANG: lang }, run, app: 'antigravity' }, antigravityApp())
+            const shown = (await session.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'show_board', arguments: { project: cwd } } }))!.result as { content: { text: string }[] }
+            assert.equal(shown.content[0]!.text, ct('antigravity.noGit'), cwd)
+          }
+          // Each start of the stand-in puts up a window on a Mac: once for the project, once for git itself.
+          assert.ok(starts.length <= 2 * 3 * 2, `${starts.length} starts`)
+          // Set up: in a project that is what is wrong; outside one the board opens, as with git.
+          await setUp()
+          assert.deepEqual(await click(w.repo, run), said)
+          assert.deepEqual(await click(w.home, run), { code: 0, said: [ct('click.setUp'), ct('click.close')], isOpen: true })
+        })
+
+      test('a question git must answer is no "no" from a stand-in', async () => {
+        for (const [, fail] of KINDS) await assert.rejects(surely(noGitRun(fail))(['git', 'rev-list', 'HEAD'], w.repo), (err: Error) => err.message === ct('error.noGit'))
+      })
+
+      test('a folder that is gone is not called a computer without git', async () => {
+        const gone = join(w.root, 'gone')
+        assert.deepEqual((await click(gone, hostWith())).said, [ct('error.notGit', { path: gone }), ct('click.notGit'), ct('click.close')])
+        assert.deepEqual(await checkPush(gone, input, hostWith(), w.env), { code: 0, stderr: ct('push.noProject') })
+      })
     })
 
     test('where git answers, no more programs are started than before, and a folder in no project is in none', async () => {

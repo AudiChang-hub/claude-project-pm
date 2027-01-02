@@ -4,7 +4,7 @@ import { basename, dirname, join, posix, resolve, win32 } from 'node:path'
 
 import { keyFile, projectKey } from '../../hooks/sessions'
 import type { Answer } from './asked'
-import { ask, gitConfigFile, isGitHeld, repoAbove, untilAnswered } from './asked'
+import { ask, gitConfigFile, isGitHeld, isNoGit, repoAbove, untilAnswered } from './asked'
 import type { Run } from './host'
 import { run as hostRun } from './host'
 import { localRealpath, plainLocalPath } from './localpath'
@@ -39,7 +39,7 @@ export async function askGitFolder(run: Run, which: string[], cwd: string, { isH
   const once = async (): Promise<Answer> => {
     let asked: Answer = { is: 'none' }
     const path = await gitFolder(async (argv, folder) => {
-      asked = await ask(run, argv, folder, async why => !why.isMissing && !(await repoAbove(cwd)))
+      asked = await ask(run, argv, folder, async why => !isNoGit(why) && !(await repoAbove(cwd)))
 
       return asked.is === 'value' ? asked.value : null
     }, which, cwd)

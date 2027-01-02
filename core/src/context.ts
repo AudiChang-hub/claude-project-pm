@@ -59,6 +59,7 @@ export async function projectOf(ctx: Ctx, input: Record<string, unknown>): Promi
   }
   for (const folder of (await ctx.roots?.()) ?? []) {
     const asked = await askProject(folder, ctx.run)
+    // `isMissing` alone, which a folder that is gone gives too: the next root may be there. A git that started and is only a stand-in (isNoGit) is the same one in every folder.
     if (asked.is === 'value' || (asked.is === 'unknown' && !asked.isMissing)) return asked
   }
 
