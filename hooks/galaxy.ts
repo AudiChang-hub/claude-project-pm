@@ -152,8 +152,11 @@ export type CosmosSession = { ref: string; name: string; status: Status; isHando
 export type CosmosAgent = { ref: string; name: string; state: AgentState; said: string; time: string }
 /** An open work item: `uid` names it among every project shown, `owner` its owner's id (a session's, `agent:…`, or null), `ownerName` as people read it; `progress` how far along its steps it is (T-116), absent where the caller does not say. */
 export type CosmosItem = { uid: string; code: string; title: string; kind: OpenKind; owner: string | null; ownerName: string; said: string; progress?: Progress }
-/** `ratio`: the share of work items done (null with nothing to count); `done`: how many are closed. */
-export type CosmosInput = { sessions: CosmosSession[]; agents: CosmosAgent[]; items: CosmosItem[]; done: number; ratio: number | null }
+/**
+ * `ratio`: the share of work items done (null with nothing to count); `done`: how many are closed; `atWork`: how many
+ * pieces of work go on, where that is known (whodoes.ts), and whether the PM or GitHub is at work, or none of it is known yet.
+ */
+export type CosmosInput = { sessions: CosmosSession[]; agents: CosmosAgent[]; items: CosmosItem[]; done: number; ratio: number | null; atWork?: { count: number; isAwake: boolean; isUnsure: boolean } }
 
 /** What a body's card says: kind, title and code, owner, last report, next step and time; '' for nothing to say. */
 export type CosmosCard = { what: string; title: string; code: string; owner: string; said: string; next: string; time: string }

@@ -1,6 +1,6 @@
 // The board's first page (T-179): what needs the person, then each work item once, in one row. What an item's owner is
 // doing, its QA, its usage and its files are under its row, once the person opens it; what has not started, and the
-// chats and agents without a work item, are folded away with their count.
+// chats and agents without a work item that are not at work, are folded away with their count.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
@@ -13,9 +13,8 @@ import type { QaShown } from './qa'
 import type { Project } from './sessions'
 import { archive, claimOffered, getMine, openChat } from './actions'
 import { t } from './messages'
-import type { MessageKey } from './messages'
 import { say, unsay } from './notice'
-import { needRank } from './progress'
+import { needRank, stepWord } from './progress'
 import { damagedText } from './projectfile'
 import { lostCheckText } from './pushhook'
 import { compactedLine, contextLine } from './context'
@@ -28,7 +27,9 @@ import { HOLD_BELOW } from './power'
 import { isAutoUpdateAtWork } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import type { PaneInputs, PaneModel } from './boardmodel'
-import { cellsOf, clipCells } from './bandwords'
+import { cellsOf, clipCells, leadOf } from './bandwords'
+import { minutesText } from './whodoes'
+import type { Work } from './whodoes'
 import { STEP_LOOK } from './paneparts'
 import type { Parts } from './paneparts'
 
@@ -127,9 +128,11 @@ export async function readWorkFacts($: EngineInterface, now: number): Promise<Wo
 export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, model: PaneModel, facts: WorkFacts) {
   const { Box, Text, Button, Link, bar, line, heading, fold, columns, isTerminal } = parts
   const { self, words, all, files, wrong, lost, myAgents, liveFigures, gone, now } = inputs
-  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank } = model
+  const { statusOfOne, labelOf, caveatOfOne, isAll, shown, everyone, ledgers, active, items, agentOwner, sessionOwner, qaOfItem, whoIs, progressOfItem, byRank, hands } = model
   const { asking, working, detail } = facts
   const listedAgents = shownAgents(myAgents, now, false)
+  /** An agent's state in words: one that ran before Claude was closed may run no more, until that was looked at. */
+  const agentWord = (one: AgentRecord) => (hands.isUnsure && one.state === 'running' ? t('band.unsure') : agentStateText(one))
 
   // ── What a row says once it is open ──
 
@@ -226,7 +229,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
   const agentDetail = (one: AgentRecord) => (
     <Box key={`agent:${one.id}`} flexDirection="column" rowGap="xs">
       <Text key={`agentState:${one.id}`} size="footnote" wrap="wrap">
-        <Text color={STATUS[AGENT_STATUS[one.state]].color}>{agentStateText(one)}</Text>
+        <Text color={STATUS[AGENT_STATUS[one.state]].color}>{agentWord(one)}</Text>
         <Text dimColor>{[one.type, one.isolated ? t('pane.agentWorktree') : t('pane.agentReadOnly')].map(m => `　·　${m}`).join('')}</Text>
       </Text>
       {said(`agentSaid:${one.id}`, one.result ? clip(one.result, 160) : t('pane.agentWorking'))}
@@ -236,6 +239,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     </Box>
   )
 
+  const agentOf = (one: Work) => myAgents.find(agent => isSameId(`agent:${agent.id}`, one.ref))
   const toggleRow = (id: string) => update($, openRow, was => (was === id ? null : id))
   const opened = (key: string, children: unknown) => (
     <Box key={key} flexDirection="column" rowGap="xs" borderStyle="round" borderDimColor paddingX="sm" paddingY="xs">
@@ -257,13 +261,13 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const text = !item.owner
       ? t('pane.ownerNone')
       : agent
-        ? t('pane.ownerAgent', { name: agentName(agent).replace(/^\s*T-\d+\s*/i, ''), status: agentStateText(agent) })
+        ? t('pane.ownerAgent', { name: agentName(agent).replace(/^\s*T-\d+\s*/i, ''), status: agentWord(agent) })
         : owner
           ? t('pane.owner', { title: sessionName(owner, all[owner.id]), status: labelOf(owner, statusOfOne(owner)), elsewhere })
           : isGoneOpen(last)
             ? t('pane.ownerGoneOpen', { title: sessionName(last.session, last.track), status: goneStatusText(last, 'label') })
             : t('pane.ownerGone')
-    const time = agent ? agentTime(agent, now) : owner ? ago(owner.lastActivityAt, now) : last ? ago(last.session.lastActivityAt, now) : ''
+    const time = agent ? (hands.isUnsure && agent.state === 'running' ? '' : agentTime(agent, now)) : owner ? ago(owner.lastActivityAt, now) : last ? ago(last.session.lastActivityAt, now) : ''
 
     return { owner, agent, text, time, isKnown: !!owner || !!agent }
   }
@@ -272,7 +276,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const key = `${project.key}:${item.id}`
     const { percent, step } = progressOfItem(item, project)
     const look = STEP_LOOK[step]
-    const { owner, agent, text, time, isKnown } = ownerOf(item, project)
+    const { owner, agent, text, time: ownerTime, isKnown } = ownerOf(item, project)
+    // Those at work on it: the newest says since when, as the strip above the prompt does.
+    const works = hands.works.filter(one => one.uids.includes(key))
+    const time = works[0] ? minutesText(works[0].since, now) : ownerTime
     const qa = qaOfItem(item, project)
     const isOpen = facts.row === key
     const mark = isOpen ? '▾' : '▸'
@@ -280,7 +287,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     const title = clipCells(item.text, columns - 6)
     const isCut = title !== item.text || (!isTerminal && mayBeCut(item.text, columns - 6))
     // A limit says when it resets, as its session's status does.
-    const word = step === 'limit' && owner ? labelOf(owner, 'limit') : t(`work.step.${step}` as MessageKey)
+    const word = step === 'limit' && owner ? labelOf(owner, 'limit') : stepWord(step, 'work', itemCode(item.id))
 
     return (
       <Box key={`item:${key}`} flexDirection="column" rowGap="xs" paddingY="xs">
@@ -331,12 +338,27 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
             ),
             qa === 'fail' && item.qa?.note ? said(`qaNote:${item.id}`, clip(item.qa.note, 160)) : null,
             owner ? sessionDetail(owner, true) : agent ? agentDetail(agent) : null,
+            ...works.map(one => agentOf(one)).filter(one => one && one !== agent).map(one => agentDetail(one!)),
           ])}
       </Box>
     )
   }
 
   // ── The chats and agents without a work item ──
+
+  /** One at work without an item: what it is called, and since when. */
+  const workRow = (one: Work) => {
+    const agent = agentOf(one)
+    const chat = agent ? undefined : sessionOwner(one.ref)
+    const time = minutesText(one.since, now)
+    const word = one.kind === 'qa' ? stepWord('checking') : t('work.step.started')
+
+    return (
+      <Box key={`work:${one.ref}`} paddingY="xs">
+        {otherRow(one.ref, `at:${one.ref}`, one.name || t('band.unnamed'), word, STATUS.running.color, time, null, facts.row === one.ref && opened(`open:${one.ref}`, agent ? agentDetail(agent) : chat && sessionDetail(chat, false)))}
+      </Box>
+    )
+  }
 
   const otherRow = (id: string, key: string, name: string, state: string, color: string, time: string, button: unknown, below: unknown) => (
     <Box key={key} flexDirection="column" rowGap="xs">
@@ -347,7 +369,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
           </Button>
           <Text size="caption" wrap="truncate-end">
             <Text color={color}>{state}</Text>
-            <Text dimColor>{`${t('items.joiner')}${time}`}</Text>
+            {time && <Text dimColor>{`${t('items.joiner')}${time}`}</Text>}
           </Text>
         </Box>
         {button as never}
@@ -356,22 +378,19 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     </Box>
   )
 
-  /** A project's chats and agents that no open work item names, the ones at work first; and what of them should not go unseen. */
+  /** A project's chats and agents that no open work item names and that are not at work; and what of them should not go unseen. */
   const othersOf = (project: Project) => {
-    const isFree = (one: Session) => !ledgers.some(({ item }) => isSameId(item.owner, one.id))
+    const isFree = (one: Session) => !ledgers.some(({ item }) => isSameId(item.owner, one.id)) && !hands.works.some(w => w.ref === one.id)
     const live = active(project.sessions).filter(isFree)
     const ended = project.sessions.filter(one => isFree(one) && !live.includes(one)).sort(byRank)
-    const agents = self?.projectKey === project.key ? listedAgents.filter(one => !ledgers.some(({ item }) => isAgentId(item.owner) && isSameId(item.owner, `agent:${one.id}`))) : []
+    const agents = self?.projectKey === project.key ? listedAgents.filter(one => !hands.works.some(w => w.ref === `agent:${one.id}`) && !ledgers.some(({ item }) => isAgentId(item.owner) && isSameId(item.owner, `agent:${one.id}`))) : []
     const states = [...live.map(statusOfOne), ...agents.map(one => AGENT_STATUS[one.state])]
-    // This chat itself, the PM's own, always runs while it answers: that is no news.
-    const running = [...live.filter(one => one.id !== self?.id).map(statusOfOne), ...agents.map(one => AGENT_STATUS[one.state])].filter(s => s === 'running' || s === 'waiting').length
     const count = (...wanted: string[]) => states.filter(s => wanted.includes(s)).length
     const total = live.length + ended.length + agents.length
     const isAllEnded = live.length === 0 && agents.every(one => AGENT_STATUS[one.state] === 'done')
     const [waits, failed, caveats] = [count('asking'), count('failed', 'open', 'limit'), live.filter(one => !!caveatOfOne(one)).length]
     const notes: { text: string; color?: string }[] = [
       { text: total === 0 ? t('work.othersNone') : t(isAllEnded ? 'work.ended' : 'work.count', { n: total }) },
-      ...(running ? [{ text: t('work.running', { n: running }), color: 'success' }] : []),
       ...(waits ? [{ text: t('work.asking', { n: waits }), color: 'warning' }] : []),
       ...(failed ? [{ text: t('work.failed', { n: failed }), color: 'error' }] : []),
       ...(caveats ? [{ text: t('work.caveat', { n: caveats }), color: 'warning' }] : []),
@@ -403,6 +422,11 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       .sort((a, b) => a.rank - b.rank)
       .map(({ one }) => one)
     const waiting = own.filter(isWaiting)
+    const free = hands.works.filter(one => !one.uids.length && (agentOf(one) ? self?.projectKey === project.key : project.sessions.some(s => s.id === one.ref)))
+    const count = doing.length + free.length
+    // With nothing in the list, why: as the strip above the prompt has it, where it says more than that nobody is at work.
+    const lead = self?.projectKey === project.key ? leadOf(model.cosmosInput.items, asks, hands) : null
+    const why = lead && !lead.more && lead.text !== t('band.idle') ? lead.text : null
     const others = othersOf(project)
     const [waitingFold, othersFold] = [foldOf('waiting', project), foldOf('others', project)]
 
@@ -420,13 +444,13 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
             )}
           </Box>
         )}
-        {heading(`h:doing:${project.key}`, t('work.doing'), wrong[project.key]?.blocked ? '' : String(doing.length))}
-        {doing.length === 0 && (
+        {heading(`h:doing:${project.key}`, t('work.doing'), wrong[project.key]?.blocked ? '' : String(count))}
+        {(count === 0 || wrong[project.key]?.blocked) && (
           <Text key={`none:${project.key}`} size="footnote" dimColor wrap="wrap">
-            {t(wrong[project.key]?.blocked ? 'work.unread' : !isAll && items.length === 0 ? 'work.empty' : 'work.none')}
+            {(!wrong[project.key]?.blocked && why) || t(wrong[project.key]?.blocked ? 'work.unread' : !isAll && items.length === 0 ? 'work.empty' : 'work.none')}
           </Text>
         )}
-        {between(`doing:${project.key}`, doing.map(itemRow)) as never}
+        {between(`doing:${project.key}`, [...free.map(workRow), ...doing.map(itemRow)]) as never}
         <Box key={`folds:${project.key}`} flexDirection="column" rowGap="xs" marginTop="sm">
           {waiting.length > 0 && line(`waiting:line:${project.key}`)}
           {waiting.length > 0 && fold(waitingFold.key, t('work.waiting'), [{ text: String(waiting.length) }], waitingFold.isOpen, waitingFold.toggle)}
@@ -435,7 +459,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
           {fold(othersFold.key, t('work.others'), others.notes, othersFold.isOpen, othersFold.toggle)}
           {othersFold.isOpen &&
             others.agents.map(one =>
-              otherRow(`agent:${one.id}`, `otherAgent:${one.id}`, agentName(one), agentStateText(one), STATUS[AGENT_STATUS[one.state]].color, agentTime(one, now), null, facts.row === `agent:${one.id}` && opened(`open:agent:${one.id}`, agentDetail(one))),
+              otherRow(`agent:${one.id}`, `otherAgent:${one.id}`, agentName(one), agentWord(one), STATUS[AGENT_STATUS[one.state]].color, agentTime(one, now), null, facts.row === `agent:${one.id}` && opened(`open:agent:${one.id}`, agentDetail(one))),
             )}
           {othersFold.isOpen &&
             others.sessions.map(one =>

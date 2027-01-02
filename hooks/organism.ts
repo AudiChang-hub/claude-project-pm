@@ -287,18 +287,18 @@ const BEATS = [
   [4, 96, 0.625],
   [6, 120, 0.5],
 ] as const
-/** The vital signs, each from one rule: active (running, in the background, running agents), waiting on you, lesions (failed CI, failed agents, failed QA). */
+/** The vital signs, each from one rule: active (the pieces of work that go on, else what runs, in the background or not), waiting on you, lesions (failed CI, failed agents, failed QA). */
 export function vitalsOf(input: CosmosInput): Vitals {
   const forms = [...input.sessions.map(s => sessionForm(s.status, s.isHandoff)), ...input.agents.map(a => agentForm(a.state)).filter((f): f is FormId => !!f)]
-  const active = forms.filter(f => f === 'running' || f === 'mitosis' || f === 'background').length
+  const active = input.atWork?.count ?? forms.filter(f => f === 'running' || f === 'mitosis' || f === 'background').length
   const asking = forms.filter(f => f === 'distress').length
   const lesions = forms.filter(f => f === 'lesion').length + input.items.filter(i => i.kind === 'qaFailed').length
   const [, bpm, beat] = BEATS.filter(b => active >= b[0]).pop()!
 
-  return { active, nodes: forms.length, asking, lesions, bpm, beat, energy: Math.max(0, Math.min(1, input.ratio ?? 0)) }
+  return { active, nodes: Math.max(forms.length, active), asking, lesions, bpm, beat, energy: Math.max(0, Math.min(1, input.ratio ?? 0)) }
 }
 
-export type Mood = 'sick' | 'restless' | 'thriving' | 'sleepy' | 'awake'
+export type Mood = 'sick' | 'restless' | 'thriving' | 'sleepy' | 'awake' | 'unsure'
 /** Its mood, from the states now, in this order: sick (any lesion), restless (anything waiting on you), thriving (anything active), sleepy.
  * `isAwake`: somebody is at work whom these states do not show (the PM's turn, a test run on GitHub): awake, not sleepy.
  */
@@ -308,6 +308,13 @@ export function moodOf(v: Pick<Vitals, 'lesions' | 'asking' | 'active'>, isAwake
   if (v.active > 0) return ['thriving', v.active]
 
   return [isAwake ? 'awake' : 'sleepy', 0]
+}
+/** Its mood now: what its states do not show comes from who is at work. Resting for the battery it sleeps, whoever still finishes something. */
+export function moodNow(input: CosmosInput, isResting: boolean): [Mood, number] {
+  const is = isResting ? undefined : input.atWork
+  const [mood, n] = moodOf(vitalsOf(input), !!is?.isAwake)
+
+  return mood === 'sleepy' && is?.isUnsure ? ['unsure', 0] : [mood, n]
 }
 
 // ── Geometry ──
@@ -966,8 +973,6 @@ export type OrganismOptions = {
   evolve?: { from: number; age: number }
   /** Finished items' energy flowing back to the PM, `age` s in (PULSE_S). */
   pulse?: { codes: string[]; age: number }
-  /** Somebody is at work, or GitHub's tests are waited for (T-286, the PM's band knows): it does not look sleepy. */
-  isAwake?: boolean
   /** Its body (T-160): the computer's and the quota's figures, and whether it sleeps; null, or left out, for none. */
   condition?: Condition | null
   /**
@@ -1037,7 +1042,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const g = genomeOf(key)
   const v = vitalsOf(input)
   const tr = traitsOf(growth, g)
-  const [mood, moodN] = moodOf(v, o.isAwake)
+  const [mood, moodN] = moodNow(input, !!o.condition?.sleep)
   const isFever = v.lesions > 0
   const P = g.palette
   const PAD = 10

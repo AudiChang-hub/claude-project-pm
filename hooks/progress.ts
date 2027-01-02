@@ -15,12 +15,15 @@ import type { Status } from './sessions'
 /** What each step is worth. */
 export const STEP_PERCENT = { unassigned: 0, assigned: 10, started: 25, committed: 50, reported: 70, qa: 85, ci: 95, closed: 100 } as const
 
-/** Where an item stands, each a word (`progress.step.…`). */
+/** Where an item stands, each a word (`progress.step.…`). Who is at work (whodoes.ts withWorks) makes it `begun` (nobody now), `checking` or `redoing`. */
 export type ProgressStep =
   | 'unassigned'
   | 'assigned'
   | 'started'
   | 'committed'
+  | 'begun'
+  | 'checking'
+  | 'redoing'
   | 'waitingQa'
   | 'qaPassed'
   | 'qaSkipped'
@@ -37,9 +40,11 @@ export type Progress = { percent: number; step: ProgressStep }
 
 /** The steps that hold an item back: drawn broken, whatever their hue. */
 export const isHeldBack = (step: ProgressStep) => step === 'qaFailed' || step === 'ciFailed' || step === 'stopped' || step === 'limit'
-/** The steps at which someone is at work on an item now: what waits for its QA or for CI, was held back, or is only assigned is not. */
+/** The steps at which someone is at work on an item, where who is now is not known: what waits for its QA or for CI, was held back, or is only assigned is not. */
 export const isUnderWay = (step: ProgressStep) => step === 'started' || step === 'committed'
-export const stepWord = (step: ProgressStep) => t(`progress.step.${step}` as MessageKey)
+/** A step in words; what is checked or redone in those of the strip above the prompt, `code` the item's where it is not beside them. */
+export const stepWord = (step: ProgressStep, of: 'progress' | 'work' = 'progress', code = '') =>
+  step === 'checking' || step === 'redoing' ? t(`band.${step}`, { what: code }).trim() : t(`${of}.step.${step}` as MessageKey)
 
 /** The order a short list shows items in: what waits on the person, what failed, what stopped, what is due; the rest after. */
 const NEED: readonly ProgressStep[] = ['asking', 'qaFailed', 'ciFailed', 'limit', 'stopped', 'waitingQa', 'unassigned', 'waitingCi']
