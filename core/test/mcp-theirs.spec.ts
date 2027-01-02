@@ -434,8 +434,8 @@ describe('what is the person\'s stays, and no answer ends soon (T-291)', () => {
   // ── Which names are guidelines ──
 
   test('which file names are guidelines is one list for the core and the mod', () => {
-    const held = ['RULES', '開發規範.md', '軟體開發準則.md', '原則.txt', '規則.md', '守則', 'GUIDELINES.md', 'guidelines.json', 'dev-guideline.mdx', 'RULES.md', 'coding-standards.md', 'policies.rst', 'conventions.adoc', 'principles.markdown', 'rules.mdc', 'RULES.html', 'policy.htm', 'standards.rtf', 'rules.org', '開發規範.doc', '規則.docx', 'conventions.pdf']
-    const free = ['rules.json', 'eslint-rules.js', 'standard.ts', 'policy.py', 'coupon.js', 'README.md', 'notes.md', 'index.html', 'notes.docx', 'rules.css', 'ruler.md', 'overrules.md', 'conventional.ts', 'iam-policy.yaml', 'firestore.rules', '規則.ts']
+    const held = ['RULES', '開發規範.md', '軟體開發準則.md', '原則.txt', '規則.md', '守則', 'GUIDELINES.md', 'guidelines.json', 'dev-guideline.mdx', 'RULES.md', 'coding-standards.md', 'policies.rst', 'conventions.adoc', 'principles.markdown', 'rules.mdc', 'standards.rtf', 'rules.org', '開發規範.doc', '規則.docx', 'conventions.pdf']
+    const free = ['rules.json', 'eslint-rules.js', 'standard.ts', 'policy.py', 'coupon.js', 'README.md', 'notes.md', 'index.html', 'privacy-policy.html', 'house-rules.html', 'policy.htm', 'RULES.html', 'notes.docx', 'rules.css', 'ruler.md', 'overrules.md', 'conventional.ts', 'iam-policy.yaml', 'firestore.rules', '規則.ts']
     for (const folder of ['', 'docs/', 'C:\\work\\acme\\']) {
       for (const name of held) assert.ok(namesGuidelines(`${folder}${name}`) && looksLikeGuidelines(`${folder}${name}`), name)
       for (const name of free) assert.ok(!namesGuidelines(`${folder}${name}`) && !looksLikeGuidelines(`${folder}${name}`), name)

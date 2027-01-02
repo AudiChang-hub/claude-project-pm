@@ -4,6 +4,7 @@
  * programs are started as before, and a folder that is in no project is said to be in none.
  */
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 
 import { checkPush, skipAt } from '../src/commands'
@@ -134,20 +135,57 @@ for (const lang of LANGS) {
       assert.ok(out.stderr.includes(ct('push.gitFailed', { ref: 'refs/heads/main' })), out.stderr)
     })
 
-    test('where there is no git on this computer, the tools say that and how to get it, as skip does, not to turn it on for the project', async () => {
+    test('where there is no git on this computer, the tools say that and how to get it, not to turn it on for the project', async () => {
       const none: Run = async (argv, cwd, ms, onFail) => (argv[0] === 'git' ? (onFail?.('', null, true), null) : hostWith()(argv, cwd, ms, onFail))
-      const skip = await skipAt(w.repo, 'Docs only', none, w.env)
       for (const [name, tool, args] of [['ledger', ledgerTool, { action: 'add', text: 'Fix the Acme cart' }], ['report', reportTool, { status: 'done', summary: 'Done' }], ['pm', pmTool, { action: 'claim' }], ['board', boardTool, {}]] as const) {
         // In a folder that is in no project too: what is missing first is git.
         for (const [cwd, input] of [[w.repo, args], [w.repo, { ...args, project: w.repo }], [w.home, args]] as const) {
           const out = await tool({ ...w.ctx(), cwd, run: none }, input)
-          assert.deepEqual([out.isError, out.structured.error, out.text], [true, 'no_git', skip.said], name)
+          assert.deepEqual([out.isError, out.structured.error, out.text], [true, 'no_git', ct('error.noGitInTool')], name)
           assert.match(out.text, /git-scm\.com/)
         }
       }
       // Mac's own git without its tools starts, and only says that they are not there.
       const shim: Run = async (argv, cwd, ms, onFail) => (argv[0] === 'git' ? (onFail?.('xcode-select: note: No developer tools were found', 1), null) : hostWith()(argv, cwd, ms, onFail))
       assert.equal((await ledgerTool({ ...w.ctx(), cwd: w.home, run: shim }, { action: 'add', text: 'Fix the cart' })).structured.error, 'no_git')
+    })
+
+    test('each way git is not to be had, in every tool and in skip: what is said, and what to do there', async () => {
+      const every = (said: string, code: number | null, isMissing?: boolean): Run => async (argv, cwd, ms, onFail) => (argv[0] === 'git' ? (onFail?.(said, code, isMissing), null) : hostWith()(argv, cwd, ms, onFail))
+      const versionSilent: Run = async (argv, cwd, ms, onFail) => (argv.join(' ') === 'git --version' ? (onFail?.('', null), null) : hostWith()(argv, cwd, ms, onFail))
+      const gone = join(w.root, 'gone')
+      type Said = { error: string | undefined; text?: string; code: number; said?: string }
+      const noGit = (): Said => ({ error: 'no_git', text: ct('error.noGitInTool'), code: 1, said: ct('error.noGit') })
+      const notGit = (path: string): Said => ({ error: 'not_git', text: ct('error.notGit', { path }), code: 1, said: ct('error.notGit', { path }) })
+      const noAnswer = (path: string): Said => ({ error: 'git_no_answer', text: ct('error.gitNoAnswer', { reason: ct('git.silent'), path }), code: 1, said: ct('skip.noAnswer', { reason: ct('git.silent') }) })
+      const ROWS: [string, Run, () => string, Said][] = [
+        ['no git', every('', null, true), () => w.repo, noGit()],
+        ['no git, folder in no project', every('', null, true), () => w.home, noGit()],
+        ['no git, folder gone', every('', null, true), () => gone, noGit()],
+        ['Mac stub', every('xcode-select: note: No developer tools were found, requesting install.', 1), () => w.repo, noGit()],
+        ['Mac stub, developer tools gone', every('xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)', 1), () => w.home, noGit()],
+        ['folder gone', hostWith(), () => gone, notGit(gone)],
+        ['git --version silent', versionSilent, () => w.home, noAnswer(w.home)],
+        ['folder that is no git project', hostWith(), () => w.home, notGit(w.home)],
+        ['git there', hostWith(), () => w.repo, { error: undefined, code: 0 }],
+      ]
+      const TOOLS = [['ledger', ledgerTool, { action: 'add', text: 'Fix the Acme cart' }], ['report', reportTool, { status: 'done', summary: 'Done' }], ['pm', pmTool, { action: 'claim' }], ['board', boardTool, {}]] as const
+      for (const [row, run, folder, want] of ROWS) {
+        for (const [name, tool, args] of TOOLS) {
+          // The folder named in the call, and the one the server runs in.
+          for (const [cwd, input] of [[w.repo, { ...args, project: folder() }], [folder(), args]] as const) {
+            const out = await tool({ ...w.ctx(), cwd, run }, input)
+            const where = `${row}, ${name}: ${out.text}`
+            assert.equal(out.structured.error, want.error, where)
+            if (want.text) assert.deepEqual([out.isError, out.text], [true, want.text], where)
+            else assert.ok(!out.isError, where)
+            assert.doesNotMatch(out.text, /terminal window|終端機視窗|\{\w+\}/, where)
+          }
+        }
+        const skip = await skipAt(folder(), 'Docs only', run, w.env)
+        assert.equal(skip.code, want.code, `${row}, skip: ${skip.said}`)
+        if (want.said) assert.equal(skip.said, want.said, `${row}, skip`)
+      }
     })
 
     test('where git answers, no more programs are started than before, and a folder in no project is in none', async () => {

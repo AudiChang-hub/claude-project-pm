@@ -5,8 +5,8 @@ import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import type { Answer } from './asked'
-import { gitSays, whyNoAnswer } from './asked'
+import type { Answer, NoAnswer } from './asked'
+import { askGit, gitSays, isNoGit, whyNoAnswer } from './asked'
 import { COMMANDS, DOUBLE_CLICK } from './cli'
 import type { Run } from './host'
 import { run, systemProgram } from './host'
@@ -127,8 +127,13 @@ async function initAlone(ref: ProjectRef, ie: InstallEnv, options: { ci: boolean
 /** One JSON line, for a program that runs init or uninstall for the person (the desktop mod's one-click setup, T-51). */
 const sayJson = (value: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(value)}\n`)
 
-/** Why there is no project at `path`, in words: this computer has no git that works (T-168), or the folder is in no repository. */
-const whyNoProject = async (ask: Run, path: string) => ((await ask(['git', '--version'], path)) === null ? ct('error.noGit') : ct('error.notGit', { path }))
+/** Why there is no project at `path`, in words: this computer has no git that works (T-168), git gave no answer, or the folder is in no repository. */
+const whyNoProject = async (run: Run, path: string, asked?: Answer) => {
+  const git = asked ?? (await askGit(run))
+  if (git.is === 'unknown') return ct('error.gitNoAnswer', { reason: await whyNoAnswer(git, null), path })
+
+  return git.is === 'none' ? ct('error.noGit') : ct('error.notGit', { path })
+}
 
 /** Why git could not say which project this is, in words (T-278); null where it said, or said that there is none, or there is no git. */
 const whyUnknown = async (asked: Answer<ProjectRef>): Promise<string | null> => (asked.is === 'unknown' && !asked.isMissing ? gitSays(asked, await configAbove(process.cwd())) : null)
@@ -235,7 +240,8 @@ async function clickRun(cwd: string, ie: InstallEnv, console: ClickConsole, open
   if (!ref) {
     const why = await whyNoProject(ie.run, cwd)
     console.write(why)
-    if (why !== ct('error.noGit')) console.write(ct('click.notGit'))
+    // How to set up is said where git is there and has answered.
+    if (why === ct('error.notGit', { path: cwd })) console.write(ct('click.notGit'))
 
     return 1
   }
@@ -355,8 +361,13 @@ COMMANDS.check = async args => {
 /** What `skip` does with `reason` in `cwd`: the exit code, and what to tell the person. */
 export async function skipAt(cwd: string, reason: string, host: Run = run, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number; said: string }> {
   const asked = await askProject(cwd, host)
-  if (asked.is === 'unknown' && !asked.isMissing) return { code: 1, said: ct('skip.noAnswer', { reason: await whyNoAnswer(asked, await configAbove(cwd)) }) }
-  if (asked.is !== 'value') return { code: 1, said: await whyNoProject(host, cwd) }
+  const noAnswer = async (why: NoAnswer) => ({ code: 1, said: ct('skip.noAnswer', { reason: await whyNoAnswer(why, await configAbove(cwd)) }) })
+  if (asked.is === 'unknown' && !isNoGit(asked)) return noAnswer(asked)
+  if (asked.is !== 'value') {
+    const git = await askGit(host)
+
+    return git.is === 'unknown' ? noAnswer(git) : { code: 1, said: await whyNoProject(host, cwd, git) }
+  }
   try {
     const done = await skipPush(asked.value, reason, host, env)
 

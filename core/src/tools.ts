@@ -79,7 +79,7 @@ import type { Cosmos } from '../../types'
 import { coreThresholds } from './quota'
 import type { Ctx, ToolResult } from './context'
 import type { NoAnswer } from './asked'
-import { whyNoAnswer } from './asked'
+import { askGit, isNoGit, whyNoAnswer } from './asked'
 import { projectOf } from './context'
 import { ASKED_ONCE, REFRESH, boardFacts, checkCi, checkPush, commitsOf, lookRun, newLook, orLast, quietRun } from './facts'
 import { alertText, guidelinesAlerts } from './guard'
@@ -111,10 +111,14 @@ async function noProject(ctx: Ctx, input: Record<string, unknown>, asked: { is: 
   // A network folder was never asked about (projectOf): say why, not that it has no git.
   if (plainLocalPath(path, ctx.cwd) === null) return { text: ct('error.remotePath', { path }), structured: { error: 'remote_path', path }, isError: true }
 
-  if (asked.is === 'unknown' && !asked.isMissing) return { text: await gitNoAnswer(asked, path), structured: { error: 'git_no_answer', path }, isError: true }
+  // `asked` tells where there is no git only with what git itself says of that: a start that failed may be a folder that is gone.
+  const noAnswer = async (why: NoAnswer): Promise<ToolResult> => ({ text: await gitNoAnswer(why, path), structured: { error: 'git_no_answer', path }, isError: true })
+  if (asked.is === 'unknown' && !isNoGit(asked)) return noAnswer(asked)
 
-  // No git that works on this computer: there is nothing to turn on for the project yet. Asked where this runs, as the folder named may not be there.
-  if ((await ctx.run(['git', '--version'], ctx.cwd)) === null) return { text: ct('error.noGit'), structured: { error: 'no_git', path }, isError: true }
+  // No git that works on this computer: there is nothing to turn on for the project yet.
+  const git = await askGit(ctx.run)
+  if (git.is === 'unknown') return noAnswer(git)
+  if (git.is === 'none') return { text: ct('error.noGitInTool'), structured: { error: 'no_git', path }, isError: true }
 
   return { text: ct('error.notGit', { path }), structured: { error: 'not_git', path }, isError: true }
 }

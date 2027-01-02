@@ -11,8 +11,8 @@ const RULES = /principle|convention|standard|(?:^|[^a-z])rules?(?![a-z])|polic(?
 
 const TEXT = /\.(?:mdx?|markdown|txt|rst|adoc)$/i
 
-/** Any other document, or a name with no extension (RULES). Not by its folder: a web page in C:/standard-shop is no guidelines. */
-const OTHER_DOCUMENT = /\.(?:mdc|org|rtf|html?|docx?|pdf)$|^[^.]+$/i
+/** Any other document, or a name with no extension (RULES). Not a web page: privacy-policy.html and house-rules.html are pages people edit every day. */
+const OTHER_DOCUMENT = /\.(?:mdc|org|rtf|docx?|pdf)$|^[^.]+$/i
 
 const lastOf = (path: string) => path.trim().split(/[\\/]/).at(-1) ?? ''
 

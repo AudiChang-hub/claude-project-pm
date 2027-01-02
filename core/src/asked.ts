@@ -4,6 +4,7 @@
  * long, did not start, or could not read a file another program has, never told that nothing is set.
  */
 import { lstat, rename } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Run } from './host'
@@ -24,6 +25,15 @@ export async function ask(run: Run, argv: string[], cwd: string, isNone: (why: N
 
   return told[0] && !(await isNone(told[0])) ? told[0] : { is: 'none' }
 }
+
+/** Mac's own git without its developer tools starts, and only says that they are not there. */
+const MAC_STAND_IN = /^xcode-select: .*no developer tools|^xcrun: error: invalid active developer path/im
+
+/** Whether a failure says that this computer has no git that works. `isMissing` alone says so only of a start in a folder that is there: one in a folder that is gone fails the same way. */
+export const isNoGit = ({ said, isMissing }: NoAnswer) => !!isMissing || MAC_STAND_IN.test(said)
+
+/** git's version; none where there is certainly no git that works; or no answer. Asked in the person's own folder, as the one a call is about may be gone. */
+export const askGit = (run: Run) => ask(run, ['git', '--version'], homedir(), isNoGit)
 
 /** How long a file of git's is waited for while another program is seen to have it. */
 const HELD_MS = 3_000
