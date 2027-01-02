@@ -11,7 +11,6 @@ import type { AgentRecord, Me, ProjectFile, Track } from '../types'
 import { agentName, isAskingPerson, markedAgents, questionOfAgent } from './agents'
 import { changeMine, getMine, noteAnswered, reason } from './actions'
 import { cellsOf } from './bandwords'
-import { answerWords, heardPerson, personsWord } from './lean'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import type { Parts } from './paneparts'
@@ -136,16 +135,11 @@ export async function pressOption($: EngineInterface, drawn: Open, label: string
       return
     }
     await set({ label, isFailed: false })
-    // The person's newest word on a model (lean.ts): before it is sent, the turn it enters may start agents at once.
-    const said = personsWord()
-    heardPerson(answerWords(now.question.text, label))
     try {
       const entered = await $.prompt.submit({ text })
       if (entered.drop !== undefined) throw new Error(entered.drop)
     } catch (err) {
       $.ui.log(`project-pm: ${reason(err)}`)
-      heardPerson(said)
-
       return void (await set({ label, isFailed: true }))
     }
     // It got there: a failure to write that down never brings the options back in this process.
@@ -153,11 +147,6 @@ export async function pressOption($: EngineInterface, drawn: Open, label: string
   } finally {
     pressing.delete(drawn.drawn)
   }
-}
-
-/** The person's own message with each card's words in it cut to what they chose and its question: what follows is the asker's. */
-export function ownOf(text: string, answers: readonly { open: Open; label: string }[]): string {
-  return answers.reduce((now, { open, label }) => now.replace(pressText(open, label), () => answerWords(open.question.text, label)), text.replace(/\r\n/g, '\n'))
 }
 
 /** Whether a choice may mean something that cannot be taken back: nobody said so of a question in plain words, so those tell. */

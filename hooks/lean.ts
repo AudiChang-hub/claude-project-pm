@@ -3,7 +3,8 @@
 // a shell and the file tools alone: `worker` for the PM's ordinary agent, `qa` for the QA agent that only reads. The PM
 // goes on naming the ordinary types. The change is made as the agent starts (`agent.spawn`), after the engine has held
 // the call to the person's rules for the type it names, and never by what the task says: by the call's fields alone.
-// The model an agent runs on is held to its bounds at the same place (T-182).
+// The model an agent runs on is held to its bounds at the same place (T-182): the main chat's level and the person's
+// setting, never what any text says.
 
 import type { EngineInterface } from 'claude-code'
 import type { AgentRecord, LedgerItem } from '../types'
@@ -107,24 +108,13 @@ export function callEnded(id: string, result?: unknown): { ran: { subagent_type?
     lean ? t(lean === 'qa' ? 'lean.sentQa' : 'lean.sent') : '',
     model && asked && asked !== model ? t('lean.model', { model, asked }) : '',
     // A main chat of no known level has no name to give: the reason says that its model runs.
-    held === 'bounds' ? (model && asked !== model ? t('lean.bounds') : '') : held ? t(`lean.${held}`, { asked: asked! }) : '',
+    // A level the account lacks may still be the main chat's own, which the agent then runs on: nothing is lacking there.
+    held === 'bounds' ? (model && asked !== model ? t('lean.bounds') : '') : held && !(held === 'missing' && asked === model) ? t(`lean.${held}`, { asked: asked! }) : '',
     model && writer && isBelow(model, writer) ? t('lean.qaBelow', { model, writer }) : '',
   ].filter(Boolean)
 
   return { ran: type ? { subagent_type: type } : {}, line: lines.length ? lines.join('\n') : null }
 }
-
-// ── The person's word on a model (T-182) ──
-// Their last own message, kept apart from the one the guidelines' lock goes by (guidelines.ts promptAfter), which ends
-// with every notice and command: this one ends only with their next words, or their next answer to a question.
-
-let word = ''
-export const personsWord = () => word
-export const heardPerson = (words: string) => void (word = words)
-
-const isNamedIn = (words: string, level: string) => new RegExp(`(?<![a-z])${level}(?![a-z])`, 'i').test(words)
-/** What an answer of theirs says: what they chose, and with it the question where that names no level by itself. */
-export const answerWords = (question: string, answer: string): string => (LEVELS.some(level => isNamedIn(answer, level)) ? answer : `${question}\n${answer}`)
 
 // ── The model (T-182): the PM names a level in its call, and what it may not choose by itself is held here ──
 
@@ -181,14 +171,14 @@ export function writerLevel(description: string, ledger: LedgerItem[], agents: A
 
 /**
  * The level an agent is to start on, or null for the engine's choice: the main chat's (`main`), or the one the person set
- * for every agent (`set`), which is then the highest the PM may name. One the person named in words (`isNamed`) stands.
+ * for every agent (`set`), which is then the highest the PM may name.
  * QA is never below the work it checks, as far as the main chat's own level reaches; work of an unknown model counts as
  * the main chat's. Where the main chat's level is not known (`main` null) the person's setting is the only bound; with
  * neither, the PM may name the lowest level alone.
  */
-export function levelFor({ asked, main, set, isNamed, isQa, writer }: { asked: Level | null; main: Level | null; set: Level | null; isNamed: boolean; isQa: boolean; writer: Level | null }): Level | null {
+export function levelFor({ asked, main, set, isQa, writer }: { asked: Level | null; main: Level | null; set: Level | null; isQa: boolean; writer: Level | null }): Level | null {
   const top = set ?? main
-  const kept = asked && !missing.has(asked) && (isNamed || (top ? isBelow(asked, top) : asked === LEVELS[0])) ? asked : null
+  const kept = asked && !missing.has(asked) && (top ? isBelow(asked, top) : asked === LEVELS[0]) ? asked : null
   if (!isQa || !top) return kept
   const bound = main ?? top
   const least = !writer ? top : isBelow(writer, bound) && !missing.has(writer) ? writer : bound
@@ -199,9 +189,9 @@ export function levelFor({ asked, main, set, isNamed, isQa, writer }: { asked: L
 
 /**
  * What `agent.spawn` is to change of the model of an agent of the PM's own call: nothing, or `model`, undefined for the
- * main chat's. `words` is what the person wrote last; `writer` is asked for QA alone.
+ * main chat's. `writer` is asked for QA alone.
  */
-export async function modelChange($: EngineInterface, e: Spawn & { model?: string; parentModel: string }, words: string, writer: () => Promise<Level | null>): Promise<{ model?: string }> {
+export async function modelChange($: EngineInterface, e: Spawn & { model?: string; parentModel: string }, writer: () => Promise<Level | null>): Promise<{ model?: string }> {
   const call = calls.get(e.tool_use_id)
   const main = levelOf(e.parentModel)
   const asked = levelOf(e.model)
@@ -218,8 +208,7 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   // A model asked for whose level is not known here: nothing to go by.
   if (e.model && !asked) return {}
   const wrote = isQa ? await writer().catch(err => (void $.ui.log(`project-pm: the model of the work: ${String(err)}`), null)) : null
-  const isNamed = !!asked && isNamedIn(words, asked)
-  const level = levelFor({ asked, main, set, isNamed, isQa, writer: wrote })
+  const level = levelFor({ asked, main, set, isQa, writer: wrote })
   if (asked && asked !== level) Object.assign(call, { asked, held: missing.has(asked) ? 'missing' : main || set ? 'bounds' : 'unknown' })
   if (wrote) call.writer = wrote
   if (level && level === asked) return {}

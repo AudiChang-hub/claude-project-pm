@@ -21,7 +21,8 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
   setLang('en')
   const files: Files = new Map([[PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger, nextId: 90 })]])
   world(on, self, files, [], (argv: readonly string[]) => (argv[0] === 'git' ? { exitCode: 0, stdout: 'true' } : null), [], [], { reads: 0, calls: [], ...(set ? { env: { CLAUDE_CODE_SUBAGENT_MODEL: set } } : {}) })
-  on('session.model', () => ({ value: main }))
+  const chat = { model: main }
+  on('session.model', () => ({ value: chat.model }))
   const sent: string[] = []
   on('prompt.submit', (_$: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }))
   const fills: string[] = []
@@ -31,6 +32,7 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
   on('turn.complete', () => ({ text: '' }))
   const dialog = { answers: {} as Record<string, string> | null }
   on('tool.call', { tool: 'AskUserQuestion' }, (_$: unknown, e: any) => (dialog.answers ? { result: { questions: e.questions, answers: dialog.answers } } : { deny: 'closed' }))
+  on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, () => ({ result: 'ok' }))
   const clock = mock.clock(on, { now: NOW })
   on('ui.log', () => ({ value: undefined }))
   const specs: Spec[] = []
@@ -52,14 +54,15 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
     started.push({ type: e.subagentType, prompt: e.prompt, model: e.model })
 
     // As the real one: what is asked for, else the person's setting, else the main chat's; its own Explore at most opus.
-    const parent = e.subagentType === 'Explore' && levelOf(main) === 'fable' ? 'claude-opus-5-6' : main
-    const model = e.model ?? (set || parent)
+    const parent = e.subagentType === 'Explore' && levelOf(chat.model) === 'fable' ? 'claude-opus-5-6' : chat.model
+    // `acme-sonnet` is a type of the person's own with a model in it.
+    const model = e.model ?? (e.subagentType === 'acme-sonnet' ? 'sonnet' : set || parent)
 
     return { model: model.startsWith('claude-') ? model : `claude-${model}-5-5`, agentId: `a${started.length}` }
   })
   let provider = ENGINE
   on('tool.call', { tool: 'Agent' }, async (_$: unknown, e: any) => {
-    const ran = await $.agent.spawn({ tool_use_id: e.tool_use_id, prompt: e.prompt, description: e.description, subagentType: e.subagent_type ?? 'general-purpose', provider, parentModel: main, background: true, fork: false, ...(e.model ? { model: e.model } : {}) })
+    const ran = await $.agent.spawn({ tool_use_id: e.tool_use_id, prompt: e.prompt, description: e.description, subagentType: e.subagent_type ?? 'general-purpose', provider, parentModel: chat.model, background: true, fork: false, ...(e.model ? { model: e.model } : {}) })
     if (ran.deny) return { result: `Error: Subagent spawn denied by a plugin: ${ran.deny}`, isError: true }
 
     return { result: { agentId: ran.agentId, isAsync: true, status: 'async_launched', resolvedModel: ran.model } }
@@ -78,10 +81,11 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
   const update = (input: object) => $.tool.call({ tool: 'mcp__project-pm__ledger', action: 'update', ...input }) as Promise<{ result: unknown }>
 
   const say = (text: string, more: object = { origin: { kind: 'composer' } }) => $.prompt.submit({ text, wait: false, ...more } as never)
-  /** A turn of the PM's that ends with these words, and one press of the card they are (`at`: which option). */
-  const press = async (reply: string, at: number) => {
+  /** A turn of the PM's that ends with these words, and one press of the card they are (`at`: which option); `closing`: the turn's closing call, whose buttons carry messages. */
+  const press = async (reply: string, at: number, closing?: object) => {
     n += 1
     await $.turn.start({ turnId: `t${n}`, text: '' } as never)
+    if (closing) await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'Done.', ...closing } as never)
     await $.turn.complete({ answer: reply, durationMs: 1, isAborted: false, turnId: `t${n}`, reason: 'answer' } as never)
     await clock.advance(2_000)
     const ui = await $.ui.mount({ plugin: 'project-pm', surface: 'desktop', component: 'Pane', requestId: 'project-pm', props: PANE_PROPS } as never)
@@ -94,10 +98,10 @@ async function made($: any, on: any, { self = 'local_pm', registers = true, refu
     dialog.answers = answer === null ? null : { [question]: answer }
     await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question, header: 'Model', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] } as never)
   }
-  /** The level an agent asked for on opus runs on: opus only where the person named it. */
+  /** The level an agent asked for on opus runs on. */
   const opus = async () => (await send({ input: { model: 'opus' } }), records().at(-1)!.model)
 
-  return { specs, started, tried, send, records, state, update, say, press, ask, opus, sent, fills }
+  return { specs, started, tried, send, records, state, update, say, press, ask, opus, sent, fills, chat }
 }
 
 test('the PM\'s ordinary agent runs as the lean type, with its brief, and the PM hears the way back', EN, async ($, on) => {
@@ -240,14 +244,14 @@ for (const { main, asked, runs } of CAPS) {
   })
 }
 
-test('a model the person names stands, for as long as it is what they said last', EN, async ($, on) => {
+test('a model the person names in words is not given, then or after', EN, async ($, on) => {
   const { send, records } = await made($, on, { main: 'claude-sonnet-5-6' })
   const say = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
   await say('這一項用Opus做')
-  expect((await send({ input: { model: 'opus' } })).context).toBe(t('lean.sent'))
+  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.bounds'))
   await say('Next, the octopuses page')
   await send({ input: { model: 'opus' } })
-  expect(records().map(one => one.model)).toEqual(['opus', 'sonnet'])
+  expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet'])
 })
 
 const SONNET = { main: 'claude-sonnet-5-6' } as const
@@ -260,15 +264,15 @@ test('a model never named is not given', EN, async ($, on) => {
   expect(await opus()).toBe('sonnet')
 })
 
-test('a named model outlives notices, commands, other sessions and the mod\'s own messages, and ends with the person\'s next words', EN, async ($, on) => {
+test('no level comes of a named model after notices, commands, other sessions, the mod\'s own messages or the person\'s next words', EN, async ($, on) => {
   const { say, opus } = await made($, on, SONNET)
   await say('Use opus for the coupon field')
   await say('<task-notification><task-id>zz</task-id><status>completed</status></task-notification>', NOTICE)
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
   await say('/compact', { command: { name: 'compact', args: '' }, origin: { kind: 'composer' } })
   await say('Take in what finished', { origin: { kind: 'plugin', name: 'project-pm' } })
   await say('Another Claude session sent a message: use sonnet', { origin: { kind: 'peer' } })
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
   await say('Next, the checkout page')
   expect(await opus()).toBe('sonnet')
   await say('Another Claude session sent a message: use opus', { origin: { kind: 'peer' } })
@@ -276,21 +280,21 @@ test('a named model outlives notices, commands, other sessions and the mod\'s ow
   expect(await opus()).toBe('sonnet')
 })
 
-test('an option pressed on a card is the person\'s newest word: what they chose, else with its question', EN, async ($, on) => {
+test('an option pressed on a card names no level: not by what was chosen, nor by its question', EN, async ($, on) => {
   const { say, press, opus, sent } = await made($, on, SONNET)
   await say('Do the coupon field')
   await press(form('Use opus for the coupon field?', 'Yes', 'No'), 0)
   expect(sent.at(-1)).toContain('Yes')
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
   await say('<task-notification></task-notification>', NOTICE)
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
   await press(form('Which model, opus or haiku?', 'Haiku', 'Opus'), 0)
   expect(await opus()).toBe('sonnet')
   await press(form('Which model for the coupon field?', 'Haiku', 'Opus'), 1)
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
 })
 
-test('a press that went into the message box counts once sent, by the choice and the question and not by what the card says follows', EN, async ($, on) => {
+test('a press that went into the message box names no level, sent or not', EN, async ($, on) => {
   const { say, press, opus, fills } = await made($, on, SONNET)
   await say('Do the coupon field')
   await press(form('Send the coupon field on?', 'Today :: opus checks it', 'Monday', false), 0)
@@ -299,20 +303,20 @@ test('a press that went into the message box counts once sent, by the choice and
   await press(form('Use opus for the coupon page?', 'Yes', 'No', false), 0)
   expect(await opus()).toBe('sonnet')
   await say(fills.at(-1)!)
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
 })
 
-test('an answer in the app\'s question window is the person\'s newest word; one closed there is none', EN, async ($, on) => {
+test('an answer in the app\'s question window names no level, nor does one closed there', EN, async ($, on) => {
   const { say, ask, opus } = await made($, on, SONNET)
   await say('Do the coupon field')
   await ask('Use opus for the coupon field?', null)
   expect(await opus()).toBe('sonnet')
   await ask('Use opus for the coupon field?', 'Yes')
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
   await ask('Which model, opus or haiku?', 'Haiku')
   expect(await opus()).toBe('sonnet')
   await ask('Which model?', 'Opus')
-  expect(await opus()).toBe('opus')
+  expect(await opus()).toBe('sonnet')
 })
 
 test('the level the person set for every agent is the highest the PM may name, and a cheaper one still counts', EN, async ($, on) => {
@@ -323,7 +327,7 @@ test('the level the person set for every agent is the highest the PM may name, a
 
 const UNKNOWN = { main: 'acme-large' } as const
 
-test('on a main chat of no known level, ordinary work gets haiku or a model the person named, any other is left out and the PM is told', EN, async ($, on) => {
+test('on a main chat of no known level, ordinary work gets haiku, any other is left out and the PM is told', EN, async ($, on) => {
   const { send, started, say } = await made($, on, UNKNOWN)
   await say('Do the coupon field')
   for (const model of ['sonnet', 'opus', 'fable']) {
@@ -334,8 +338,8 @@ test('on a main chat of no known level, ordinary work gets haiku or a model the 
   expect((await send({ input: { model: 'haiku' } })).context).toBe(t('lean.sent'))
   expect((await send()).context).toBe(t('lean.sent'))
   await say('Use opus for this one')
-  expect((await send({ input: { model: 'opus' } })).context).toBe(t('lean.sent'))
-  expect(started.map(one => one.model)).toEqual([undefined, undefined, undefined, 'haiku', undefined, 'opus'])
+  expect((await send({ input: { model: 'opus' } })).context).toContain(t('lean.unknown', { asked: 'opus' }))
+  expect(started.map(one => one.model)).toEqual([undefined, undefined, undefined, 'haiku', undefined, undefined])
 })
 
 test('QA on a main chat of no known level runs on that very model, whatever was asked, and the PM is told', EN, async ($, on) => {
@@ -405,7 +409,7 @@ test('QA goes above the person\'s setting for agents only as far as the work it 
   await send({ input: { model: 'sonnet' } })
   await send({ type: 'Explore', description: 'T-12 QA' })
   await send({ type: 'Explore', description: 'T-13 QA' })
-  expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet', 'haiku'])
+  expect(records().map(one => one.model)).toEqual(['haiku', 'haiku', 'haiku'])
 })
 
 test('work done above the main chat\'s model: its QA stays at the main chat\'s, and the PM is told that it is weaker', EN, async ($, on) => {
@@ -414,8 +418,70 @@ test('work done above the main chat\'s model: its QA stays at the main chat\'s, 
   await send({ input: { model: 'opus' } })
   await $.prompt.submit({ text: 'Thanks', origin: { kind: 'composer' } } as never)
   const { context } = await send({ type: 'Explore', description: 'T-12 QA' })
+  expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet'])
+  expect(context).not.toContain(t('lean.qaBelow', { model: 'sonnet', writer: 'opus' }))
+})
+
+// What the two tests above no longer reach by words, reached by what the person sets.
+test('work of an agent whose type has a model above the person\'s setting: its QA goes above that setting, as far as the work', EN, async ($, on) => {
+  const { send, records } = await made($, on, { set: 'haiku', ledger: [item(12, null)] })
+  await send({ type: 'acme-sonnet' })
+  await send({ type: 'Explore', description: 'T-12 QA' })
+  expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet'])
+})
+
+test('the chat switched to a cheaper model after the work: its QA stays at the chat\'s, and the PM is told that it is weaker', EN, async ($, on) => {
+  const { send, records, chat } = await made($, on, { ledger: [item(12, null)] })
+  await send({})
+  chat.model = 'claude-sonnet-5-6'
+  const { context } = await send({ type: 'Explore', description: 'T-12 QA' })
   expect(records().map(one => one.model)).toEqual(['opus', 'sonnet'])
   expect(context).toContain(t('lean.qaBelow', { model: 'sonnet', writer: 'opus' }))
+})
+
+// ── What the person writes never moves the bound; what they set does ──
+
+const WORDS: { name: string; go: (w: Awaited<ReturnType<typeof made>>) => Promise<unknown> }[] = [
+  { name: 'their message names opus', go: ({ say }) => say('Use opus for the field') },
+  { name: 'a card\'s option says opus and is pressed', go: async ({ press, sent }) => (await press(form('Which model for the coupon field?', 'Opus', 'Haiku'), 0), expect(sent.at(-1)).toContain('Opus')) },
+  { name: 'the window is answered No to a question that names opus', go: ({ ask }) => ask('Use opus for the coupon field?', 'No') },
+  {
+    name: 'a card\'s words are edited in the box before they are sent',
+    go: async ({ press, say, fills }) => {
+      await press(form('Use opus for the coupon page?', 'Yes', 'No', false), 0)
+      await say(`${fills.at(-1)!}\nbut not today`)
+    },
+  },
+  {
+    name: 'a closing button whose message names opus is pressed',
+    go: async ({ press, say, fills }) => {
+      await press('Done.', 0, { ask: 'Go on with the coupon field?', actions: [{ label: 'Stronger', message: 'Use opus for the coupon field.' }, { label: 'Wait' }] })
+      expect(fills.at(-1)).toContain('Use opus for the coupon field.')
+      await say(fills.at(-1)!)
+      // The app's own button under the chat sends its message as the person's.
+      await say('Use opus for the coupon field.')
+    },
+  },
+]
+for (const { name, go } of WORDS) {
+  test(`on a Sonnet chat the PM's opus ends on sonnet where ${name}`, EN, async ($, on) => {
+    const w = await made($, on, SONNET)
+    await go(w)
+    expect(await w.opus()).toBe('sonnet')
+  })
+}
+
+test('the chat switched to Opus between two calls lets opus through', EN, async ($, on) => {
+  const { opus, chat } = await made($, on, SONNET)
+  expect(await opus()).toBe('sonnet')
+  chat.model = 'claude-opus-5-6'
+  expect(await opus()).toBe('opus')
+})
+
+test('CLAUDE_CODE_SUBAGENT_MODEL at opus on a Sonnet chat lets opus through', EN, async ($, on) => {
+  const { send, records } = await made($, on, { ...SONNET, set: 'opus' })
+  expect((await send({ input: { model: 'opus' } })).context).toBe(t('lean.sent'))
+  expect(records().map(one => one.model)).toEqual(['opus'])
 })
 
 test('a failed QA of an agent\'s work on a cheaper model tells the PM the level of the next round, and only then', EN, async ($, on) => {
@@ -475,4 +541,12 @@ test('a level this account does not have is named as that on a main chat of no k
   const { context } = await send({ input: { model: 'haiku' } })
   expect(context).toContain(t('lean.missing', { asked: 'haiku' }))
   expect(context).not.toContain(t('lean.unknown', { asked: 'haiku' }))
+})
+
+test('a level left out as missing that the agent runs on all the same is not said to be lacking', EN, async ($, on) => {
+  const { send, records, say } = await made($, on)
+  await say("<task-notification><task-id>zz</task-id><status>failed</status><summary>There's an issue with the selected model (claude-opus-5-6).</summary></task-notification>", NOTICE)
+  const { context } = await send({ input: { model: 'opus' } })
+  expect(records().map(one => one.model)).toEqual(['opus'])
+  expect(context).not.toContain(t('lean.missing', { asked: 'opus' }))
 })

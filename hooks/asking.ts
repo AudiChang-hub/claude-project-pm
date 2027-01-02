@@ -330,19 +330,6 @@ export function askedInWindow(questions: unknown, waited: Asked | null, at: numb
   return asks.length ? { text: asks.join('\n'), options: [], at, isInWindow: true, waited: waited?.isInWindow ? (waited.waited ?? null) : waited } : null
 }
 
-/** The words of each answer of theirs in that window, with its question. */
-export function saidIn(questions: unknown, result: unknown): { question: string; answer: string }[] {
-  const said = result as { answers?: unknown; response?: unknown } | null | undefined
-  const answers = Object.entries(said?.answers && typeof said.answers === 'object' ? said.answers : {})
-
-  return answeredIn(questions, result).map(({ text }) => {
-    // One that is under no question of the window is taken with each.
-    const own = answers.filter(([key]) => plainLine(key) === text)
-
-    return { question: text, answer: [...(own.length ? own : answers).map(([, one]) => one), said?.response].filter(one => typeof one === 'string').join('\n') }
-  })
-}
-
 /** What the person answered in that window; none where they closed it, or it closed by itself. */
 export function answeredIn(questions: unknown, result: unknown): Window[] {
   const all = windowOf(questions)
