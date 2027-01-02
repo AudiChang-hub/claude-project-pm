@@ -82,6 +82,8 @@ import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispa
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { renderBand } from './band'
 import { renderPane } from './view'
+import { agentEnded, heldCall, spentMinutes, stepAnswered, stepBegan } from './waits'
+import type { HeldInput } from './waits'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -429,6 +431,19 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
+  // An agent of the PM that waits (waits.ts, T-304): when each of its requests went out, and what its cache is.
+  on('turn.step', async function* ($, e, next) {
+    const id = e.agentId
+    if (id === undefined) return yield* next(e)
+    stepBegan(id, await $.clock.now())
+    const result = yield* next(e)
+    stepAnswered(id, result.usage)
+
+    return result
+  }).catch(async function* ($, e, next) {
+    return yield* next(e)
+  })
+
   // The PM's Agent call: in the background, and in a worktree of its own unless it only reads (agentCallInput).
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     if (!(await isPmCall($, e.agentId))) {
@@ -556,6 +571,7 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) agentEnded(e.agentId)
     if (e.agentId === undefined) {
       await noteTurn($, e.turnId, false).catch(() => undefined)
       const now = await $.clock.now()
@@ -795,7 +811,14 @@ export const register: Register = (on, options) => {
   // The guidelines change only when the person asks for it: an edit to the file in a turn whose message does not
   // mention the guidelines is refused, with the reason, so the model asks first. Where the folder the file's path starts
   // from cannot be told, a target that ends the same may be it, and is refused too (T-280); any other goes through.
+  // Before it: a wait of the PM's agent that would outlast its cache is not started, nor what was sent behind it in the
+  // same message (waits.ts, T-304). In this one because the engine takes a single hook for every tool.
   on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined && (await read($, me))?.isPm) {
+      const now = await $.clock.now()
+      const held = heldCall(e.agentId, e as unknown as HeldInput, now)
+      if (held) return { deny: held === 'wait' ? t('waits.held', { min: spentMinutes(e.agentId, now) }) : t('waits.after') }
+    }
     const field = WRITING_TOOLS[e.tool]
     const target = field ? (e as unknown as Record<string, unknown>)[field] : undefined
     if (field) await readOptions($)
