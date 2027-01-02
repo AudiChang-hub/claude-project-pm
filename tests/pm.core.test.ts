@@ -757,6 +757,37 @@ test('T-48: the PM compacts itself at the threshold, once, between turns; a suba
   expect(board).toMatch(/已自動整理對話：30\.0 萬 → 4\.5 萬/)
 })
 
+test('T-266: what the PM keeps when it compacts says the same in both languages, and stays short', () => {
+  const was = getLang()
+  try {
+    setLang('zh-TW')
+    const zh = t('context.compactInstructions')
+    for (const part of ['負責的 Session', '還沒回覆的問題', '決定和偏好', '正在等誰', '試過不行', '查證過的和只是推測的', '最多一句', '先前摘要', '2,000 個詞']) expect(zh).toContain(part)
+    expect(zh.length).toBeLessThan(240)
+    setLang('en')
+    const en = t('context.compactInstructions')
+    for (const part of ['who owns each', 'unanswered questions', 'decisions and preferences', 'reports being waited on', 'did not work, and why', 'checked and what is only assumed', 'one line each at most', 'earlier summary', '2,000 words']) expect(en).toContain(part)
+    expect(en.length).toBeLessThan(760)
+  } finally {
+    setLang(was)
+  }
+})
+
+test('T-266: a compaction the PM did not start (Claude Code\'s own, /compact with no words) is told what to keep too; words of the person stand', ZH, async ($, on) => {
+  const files: Files = new Map()
+  quotaWorld($, on, 'local_pm', files)
+  const told: (string | undefined)[] = []
+  on('session.compact', ($, e) => {
+    told.push(e.instructions)
+
+    return { messages: SUMMARY, tokensBefore: 267_000, tokensAfter: 21_000 }
+  })
+  await $.session.start(START)
+  await $.session.compact({ trigger: 'auto', messages: SUMMARY })
+  await $.session.compact({ trigger: 'manual', messages: SUMMARY, instructions: '只留發票的部分' })
+  expect(told).toEqual([t('context.compactInstructions'), '只留發票的部分'])
+})
+
 test('T-48: a session that is not the PM never compacts itself', ZH, async ($, on) => {
   const files: Files = new Map()
   const { clock, turn } = quotaWorld($, on, 'local_open', files, { usage: () => 900_000 })
