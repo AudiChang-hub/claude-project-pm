@@ -310,6 +310,34 @@ describe('the gates before an acceptance round (T-305)', () => {
     }
   })
 
+  /** The gate over `from..HEAD`, for a range that does not start at the base. */
+  const since = (from: string, more: string[] = []) => {
+    let said = ''
+    const code = main(['7', '--range', `${from}..${git('rev-parse', 'HEAD')}`, '--ledger', ledger, ...more], { cwd: root, out: (text: string) => (said += `${text}\n`) })
+
+    return { code, said }
+  }
+
+  test('a submodule that .gitmodules says to pass over is among the changes all the same', () => {
+    git('checkout', '-qf', base)
+    const pin = (commit: string) => {
+      git('update-index', '--add', '--cacheinfo', `160000,${commit},tests/vendor`)
+      // git itself sees nothing to commit in a submodule that it is to pass over.
+      git('commit', '-qm', 'pin', '--allow-empty')
+
+      return git('rev-parse', 'HEAD')
+    }
+    put({ '.gitmodules': '[submodule "vendor"]\n\tpath = tests/vendor\n\turl = ../acme\n\tignore = all\n' })
+    mkdirSync(join(root, 'tests', 'vendor'))
+    const from = pin(base)
+    put({ 'docs/prices.md': 'One: 2\n' })
+    assert.match(since(from).said, /\[通過\] 改到的和測試有關的檔案\n/)
+    pin(git('rev-parse', 'HEAD'))
+    const got = since(from)
+    assert.equal(got.code, 1)
+    assert.match(got.said, /\[擋下\] 改到的和測試有關的檔案：1 個要理由，0 個有[^\n]*\n {2}- 修改 tests\/vendor（\+1 −1 行）/)
+  })
+
   test('without a ledger that says the criteria there is no brief', () => {
     const sha = change({ 'hooks/view.ts': 'export const view = 5\n' })
     let said = ''

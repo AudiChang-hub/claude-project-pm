@@ -25,6 +25,9 @@ const item = (file, head, lines = [], ...same) => ({ id: createHash('sha1').upda
 
 // ---------------------------------------------------------------------------------------------------------- git
 
+/** A diff also of a submodule that .gitmodules tells git to pass over. */
+const DIFF = ['diff', '--ignore-submodules=none']
+
 /** The repository as it stands at a commit, read from git alone: a replay of an old range needs no checkout. */
 function tree(git, sha) {
   const files = git(['ls-tree', '-r', '-z', '--name-only', sha]).split('\0').filter(Boolean)
@@ -34,7 +37,7 @@ function tree(git, sha) {
 
 /** What the range changed, a renamed file as one: [{ status, file, from }]. */
 function changes(git, base, sha) {
-  const parts = git(['diff', '--name-status', '-z', '-M', base, sha]).split('\0')
+  const parts = git([...DIFF, '--name-status', '-z', '-M', base, sha]).split('\0')
   const out = []
   for (let i = 0; i + 1 < parts.length; ) {
     const status = parts[i++][0]
@@ -69,7 +72,7 @@ export const testFiles = changed =>
 
 /** Lines added and removed, by the file's name at the end of the range; '-' where git counts none. */
 function numstat(git, base, sha) {
-  const parts = git(['diff', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', base, sha]).split('\0')
+  const parts = git([...DIFF, '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', base, sha]).split('\0')
   const out = new Map()
   for (let i = 0; i < parts.length; i++) {
     const [added, removed, ...path] = parts[i].split('\t')
