@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Me } from '../types'
 
 import { ANSWER_KEPT, applyPlan, afterWindow, askedAfter, clip, finishedTasks, keepAnswer, keyStateOf, plainAskedOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withWrapUp, withoutWindow } from './sessions'
-import { askedInWindow, askedWith } from './asking'
+import { askedInWindow, askedWith, saidIn } from './asking'
 import { isFormOff, parseQuestion } from '../core/src/question'
 import {
   BOARD_TOOL,
@@ -62,7 +62,7 @@ import {
   updateOf,
   usesCore,
 } from './actions'
-import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, isSurelyPersons, looksLikeGuidelines, promptAfter, readGuidelines } from './guidelines'
+import { MAX_CHARS, WRITING_TOOLS, asksForGuidelines, endsLike, guidelinesPath, isSameFile, isSurelyPersons, looksLikeGuidelines, ownWords, promptAfter, readGuidelines } from './guidelines'
 import { CORE_PM_TOOL } from './core'
 import { asksToBePm, isFirstWord, isPmAlone, unnameIfReplaced } from './pmrole'
 import { READ_ONLY_TYPES, briefOf, itemOf } from './agents'
@@ -79,14 +79,14 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
-import { answersIn, endOwn, endsPlainAsk, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
+import { answersIn, ownOf, endOwn, endsPlainAsk, forgetPress, isOwnDone, openOfPm, waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { faultOf, renderBand, renderBandPlain, renderPanePlain } from './band'
 import { renderPane } from './view'
 import { agentEnded, heldCall, spentMinutes, stepAnswered, stepBegan } from './waits'
 import type { HeldInput } from './waits'
-import { callBegan, callEnded, isLeanHidden, isLeanRefused, leanTypeOf, modelChange, noteMissingModels, ordinaryCall, readyLean, writerLevel } from './lean'
+import { answerWords, callBegan, callEnded, heardPerson, isLeanHidden, isLeanRefused, leanTypeOf, personsWord, modelChange, noteMissingModels, ordinaryCall, readyLean, writerLevel } from './lean'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
@@ -428,6 +428,8 @@ export const register: Register = (on, options) => {
     // What the person writes may be about something else: a question stays open until the PM says so, and it is told how
     // (T-256). Only a card's own words, which a press put into the message box, are an answer by themselves.
     const answers = isSurelyPersons(e) ? await answersIn($, e.text).catch(() => []) : []
+    // Theirs, and nothing else, is their newest word on a model (lean.ts).
+    if (isSurelyPersons(e)) heardPerson(ownOf(ownWords(e.text) ?? '', answers))
     const waiting = e.isMeta || e.command ? null : (await waitingLine($, answers.map(one => one.open.drawn)).catch(() => '')) || null
     const formOff = !e.command && (await read($, me))?.isPm && getMine()?.isFormOff ? t('ask.formOff') : null
     const added = [claimed, reminder, waiting, formOff].filter(one => typeof one === 'string')
@@ -523,7 +525,7 @@ export const register: Register = (on, options) => {
     const detail = isIsolated ? await agentDetailPath($, e.tool_use_id) : null
     const rules = self ? await agentGuidelines($, self) : null
     const lean = leanTypeOf(e)
-    const model = await modelChange($, e, lastOwnPrompt, async () => (self ? writerLevel(e.description, (await openProject($, self.projectKey, self.projectName, self.projectPath)).project.ledger, agentRecords()) : null))
+    const model = await modelChange($, e, personsWord(), async () => (self ? writerLevel(e.description, (await openProject($, self.projectKey, self.projectName, self.projectPath)).project.ledger, agentRecords()) : null))
 
     return next({ ...e, ...(lean ? { subagentType: lean } : {}), ...model, prompt: `${e.prompt}${briefOf(detail, itemOf(e.description), isIsolated, rules, isQaDescription(e.description))}` })
   }).catch(($, e, next) => next(e))
@@ -606,6 +608,9 @@ export const register: Register = (on, options) => {
 
       return done
     } finally {
+      // What they answered is their newest word on a model (lean.ts).
+      const words = saidIn(questions, result).map(one => answerWords(one.question, one.answer))
+      if (words.length) heardPerson(words.join('\n'))
       // What was asked before it is open again, but for what was answered here.
       await changeMine($, t => afterWindow(t, questions, result)).catch(() => undefined)
     }

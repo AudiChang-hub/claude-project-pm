@@ -110,6 +110,18 @@ export function callEnded(id: string, result?: unknown): { ran: { subagent_type?
   return { ran: type ? { subagent_type: type } : {}, line: lines.length ? lines.join('\n') : null }
 }
 
+// ── The person's word on a model (T-182) ──
+// Their last own message, kept apart from the one the guidelines' lock goes by (guidelines.ts promptAfter), which ends
+// with every notice and command: this one ends only with their next words, or their next answer to a question.
+
+let word = ''
+export const personsWord = () => word
+export const heardPerson = (words: string) => void (word = words)
+
+const isNamedIn = (words: string, level: string) => new RegExp(`(?<![a-z])${level}(?![a-z])`, 'i').test(words)
+/** What an answer of theirs says: what they chose, and with it the question where that names no level by itself. */
+export const answerWords = (question: string, answer: string): string => (LEVELS.some(level => isNamedIn(answer, level)) ? answer : `${question}\n${answer}`)
+
 // ── The model (T-182): the PM names a level in its call, and what it may not choose by itself is held here ──
 
 /** The levels, cheapest first, by the names the Agent tool takes. */
@@ -193,7 +205,7 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   if (!asked && !isQa) return {}
   const set = await personsLevel($)
   const wrote = isQa ? await writer().catch(err => (void $.ui.log(`project-pm: the model of the work: ${String(err)}`), null)) : null
-  const isNamed = !!asked && new RegExp(`(?<![a-z])${asked}(?![a-z])`, 'i').test(words)
+  const isNamed = !!asked && isNamedIn(words, asked)
   const level = levelFor({ asked, main, set, isNamed, isQa, writer: wrote })
   if (asked && asked !== level) call.asked = asked
   if (wrote) call.writer = wrote
