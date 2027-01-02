@@ -2,6 +2,7 @@
 // who stopped with steps left, and what the PM was asked to keep track of.
 
 import type { AgentRecord, AgentState, Asked, BackgroundTask, CiCheck, DamagedFile, GoneOwner, GoneSession, HeldOwner, KeyState, LastWord, LedgerItem, LostCheck, PendingHandoff, ProjectFile, PushCheck, Report, ReportStatus, Session, Status, Step, Track } from '../types'
+import { answeredIn, askedWith, isSameAsk, plainAsk, plainAsked } from './asking'
 import { agentLine, agentName, agentStateText, isAskingPerson, isInterimNotice, isPmsToHandle, isLeftUncommitted, isReadFromWorktree, isSettledAgent, leftText } from './agents'
 import { MESSAGES, t } from './messages'
 import { progressOf, stepWord } from './progress'
@@ -16,6 +17,7 @@ import type { ContextMark, Thresholds } from './context'
 import { isOnRemote, isTryBranch, remoteRefs } from './trybranch'
 
 export type { GoneOwner, GoneSession, Status } from '../types'
+export { plainAsk }
 
 /** How each status looks: `color` is a theme key (drawn right in light and dark), `hex` the same hue for SVG marks. */
 const LOOK: Record<Status, { color: string; hex: string; rank: number }> = {
@@ -1401,114 +1403,34 @@ export function withoutAsked(track: Track, asked: string): Track {
 
 // ── The PM's question in words of its own (T-308) ──
 
-/** This much of such a question, or of one of its buttons, is kept. */
-const ASKED_MAX = 300
-const ASKED_LABEL_MAX = 120
-
-/** One line of plain words: no character the app would refuse a whole board for, or that shows as nothing. */
-function plainLine(text: unknown, max: number): string {
-  return typeof text === 'string' ? clip(text.replace(/\u001b\[[\d;]*[a-z]/gi, '').replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '').trim(), max) : ''
-}
-
-/** What a question with buttons asks (wrap_up's `ask` and `actions`); null where it asks nothing. */
-export function askedWith(text: unknown, actions: unknown, at: number): Asked | null {
-  const asks = plainLine(text, ASKED_MAX)
-  if (!asks) return null
-  const options = (Array.isArray(actions) ? actions : []).flatMap((one: { label?: unknown; message?: unknown } | null) => {
-    const [label, message] = [plainLine(one?.label, ASKED_LABEL_MAX), plainLine(one?.message, ASKED_MAX)]
-
-    return label ? [{ label, ...(message && message !== label ? { message } : {}) }] : []
-  })
-
-  return { text: asks, options: options.filter((one, i) => options.findIndex(other => other.label === one.label) === i), at }
-}
-
-/** What the app's own question window asks while it is open. Its options are in the window, which alone takes the answer. */
-export function askedInWindow(questions: unknown, at: number): Asked | null {
-  const asks = (Array.isArray(questions) ? questions : []).map((one: { question?: unknown } | null) => plainLine(one?.question, ASKED_MAX)).filter(Boolean)
-
-  return asks.length ? { text: asks.join('\n'), options: [], at, isInWindow: true } : null
-}
-
-const LIST_LINE = /^\s*(?:[-*+•]|\d{1,2}[.)、]|[A-Za-z][.)、:：])\s*\S/
-/** Whether anything is left to ask: a polite end, not a question that waits. The whole sentence must be one of these. */
-const POLITE = [
-  /^(?:請問|那麼?|你|您|對此)*(?:還有|有)(?:沒有)?(?:什麼|甚麼|任何|其他|別的|哪裡|哪些)*(?:事情?|地方|問題|疑問)?(?:是)?(?:還)?(?:需要|要|想)?(?:請?我|你|您)?(?:再|一起)?(?:幫忙|幫你|幫您|協助|處理|做|調整|修改|補充|問|知道|了解)?的?(?:事情?|地方|問題|疑問)?[嗎呢]?$/,
-  /^(?:還|是否)?需要我?(?:再)?(?:做|幫忙|協助|調整|處理)?些?(?:什麼|甚麼|其他|別的)*(?:事情?|地方)?[嗎呢]?$/,
-  /^(?:and |so )?(?:(?:is|are) there |do you (?:have |need |want )?)?anything else\b.*$/i,
-  /^(?:and |so )?(?:(?:is|are) there |do you have )?any (?:(?:other|further|more) )?(?:questions|thoughts|concerns|comments|feedback)$/i,
-]
-/** What someone else asked, told of. The writer's own 「我想問：」 is none. */
-const TOLD_OF = /(?:(?<![我想要請先])(?:問|問道|說|表示|寫道?)|\b(?:asked|asks|said|says|wrote|writes))\s*[:：]\s*[^:：]*$/i
-/** 「請回 A 或 B」, "reply A or B": asked without a question mark, with a choice in it. */
-const TELL_ZH = /^(?:\S{0,8}[，,]\s*)?(?:再|就|也)?(?:麻煩|請)(?:你|您)?(?:先|直接|再)?(?:回覆?|回答|選擇?|挑|告訴我|決定)(?=.*(?:或|還是|哪|是否|要不要|[A-Za-z\d]\s*[、/／]\s*[A-Za-z\d]))/
-const TELL_EN = /^(?:so |then |please |just )*(?:reply|answer|choose|pick|tell me|let me know|say)\b(?=.*(?:\b(?:or|which|whether)\b|\b[A-Z\d]\s*\/\s*[A-Z\d]\b))/i
-
 /**
- * What an answer's end asks the person, in its own words, or null (T-308): its last sentences that end on a question
- * mark, or that ask for a choice; a list of the choices may stand under them. No words are asked of the PM for it. What
- * is quoted, in a code block, told of someone else or a polite end asks nothing.
+ * The PM's question that is in no card's form, as its record has it: by a tool, or read from its last words (`isGuess`). In
+ * a record of an older version, by the words it kept.
  */
-export function plainAsk(answer: string): string | null {
-  let fence = ''
-  const lines = answer.split(/\r?\n/).flatMap(line => {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-    if (fence) {
-      if (mark?.startsWith(fence)) fence = ''
-
-      return ['>']
-    }
-    if (mark) fence = mark
-
-    return mark ? ['>'] : line.trim() ? [line] : []
-  })
-  while (lines.length > 1 && LIST_LINE.test(lines.at(-1)!) && !/[?？]\W*$/.test(lines.at(-1)!)) lines.pop()
-  const line = plainLine((lines.at(-1) ?? '').slice(-4 * ASKED_MAX), 4 * ASKED_MAX)
-    .replace(/^(?:#{1,6}\s+|[-*+•]\s+|\d{1,2}[.)、]\s*)/, '')
-    .replace(/\*\*|__|`/g, '')
-    .replace(/(?<=\S)\s*[(（][^()（）]*[)）]\s*$/, '')
-    .trim()
-  if (!line || line.startsWith('>')) return null
-  const sentences = line.split(/(?<=[。！？!?][」』”"’')）]*)(?![」』”"’')）?？!！])|(?<=\.)\s+/).map(one => one.trim()).filter(Boolean)
-  let from = sentences.length
-  while (from > 0 && /[?？]$/.test(sentences[from - 1]!)) from -= 1
-  const asks = sentences.slice(from).filter(one => !POLITE.some(polite => polite.test(one.replace(/[?？!！\s]+$/, ''))))
-  if (asks.length) return TOLD_OF.test(asks[0]!) ? null : clip(asks.join(' '), ASKED_MAX)
-  const last = sentences.at(-1) ?? ''
-
-  return from === sentences.length && (TELL_ZH.test(last) || TELL_EN.test(last)) ? clip(last.replace(/[。.!！]+$/, ''), ASKED_MAX) : null
-}
-
-/** Whether two questions are the same one, said again in a few other words: most of the shorter one's letters stand in the other, in pairs, and no number differs. */
-function isSameAsk(a: string, b: string): boolean {
-  const [one, two] = [a, b].map(text => text.normalize('NFKC').toLowerCase())
-  const numbers = (text: string): string[] => text.match(/\d+(?:\.\d+)*/g) ?? []
-  const [few, many] = [numbers(one!), numbers(two!)].sort((x, y) => x.length - y.length)
-  if (!few!.every(n => many!.includes(n))) return false
-  const pairs = (text: string) => {
-    const letters = [...text.replace(/[^\p{L}\p{N}]/gu, '')]
-
-    return new Set(letters.slice(1).map((letter, i) => letters[i]! + letter))
-  }
-  const [short, long] = [pairs(one!), pairs(two!)].sort((x, y) => x.size - y.size)
-  if (!short!.size) return one === two
-
-  return [...short!].filter(pair => long!.has(pair)).length / short!.size >= 0.6
-}
-
-/** The PM's question in words of its own, as its record has it; one of an older version by the words it kept. */
 export function plainAskedOf(track: Track | undefined): Asked | null {
   if (!track) return null
   if (track.asked !== undefined) return typeof track.asked?.text === 'string' && Array.isArray(track.asked.options) ? track.asked : null
   if (askedOf(track)) return null
-  const text = plainLine(track.ask, ASKED_MAX) || plainAsk(track.lastAnswer) || (track.report?.status === 'waiting_user' ? plainLine(track.report.summary, ASKED_MAX) : '')
+  const reported = track.report?.status === 'waiting_user' ? track.report.summary : ''
 
-  return text ? { text, options: [], at: track.turnAt } : null
+  return askedWith(track.ask, [], track.turnAt) ?? saidToWait(plainAsked(track.lastAnswer, track.turnAt), reported, track.turnAt)
+}
+
+/** What the last words ask, no guess where the same turn's report says that the PM waits for the person: then its summary stands in for them. */
+function saidToWait(asks: Asked | null, reported: string, at: number): Asked | null {
+  if (!reported) return asks
+  if (!asks) return askedWith(reported, [], at)
+  const { isGuess: _, ...sure } = asks
+
+  return sure
 }
 
 /** What stands once the PM asks `now`: the same question again keeps the buttons it had. */
 function askedOver(was: Asked | null, now: Asked): Asked {
-  return was && !was.isInWindow && !now.options.length && was.options.length > 0 && isSameAsk(was.text, now.text) ? was : now
+  if (!was || was.isInWindow || now.options.length || !was.options.length || !isSameAsk(was.text, now.text)) return now
+  const { isGuess: _, ...same } = was
+
+  return { ...same, at: now.at, ...(now.isGuess && was.isGuess ? { isGuess: true } : {}) }
 }
 
 /** The PM's record as wrap_up asks: at once, before the turn's end. Where its card asks the same, the card stays: it says what follows. */
@@ -1520,9 +1442,9 @@ export function withWrapUp(was: Track, now: Asked | null): Pick<Track, 'asked'> 
 }
 
 /**
- * What is open of the PM's as a turn of its ends with `answer` (T-308): the question this turn asks, for a card
- * (answerKept) or in words of its own, by wrap_up, its last words or its report; else the one still open before it. One
- * question at a time: what it asks now takes the place of what it asked before, the same asked twice stands once.
+ * What is open of the PM's as a turn of its ends with `answer` (T-308). A question asked for sure (the form, wrap_up, the
+ * app's window, a report that it waits) stands until the person answers it or the PM asks for sure again; what its last
+ * words ask is a guess, and takes the place of another guess only. Behind an open card it is kept, for when that is over.
  */
 export function askedAfter(was: Track, answer: string, now: number): Pick<Track, 'lastAnswer' | 'asked'> {
   const isOfTurn = (at = 0) => at > was.turnAt
@@ -1530,21 +1452,53 @@ export function askedAfter(was: Track, answer: string, now: number): Pick<Track,
   if (parseQuestion(answer) || keptQuestion(reported)) return { lastAnswer: answerKept(was, answer), asked: null }
   // A window does not outlive its turn.
   const before = plainAskedOf(was)
-  const stood = before?.isInWindow ? null : before
-  const text = plainAsk(answer) ?? (plainLine(reported, ASKED_MAX) || null)
-  const fresh = stood && isOfTurn(stood.at) ? stood : text === null ? null : askedOver(stood, { text, options: [], at: now })
+  const stood = before?.isInWindow ? (before.waited ?? null) : before
+  const said = saidToWait(plainAsked(answer, now), reported, now)
   const card = openQuestionOf(was)
-  if (!fresh) return { lastAnswer: answerKept(was, answer), asked: stood }
-  if (card !== null && isSameAsk(card, fresh.text)) return { lastAnswer: answerKept(was, answer), asked: null }
+  const sure = stood && !stood.isGuess && isOfTurn(stood.at) ? stood : said && !said.isGuess ? askedOver(stood, said) : null
+  if (sure && (card === null || !isSameAsk(card, sure.text))) return { lastAnswer: keepAnswer(answer, ANSWER_KEPT), asked: sure }
+  const open = sure ? null : stood && !stood.isGuess ? stood : said ? askedOver(stood, said) : stood
 
-  return { lastAnswer: keepAnswer(answer, ANSWER_KEPT), asked: fresh }
+  return { lastAnswer: answerKept(was, answer), asked: open && card !== null && isSameAsk(card, open.text) ? null : open }
+}
+
+/** Whether what was open is what the person answered in the app's window: the same words, or the same choices. */
+function isAnsweredIn(answered: ReturnType<typeof answeredIn>, text: string, labels: readonly string[]): boolean {
+  const plain = (words: string) => words.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const names = (all: readonly string[]) => [...new Set(all.map(plain))].sort().join('|')
+  // A yes and a no, or an A and a B, stand under any question.
+  const isTelling = labels.length > 1 && labels.some(one => plain(one).length > 3)
+
+  return answered.some(one => plain(one.text) === plain(text) || (labels.length > 1 && names(one.labels) === names(labels) && (isTelling || isSameAsk(one.text, text))))
+}
+
+/** The PM's record once the app's window closed: what was open before it is again, but for what the person answered there. */
+export function afterWindow(was: Track, questions: unknown, result: unknown): Track {
+  const answered = answeredIn(questions, result)
+  const card = askedOf(was)
+  const track = card && !card.answered && isAnsweredIn(answered, card.question.text, card.question.options.map(one => one.label)) ? withoutAsked(was, questionText(card.question)) : was
+  const stood = track.asked?.isInWindow ? (track.asked.waited ?? null) : track.asked
+
+  return { ...track, asked: stood && isAnsweredIn(answered, stood.text, stood.options.map(one => one.label)) ? null : stood }
+}
+
+/** The same record where the app was closed with its question window open, which nobody can answer any more: what was open before it is again. */
+export const withoutWindow = (was: Track): Track => (was.asked?.isInWindow ? { ...was, asked: was.asked.waited ?? null } : was)
+
+/** The question of the PM's that a board shows: in the form of a card, or in words of its own. A guess stands behind an open card. */
+export function pmQuestion(track: Track | undefined): { card: Kept } | { plain: Asked } | null {
+  const [plain, card] = [plainAskedOf(track), askedOf(track)]
+  if (plain && (!plain.isGuess || !card || card.answered !== null)) return { plain }
+
+  return card && { card }
 }
 
 /** What the PM asks the person now, whichever way it asked; null while it asks nothing. One question for every board. */
 export function pmAsks(track: Track | undefined): string | null {
-  const plain = plainAskedOf(track)
+  const one = pmQuestion(track)
+  if (!one) return null
 
-  return plain?.isInWindow ? plain.text : (openQuestionOf(track) ?? plain?.text ?? null)
+  return 'plain' in one ? one.plain.text : one.card.answered === null ? one.card.question.text : null
 }
 
 /** Whether a last answer asks something: its question for a card while nobody answered it, or its words end on one. */

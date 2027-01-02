@@ -55,15 +55,20 @@ export type Step = { content: string; status: StepStatus }
  */
 export type PendingHandoff = { title: string; prompt: string; at: number; from?: string; others?: string[]; sources?: string[] }
 
-/** What a session writes about itself after each change: its task list, its last recap and question. */
-/** A question in the words of the one who asks, not in the form a card can show (T-308); `message`, what its button would say. */
+/** A question of the PM's that is not in the form a card can show (T-308), with what there is to choose: `message` is what a button of wrap_up's would say, `follows` what stands behind a choice in a list. */
 export type Asked = {
   text: string
-  options: { label: string; message?: string }[]
+  options: { label: string; message?: string; follows?: string; isRecommended?: boolean }[]
   at: number
+  /** Read from its last words, not asked by a tool: one that was asked for sure is never replaced by it. */
+  isGuess?: boolean
   /** It stands in the app's own question window, which is open. */
   isInWindow?: boolean
+  /** What was open before that window: open again once it closes. */
+  waited?: Asked | null
 }
+
+/** What a session writes about itself after each change: its task list, its last recap and question. */
 
 export type Track = {
   id: string

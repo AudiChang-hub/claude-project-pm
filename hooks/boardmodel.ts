@@ -6,7 +6,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import { getMine } from './actions'
 import { agentName, isPmsToHandle, agentLine, markedAgents } from './agents'
-import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, hasReport, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText, errorEndOf, ownSessionOf, ownWordOf, pmAsks } from './sessions'
+import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, hasReport, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText, errorEndOf, ownSessionOf, ownWordOf, pmAsks, withoutWindow } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
 import { progressOf } from './progress'
@@ -48,6 +48,12 @@ export function forgetPmSeen() {
   forgetAppWord()
 }
 
+/**
+ * In which states the PM's own chat has a row among the others (T-308), by every state there is: a new one has to be given
+ * its place here. Not where its question stands under "Needs you", nor where it is at work, waits for that, or has ended.
+ */
+const HAS_OWN_ROW: Record<Status, boolean> = { failed: true, limit: true, open: true, unreleased: true, ci: true, asking: false, running: false, waiting: false, done: false, stale: false }
+
 /** What the pane and the band read to draw the board and its galaxy. */
 export async function readPaneInputs($: EngineInterface) {
   const self = await read($, me)
@@ -73,7 +79,7 @@ export async function readPaneInputs($: EngineInterface) {
   const own = getMine()
   if (self?.id && own?.id === self.id && (hasReport(own) || !all[self.id])) all[self.id] = own
   // A question window closed with the process that showed it: nobody can answer that one any more.
-  if (self?.id && all[self.id]?.asked?.isInWindow && !isLeftRunning(self.id, all[self.id]!.asked!.at)) all[self.id] = { ...all[self.id]!, asked: null }
+  if (self?.id && all[self.id]?.asked?.isInWindow && !isLeftRunning(self.id, all[self.id]!.asked!.at)) all[self.id] = withoutWindow(all[self.id]!)
   const ownTrack = self?.id ? all[self.id] : undefined
   if (self?.id && ownTrack && !state.list.some(one => one.id === self.id)) {
     const word = ownWordOf(ownSessionOf({ ...self, id: self.id }, ownTrack, false), ownTrack, now)
@@ -143,7 +149,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
     list.filter(one => isActive(statusOfOne(one)) || !!caveatOfOne(one) || one.hasOpenPr || isOwner(one) || backgroundOf(all[one.id], now).length > 0).sort(byRank)
 
   /** The PM's own chat, where it holds what would else go unseen: a limit or an error that stopped it, steps or a delivery left, CI, a command left running. */
-  const ownRow = ownChat && self?.isPm && !isOwnListed && (['limit', 'open', 'ci', 'unreleased'].includes(statusOfOne(ownChat)) || !!caveatOfOne(ownChat) || backgroundOf(mine, now).length > 0) ? ownChat : null
+  const ownRow = ownChat && self?.isPm && !isOwnListed && (HAS_OWN_ROW[statusOfOne(ownChat)] || !!caveatOfOne(ownChat) || backgroundOf(mine, now).length > 0) ? ownChat : null
 
   // ── Header and KPIs ──
 

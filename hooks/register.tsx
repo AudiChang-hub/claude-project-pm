@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Me } from '../types'
 
-import { ANSWER_KEPT, applyPlan, askedAfter, askedInWindow, askedWith, clip, finishedTasks, keepAnswer, keyStateOf, plainAskedOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withWrapUp } from './sessions'
+import { ANSWER_KEPT, applyPlan, afterWindow, askedAfter, clip, finishedTasks, keepAnswer, keyStateOf, plainAskedOf, planFromTodos, projectKey, projectName, projectPath, reportOf, withWrapUp, withoutWindow } from './sessions'
+import { askedInWindow, askedWith } from './asking'
 import { isFormOff, parseQuestion } from '../core/src/question'
 import {
   BOARD_TOOL,
@@ -381,6 +382,8 @@ export const register: Register = (on, options) => {
     const isLeft = await readLeft($)
     const self = (await read($, me))?.id ?? null
     await changeMine($, t => (t.background?.some(one => !isLeft(self, one.at)) ? { ...t, background: t.background.filter(one => isLeft(self, one.at)) } : t))
+    // So did its question window, which the web board reads from this record (T-308). One of an older version is read here, not at each drawing.
+    if ((await read($, me))?.isPm) await changeMine($, t => { const asked = plainAskedOf(t); return asked?.isInWindow && !isLeft(self, asked.at) ? withoutWindow({ ...t, asked }) : { ...t, asked } })
 
     return next(e)
   })
@@ -561,7 +564,7 @@ export const register: Register = (on, options) => {
         ...t,
         ...(isPm && withWrapUp(t, askedWith(input.ask, input.actions, now))),
         recap: str(input.recap) ?? null,
-        ask: str(input.ask) ?? null,
+        ask: str(input.ask)?.slice(0, ANSWER_KEPT) ?? null,
         recapAt: now,
         plan: t.plan.map(s => ({ ...s, status: 'completed' as const })),
         planAt: now,
@@ -574,15 +577,19 @@ export const register: Register = (on, options) => {
   // The app's own question window (T-308): what it asks is on the board while it is open, however long that is. Nothing
   // of this may fail the call, nor ask twice: it goes on once, outside of everything that can throw.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    const asked = (await isPmCall($, e.agentId).catch(() => false)) ? askedInWindow((e as unknown as Record<string, unknown>).questions, await $.clock.now()) : null
+    const { questions } = e as unknown as Record<string, unknown>
+    const asked = (await isPmCall($, e.agentId).catch(() => false)) ? askedInWindow(questions, plainAskedOf(getMine() ?? undefined), await $.clock.now()) : null
     if (!asked) return next(e)
-    const before = plainAskedOf(getMine() ?? undefined)
     await changeMine($, t => ({ ...t, asked })).catch(() => undefined)
+    let result: unknown
     try {
-      return await next(e)
+      const done = await next(e)
+      if (done.deny === undefined && done.isError !== true) result = done.result
+
+      return done
     } finally {
-      // What was asked before it is still open: the window answered its own question only.
-      await changeMine($, t => (t.asked?.isInWindow ? { ...t, asked: before } : t)).catch(() => undefined)
+      // What was asked before it is open again, but for what was answered here.
+      await changeMine($, t => afterWindow(t, questions, result)).catch(() => undefined)
     }
   })
 
