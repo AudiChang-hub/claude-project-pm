@@ -6,11 +6,12 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { after, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -128,8 +129,8 @@ if (process.env.PM_CHILD) {
             assert.ok(killedAt('update', one.root, first))
             const wasKilled = killedAt('recover', one.root, at)
             canStart(one.root, `${first}/${at}`)
-            await recoverUpdate(one.root)
-            isWhole(one.plugins, one.root, `${first}/${at}`)
+            const out = await recoverUpdate(one.root)
+            isWhole(one.plugins, one.root, `${first}/${at}, killed again: ${wasKilled}, said ${JSON.stringify(out)}`)
             if (!wasKilled) break
           } finally {
             one.done()
@@ -303,10 +304,10 @@ if (process.env.PM_CHILD) {
           writeFileSync(join(one.root, 'server.cjs'), 'my own')
           chmodSync(join(one.root, 'server.cjs'), 0o444)
           const wasKilled = killedAt('recover', one.root, at)
-          await recoverUpdate(one.root)
-          assert.equal(treeOf(one.root)['server.cjs.yours'], 'my own', `step ${at}`)
-          assert.equal(treeOf(one.root)['server.cjs'], 's15', `step ${at}`)
-          assert.deepEqual(readdirSync(one.plugins), ['project-pm'], `step ${at}`)
+          const why = `step ${at}, killed again: ${wasKilled}, said ${JSON.stringify(await recoverUpdate(one.root))}`
+          assert.equal(treeOf(one.root)['server.cjs.yours'], 'my own', why)
+          assert.equal(treeOf(one.root)['server.cjs'], 's15', why)
+          assert.deepEqual(readdirSync(one.plugins), ['project-pm'], why)
           if (!wasKilled) break
         } finally {
           one.done()
@@ -598,6 +599,232 @@ if (process.env.PM_CHILD) {
         assert.deepEqual(treeOf(join(work, 'old')), sorted(OLD))
       } finally {
         one.done()
+      }
+    })
+
+    // ── who is at work, and files held for a moment (T-279) ──
+
+    const isWindows = process.platform === 'win32'
+    /** Another program, running until `act` is through. */
+    const withOther = async <T>(act: (pid: number) => Promise<T>) => {
+      const other = spawn(process.execPath, ['-e', 'console.log(1);setInterval(()=>{},1e3)'], { stdio: ['ignore', 'pipe', 'inherit'] })
+      const ended = new Promise(done => other.on('exit', done))
+      await new Promise(done => other.stdout.once('data', done))
+      try {
+        return await act(other.pid!)
+      } finally {
+        other.kill('SIGKILL')
+        await ended
+      }
+    }
+    /** owner.json of a work folder, written at `at`; as 1.17.0 wrote it, without saying when, where `isOld`. */
+    const ownedBy = (work: string, pid: number, at: number, isOld = false) => {
+      const file = join(work, 'owner.json')
+      writeFileSync(file, JSON.stringify(isOld ? { pid } : { pid, at }))
+      if (isOld) utimesSync(file, at / 1000, at / 1000)
+    }
+
+    test('the number of the one that was killed is another program\'s now, or this one\'s: on Windows it is put right at once', async () => {
+      await withOther(async other => {
+        for (const pid of [other, process.pid]) {
+          for (const isOld of [false, true]) {
+            const one = halfDone()
+            try {
+              ownedBy(workOf(one.plugins), pid, performance.timeOrigin - 60_000, isOld)
+              const before = treeOf(one.plugins)
+              const out = await recoverUpdate(one.root)
+              const why = `${pid === other ? 'another' : 'this one'}, ${isOld ? '1.17.0' : 'now'}`
+              assert.equal(out, isWindows ? undefined : 'busy', why)
+              if (isWindows) isWhole(one.plugins, one.root, why)
+              else assert.deepEqual(treeOf(one.plugins), before, why)
+            } finally {
+              one.done()
+            }
+          }
+        }
+      })
+    })
+
+    test('an owner that runs, or may run for all that can be seen, is left at work', async () => {
+      await withOther(async other => {
+        const refused = Object.assign(new Error('EPERM'), { code: 'EPERM' })
+        // A whole second, as a file's time may be.
+        const then = Math.floor(Date.now() / 1000) * 1000 - 60_000
+        const cases: [string, number, number, boolean, (() => Promise<number | null>)?, boolean?][] = [
+          ['it runs', other, Date.now(), false],
+          ['it runs, 1.17.0', other, Date.now(), true],
+          ['this one', process.pid, Date.now(), false],
+          ['when it started cannot be had', other, Date.now() - 60_000, false, async () => null],
+          // The system's own first process, which an ordinary account may not look at.
+          ['no right to it', isWindows ? 4 : 1, Date.now() - 1000, false],
+          ['no right to it, nor to when it started', other, Date.now() - 60_000, false, async () => null, true],
+          // A file's time may be a little off: too close to tell.
+          ['1.17.0, just before', other, then, true, async () => then + 2000],
+        ]
+        for (const [why, pid, at, isOld, startOf, isRefused] of cases) {
+          const one = halfDone()
+          try {
+            ownedBy(workOf(one.plugins), pid, at, isOld)
+            const before = treeOf(one.plugins)
+            if (isRefused) mock.method(process, 'kill', () => { throw refused })
+            const out = await recoverUpdate(one.root, startOf ? { startOf } : {}).finally(() => mock.restoreAll())
+            assert.equal(out, 'busy', why)
+            assert.deepEqual(treeOf(one.plugins), before, why)
+          } finally {
+            one.done()
+          }
+        }
+      })
+    })
+
+    test('one that ends while it is asked when it started is at work no more', { skip: !isWindows && 'asked on Windows only' }, async () => {
+      await withOther(async other => {
+        const one = halfDone()
+        try {
+          ownedBy(workOf(one.plugins), other, Date.now())
+          const startOf = async (pid: number) => {
+            process.kill(pid, 'SIGKILL')
+            for (let isThere = true; isThere; ) {
+              await new Promise(done => setTimeout(done, 20))
+              try {
+                process.kill(pid, 0)
+              } catch {
+                isThere = false
+              }
+            }
+
+            return null
+          }
+          assert.equal(await recoverUpdate(one.root, { startOf }), undefined)
+          isWhole(one.plugins, one.root, 'ended meanwhile')
+        } finally {
+          one.done()
+        }
+      })
+    })
+
+    test('who is at work cannot be read: nothing is touched, and it is said as far as it is known', async () => {
+      for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+        const [half, whole] = [halfDone(), fresh()]
+        try {
+          put(join(whole.plugins, '.project-pm-update-abc123'), { 'owner.json': '{"pid":0}', 'new/server.cjs': 's15' })
+          for (const [one, wanted] of [[half, { held: true }], [whole, 'busy']] as const) {
+            const before = treeOf(one.plugins)
+            // Elsewhere only EPERM is taken for somebody else's, as before.
+            const said = one === half || isWindows || code === 'EPERM' ? wanted : undefined
+            assert.deepEqual(await held(join(workOf(one.plugins), 'owner.json'), code, () => recoverUpdate(one.root)), said, code)
+            assert.deepEqual(treeOf(one.plugins), before, code)
+          }
+        } finally {
+          half.done()
+          whole.done()
+        }
+      }
+    })
+
+    test('when a program started is asked for only where an update was left and its number is in use', async () => {
+      const one = fresh()
+      try {
+        let asked = 0
+        const startOf = async () => {
+          asked++
+
+          return null
+        }
+        assert.equal(await recoverUpdate(one.root, { startOf }), undefined)
+        put(join(one.plugins, '.project-pm-update-abc123'), { 'owner.json': '{"pid":0}' })
+        assert.equal(await recoverUpdate(one.root, { startOf }), undefined)
+        assert.equal(asked, 0)
+        isWhole(one.plugins, one.root, 'cleared')
+      } finally {
+        one.done()
+      }
+    })
+
+    type Op = 'readFile' | 'copyFile' | 'rm' | 'readdir' | 'rmdir' | 'mkdir' | 'unlink' | 'chmod'
+    /** While `act` runs, the `nth` call of `op` (and the `more` after it) is refused; true when there was one. */
+    const refused = async (op: Op, nth: number, code: string, act: () => Promise<unknown>, more = 0) => {
+      const real = fsp[op] as (...all: unknown[]) => Promise<unknown>
+      let n = 0
+      mock.method(fsp, op, (async (...all: unknown[]) => {
+        if (++n >= nth && n <= nth + more) throw Object.assign(new Error(code), { code })
+
+        return real(...all)
+      }) as never)
+      syncBuiltinESMExports()
+      try {
+        await act()
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+
+      return n >= nth
+    }
+
+    test('any one step refused for a moment: nothing of the person\'s is lost, and on Windows it is all done at once', async () => {
+      const notNew = refusing((from, to) => from.includes('new') && to.endsWith('server.cjs'))
+      for (const [way, rename] of [['finished', renameOver], ['undone', notNew]] as const) {
+        for (const op of ['readFile', 'copyFile', 'rm', 'readdir', 'rmdir', 'unlink', 'mkdir'] as const) {
+          // The first look at the plugins' folder is not one at a file.
+          for (let nth = op === 'readdir' ? 2 : 1; ; nth++) {
+            const one = halfDone()
+            const why = `${way}: ${op} ${nth}`
+            try {
+              // Theirs: a changed file in the folder, and one that only old/ holds (1.15.1 moved the whole folder there).
+              writeFileSync(join(one.root, 'skills/a/SKILL.md'), 'my own')
+              put(join(workOf(one.plugins), 'old'), { 'notes/mine.md': 'of before' })
+              let out: unknown
+              const wasRefused = await refused(op, nth, nth % 2 ? 'EBUSY' : 'EPERM', async () => (out = await recoverUpdate(one.root, { rename })))
+              const all = Object.values(treeOf(one.plugins))
+              for (const text of ['my own', 'of before']) assert.ok(all.includes(text), `${why}: ${text} is gone`)
+              if (!isWindows) await recoverUpdate(one.root)
+              const { 'skills/a/SKILL.md.yours': changed, 'notes/mine.md': kept, ...now } = treeOf(one.root)
+              assert.deepEqual([changed, kept], ['my own', 'of before'], `${why}, said ${JSON.stringify(out)}`)
+              assert.deepEqual(now, sorted({ ...(now['server.cjs'] === 's15' ? NEW : OLD), ...MINE }), `${why}, said ${JSON.stringify(out)}`)
+              assert.deepEqual(readdirSync(one.plugins), ['project-pm'], `${why}, said ${JSON.stringify(out)}`)
+              if (!wasRefused) break
+            } finally {
+              one.done()
+            }
+          }
+        }
+      }
+    })
+
+    test('a folder that cannot be listed for now is not an empty one: what old/ holds of the person stays', async () => {
+      // From the second look at it on: the first finds no link in there.
+      for (let nth = 2; ; nth++) {
+        const one = halfDone()
+        try {
+          put(join(workOf(one.plugins), 'old'), { 'notes/mine.md': 'of before' })
+          const wasRefused = await refused('readdir', nth, 'EPERM', () => recoverUpdate(one.root, { heldWait: 0 }), Infinity)
+          assert.ok(Object.values(treeOf(one.plugins)).includes('of before'), `look ${nth}: it is gone`)
+          await recoverUpdate(one.root)
+          assert.equal(treeOf(one.root)['notes/mine.md'], 'of before', `look ${nth}`)
+          assert.deepEqual(readdirSync(one.plugins), ['project-pm'], `look ${nth}`)
+          if (!wasRefused) break
+        } finally {
+          one.done()
+        }
+      }
+    })
+
+    test('a file another program really holds shut for a moment: it is waited for', { skip: !isWindows && 'only Windows keeps a reader out' }, async () => {
+      for (const name of ['owner.json', 'plan.json', 'new/server.cjs', 'old/server.cjs', '../project-pm/server.cjs']) {
+        const one = halfDone()
+        try {
+          const file = join(workOf(one.plugins), name)
+          const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'there'; Start-Sleep -Milliseconds 400; $f.Close()`], { stdio: ['ignore', 'pipe', 'inherit'] })
+          const ended = new Promise(done => holder.on('exit', done))
+          await new Promise(done => holder.stdout.once('data', done))
+          const out = await recoverUpdate(one.root)
+          await ended
+          assert.equal(out, undefined, name)
+          isWhole(one.plugins, one.root, name)
+        } finally {
+          one.done()
+        }
       }
     })
   })
