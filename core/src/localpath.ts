@@ -19,6 +19,23 @@ export class NotPlainPathError extends Error {
   }
 }
 
+/**
+ * Something on the way to `path` is there, or may be, and could not be looked at (a program holds it, this account may
+ * not): where the path really is, is not known. `isLink`: it is a link that could not be read, or one of too many.
+ */
+export class NotSeenError extends Error {
+  constructor(
+    readonly path: string,
+    readonly isLink: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(`cannot tell where ${path} really is`, options)
+  }
+}
+
+/** Whether a look failed for the one reason that is an answer: nothing is there. */
+const isGone = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')
+
 /** The most links followed on the way to one file, as the system's own limit (Windows stops at 63). */
 const MAX_LINKS = 40
 
@@ -75,40 +92,54 @@ export function plainLocalPath(raw: string, cwd: string, platform: NodeJS.Platfo
  * when nothing of it is on disk to ask. A part not there yet keeps its name after where the part before it really is.
  * Throws NotPlainPathError, having asked nothing about it, for a path plainLocalPath refuses, or a link on the way
  * whose target it refuses: on Windows each link is read (not followed) and its target checked before going on. Throws
- * too for a link that cannot be read, or too many links in a row: what cannot be checked is not taken.
+ * too for a link that cannot be read, or too many links in a row: what cannot be checked is not taken. A part that
+ * cannot be looked at for another reason than that it is not there counts as not there, unless `isStrict`: then it is a
+ * NotSeenError, as every link that cannot be checked is, for a caller that must not take "cannot tell" for "no" (T-280).
  */
-export async function localRealpath(path: string, cwd: string = process.cwd()): Promise<string | null> {
+export async function localRealpath(path: string, cwd: string = process.cwd(), isStrict = false): Promise<string | null> {
   const plain = plainLocalPath(path, cwd)
   if (plain === null) throw new NotPlainPathError(path)
-  if (process.platform !== 'win32') return (await realOf(plain, [])) ?? realOf(dirname(plain), [basename(plain)])
+  const failed = (err: unknown, isLink = false) => {
+    if (isStrict && (isLink || !isGone(err))) throw new NotSeenError(path, isLink || (err as NodeJS.ErrnoException).code === 'ELOOP', { cause: err })
+
+    return null
+  }
+  if (process.platform !== 'win32') return (await realOf(plain, [], failed)) ?? realOf(dirname(plain), [basename(plain)], failed)
   let names = plain.slice(3).split('\\').filter(Boolean)
   let at = plain.slice(0, 3)
   let links = 0
   while (names.length) {
     const name = names.shift()!
     const next = join(at, name)
-    const stats = await lstat(next).catch(() => null)
+    const stats = await lstat(next).catch((err: unknown) => failed(err))
     // Nothing there: nothing below it is there either, so nothing further can be a link.
-    if (!stats) return realOf(at, [name, ...names])
+    if (!stats) return realOf(at, [name, ...names], failed)
     if (!stats.isSymbolicLink()) {
       at = next
       continue
     }
-    if (++links > MAX_LINKS) throw new Error(`too many links on the way to ${path}`)
+    if (++links > MAX_LINKS) {
+      const tooMany = new Error(`too many links on the way to ${path}`)
+      failed(tooMany, true)
+      throw tooMany
+    }
     // A link whose target cannot be read cannot be checked: an error, never left for the system to follow.
-    const target = await readlink(next)
+    const target = await readlink(next).catch((err: unknown) => {
+      failed(err, true)
+      throw err
+    })
     const to = plainLocalPath(target, dirname(next))
     if (to === null) throw new NotPlainPathError(target)
     at = to.slice(0, 3)
     names = [...to.slice(3).split('\\').filter(Boolean), ...names]
   }
 
-  return realOf(at, [])
+  return realOf(at, [], failed)
 }
 
-/** The real path of `at` (no links left in it on Windows), with `rest` (not on disk) after it. */
-async function realOf(at: string, rest: string[]): Promise<string | null> {
-  const real = await realpath(at).catch(() => null)
+/** The real path of `at` (no links left in it on Windows), with `rest` (not on disk) after it; `failed` says what a failure is. */
+async function realOf(at: string, rest: string[], failed: (err: unknown) => null): Promise<string | null> {
+  const real = await realpath(at).catch(failed)
 
   return real === null ? null : rest.length ? join(real, ...rest) : real
 }

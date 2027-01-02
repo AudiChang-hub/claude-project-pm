@@ -138,6 +138,30 @@ function baselineFile(session: string, env: NodeJS.ProcessEnv): string {
   return join(home(env), 'sessions', `${sha256(session).slice(0, 40)}.json`)
 }
 
+/** The last setting the person spoke under in a project that could be read (rememberSetting). */
+function knownFile(ref: ProjectRef, env: NodeJS.ProcessEnv): string {
+  return join(home(env), 'known', `${ref.file}.json`)
+}
+
+/**
+ * Keeps the project's guidelines setting as the person's prompt found it, for the lock to go by while a settings file
+ * cannot be read (T-280). Written only when it changed; one that cannot be read, or kept, leaves what was kept.
+ */
+export async function rememberSetting(ref: ProjectRef, setting: GuidelinesSetting, env: NodeJS.ProcessEnv): Promise<void> {
+  if (setting.from === 'unreadable') return
+  const known = await knownSetting(ref, env)
+  if (known && isSameSetting(known, setting)) return
+  await writeAtomic(knownFile(ref, env), `${JSON.stringify(setting)}\n`).catch(() => {})
+}
+
+/** The setting rememberSetting kept last; null when none is known, or that cannot be read. */
+export async function knownSetting(ref: ProjectRef, env: NodeJS.ProcessEnv): Promise<Exclude<GuidelinesSetting, { from: 'unreadable' }> | null> {
+  const kept = await readJsonFile<{ from?: unknown; file?: unknown }>(knownFile(ref, env)).catch(() => null)
+  if (kept?.from === 'none') return { from: 'none' }
+
+  return (kept?.from === 'project' || kept?.from === 'user') && typeof kept.file === 'string' ? { from: kept.from, file: kept.file } : null
+}
+
 /** The warnings for a project, for its board. */
 function alertsFile(ref: ProjectRef, env: NodeJS.ProcessEnv): string {
   return join(home(env), `${ref.file}.json`)

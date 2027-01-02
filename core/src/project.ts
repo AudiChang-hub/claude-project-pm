@@ -1,9 +1,11 @@
 /** Which project a folder belongs to: its git repository, a worktree counting as the repository it was made from. */
-import { basename, dirname, posix, resolve, win32 } from 'node:path'
+import { lstat, readFile } from 'node:fs/promises'
+import { basename, dirname, join, posix, resolve, win32 } from 'node:path'
 
 import { keyFile, projectKey } from '../../hooks/sessions'
 import type { Run } from './host'
 import { run as hostRun } from './host'
+import { localRealpath, plainLocalPath } from './localpath'
 
 export type ProjectRef = {
   /** The repository's main folder, in the platform's own spelling. */
@@ -47,6 +49,32 @@ export async function resolveProject(cwd: string, run: Run = hostRun): Promise<P
   path = resolve(path)
 
   return projectRefOf(path, cwd)
+}
+
+/**
+ * The project `cwd` is in as its folders tell it, where git did not answer (T-280): a slow git is not a folder without
+ * one. The nearest folder up with a .git in it, and where a worktree's .git file leads, as git reads them; null where
+ * there is none, or what is there cannot be read.
+ */
+export async function projectByFolders(cwd: string): Promise<ProjectRef | null> {
+  let top = await localRealpath(cwd).catch(() => null)
+  for (; top; top = dirname(top) === top ? null : dirname(top)) {
+    const dot = join(top, '.git')
+    const found = await lstat(dot).catch(() => null)
+    if (!found) continue
+    if (found.isDirectory()) return projectRefOf(top, cwd)
+    // A worktree's or a submodule's: `gitdir: <folder>`, and in a worktree's folder `commondir` names the shared one.
+    const named = /^gitdir: (.+?)\s*$/.exec(await readFile(dot, 'utf8').catch(() => ''))?.[1]
+    const folder = named && plainLocalPath(named, top)
+    if (!folder) return null
+    const shared = await readFile(join(folder, 'commondir'), 'utf8').catch(() => null)
+    const common = shared === null ? folder : plainLocalPath(shared.trim(), folder)
+    if (!common) return null
+
+    return projectRefOf(basename(common) === '.git' ? dirname(common) : top, cwd)
+  }
+
+  return null
 }
 
 /** The project for a repository's main folder. */
