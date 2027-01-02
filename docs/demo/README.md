@@ -31,7 +31,7 @@ pictures only have to be taken again.
 - `hero.html` is a schematic Claude Code desktop window: the person asks the PM what is being worked on and what needs
   them, and the PM answers. Above the prompt is the PM's band, and beside the conversation the board's Work page, both as
   drawn. Only the question and the answer are written in the page; keep them in step with `acme.ts`.
-- `overview.html` is the v1.19.0 one-page overview: the three ways in (the desktop app through the mod, which uses the core
+- `overview.html` is the v1.19.1 one-page overview: the three ways in (the desktop app through the mod, which uses the core
   from v1.1 on, the CLI through the core's MCP server and hooks, and Antigravity through a plugin) on one shared core and one ledger, the
   v0.8.0 sessions-and-agents diagram, the QA layer (`docs/design/qa.md`) with the pre-push hook, and v1.6's three pieces
   of the creature (T-92): the project as an alien organism you raise, its evolution on the Kardashev scale

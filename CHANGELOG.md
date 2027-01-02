@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions match `version` in `.claude-plugin/plugin.json`.
 
+## [1.19.1] - 2027-01-03
+
+### Changed
+- An agent that runs long commands seldom pays twice for what it has read. What it read is kept for 5 minutes after each request, and several long commands sent in one message could take longer than that. The command that could go over is now not started, and the agent is asked to send it again by itself. Nothing that runs is stopped. This is for agents that the PM sends out in the Claude Code desktop app (T-304)
+- When the PM's long chat is tidied up, the summary is shorter: finished work takes one line. What was tried and did not work, what is checked and what is only assumed, and what you decided, allowed or ruled out are kept (T-266)
+
+### Fixed
+- The creature above the message box is back. Since 1.19.0 the whole row disappeared when an agent had stopped with something for the PM. If the picture can ever not be drawn again, the words and a button to the board stay (T-309)
+
 ## [1.19.0] - 2027-01-02
 
 ### Added
