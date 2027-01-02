@@ -216,6 +216,8 @@ test('a button drawn before the PM started, rested or ran out of quota sends not
   setLang('zh-TW')
   for (const change of [
     (s: ReturnType<typeof scene>) => s.put('tracks', { local_pm: track('local_pm', 'PM', 10, { turnStartedAt: NOW - 1000 }) }),
+    // … by what this process heard of its turns, before its record says it.
+    (s: ReturnType<typeof scene>) => s.put('turnNow', { id: 'one', isOn: true }),
     (s: ReturnType<typeof scene>) => s.put('meter', { ...(s.get('meter') as object), ...HELD }),
     (s: ReturnType<typeof scene>) => s.put('meter', { ...(s.get('meter') as object), ...OUT }),
   ]) {

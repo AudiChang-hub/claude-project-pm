@@ -8,6 +8,7 @@ import { getMine, reason } from './actions'
 import { conditionOf, quotaOutNow } from './condition'
 import { t } from './messages'
 import { NO_METER } from './meter'
+import { readTurns } from './turns'
 import { isStillAsked } from './whodoes'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
@@ -36,7 +37,8 @@ export async function turnsOf($: EngineInterface, id: string | null): Promise<Tr
  * 叫 PM 繼續 (T-286): one short message that has the PM carry on with the open work, as a turn of this chat when it is
  * the PM, else sent to the PM's. A button drawn a while ago may be pressed once the PM runs, rests or is out of quota:
  * nothing is sent then. Sent, the button is gone until the PM's turn (whodoes.ts isStillAsked); not sent, it comes back.
- * `turnSeen` is the turn the PM's record said when the button was drawn: another one is a turn that began since.
+ * `turnSeen` is the turn the PM's record said when the button was drawn: another one is a turn that began since. The
+ * same one still there says nothing: it may have been cut off with its process (turns.ts).
  */
 export async function continuePm($: EngineInterface, turnSeen?: number) {
   if (isContinuing) return
@@ -48,6 +50,7 @@ export async function continuePm($: EngineInterface, turnSeen?: number) {
     if (!self || conditionOf(usage, now)?.sleep || quotaOutNow(usage, now)) return
     const pmId = self.isPm ? self.id : ((await read($, projects))[self.projectKey]?.pmId ?? null)
     if (!pmId) return
+    if ((await readTurns($))(pmId)) return
     const own = await turnsOf($, pmId)
     if (own?.turnStartedAt !== undefined && own.turnStartedAt !== turnSeen) return
     if (isStillAsked(await read($, continueAt), Math.max(own?.turnAt ?? 0, own?.turnStartedAt ?? 0), now)) return

@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRecord, CiCheck, HeldOwner, LastWord, LedgerItem, LostCheck, Me, ProjectFile, ProjectTrouble, PushCheck, Scope, Session, Sessions, Track } from '../types'
 import { agentName, markedAgents } from './agents'
-import { GONE_MS, STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
+import { STATUS, agentTime, ago, backgroundOf, cardSummary, caveatOf, ciWords, clip, closedAt, goneFacts, goneOf, kpiOf, groupProjects, hasDelivered, hasGoneDelivered, heldKey, heldStatusOf, isActive, isDeliveredStatus, isHandedOff, itemCode, limitOf, liveTracks, openSteps, projectKey, sessionName, settledAt, shortId, shownAgents, statusOf, statusText } from './sessions'
 import { isAgentId, isSameId, openBreakdown, openKindOf, qaShown, qaText } from './qa'
 import type { QaShown } from './qa'
 import { progressOf } from './progress'
@@ -17,6 +17,7 @@ import type { CosmosInput } from './galaxy'
 import { quotaOutNow } from './condition'
 import { turnsOf } from './continue'
 import { NO_METER } from './meter'
+import { forgetAppWord, readLeft, readTurns } from './turns'
 import { handsOf, isAwake, withWorks, worksOf } from './whodoes'
 import type { WorkFacts } from './whodoes'
 
@@ -40,9 +41,10 @@ const isAgentsUnsure = atom({ plugin: 'project-pm', key: 'isAgentsUnsure' } as c
 
 /** When a turn of the PM's was last seen to run: its record says that the turn ended a moment after the app does. */
 let pmSeenAt = 0
-/** Forgets it (a test's fresh start). */
+/** Forgets it, and the app's last word on a turn (a test's fresh start). */
 export function forgetPmSeen() {
   pmSeenAt = 0
+  forgetAppWord()
 }
 
 /** What the pane and the band read to draw the board and its galaxy; `isWorking` is the app's word on this chat's own turn, where it gives one. */
@@ -63,13 +65,17 @@ export async function readPaneInputs($: EngineInterface, isWorking?: boolean) {
   const held = await read($, heldOwners)
   const now = await $.clock.now()
 
-  // The PM's own turns (T-286): as this chat knows them where it is the PM.
+  // Whose turn runs (T-286): asked of turns.ts alone, for the PM and every other chat, whichever surface draws.
+  const isInTurn = await readTurns($, isWorking)
+  const isLeftRunning = await readLeft($)
   const pmId = (self && files[self.projectKey]?.pmId) ?? (self?.isPm ? self.id : null)
   const pmTrack = await turnsOf($, pmId)
-  const isPmInTurn = (self?.isPm ? isWorking : undefined) ?? (pmTrack?.turnStartedAt !== undefined && now - pmTrack.turnStartedAt < GONE_MS)
+  const isPmInTurn = isInTurn(pmId)
   if (isPmInTurn) pmSeenAt = now
+  // Who ran when Claude was closed is known, and not yet who does now.
+  const isListUnsure = !!state.isOld && !state.error && state.list.some(one => one.isRunning && one.id !== self?.id)
 
-  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now, pmId, pmTrack, isPmInTurn, isUnsure: !!self?.isPm && (await read($, isAgentsUnsure)), usage: await read($, meter), askedAt: await read($, continueAt) }
+  return { self, state, words, all, ci, push, files, wrong, lost, myAgents, liveFigures, gone, held, now, pmId, pmTrack, isInTurn, isLeftRunning, isPmInTurn, isUnsure: isListUnsure || (!!self?.isPm && (await read($, isAgentsUnsure))), usage: await read($, meter), askedAt: await read($, continueAt) }
 }
 export type PaneInputs = Awaited<ReturnType<typeof readPaneInputs>>
 
@@ -221,7 +227,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
 
   // ── Who is at work (T-286, whodoes.ts): the strip, the list and the creature all go by it ──
   /** Whether a command it left running is young enough to be its work (a test run): a server left on for hours is not. */
-  const isBackgroundFresh = (track: Track | undefined) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000)
+  const isBackgroundFresh = (track: Track | undefined) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000 && d.isLeftRunning(track, one.at))
   const pm = sessionOwner(pmId)
   const pmStatus = pm && statusOfOne(pm)
   const facts: WorkFacts = {
@@ -231,7 +237,7 @@ export function paneModel(d: PaneInputs, view: Scope) {
     isUnsure: d.isUnsure,
     chats: state.list
       .filter(one => isOwner(one) ? one.id !== pmId : everyone.includes(one) && !Object.values(files).some(file => file.pmId === one.id))
-      .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: one.isRunning || isBackgroundFresh(all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
+      .map(one => ({ id: one.id, name: sessionName(one, all[one.id]), isRunning: d.isInTurn(one.id) || isBackgroundFresh(all[one.id]), since: all[one.id]?.turnStartedAt ?? null, endedAt: all[one.id]?.turnAt ?? Date.parse(one.lastActivityAt) })),
   }
   const hands = handsOf(
     {

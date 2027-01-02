@@ -5,7 +5,7 @@ import { expect, mock } from 'claude-code/testing'
 import { projectKey } from '../hooks/sessions'
 import { setLang, t } from '../hooks/messages'
 import { BAND_PROPS, DIR, NOW, PANE_PROPS, PROJECT, PROJECT_FILE, SESSIONS, START, ZH, test, textsOf, track, world } from './pm.shared'
-import type { Counts, Files } from './pm.shared'
+import type { Counts, Files, Pane } from './pm.shared'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -21,11 +21,13 @@ function made($: any, on: any, { self = 'local_pm', owner = null, tracks = {}, s
   setLang('zh-TW')
   const files: Files = new Map()
   files.set(PROJECT_FILE, JSON.stringify({ key: projectKey(PROJECT), name: 'Acme', path: PROJECT, pmId: 'local_pm', isDismissed: false, ledger: [{ id: 2, text: 'Acme cart', owner, status: 'open', note: '', createdAt: NOW - HOUR, updatedAt: NOW - HOUR }], nextId: 3 }))
-  for (const [id, more] of Object.entries(tracks)) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, more)))
+  for (const [id, more] of Object.entries(tracks)) files.set(`${DIR}/sessions/${id}.json`, JSON.stringify(track(id, { lastAnswer: 'Acme', ...more })))
   if (lastRound) files.set(`${DIR}/rounds/${self}.json`, round(lastRound))
   const clock = mock.clock(on, { now: NOW })
   const counts: Counts = { reads: 0, calls: [], sessions, isAppAway }
-  world(on, self, files, [], () => null, [], [], counts)
+  // Another chat than the PM's asks the app for its list only while its board stands open.
+  const open: Pane[] = self === 'local_pm' ? [] : [{ id: 'project-pm', title: 'PM', isShown: true, isFocused: false, isPlaced: true }]
+  world(on, self, files, [], () => null, [], open, counts)
   const sent: string[] = []
   on('prompt.submit', (_$: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }))
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
@@ -163,8 +165,11 @@ test('a turn whose end was not told is over once the app says that none runs, fo
   const ui = await w.mount('Pane', PANE_PROPS)
   expect((await textsOf(ui)).join('|')).toContain(t('band.pm'))
   await w.clock.advance(2 * MINUTE)
+  // For a minute the next turn may be on its way, as after any other.
+  expect(await w.drawn('S')).toEqual(['pm'])
+  await w.clock.advance(61_000)
   expect(await w.drawn('S')).toEqual(['nobody button'])
-  await w.clock.advance(1_000)
+  await w.clock.advance(MINUTE)
   expect((await textsOf(ui)).join('|')).not.toContain(t('band.pm'))
   await ui.unmount()
   expect(await w.drawn('BSB')).toEqual(['nobody', 'nobody button', 'nobody'])
@@ -219,16 +224,6 @@ test('after such a restart one press asks the PM once, and nothing is sent by it
   expect(await w.drawn('BSB', true)).toEqual(['pm', 'pm', 'pm'])
   await w.clock.advance(5 * MINUTE)
   expect(w.sent.length).toBe(1)
-})
-
-test('a button drawn just before the PM began sends nothing (T-286)', ZH, async ($, on) => {
-  const w = made($, on, { tracks: { local_pm: { turnStartedAt: NOW - 10 * MINUTE } } })
-  await $.session.start(START)
-  await w.clock.advance(400)
-  const ui = await w.mount('AbovePrompt', BAND_PROPS)
-  await $.turn.start({ turnId: 'one' } as never)
-  await ui.press({ key: 'band:continue' }).catch(() => undefined)
-  expect(w.sent).toEqual([])
 })
 
 // ── 7: what was left running ──

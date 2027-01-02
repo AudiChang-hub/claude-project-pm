@@ -28,7 +28,7 @@ import { isAutoUpdateAtWork } from './autoupdate'
 import { UPDATE_COMMANDS, copySteps, hideNewVersion, releasePage, toggleUpdateSteps, updateAsk } from './newversion'
 import type { PaneInputs, PaneModel } from './boardmodel'
 import { cellsOf, clipCells, leadOf } from './bandwords'
-import { minutesText } from './whodoes'
+import { isOffLedger, minutesText } from './whodoes'
 import type { Work } from './whodoes'
 import { STEP_LOOK } from './paneparts'
 import type { Parts } from './paneparts'
@@ -422,7 +422,7 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       .sort((a, b) => a.rank - b.rank)
       .map(({ one }) => one)
     const waiting = own.filter(isWaiting)
-    const free = hands.works.filter(one => !one.uids.length && (agentOf(one) ? self?.projectKey === project.key : project.sessions.some(s => s.id === one.ref)))
+    const free = hands.works.filter(one => isOffLedger(one) && (agentOf(one) ? self?.projectKey === project.key : project.sessions.some(s => s.id === one.ref)))
     const count = doing.length + free.length
     // With nothing in the list, why: as the strip above the prompt has it, where it says more than that nobody is at work.
     const lead = self?.projectKey === project.key ? leadOf(model.cosmosInput.items, asks, hands) : null

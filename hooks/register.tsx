@@ -76,6 +76,7 @@ import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
+import { noteProcess, noteTurn, readLeft } from './turns'
 import { renderBand } from './band'
 import { renderPane } from './view'
 
@@ -279,6 +280,7 @@ async function start($: EngineInterface) {
   await readOptions($)
   if (isStarted) return
   isStarted = true
+  await noteProcess($).catch(() => undefined)
   // Until the engine has said which agents run, the records are the process's before this one (T-286).
   await holdAgentsUnsure($, true).catch(() => undefined)
   // What the copy before this one said had failed is not said again after an update or a reload (T-178).
@@ -370,8 +372,9 @@ export const register: Register = (on, options) => {
     await start($)
     // A new process has no panes: the board comes back if it was left open (a start in the same copy, too).
     await keepBoard($, 'start')
-    // A new process: background commands of the one before it ended with it.
-    await changeMine($, t => (t.background?.length ? { ...t, background: [] } : t))
+    // A new process: background commands of the one before it ended with it. Loaded anew in the same one, its own go on.
+    const isLeftRunning = await readLeft($)
+    await changeMine($, t => (t.background?.some(one => !isLeftRunning(undefined, one.at)) ? { ...t, background: t.background.filter(one => isLeftRunning(undefined, one.at)) } : t))
 
     return next(e)
   })
@@ -531,6 +534,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       startTurn(e.turnId)
+      await noteTurn($, e.turnId, true).catch(() => undefined)
       // An owner archived before this turn ends has not finished (goneSessionOf, T-114).
       const now = await $.clock.now()
       await changeMine($, t => ({ ...t, turnStartedAt: now })).catch(() => undefined)
@@ -541,6 +545,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      await noteTurn($, e.turnId, false).catch(() => undefined)
       const now = await $.clock.now()
       // A turn that ended without its own wrap_up leaves no recap: the one there is an older turn's.
       await changeMine($, t => ({

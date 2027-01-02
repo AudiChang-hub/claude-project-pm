@@ -1538,7 +1538,7 @@ async function runRound($: EngineInterface, one: RunningRound, isWide: boolean) 
     const held = await read($, sessions)
     // The same list as before is no news: the board is drawn again for it only while it is on screen, where
     // its times (synced, last active) move on.
-    const isNews = !sameJson(held.list, list) || held.error !== null || held.fetchedAt === 0
+    const isNews = !sameJson(held.list, list) || held.error !== null || held.fetchedAt === 0 || held.isOld === true
     const isEvery = isWide || !self || (isPaneOpen && (await read($, scope)) === 'all')
     const asked = isEvery ? list : list.filter(one => projectKey(one.cwd) === self.projectKey)
     // What the boards last showed is held before the list says a session stopped (T-100): see holdActed.
@@ -1615,7 +1615,7 @@ export async function loadRound($: EngineInterface) {
   const path = await roundFile($)
   const round = path ? await readJson<Round>($, path) : null
   if (!round?.sessions?.list) return
-  await update($, sessions, s => (s.fetchedAt !== 0 ? s : { ...round.sessions, error: null }))
+  await update($, sessions, (s): Sessions => (s.fetchedAt !== 0 ? s : { ...round.sessions, error: null, isOld: true }))
   await update($, lastWords, all => ({ ...round.lastWords, ...all }))
   await update($, ciChecks, all => ({ ...round.ciChecks, ...all }))
   await update($, pushChecks, all => ({ ...round.pushChecks, ...all }))

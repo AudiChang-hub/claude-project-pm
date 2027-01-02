@@ -13,7 +13,12 @@ export type Sessions = {
   list: Session[]
   fetchedAt: number
   error: string | null
+  /** Kept by the process before this one (loadRound): the app was not asked yet, so it does not say who runs now (T-286). */
+  isOld?: true
 }
+
+/** This chat's last turn that began in this process, and whether it still runs (T-286, hooks/turns.ts). */
+export type TurnNow = { id: string; isOn: boolean }
 
 /** Where a session's transcript left off, read from list_events for a session that keeps no track. */
 export type LastWord = {
@@ -62,7 +67,10 @@ export type Track = {
   lastAnswer: string
   /** When the last turn ended, ms. */
   turnAt: number
-  /** When the turn now under way started, ms (T-114): gone once it ends; absent in a track an older mod wrote. */
+  /**
+   * When the last turn that did not end started, ms (T-114): gone once it ends; absent in a track an older mod wrote.
+   * Whether it still runs is not said here: a process that was closed leaves it behind (hooks/turns.ts, T-286).
+   */
   turnStartedAt?: number
   /** When the task list last changed, ms. */
   planAt: number
@@ -485,6 +493,10 @@ declare module 'claude-code' {
       isAgentsUnsure: boolean
       /** When the person last asked the PM to carry on (T-286); 0 for never. */
       continueAt: number
+      /** This chat's last turn in this process (T-286); null before its first. */
+      turnNow: TurnNow | null
+      /** When this process began (T-286); 0 where that is not known. */
+      processAt: number
       /** The owners of open work items the app no longer lists, as they last stood (T-114). */
       goneOwners: Record<string, GoneOwner>
       scope: Scope

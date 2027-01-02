@@ -24,7 +24,7 @@ const CODES_SAID = 3
 export type Work = { ref: string; uids: string[]; codes: string[]; name: string; kind: 'qa' | 'redo' | 'plain'; since: number | null }
 
 export type Hands = {
-  /** How many pieces of work go on, an item once however many are at it. */
+  /** How many pieces of work go on, an open item once however many are at it: as many as the board's list has rows for them. */
   count: number
   /** All of them, the newest first. */
   works: Work[]
@@ -48,27 +48,70 @@ export type Hands = {
 export const isAwake = (hands: Hands) => hands.count > 0 || hands.pm === 'now' || hands.isCi || (hands.pm === 'just' && !hands.isOut)
 
 /** What stands before a code that is only looked at or compared with, not worked on. */
-const COMPARED = /(?:\b(?:as|at|like|unlike|than|after|before|since|from|see)|像|照|跟|比|依)\s*$/i
+const COMPARED = /(?:\b(?:as|at|like|unlike|than|after|before|since|from|see)|\bcompar\w*\b[^.;:]*?\b(?:with|to|against)|像|照|跟|比|依)\s*$/i
+/** One that is looked at to be worked on, as what follows its codes says; what names another code is about that one. */
+const LOOKED_AT = /\blook(?:ing)?\s+at\s*$/i
+const THEN_WORKED_ON = /^\s*,?\s*(?:(?:and|then|&)\s+)+(?:fix|repair|correct|redo|finish|complete|solve|resolve|improve|update|change|rework)\b(?!.*\bT-\d)/i
+
+/** The further codes right after one: `、T-13`, ` and T-14`; `rest` is what follows them. */
+function codesAfter(text: string): { codes: number[]; rest: string } {
+  const codes: number[] = []
+  let rest = text
+  for (;;) {
+    const next = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i.exec(rest)
+    if (!next) return { codes, rest }
+    codes.push(Number(next[1]))
+    rest = rest.slice(next[0].length)
+  }
+}
+
+// How a check is named beside isQaDescription's own form (qa.ts): which one it is may stand before the word, and the word
+// may stand before the code. Where more follows the word it may be work about checks (`T-9 second QA page`): plain work.
+const OPENS = '^[\\s[［【(（]*'
+const WHICH = '(?:(?:an?|the|second|third|fourth|last|final|first|full|new|another|independent|external|\\d+(?:st|nd|rd|th))[\\s,]+)*'
+const WHICH_ZH = '(?:獨立|独立|重新|最後|最后|再次?|請|请|第\\s*[\\d一二三四五六七八九十]+\\s*[次輪轮])*\\s*'
+const WORD_ENDS = '(?=\\s*(?:$|[:：,，.。（(、]|第?\\s*[\\d一二三四五六七八九十]+\\s*[次輪轮]))'
+const CHECK_BEFORE = new RegExp(`${OPENS}(?:(?:run|do)\\s+)?${WHICH}QA(?:\\s+(?:of|on|for))?\\s*[:：]?[\\s[［【(（]*$`, 'i')
+const CHECK_BEFORE_ZH = new RegExp(`${OPENS}${WHICH_ZH}[驗验]收\\s*[:：]?[\\s[［【(（]*$`)
+const CHECK_AFTER = new RegExp(`^[\\]］】)）]?\\s*[:：]?\\s*(?:${WHICH}QA|${WHICH_ZH}[驗验]收)${WORD_ENDS}`, 'i')
+const NOTHING_BEFORE = new RegExp(`${OPENS}$`)
+/** What follows a code that was checked where the work is to mend what the check found, or is on what checks it. */
+const AFTER_A_CHECK = /^\s*(?:failed|failures?|findings?|report)\b/i
+const AFTER_A_CHECK_ZH = /^\s*(?:的\s*)?(?:沒過|没过|不過|不过|未過|未过|失敗|失败|工具|腳本|脚本|清單|清单|報告|报告|流程)/
+
+/** Whether a description names a check of its codes, by what stands before and after them. */
+function isCheck(before: string, rest: string): boolean {
+  // The same words after the code as isQaDescription (qa.ts) asks for, or the same word before it.
+  if (/^[\]］】)）]?\s+QA(?=$|[\s:：,，.。（(、]|-\d)/i.test(rest) || /^\W*QA\b(?!-)/i.test(before)) return true
+  if (CHECK_BEFORE.test(before)) return !AFTER_A_CHECK.test(rest)
+  if (CHECK_BEFORE_ZH.test(before)) return !AFTER_A_CHECK_ZH.test(rest)
+
+  return NOTHING_BEFORE.test(before) && CHECK_AFTER.test(rest)
+}
 
 /**
  * The codes a description is about, and whether it is a QA agent's: those it leads with (`T-12、T-13 QA`, `[T-9] fix`),
  * else the first it names (`QA T-12`, `Fix for T-12`).
  */
 export function readDescription(description: string): { codes: number[]; isQa: boolean } {
-  const first = [...description.matchAll(/(?<![\w-])T-(\d+)\b/gi)].find(one => !COMPARED.test(description.slice(0, one.index)))
+  // Codes named together are looked at, or compared with, together: none of them is what it is about.
+  let past = 0
+  const first = [...description.matchAll(/(?<![\w-])T-(\d+)\b/gi)].find(one => {
+    const before = description.slice(0, one.index)
+    const end = one.index + one[0].length
+    if (one.index < past) return false
+    if (!COMPARED.test(before)) return true
+    const { rest } = codesAfter(description.slice(end))
+    if (LOOKED_AT.test(before) && THEN_WORKED_ON.test(rest)) return true
+    past = description.length - rest.length
+
+    return false
+  })
   if (!first) return { codes: [], isQa: false }
   const before = description.slice(0, first.index)
-  const codes = [Number(first[1])]
-  let rest = description.slice(first.index + first[0].length)
-  for (;;) {
-    const next = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i.exec(rest)
-    if (!next) break
-    codes.push(Number(next[1]))
-    rest = rest.slice(next[0].length)
-  }
+  const { codes, rest } = codesAfter(description.slice(first.index + first[0].length))
 
-  // The same words after the code as isQaDescription (qa.ts) asks for, or the same word before it.
-  return { codes: [...new Set(codes)], isQa: /^[\]］】)）]?\s+QA(?=$|[\s:：,，.。（(、]|-\d)/i.test(rest) || /^\W*QA\b(?!-)/i.test(before) }
+  return { codes: [...new Set([Number(first[1]), ...codes])], isQa: isCheck(before, rest) }
 }
 
 /** How long it has gone on, in words; '' where the clock does not say. */
@@ -113,6 +156,9 @@ export type HandsFacts = WorkFacts & {
   askedAt: number
   pmTurnAt: number
 }
+
+/** Work at no open item: a piece, and a row of the board's list, by itself, whatever number it names. */
+export const isOffLedger = (one: Work) => one.uids.length === 0
 
 const isFailed = (item: CosmosInput['items'][number]) => item.progress?.step === 'qaFailed' || item.progress?.step === 'ciFailed'
 
@@ -164,7 +210,7 @@ export function handsOf(f: HandsFacts, works: Work[], now: number): Hands {
   const isJust = ended.some(at => now - at >= 0 && now - at < JUST_MS)
 
   return {
-    count: new Set(works.flatMap(one => (one.uids.length ? one.uids : one.codes.length ? one.codes : [one.ref]))).size,
+    count: new Set(works.flatMap(one => one.uids)).size + works.filter(isOffLedger).length,
     works,
     pm: f.isPmWorking ? 'now' : isJust ? 'just' : null,
     isCi: f.isCi,
