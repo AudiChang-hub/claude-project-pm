@@ -160,3 +160,46 @@ test('another session\'s agents are not touched', ZH, async ($, on) => {
   const { message } = await made($, on, { self: 'local_open' })
   expect(await message([long(), long()])).toEqual(['ran', 'ran'])
 })
+
+// Without the mod the same failures end the same way: one request, what came of it, and this error.
+const LOST = /no implementation for turn\.step/
+for (const agentId of ['a1', null]) {
+  const who = agentId ? 'an agent' : 'the chat itself'
+  for (const [beneath, got] of [['at once', []], ['after a piece', ['one ']], ['once', ['one ']]] as const) {
+    test(`a request of ${who} that fails ${beneath} is not sent again, and nothing it said comes twice`, ZH, async ($, on) => {
+      const { request, broken } = await made($, on)
+      broken.beneath = beneath
+      const { error, ...rest } = await request(agentId)
+      expect(rest).toEqual({ asked: 1, got: [...got] })
+      expect(error).toMatch(LOST)
+      broken.beneath = null
+      expect(await request(agentId)).toEqual({ asked: 1, got: ['one ', 'two'], answer: 'one two' })
+    })
+  }
+
+  test(`who stops reading a request of ${who} early ends it`, ZH, async ($, on) => {
+    const { request } = await made($, on)
+    expect(await request(agentId, 1)).toEqual({ asked: 1, got: ['one '], answer: 'stopped' })
+  })
+}
+
+test('the mod cannot tell the time as a request goes out: the request is whole, and no command is refused by an old time', ZH, async ($, on) => {
+  const { request, broken, message } = await made($, on)
+  expect(await message([long(), long()])).toEqual(['ran', 'late'])
+  broken.clock = true
+  expect(await request()).toEqual({ asked: 1, got: ['one ', 'two'], answer: 'one two' })
+  const call = async () => ((await $.tool.call({ tool: 'Bash', command: 'npm test', timeout: 178_000, agentId: 'a1' } as never)) as { deny?: string }).deny
+  expect([await call(), await call()]).toEqual([undefined, undefined])
+  broken.clock = false
+  expect([await call(), await call()]).toEqual([undefined, undefined])
+  expect(await message([long(), long()])).toEqual(['ran', 'late'])
+})
+
+/** Plain data that throws where it is compared with a number. */
+const NO_NUMBER = { valueOf: 1, toString: 1 }
+test('the mod cannot read what an answer cost: the answer is whole, and no command is refused on what it does not know', ZH, async ($, on) => {
+  const { request, message } = await made($, on)
+  expect(await message([long(), long()])).toEqual(['ran', 'late'])
+  expect(await message([long(), long()], { usage: { ephemeral_5m_input_tokens: NO_NUMBER } })).toEqual(['ran', 'ran'])
+  expect(await request()).toEqual({ asked: 1, got: ['one ', 'two'], answer: 'one two' })
+})

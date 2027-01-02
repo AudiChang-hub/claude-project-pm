@@ -431,17 +431,25 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
-  // An agent of the PM that waits (waits.ts, T-304): when each of its requests went out, and what its cache is.
+  // The commands of the PM's agents (waits.ts, T-304): when each request of an agent went out, and what its cache is.
+  // No `.catch` here: on an event that streams, one that calls `next` sends the request again, and what it said comes
+  // twice (core/test/streaming-hooks.spec.ts). Our own code is guarded by itself instead.
   on('turn.step', async function* ($, e, next) {
     const id = e.agentId
     if (id === undefined) return yield* next(e)
-    stepBegan(id, await $.clock.now())
+    try {
+      stepBegan(id, await $.clock.now())
+    } catch {
+      agentEnded(id)
+    }
     const result = yield* next(e)
-    stepAnswered(id, result.usage)
+    try {
+      stepAnswered(id, result.usage)
+    } catch {
+      agentEnded(id)
+    }
 
     return result
-  }).catch(async function* ($, e, next) {
-    return yield* next(e)
   })
 
   // The PM's Agent call: in the background, and in a worktree of its own unless it only reads (agentCallInput).
