@@ -22,11 +22,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The tests in four parts at the same time: together they take more than the 10 minutes a job has. The files of
-        # one part run side by side, so large files are split by subject (T-276): pm is every pm*.test.ts, autoupdate
-        # the other autoupdate*.test.ts, rounds the two files of many rounds and three of the slower ones of the rest.
-        # `others` is every test file the parts before it do not name, so a new one is always run.
-        part: [pm, autoupdate, rounds, others]
+        # The tests in five parts at the same time: together they take more than the 10 minutes a job has. The files of
+        # one part run side by side, so large files are split by subject (T-276): pm is every pm*.test.ts, card the
+        # longest of autoupdate*.test.ts, autoupdate the others, rounds the two files of many rounds and three of the
+        # slower ones of the rest. `others` is every test file the parts before it do not name, so a new one is always
+        # run. try.yml reads the parts from the step below, also for Windows: there the card beside autoupdate.test.ts
+        # came to 593 s of the 600 the engine gives a file, and to 347 by itself (T-305).
+        part: [pm, card, autoupdate, rounds, others]
     env:
       # The Claude Code version the plugin is tested with; neither command needs a login or an API key.
       CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
@@ -83,6 +85,7 @@ jobs:
               tests/pm.test.ts | tests/pm.*.test.ts) part=pm ;;
               tests/autoupdate.rounds.test.ts | tests/autoupdate.notready.test.ts) part=rounds ;;
               tests/meter.test.ts | tests/newversion.test.ts | tests/options.test.ts) part=rounds ;;
+              tests/autoupdate.card.test.ts) part=card ;;
               tests/autoupdate.test.ts | tests/autoupdate.*.test.ts) part=autoupdate ;;
               *) part=others ;;
             esac
