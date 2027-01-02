@@ -18,7 +18,8 @@ export const KEY = projectKey(PATH)
 
 export type Drawn = { type?: string; props?: Record<string, unknown> & { key?: string; label?: string }; children?: unknown; onPress?: (press?: unknown) => unknown }
 type State = Record<string, unknown>
-type Site = { surface: 'desktop' | 'terminal'; bodyColumns: number }
+/** `isWorking`: a turn of this chat runs, as the app says it to the band. */
+type Site = { surface: 'desktop' | 'terminal'; bodyColumns: number; isWorking?: boolean }
 
 const session = (id: string, title: string, minutes: number, isRunning = false): Session => ({ id, title, cwd: PATH, isRunning, lastActivityAt: new Date(NOW - minutes * MINUTE).toISOString(), isPinned: false, hasOpenPr: false })
 export const track = (id: string, title: string, minutes: number, more: Partial<Track> = {}): Track => ({ id, title, cwd: PATH, plan: [], recap: null, ask: null, lastPrompt: '', lastAnswer: '', turnAt: NOW - minutes * MINUTE, planAt: NOW - minutes * MINUTE, ...more })
@@ -172,7 +173,7 @@ export function pretend(state: State = acmeState()) {
   }
   const band = async (o: Partial<Site> = {}) => {
     const { surface, bodyColumns } = site(o, 90)
-    const e = { surface, bodyColumns, component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns, scroll: { offset: 0, bodyRows: 11 } } }
+    const e = { surface, bodyColumns, component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: o.isWorking ?? false, maxRows: 12, bodyColumns, scroll: { offset: 0, bodyRows: 11 } } }
 
     return view((await renderBand($, e as never, async () => null)) as unknown)
   }

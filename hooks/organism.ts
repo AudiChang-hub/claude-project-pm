@@ -298,14 +298,16 @@ export function vitalsOf(input: CosmosInput): Vitals {
   return { active, nodes: forms.length, asking, lesions, bpm, beat, energy: Math.max(0, Math.min(1, input.ratio ?? 0)) }
 }
 
-export type Mood = 'sick' | 'restless' | 'thriving' | 'sleepy'
-/** Its mood, from the states now, in this order: sick (any lesion), restless (anything waiting on you), thriving (anything active), sleepy. */
-export function moodOf(v: Pick<Vitals, 'lesions' | 'asking' | 'active'>): [Mood, number] {
+export type Mood = 'sick' | 'restless' | 'thriving' | 'sleepy' | 'awake'
+/** Its mood, from the states now, in this order: sick (any lesion), restless (anything waiting on you), thriving (anything active), sleepy.
+ * `isAwake`: somebody is at work whom these states do not show (the PM's turn, a test run on GitHub): awake, not sleepy.
+ */
+export function moodOf(v: Pick<Vitals, 'lesions' | 'asking' | 'active'>, isAwake = false): [Mood, number] {
   if (v.lesions > 0) return ['sick', v.lesions]
   if (v.asking > 0) return ['restless', v.asking]
   if (v.active > 0) return ['thriving', v.active]
 
-  return ['sleepy', 0]
+  return [isAwake ? 'awake' : 'sleepy', 0]
 }
 
 // ── Geometry ──
@@ -964,6 +966,8 @@ export type OrganismOptions = {
   evolve?: { from: number; age: number }
   /** Finished items' energy flowing back to the PM, `age` s in (PULSE_S). */
   pulse?: { codes: string[]; age: number }
+  /** Somebody is at work, or GitHub's tests are waited for (T-286, the PM's band knows): it does not look sleepy. */
+  isAwake?: boolean
   /** Its body (T-160): the computer's and the quota's figures, and whether it sleeps; null, or left out, for none. */
   condition?: Condition | null
   /**
@@ -1033,7 +1037,7 @@ export function organismBand(input: CosmosInput, growth: Growth, key: string, na
   const g = genomeOf(key)
   const v = vitalsOf(input)
   const tr = traitsOf(growth, g)
-  const [mood, moodN] = moodOf(v)
+  const [mood, moodN] = moodOf(v, o.isAwake)
   const isFever = v.lesions > 0
   const P = g.palette
   const PAD = 10

@@ -3,7 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { bandLines, bodyRows, clipCells } from '../hooks/bandwords'
-import { conditionOf } from '../hooks/condition'
+import { clockTime, conditionOf } from '../hooks/condition'
 import type { CosmosInput, CosmosItem, CosmosSession } from '../hooks/galaxy'
 import { setLang, t } from '../hooks/messages'
 import { EVOLVE_S, PULSE_S, SMALL, growthOf, organismBand } from '../hooks/organism'
@@ -111,7 +111,7 @@ for (const lang of LANGS)
     const limit = (percent: number) => ({ limits: [{ kind: 'five_hour' as const, percent, resetsAt: NOW + HOUR }] })
     expect(lines([ask], limit(95), free)[1]).toBe('Acme?')
     expect(lines([{ key: 'new-version', title: 'Acme new' }], limit(95), free)[1]).toBe(t('band.foodLow', { percent: 5 }))
-    expect(lines([], limit(100), free)[1]).toBe(t('band.foodOut'))
+    expect(lines([], limit(100), free)[1]).toBe(t('band.foodOutUntil', { time: clockTime(NOW + HOUR) }))
     expect(lines([], { cpu: 71 }, free)[1]).toBe(t('band.hot', { percent: 71 }))
     expect(lines([{ key: 'new-version', title: 'Acme new' }], {}, free)[1]).toBe('Acme new')
     expect(lines([], {}, [work(1, 'started'), work(2, 'qaFailed')])[1]).toBe(`Acme item 2${t('band.of', { what: t('work.step.qaFailed') })}`)

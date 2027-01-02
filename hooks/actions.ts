@@ -117,6 +117,7 @@ const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const scope = atom({ plugin: 'project-pm', key: 'scope' } as const, 'project' as Scope)
 const agents = atom({ plugin: 'project-pm', key: 'agents' } as const, [] as AgentRecord[])
+const isAgentsUnsure = atom({ plugin: 'project-pm', key: 'isAgentsUnsure' } as const, false)
 const heldOwners = atom({ plugin: 'project-pm', key: 'heldOwners' } as const, {} as Record<string, HeldOwner>)
 const liveContext = atom({ plugin: 'project-pm', key: 'liveContext' } as const, {} as Record<string, { tokens: number; at: number }>)
 const goneOwners = atom({ plugin: 'project-pm', key: 'goneOwners' } as const, {} as Record<string, GoneOwner>)
@@ -1742,6 +1743,16 @@ function keptAgents(list: AgentRecord[]): AgentRecord[] {
   const old = list.slice(0, Math.max(0, list.length - AGENTS_KEPT))
 
   return [...old.filter(a => a.state === 'running'), ...list.slice(old.length)]
+}
+
+/**
+ * While a new process starts, the records still say what the one before it left: until checkAgents has asked the engine,
+ * the band takes nobody in them for being at work (T-286). A reload keeps the agents running, and the board's copy of
+ * the records with them: nothing is unsure then.
+ */
+export async function holdAgentsUnsure($: EngineInterface, isStarting: boolean) {
+  const isUnsure = isStarting && (await read($, agents)).length === 0
+  if ((await read($, isAgentsUnsure)) !== isUnsure) await update($, isAgentsUnsure, () => isUnsure)
 }
 
 /** Shows the PM's agents to its board: the pane draws from this, the track is the record. */

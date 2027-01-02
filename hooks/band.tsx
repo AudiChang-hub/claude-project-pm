@@ -3,21 +3,25 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface, SvgProps } from 'claude-code'
 
-import type { Me, ProjectFile, ProjectTrouble } from '../types'
-import { itemCode, keyFile } from './sessions'
+import type { Me, ProjectFile, ProjectTrouble, Track } from '../types'
+import { GONE_MS, backgroundOf, itemCode, keyFile } from './sessions'
 import { claimOffered, dataDir, dismissBand, hideBand, readJson, startPmSession } from './actions'
+import { continuePm, turnsOf } from './continue'
 import { t } from './messages'
 import { blockedText } from './projectfile'
 import { NO_METER } from './meter'
 import { newYearDay, newYearLine } from './newyear'
 import { isNewYearNowOn } from './newyearswitch'
-import { conditionOf } from './condition'
+import { conditionOf, quotaOutNow } from './condition'
 import type { BodyCell, Condition } from './condition'
 import { bandWidth } from './sky'
 import { EVOLVE_S, PULSE_S, SPACE, evolutionAfter, growthOf, organismBand, seenOf } from './organism'
 import type { Growth, OrganismLeaf, Seen } from './organism'
 import { paneModel, readPaneInputs } from './boardmodel'
+import type { PaneInputs, PaneModel } from './boardmodel'
+import { handsOf, isAwake as isAwakeNow } from './whodoes'
 import { bandLines, bodyRows, clipCells } from './bandwords'
+import type { Said } from './bandwords'
 import { FILL, barSvg, partsOf } from './paneparts'
 import { readWorkFacts, workPage } from './workpage'
 
@@ -29,6 +33,8 @@ const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string
 const isBandOpen = atom({ plugin: 'project-pm', key: 'isBandOpen' } as const, false)
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
+const isAgentsUnsure = atom({ plugin: 'project-pm', key: 'isAgentsUnsure' } as const, false)
+const continueAt = atom({ plugin: 'project-pm', key: 'continueAt' } as const, 0)
 
 // ── The creature in the band (T-92, hooks/organism.ts) ──
 
@@ -59,6 +65,50 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
   const pulse = play.pulse && now - play.pulse.at < PULSE_S * 1000 ? play.pulse : undefined
 
   return { evolve, pulse }
+}
+
+// ── Who is at work (T-286, hooks/whodoes.ts) ──
+
+/** When the band last saw a turn of this chat run: its record says that the turn ended a moment after the app does. */
+let pmSeenAt = 0
+/** Forgets it (a test's fresh start). */
+export function forgetPmSeen() {
+  pmSeenAt = 0
+}
+
+/** Whether a command it left running is young enough to be its work (a test run): a server left on for hours is not. */
+const isBackgroundFresh = (track: Track | undefined, now: number) => backgroundOf(track, now).some(one => now - one.at < 45 * 60_000)
+
+/** Who is at work now, from what the band has read anyway; `isWorking` is the app's word on this chat's own turn. */
+async function readHands($: EngineInterface, inputs: PaneInputs, model: PaneModel, isWorking: boolean | undefined) {
+  const { self, all, now } = inputs
+  const own = await turnsOf($, self!.id)
+  const isInTurn = isWorking ?? (own?.turnStartedAt !== undefined && now - own.turnStartedAt < GONE_MS)
+  if (isInTurn) pmSeenAt = now
+  const pm = model.sessionOwner(self!.id)
+  const pmStatus = pm && model.statusOfOne(pm)
+  const chatOf = (owner: string) => {
+    const one = model.sessionOwner(owner)
+    if (!one || one.id === self!.id) return null
+    const track = all[one.id]
+
+    return { isRunning: one.isRunning || isBackgroundFresh(track, now), since: track?.turnStartedAt ?? null, endedAt: track?.turnAt ?? Date.parse(one.lastActivityAt) }
+  }
+  const facts = {
+    items: model.cosmosInput.items,
+    agents: inputs.myAgents,
+    isUnsure: await read($, isAgentsUnsure),
+    chatOf,
+    isPmWorking: isInTurn || isBackgroundFresh(own, now),
+    pmEndedAt: Math.max(own?.turnAt ?? 0, pmSeenAt),
+    isCi: model.everyone.some(one => model.statusOfOne(one) === 'ci'),
+    isOut: quotaOutNow(await read($, meter), now) !== null,
+    limitText: pm && pmStatus === 'limit' ? model.labelOf(pm, pmStatus) : null,
+    askedAt: await read($, continueAt),
+    pmTurnAt: Math.max(own?.turnAt ?? 0, own?.turnStartedAt ?? 0, pmSeenAt),
+  }
+
+  return { hands: handsOf(facts, now), turnSeen: own?.turnStartedAt }
 }
 
 // ── The band ──
@@ -111,6 +161,9 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const width = Math.min(bandWidth(e.props.bodyColumns), Math.floor(e.props.bodyColumns * 7.2)) - 24
   const isBeside = width >= BESIDE_AT
   const condition = conditionOf(noted, now)
+  const { hands, turnSeen } = await readHands($, inputs, model, e.props.isWorking)
+  // Resting for the battery it sleeps, whoever still finishes something.
+  const isAwake = !condition?.sleep && isAwakeNow(hands)
   // The turn of the year (T-210): the small creature's alone, and its switch is asked on these two days only.
   const newYearNow = isBig ? null : newYearDay(now)
   const newYear = newYearNow && (await isNewYearNowOn($)) ? newYearNow : null
@@ -121,6 +174,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
       evolve: evolve && { from: evolve.from, age: age(evolve.at) },
       pulse: pulse && { codes: pulse.codes, age: age(pulse.at) },
       condition,
+      isAwake,
       newYear: newYear?.day,
     }).leaf
   // Drawn again only when what it shows changes: the same picture carries on its motions (and a moment playing).
@@ -132,45 +186,56 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
   const facts = await readWorkFacts($, now)
   // What the board's 要你處理 holds, so that both say the same.
   const { asks } = workPage($, partsOf($, e), inputs, model, facts)
-  const { lead, title, what } = bandLines(cosmosInput.items, asks, condition, noted, now)
+  const { lead, doing, more, title, what } = bandLines(cosmosInput.items, asks, condition, noted, now, hands)
   const percent = model.hasRatio ? Math.round(model.ratio * 100) : null
   const isRight = e.props.bodyColumns >= RIGHT_AT
 
   const picture = <Svg key={leaf.key} source={leaf.source} alt={leaf.alt} width={leaf.width} height={leaf.height} isInteractive />
+  /** One line: what it is about gives way, what of it is always whole; narrow, the two wrap. */
+  const line = (key: string, about: string, of: Said) =>
+    isRight ? (
+      <Box key={key} flexDirection="row">
+        {about && (
+          <Box flexShrink={1}>
+            <Text size="footnote" wrap="truncate-end">
+              {about}
+            </Text>
+          </Box>
+        )}
+        {of.text && (
+          <Box key={`${key}:what`} flexShrink={about ? 0 : 1}>
+            <Text size="footnote" color={of.color} wrap={about ? 'truncate-end' : 'wrap'}>
+              {of.text}
+            </Text>
+          </Box>
+        )}
+      </Box>
+    ) : (
+      <Box key={key}>
+        <Text size="footnote" wrap="wrap">
+          {clipCells(about, TITLE_CELLS)}
+          {of.text && <Text color={of.color}>{of.text}</Text>}
+        </Text>
+      </Box>
+    )
   const lines = (
     <Box key="band:lines" flexDirection="column" flexGrow={1} flexShrink={1}>
-      <Text key="band:lead" weight="semibold" wrap="wrap">
-        {lead.map((one, i) => (
-          <Text key={`band:lead:${i}`} color={one.color}>
-            {one.text}
-          </Text>
-        ))}
-      </Text>
-      {isRight ? (
-        <Box key="band:what" flexDirection="row">
-          {title && (
-            <Box flexShrink={1}>
-              <Text size="footnote" wrap="truncate-end">
-                {title}
-              </Text>
-            </Box>
-          )}
-          {what.text && (
-            <Box flexShrink={title ? 0 : 1}>
-              <Text size="footnote" color={what.color} wrap={title ? 'truncate-end' : 'wrap'}>
-                {what.text}
-              </Text>
-            </Box>
-          )}
+      <Box key="band:lead">
+        <Text weight="semibold" wrap="wrap">
+          {lead.map((one, i) => (
+            <Text key={`band:lead:${i}`} color={one.color}>
+              {one.text}
+            </Text>
+          ))}
+        </Text>
+      </Box>
+      {doing && line('band:doing', doing.title, doing.what)}
+      {(title || what.text) && line('band:what', title, what)}
+      {more === 'continue' ? (
+        <Box key="band:more" flexDirection="row" marginTop="xs">
+          <Button key="band:continue" variant="primary" label={t('band.continue')} onPress={() => continuePm($, turnSeen)} />
         </Box>
-      ) : (
-        <Box key="band:what">
-          <Text size="footnote" wrap="wrap">
-            {clipCells(title, TITLE_CELLS)}
-            {what.text && <Text color={what.color}>{what.text}</Text>}
-          </Text>
-        </Box>
-      )}
+      ) : null}
       {greeting ? (
         <Box key="band:new-year" flexDirection="row">
           <Box flexShrink={1} paddingX="xs" backgroundColor={SPACE}>
@@ -207,7 +272,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
 
   const about = (
     <Box key="band:about" flexDirection="column">
-      {bodyRows(cosmosInput, growth, key, condition).map(one => (
+      {bodyRows(cosmosInput, growth, key, condition, isAwake).map(one => (
         <Box key={`band:${one.key}`} flexDirection="row" columnGap="sm">
           <Box width={ROW_NAME} flexShrink={0}>
             <Text size="footnote" dimColor>
