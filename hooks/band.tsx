@@ -229,7 +229,7 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
       {doing && line('band:doing', doing.title, doing.what)}
       {(title || what.text) && line('band:what', title, what)}
       {more === 'continue' ? (
-        <Box key="band:more" flexDirection="row" paddingTop="xs">
+        <Box key="band:more" flexDirection="row" marginTop="xs">
           <Button key="band:continue" variant="primary" label={t('band.continue')} onPress={() => continuePm($, turnSeen)} />
         </Box>
       ) : null}
