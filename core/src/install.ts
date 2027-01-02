@@ -1099,7 +1099,8 @@ export async function planInstall(ref: ProjectRef, ie: InstallEnv, options: { ci
       else if (existing.is === 'value' && !log.entries.some(e => e.kind === 'mcp')) notes.push(ct('init.mcpTaken'))
       else {
         // What is listed is what may be written over (T-291): what an earlier look of this run saw stands.
-        if (!listedMcp.has(ie)) listedMcp.set(ie, existing.is === 'none' ? existing : await mcpNow(ie, ref.path))
+        // Where init has put none in, one that is there by the next look came meanwhile.
+        if (!listedMcp.has(ie)) listedMcp.set(ie, existing.is === 'none' && !log.entries.some(e => e.kind === 'mcp') ? existing : await mcpNow(ie, ref.path, existing))
         changes.push({ kind: 'mcp', command: [...mcpLauncher(self), 'mcp'] })
       }
     }
@@ -1506,14 +1507,14 @@ async function mcpInFile(ie: InstallEnv): Promise<McpNow> {
   }
 }
 
-/** mcpInFile, and where that file shows none, what Claude Code says: it may keep it elsewhere. */
-export async function mcpNow(ie: InstallEnv, cwd: string): Promise<McpNow> {
+/** mcpInFile, and where that file shows none, what Claude Code says (`told`, where it has said it just now): it may keep it elsewhere. */
+export async function mcpNow(ie: InstallEnv, cwd: string, told?: Answer): Promise<McpNow> {
   const inFile = await mcpInFile(ie)
   if (inFile.is !== 'none') return inFile
   const claude = await askClaude(ie, cwd)
   if (claude.is === 'unknown') return { is: 'unknown', why: claudeSays(claude) }
   const began = Date.now()
-  const answer = claude.is === 'value' ? await askMcp(ie, claude.value, cwd) : claude
+  const answer = told ?? (claude.is === 'value' ? await askMcp(ie, claude.value, cwd) : claude)
   if (answer.is === 'unknown') return { is: 'unknown', why: claudeSays(answer) }
   // No answer in time is not "there is none".
   if (claude.is === 'value' && answer.is === 'none' && Date.now() - began >= MCP_MS - 500) return { is: 'unknown', why: ct('install.mcpSlow', { seconds: MCP_MS / 1000 }) }
@@ -1743,7 +1744,8 @@ export async function apply(listed: Change, ie: InstallEnv, ref: ProjectRef, tra
     }
     case 'mcp': {
       const claude = (await claudeProgram(ie, ref.path)) ?? 'claude'
-      const now = await mcpNow(ie, ref.path)
+      const told = await askMcp(ie, claude, ref.path)
+      const now = await mcpNow(ie, ref.path, told)
       if (now.is === 'unknown' && now.said === undefined) throw now.isShut ? new Error(now.why) : new NoAnswerError(now.why)
       if (!trace.isBack) {
         // Looked at again just before it is written (T-291). Said once: what is listed next is what is there then.
