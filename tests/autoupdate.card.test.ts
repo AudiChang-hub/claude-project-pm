@@ -1964,8 +1964,8 @@ for (const lang of ['zh-TW', 'en'] as const) {
   for (const isExecutable of [false, true]) {
     pushCheck(`off Windows, init's hook that ${isExecutable ? 'may be executed says nothing' : 'may not be executed is one git skips'}`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
-      // Where this test itself runs on Windows, the engine reads the path from the drive it is on.
-      world(on, { files: new Map([[LOG, checkedLog()], ['/acme-hooks/pre-push', OURS], [HOOK_FILE, OURS]]), hooksDir: '/acme-hooks', isExecutable })
+      // Where this test itself runs on Windows, the engine reads the path from the drive it is on: D: on GitHub's.
+      world(on, { files: new Map([[LOG, checkedLog()], ['/acme-hooks/pre-push', OURS], [HOOK_FILE, OURS], [HOOK_FILE.replace('C:', 'D:'), OURS]]), hooksDir: '/acme-hooks', isExecutable })
       await $.session.start(START)
       const ui = await workOf($)
       await pass(clock, MINUTE)
