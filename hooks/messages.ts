@@ -736,7 +736,10 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'lean.sent': '（它是精簡的 Agent：只有命令列和檔案工具，專案規則照常帶著。工作需要瀏覽器、連接器、Skill 或網頁時，用 subagent_type: "claude" 重派。）',
   'lean.sentQa': '（它是唯讀的精簡 Agent：只有命令列和讀檔工具。驗收要看畫面或用連接器時，用 subagent_type: "Plan" 重派。）',
   // The model an agent runs on (T-182).
-  'lean.model': '（這個 Agent 用 {model}，不是 {asked}：派工最高到你這個對話的模型或使用者設定的上限，驗收不低於做這項工作的模型。使用者最近一則訊息點名的才可以更高。）',
+  'lean.model': '（這個 Agent 用 {model}，不是 {asked}。）',
+  'lean.bounds': '（派工最高到你這個對話的模型或使用者設定的上限，驗收不低於做這項工作的模型。使用者最近的訊息、卡片或提問視窗裡點名的才可以更高。）',
+  'lean.unknown': '（沒有指定 {asked}：判斷不出這個對話的模型是哪一級，所以用它。只有 haiku 或使用者點名的模型可以指定。）',
+  'lean.unknownQa': '（沒有指定 {asked}：判斷不出這個對話的模型是哪一級，驗收一律用它。）',
   'lean.qaBelow': '（這項工作是 {writer} 做的，這個驗收用的 {model} 比較弱。要補上，請使用者點名用 {writer} 驗收。）',
   'lean.nextRound': '{code} 這一輪是 {model} 做的：下一輪開新的 Agent，model 填 {next}。',
   'lean.nextRoundMain': '{code} 這一輪是 {model} 做的：下一輪開新的 Agent，不填 model（用你這個對話的模型）。',
@@ -1886,7 +1889,10 @@ You have no browser, connector or skill. When a check cannot be done without one
   'lean.sent': '(It runs as a lean agent: a shell and the file tools only, with the project\'s rules as ever. If the work needs a browser, a connector, a skill or the web, send it again with subagent_type: "claude".)',
   'lean.sentQa': '(It runs as a lean read-only agent: a shell and the reading tools only. If the QA must look at a screen or use a connector, send it again with subagent_type: "Plan".)',
   // The model an agent runs on (T-182).
-  'lean.model': "(This agent runs on {model}, not {asked}: the PM's own choice goes up to this chat's model or the limit the user set, and QA is never below the model the work was done on. Only a model the user names in their latest message may be higher.)",
+  'lean.model': '(This agent runs on {model}, not {asked}.)',
+  'lean.bounds': "(The PM's own choice goes up to this chat's model or the limit the user set, and QA is never below the model the work was done on. Only a model the user names in their latest message, card or question window may be higher.)",
+  'lean.unknown': "(Left out {asked}: the level of this chat's model is not known, so the agent runs on it. Only haiku, or a model the user names, can be chosen.)",
+  'lean.unknownQa': "(Left out {asked}: the level of this chat's model is not known, so QA always runs on it.)",
   'lean.qaBelow': '(This work was done on {writer}, and this QA runs on {model}, which is weaker. To make up for it, ask the user to name {writer} for the QA.)',
   'lean.nextRound': 'This round of {code} was done on {model}: start a new agent for the next one, with model {next}.',
   'lean.nextRoundMain': "This round of {code} was done on {model}: start a new agent for the next one, without model (it runs on this chat's).",

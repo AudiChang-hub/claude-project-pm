@@ -321,10 +321,49 @@ test('the level the person set for every agent is the highest the PM may name, a
   expect(records().map(one => one.model)).toEqual(['sonnet', 'sonnet', 'haiku'])
 })
 
-test('a main chat on a model of no known level leaves the call as it is', EN, async ($, on) => {
-  const { send, started } = await made($, on, { main: 'acme-large' })
-  await send({ input: { model: 'opus' } })
-  expect(started[0].model).toBe('opus')
+const UNKNOWN = { main: 'acme-large' } as const
+
+test('on a main chat of no known level, ordinary work gets haiku or a model the person named, any other is left out and the PM is told', EN, async ($, on) => {
+  const { send, started, say } = await made($, on, UNKNOWN)
+  await say('Do the coupon field')
+  for (const model of ['sonnet', 'opus', 'fable']) {
+    const { context } = await send({ input: { model } })
+    expect(context).toContain(t('lean.unknown', { asked: model }))
+    expect(context).not.toContain(t('lean.bounds'))
+  }
+  expect((await send({ input: { model: 'haiku' } })).context).toBe(t('lean.sent'))
+  expect((await send()).context).toBe(t('lean.sent'))
+  await say('Use opus for this one')
+  expect((await send({ input: { model: 'opus' } })).context).toBe(t('lean.sent'))
+  expect(started.map(one => one.model)).toEqual([undefined, undefined, undefined, 'haiku', undefined, 'opus'])
+})
+
+test('QA on a main chat of no known level runs on that very model, whatever was asked, and the PM is told', EN, async ($, on) => {
+  const { send, started, say } = await made($, on, UNKNOWN)
+  await say('Use opus for the QA')
+  for (const model of ['haiku', 'opus']) {
+    const { context } = await send({ type: 'Explore', description: 'T-12 QA', input: { model } })
+    expect(context).toContain(t('lean.unknownQa', { asked: model }))
+  }
+  expect((await send({ type: 'Explore', description: 'T-12 QA' })).context).toBe(t('lean.sentQa'))
+  expect(started.map(one => one.model)).toEqual(['acme-large', 'acme-large', 'acme-large'])
+})
+
+test('on a main chat of no known level the level the person set is the bound, and QA is not below the work as far as it reaches', EN, async ($, on) => {
+  const { send, records, update, say } = await made($, on, { ...UNKNOWN, set: 'opus', ledger: [item(12, null)] })
+  const last = () => records().at(-1)!.model
+  await say('Do the coupon field')
+  const over = await send({ description: 'T-14 Coupon page', input: { model: 'fable' } })
+  expect(over.context).toContain(t('lean.model', { model: 'opus', asked: 'fable' }))
+  expect(over.context).toContain(t('lean.bounds'))
+  await send({ input: { model: 'sonnet' } })
+  expect(last()).toBe('sonnet')
+  await update({ id: 12, owner: 'agent:a2' })
+  const raised = await send({ type: 'Explore', description: 'T-12 QA', input: { model: 'haiku' } })
+  expect(last()).toBe('sonnet')
+  expect(raised.context).toContain(t('lean.model', { model: 'sonnet', asked: 'haiku' }))
+  await send({ type: 'Explore', description: 'T-13 QA', input: { model: 'haiku' } })
+  expect(last()).toBe('opus')
 })
 
 test('QA is never below the model the work was done on, and may be cheaper where that was', EN, async ($, on) => {

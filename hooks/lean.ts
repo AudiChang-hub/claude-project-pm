@@ -43,9 +43,11 @@ export function ordinaryCall(input: Record<string, unknown>): Record<string, unk
 
 /**
  * One Agent call of the PM while it is under way: what its agent runs as, once that was changed; the level it asked for,
- * once that was; and for QA the level of the work it checks.
+ * once that was, and what held it; and for QA the level of the work it checks.
  */
-type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: Level; writer?: Level }
+type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: string; held?: Held; writer?: Level }
+/** The limits of the PM's own choice; a main chat of no known level, for QA or not. */
+type Held = 'bounds' | 'unknown' | 'unknownQa'
 const calls = new Map<string, Call>()
 
 /** The PM's Agent call goes out. One that runs elsewhere (`isolation: "remote"`) keeps its type: the mod's are not there. */
@@ -98,12 +100,14 @@ export function isLeanRefused(id: string, result: { isError?: boolean; result?: 
  * (`result` names it), and QA on a weaker one than the work was done on.
  */
 export function callEnded(id: string, result?: unknown): { ran: { subagent_type?: string }; line: string | null } {
-  const { type, lean, asked, writer } = calls.get(id) ?? {}
+  const { type, lean, asked, held, writer } = calls.get(id) ?? {}
   calls.delete(id)
   const model = modelOfResult(result)
   const lines = [
     lean ? t(lean === 'qa' ? 'lean.sentQa' : 'lean.sent') : '',
     model && asked && asked !== model ? t('lean.model', { model, asked }) : '',
+    // A main chat of no known level has no name to give: the reason says that its model runs.
+    held === 'bounds' ? (model && asked !== model ? t('lean.bounds') : '') : held ? t(`lean.${held}`, { asked: asked! }) : '',
     model && writer && isBelow(model, writer) ? t('lean.qaBelow', { model, writer }) : '',
   ].filter(Boolean)
 
@@ -179,13 +183,15 @@ export function writerLevel(description: string, ledger: LedgerItem[], agents: A
  * The level an agent is to start on, or null for the engine's choice: the main chat's (`main`), or the one the person set
  * for every agent (`set`), which is then the highest the PM may name. One the person named in words (`isNamed`) stands.
  * QA is never below the work it checks, as far as the main chat's own level reaches; work of an unknown model counts as
- * the main chat's.
+ * the main chat's. Where the main chat's level is not known (`main` null) the person's setting is the only bound; with
+ * neither, the PM may name the lowest level alone.
  */
-export function levelFor({ asked, main, set, isNamed, isQa, writer }: { asked: Level | null; main: Level; set: Level | null; isNamed: boolean; isQa: boolean; writer: Level | null }): Level | null {
+export function levelFor({ asked, main, set, isNamed, isQa, writer }: { asked: Level | null; main: Level | null; set: Level | null; isNamed: boolean; isQa: boolean; writer: Level | null }): Level | null {
   const top = set ?? main
-  const kept = asked && !missing.has(asked) && (isNamed || isBelow(asked, top)) ? asked : null
-  if (!isQa) return kept
-  const least = !writer ? top : isBelow(writer, main) && !missing.has(writer) ? writer : main
+  const kept = asked && !missing.has(asked) && (isNamed || (top ? isBelow(asked, top) : asked === LEVELS[0])) ? asked : null
+  if (!isQa || !top) return kept
+  const bound = main ?? top
+  const least = !writer ? top : isBelow(writer, bound) && !missing.has(writer) ? writer : bound
   if (!isBelow(kept ?? top, least)) return kept
 
   return least === top ? null : least
@@ -199,19 +205,26 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   const call = calls.get(e.tool_use_id)
   const main = levelOf(e.parentModel)
   const asked = levelOf(e.model)
-  // A model whose level is not known here, asked for or the main chat's: nothing to go by.
-  if (!call || !main || e.fork || e.resume || (e.model && !asked)) return {}
+  if (!call || e.fork || e.resume) return {}
   const isQa = isQaDescription(e.description)
-  if (!asked && !isQa) return {}
+  if (!e.model && !isQa) return {}
   const set = await personsLevel($)
+  // No level to hold QA to: it runs on the main chat's own model, whatever was asked.
+  if (isQa && !main && !set) {
+    if (e.model) Object.assign(call, { asked: asked ?? e.model, held: 'unknownQa' })
+
+    return { model: e.parentModel }
+  }
+  // A model asked for whose level is not known here: nothing to go by.
+  if (e.model && !asked) return {}
   const wrote = isQa ? await writer().catch(err => (void $.ui.log(`project-pm: the model of the work: ${String(err)}`), null)) : null
   const isNamed = !!asked && isNamedIn(words, asked)
   const level = levelFor({ asked, main, set, isNamed, isQa, writer: wrote })
-  if (asked && asked !== level) call.asked = asked
+  if (asked && asked !== level) Object.assign(call, { asked, held: main || set ? 'bounds' : 'unknown' })
   if (wrote) call.writer = wrote
   if (level && level === asked) return {}
   // Claude Code starts its own Explore below a main chat on the highest level: there, that one is given by its id.
-  if (level === main || (!level && !set && e.subagentType === 'Explore' && main === 'fable')) return { model: e.parentModel }
+  if ((level && level === main) || (!level && !set && e.subagentType === 'Explore' && main === 'fable')) return { model: e.parentModel }
 
   return level ? { model: level } : asked ? { model: undefined } : {}
 }
