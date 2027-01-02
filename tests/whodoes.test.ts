@@ -95,6 +95,31 @@ test('every code a description leads with is read, and itemOf stays as it was (T
   expect([itemOf('T-12 T-13 QA'), itemOf('Look at T-12')]).toEqual([12, null])
 })
 
+test('a check is read as one wherever its name says so, and work about checks is not (T-286)', () => {
+  const kind = (text: string) => `${text}: ${JSON.stringify(readDescription(text))}`
+  const is = (text: string, isQa: boolean, codes = [9]) => expect(kind(text)).toBe(`${text}: ${JSON.stringify({ codes, isQa })}`)
+  for (const text of [
+    'T-9 QA', 'T-9 QA: again', 'QA T-9', 'QA of T-9', 'Independent QA of T-9', 'independent qa for T-9', 'Second QA of T-9', 'A second, independent QA of T-9', 'Run QA on T-9', 'Independent QA: T-9', 'Independent QA (T-9)',
+    'T-9 second QA', 'T-9 independent QA', 'T-9 second QA: the cart', 'T-9 2nd QA', 'T-9 final QA (en)', '[T-9] second QA', 'T-9: second QA',
+    'T-9 驗收', 'T-9驗收', 'T-9 驗收（第二次）', 'T-9 驗收：購物車', 'T-9 第二次驗收', 'T-9 獨立驗收', 'T-9 驗收第二次', 'T-9 重新驗收', '【T-9】驗收', '驗收 T-9', '驗收T-9', '獨立驗收 T-9', '第二次驗收 T-9', '請驗收 T-9', '驗收：T-9', '驗收 T-9 修正後的畫面',
+    // As they were: a QA word right at the code, or at the start, whatever follows it.
+    'T-9 QA page', 'QA page for T-9',
+  ]) is(text, true)
+  for (const text of ['Independent QA of T-9 and T-10', 'T-9, T-10 second QA', '驗收 T-9、T-10', 'T-9 和 T-10 驗收']) is(text, true, [9, 10])
+  for (const text of [
+    'QA-tool for T-9', 'T-9 QA-tool', 'Independent QA-tool for T-9', 'T-9 second QA page', 'Build a QA page for T-9', 'Fix the QA of T-9', 'Fix what the second QA of T-9 found', 'T-9 fix after the second QA', 'T-9 redo after QA', 'Second QA of T-9 failed: fix', 'Write the second QA report of T-9',
+    'T-9 驗收頁面', 'T-9 驗收工具', 'T-9 驗收沒過，重修', 'T-9 修正驗收', '修正驗收 T-9', '修正 T-9 驗收', '驗收工具 T-9', '驗收 T-9 沒過的地方重修', '驗收 T-9 工具', '重修 T-9',
+  ]) is(text, false)
+})
+
+test('a code that is looked at to be fixed is worked on, one that is only compared with is not (T-286)', () => {
+  const codes = (text: string) => `${text}: ${readDescription(text).codes.join()}`
+  for (const text of ['Look at T-9 and fix it', 'Look at T-9, then fix it', 'Look at T-9 and correct the cart', 'Take a look at T-9 and repair it', 'look at T-9 & fix', 'Help with T-9']) expect(codes(text)).toBe(`${text}: 9`)
+  for (const text of ['Look at T-9 and T-10 and fix both', 'Look at T-9, T-10, then fix them']) expect(codes(text)).toBe(`${text}: 9,10`)
+  for (const text of ['Look at T-9', 'Look at T-9 and T-10', 'Look at T-9 to see how the cart was done', 'Look at T-9 and do the same for the cart', 'same as T-9', 'The same as T-9 and fix it', 'like T-9', 'Cart like T-9 and fix it', 'compare with T-9', 'Compare the cart with T-9', 'Compared to T-9', '跟 T-9 一樣']) expect(codes(text)).toBe(`${text}: `)
+  for (const text of ['Look at T-9 and fix T-10', 'Look at T-9 and do T-10 the same way', 'Compare with T-9, then do T-10']) expect(codes(text)).toBe(`${text}: 10`)
+})
+
 test('what waits for the person stays said beside what goes on (T-286)', async () => {
   setLang('zh-TW')
   const said = await pretend().band()

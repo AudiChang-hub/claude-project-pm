@@ -71,6 +71,13 @@ const AT_WORK: [string, World, number, (() => string)[]][] = [
   ['a failed check redone by another', { ledger: [item(9, 'shop', 'agent:old', qa('fail'))], agents: [agent('a', 'T-9 redo', 9)] }, 1, [() => t('band.redoing', { what: 'T-09' })]],
   ['finished work that is checked', { ledger: [item(9, 'shop', 's1')], ...delivered('s1'), agents: [agent('q', 'T-9 QA', 9)] }, 1, [() => t('band.checking', { what: 'T-09' })]],
   ['a check of two items', { ledger: [item(9, 'shop'), item(12, 'cart')], agents: [agent('q', 'T-9 T-12 QA', 9)] }, 2, [() => t('band.checking', { what: 'T-09' }), () => t('band.checking', { what: 'T-12' })]],
+  // Work at no open item is one piece, and one row, by itself, whatever number it names.
+  ['two agents at an item that is closed', { ledger: [], agents: [agent('a', 'T-9 shop', 9), agent('b', 'T-9 words', 9)] }, 2, [plain, plain]],
+  ['one check of two items that are not known', { agents: [agent('q', 'T-101, T-102 QA', 101)] }, 1, [() => t('band.checking', { what: 'T-101、T-102' }).split('T-101')[0]!]],
+  ['a check of an open item and a closed one', { agents: [agent('q', 'T-9, T-102 QA', 9)] }, 1, [() => t('band.checking', { what: 'T-09' })]],
+  ['two at a closed item beside one at an open item', { agents: [agent('a', 'T-8 shop', 8), agent('b', 'T-8 words', 8), agent('c', 'T-9 cart', 9)] }, 3, [plain, plain, plain]],
+  ['an independent check', { agents: [agent('q', 'Independent QA of T-9', null)] }, 1, [() => t('band.checking', { what: 'T-09' })]],
+  ['work on the checks themselves', { agents: [agent('q', 'QA-tool for T-9', null)] }, 1, [plain]],
   ['[T-9] before the name', { agents: [agent('a', '[T-9] fix', null)] }, 1, [plain]],
   ['QA before the number', { agents: [agent('a', 'QA T-9', null)] }, 1, [() => t('band.checking', { what: 'T-09' })]],
   ['the number at the end', { agents: [agent('a', 'Fix for T-9', null)] }, 1, [plain]],
