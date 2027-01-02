@@ -28,6 +28,7 @@ const QA_WORDS = {
     updated: /^已更新工作項目 T-01（qa）。$/,
     updatedRow: /^T-01 \(id 1\) \[open\] 清單批次修改｜負責：local_open｜QA 不通過（agent:q1，於 3fa1c2e）$/m,
     failed: /- \[QA 不通過\] T-01「清單批次修改」：沒有重現測試（agent:q1）/,
+    briefFailed: /- \[QA 不通過\] T-01「清單批次修改」：沒有重現測試（agent:q1）.*｜負責：商品列表頁（[^）]+）｜QA 不通過（agent:q1，於 3fa1c2e）/,
     refusedFail: /^無法將 T-01 標記為完成：驗收不通過（沒有重現測試）。交回負責人修正/,
     closed: /^已更新工作項目 T-01（status、criteria、qa）。$/,
     closedRow: /^T-01 \(id 1\) \[done\] 清單批次修改｜負責：local_open｜QA 通過（agent:q2，於 3fa1c2e）｜驗收條件：批次改價後列表即時更新$/m,
@@ -47,6 +48,7 @@ const QA_WORDS = {
     updated: /^Updated work item T-01 \(qa\)\.$/,
     updatedRow: /^T-01 \(id 1\) \[open\] Batch edit \| owner: local_open \| QA failed \(agent:q1 at 3fa1c2e\)$/m,
     failed: /- \[QA failed\] T-01 "Batch edit": 沒有重現測試 \(agent:q1\)/,
+    briefFailed: /- \[QA failed\] T-01 "Batch edit": 沒有重現測試 \(agent:q1\).* \| owner: 商品列表頁 \([^)]+\) \| QA failed \(agent:q1 at 3fa1c2e\)/,
     refusedFail: /^Cannot mark T-01 done: it failed QA \(沒有重現測試\)\. Hand it back to its owner/,
     closed: /^Updated work item T-01 \(status, criteria, qa\)\.$/,
     closedRow: /^T-01 \(id 1\) \[done\] Batch edit \| owner: local_open \| QA passed \(agent:q2 at 3fa1c2e\) \| criteria: 批次改價後列表即時更新$/m,
@@ -71,7 +73,8 @@ async function qaGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en') {
   await $.session.start(START)
   await clock.advance(61_000)
   const ledger = async (input: object) => String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', ...input } as never)) as { result?: unknown }).result)
-  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board', include_done: true } as never)) as { result?: unknown }).result)
+  // `full`: a line per item under the items too. The summary says the same of it once, under what needs attention.
+  const board = async (isFull = true) => String(((await $.tool.call({ tool: 'mcp__project-pm__board', include_done: true, full: isFull } as never)) as { result?: unknown }).result)
   const saved = () => JSON.parse(files.get(PROJECT_FILE)!).ledger as Record<string, unknown>[]
   const pane = async () =>
     $.ui.mount({
@@ -87,6 +90,7 @@ async function qaGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en') {
   let text = await board()
   expect(text).toMatch(w.awaiting)
   expect(text).toMatch(w.itemAwaiting)
+  expect(await board(false)).toMatch(w.awaiting)
   let ui = await pane()
   expect(howMany((await wholeBoard(ui)).rows, w.paneItemAwaiting)).toBe(1)
 
@@ -112,6 +116,7 @@ async function qaGate($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en') {
   expect(saved()[0]!.qa).toEqual({ result: 'fail', by: 'agent:q1', at: NOW + 61_000, note: '沒有重現測試', commit: '3fa1c2e' })
   text = await board()
   expect(text).toMatch(w.failed)
+  expect(await board(false)).toMatch(w.briefFailed)
   expect(text).not.toMatch(w.awaiting)
   await ui.unmount()
   ui = await pane()
@@ -314,6 +319,7 @@ const FINDING_WORDS = {
     byOwnerClose: /^無法將 T-04 標記為完成：驗收者 Local_Open 就是負責人。/,
     none: /^無法將 T-01 標記為完成：還沒有驗收紀錄。/,
     kept: /^QA 已記錄，但結案被擋：無法將 T-06 標記為完成：驗收不通過（缺測試）。/,
+    briefFailed: /- \[QA 不通過\] T-06「匯出欄位」：缺測試（agent:q3）.*｜負責：商品列表頁（[^）]+）｜QA 不通過（agent:q3，於 3fa1c2e）/,
     itemFailed: /- T-06 \(id 6\) \[open\] 匯出欄位｜負責：商品列表頁（[^）]+）｜QA 不通過（agent:q3，於 3fa1c2e）/,
     gone: /- \[待 QA\] T-03「舊報表」：local_gone（已不在清單中）已交付，還沒有驗收紀錄。/,
     paneAwaiting: '待 QA',
@@ -323,6 +329,7 @@ const FINDING_WORDS = {
     byOwnerClose: /^Cannot mark T-04 done: it was checked by Local_Open, its owner\./,
     none: /^Cannot mark T-01 done: it has no QA record\./,
     kept: /^QA recorded, but closing was refused: Cannot mark T-06 done: it failed QA \(缺測試\)\./,
+    briefFailed: /- \[QA failed\] T-06 "匯出欄位": 缺測試 \(agent:q3\).* \| owner: 商品列表頁 \([^)]+\) \| QA failed \(agent:q3 at 3fa1c2e\)/,
     itemFailed: /- T-06 \(id 6\) \[open\] 匯出欄位 \| owner: 商品列表頁 \([^)]+\) \| QA failed \(agent:q3 at 3fa1c2e\)/,
     gone: /- \[Awaiting QA\] T-03 "舊報表": its owner local_gone \(no longer listed\) has delivered and there is no QA record\./,
     paneAwaiting: 'awaiting QA',
@@ -350,7 +357,7 @@ async function qaFindings($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en')
   await $.session.start(START)
   await clock.advance(61_000)
   const ledger = async (input: object) => String(((await $.tool.call({ tool: 'mcp__project-pm__ledger', ...input } as never)) as { result?: unknown }).result)
-  const board = async () => String(((await $.tool.call({ tool: 'mcp__project-pm__board' } as never)) as { result?: unknown }).result)
+  const board = async (isFull = false) => String(((await $.tool.call({ tool: 'mcp__project-pm__board', full: isFull } as never)) as { result?: unknown }).result)
   const saved = (id: number) => (JSON.parse(files.get(PROJECT_FILE)!).ledger as Record<string, unknown>[]).find(i => i.id === id)!
 
   // F: an owner no longer listed (archived, or gone) has nothing left to do: its open items await QA, on the board and the pane.
@@ -392,7 +399,9 @@ async function qaFindings($: Parameters<TestBody>[0], on: On, lang: 'zh' | 'en')
   // D: a verdict recorded beside a refused close is kept; the answer says so and why it did not close.
   expect(await ledger({ action: 'update', id: 6, qa: 'fail', qa_by: 'agent:q3', qa_note: '缺測試', status: 'done' })).toMatch(w.kept)
   expect(saved(6)).toMatchObject({ status: 'open', qa: { result: 'fail', by: 'agent:q3', note: '缺測試', commit: '3fa1c2e' } })
-  expect(await board()).toMatch(w.itemFailed)
+  expect(await board(true)).toMatch(w.itemFailed)
+  // The summary says it once, under what needs attention: the same owner and verdict.
+  expect(await board()).toMatch(w.briefFailed)
 
   // G: criteria that are not text leave the criteria as they were; an empty string clears them.
   await ledger({ action: 'update', id: 5, criteria: 5 })
