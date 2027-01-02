@@ -117,6 +117,10 @@ test('a code that is looked at to be fixed is worked on, one that is only compar
   for (const text of ['Look at T-9 and fix it', 'Look at T-9, then fix it', 'Look at T-9 and correct the cart', 'Take a look at T-9 and repair it', 'look at T-9 & fix', 'Help with T-9']) expect(codes(text)).toBe(`${text}: 9`)
   for (const text of ['Look at T-9 and T-10 and fix both', 'Look at T-9, T-10, then fix them']) expect(codes(text)).toBe(`${text}: 9,10`)
   for (const text of ['Look at T-9', 'Look at T-9 and T-10', 'Look at T-9 to see how the cart was done', 'Look at T-9 and do the same for the cart', 'same as T-9', 'The same as T-9 and fix it', 'like T-9', 'Cart like T-9 and fix it', 'compare with T-9', 'Compare the cart with T-9', 'Compared to T-9', '跟 T-9 一樣']) expect(codes(text)).toBe(`${text}: `)
+  // Behind a comma after a comparison stands what it is about; what is looked at is looked at together.
+  for (const text of ['After T-9, T-10 cart', 'Since T-9, T-10 fix', 'after T-8 and T-9, T-10 fix', '比照 T-9、T-10 改', '依 T-9，T-10 改']) expect(codes(text)).toBe(`${text}: 10`)
+  expect(codes('After T-9, T-10 and T-11 fix')).toBe('After T-9, T-10 and T-11 fix: 10,11')
+  for (const text of ['Look at T-9, T-10', 'Look at T-9、T-10 and T-11', 'After T-9 and T-10']) expect(codes(text)).toBe(`${text}: `)
   for (const text of ['Look at T-9 and fix T-10', 'Look at T-9 and do T-10 the same way', 'Compare with T-9, then do T-10']) expect(codes(text)).toBe(`${text}: 10`)
 })
 

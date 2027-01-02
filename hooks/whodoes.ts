@@ -53,12 +53,16 @@ const COMPARED = /(?:\b(?:as|at|like|unlike|than|after|before|since|from|see)|\b
 const LOOKED_AT = /\blook(?:ing)?\s+at\s*$/i
 const THEN_WORKED_ON = /^\s*,?\s*(?:(?:and|then|&)\s+)+(?:fix|repair|correct|redo|finish|complete|solve|resolve|improve|update|change|rework)\b(?!.*\bT-\d)/i
 
+const NEXT_CODE = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i
+/** The same, but for a comma. */
+const NEXT_BESIDE = /^(?:\s*[/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i
+
 /** The further codes right after one: `、T-13`, ` and T-14`; `rest` is what follows them. */
-function codesAfter(text: string): { codes: number[]; rest: string } {
+function codesAfter(text: string, join = NEXT_CODE): { codes: number[]; rest: string } {
   const codes: number[] = []
   let rest = text
   for (;;) {
-    const next = /^(?:\s*[、，,/+&＋]\s*|\s+(?:and\s+)?|\s*[和與及]\s*)T-(\d+)\b/i.exec(rest)
+    const next = join.exec(rest)
     if (!next) return { codes, rest }
     codes.push(Number(next[1]))
     rest = rest.slice(next[0].length)
@@ -94,15 +98,17 @@ function isCheck(before: string, rest: string): boolean {
  * else the first it names (`QA T-12`, `Fix for T-12`).
  */
 export function readDescription(description: string): { codes: number[]; isQa: boolean } {
-  // Codes named together are looked at, or compared with, together: none of them is what it is about.
+  // Codes named together are looked at, or compared with, together: none of them is what it is about. Behind a comma
+  // after a comparison stands what it is about (`After T-9, T-10 fix`).
   let past = 0
   const first = [...description.matchAll(/(?<![\w-])T-(\d+)\b/gi)].find(one => {
     const before = description.slice(0, one.index)
     const end = one.index + one[0].length
     if (one.index < past) return false
     if (!COMPARED.test(before)) return true
-    const { rest } = codesAfter(description.slice(end))
-    if (LOOKED_AT.test(before) && THEN_WORKED_ON.test(rest)) return true
+    const isLookedAt = LOOKED_AT.test(before)
+    const { rest } = codesAfter(description.slice(end), isLookedAt ? NEXT_CODE : NEXT_BESIDE)
+    if (isLookedAt && THEN_WORKED_ON.test(rest)) return true
     past = description.length - rest.length
 
     return false
