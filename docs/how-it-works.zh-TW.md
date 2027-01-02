@@ -267,7 +267,7 @@ claude plugin validate .
 claude plugin test .
 ```
 
-測試（`tests/pm.test.ts`）在 Claude Code 的 plugin 測試環境中執行，桌面版、磁碟與 `gh` 都以記憶體模擬，不需要登入或 API key。CI 會在每次 push 與 pull request 執行這兩個指令。
+測試（`tests/`）在 Claude Code 的 plugin 測試環境中執行，桌面版、磁碟與 `gh` 都以記憶體模擬，不需要登入或 API key。CI 會在每次 push 與 pull request 執行這兩個指令。
 
 README 的圖由 mod 用虛構資料畫出來，說明見 [docs/demo/README.md](demo/README.md)。
 
