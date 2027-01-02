@@ -17,7 +17,7 @@ import type { InstallEnv } from '../src/install'
 import { binPath, readLog } from '../src/install'
 import type { Lang } from '../../hooks/messages'
 import { ct } from '../src/messages'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import type { World } from './helpers'
 import { LANGS, fakeClaude, hostWith, serverCommand, world } from './helpers'
 

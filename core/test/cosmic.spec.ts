@@ -12,7 +12,7 @@ import { COSMIC_WEB_CSS, cosmicOf, readoutsOf, releasesOf, timelinePicture } fro
 import type { Run } from '../src/host'
 import type { Served } from '../src/http'
 import { boardAddress, serve } from '../src/http'
-import { resolveProject } from '../src/project'
+import { resolveProject } from './helpers'
 import { gitReleases, keptReleases } from '../src/releases'
 import { loadProject } from '../src/store'
 import { boardOf, ledgerTool, pmTool, reportTool } from '../src/tools'

@@ -8,6 +8,9 @@ import type { Lang } from '../../hooks/messages'
 
 const zhTW = {
   'error.notGit': '這個資料夾（{path}）不在 git repo 裡，沒有交辦清單。請改用專案的資料夾；它還沒有用 Git 記錄修改的話，先問使用者要不要打開。',
+  'error.gitNoAnswer': '{reason}所以現在看不出 {path} 是哪個專案（不是沒有專案）。這次什麼都沒有讀取或記錄，請等一下再試一次。',
+  'git.silent': 'git 沒有回答，可能是電腦正忙。',
+  'git.said': 'git 讀不到需要的檔案，它說「{reason}」。',
   'error.noGit': '這台電腦找不到可以用的 git，而 Project PM 需要它。請到 https://git-scm.com 下載並安裝（Mac 如果跳出安裝視窗，按「安裝」就好），裝完後開一個新的終端機視窗，再執行一次。',
   'error.remotePath': '這個路徑（{path}）不是這台電腦磁碟上的一般路徑（可能是網路位置、裝置路徑、磁碟機相對路徑、資料流、保留名稱，或經由連結指到這些地方）。Project PM 不會去開這種路徑：網路位置一開，Windows 就會連到那台主機並送出使用者的登入憑證。請用專案在這台電腦上的資料夾（以磁碟代號開頭的完整路徑，例如 C:\\…）。',
   'error.cannotWrite': 'Project PM 寫不進資料檔（{reason}），這次的內容沒有存下來。',
@@ -115,6 +118,7 @@ const zhTW = {
   'push.unregistered': '未登記的 push：{branch}（{sha}）',
   'push.checkFailed': 'Project PM 這次沒辦法檢查（{reason}），先讓 push 通過。看板之後會標出沒驗收的 commit。',
   'push.gitFailed': 'git 沒辦法列出 {ref} 要上傳的 commit',
+  'push.held': '這次 push 先停下來，沒有上傳任何東西。{reason}所以 Project PM 還不知道這些改動有沒有驗收。請等一下再 push 一次；如果一直這樣，請重新啟動電腦後再 push 一次。',
   'push.noProject': 'Project PM 判斷不出這是哪個專案（git 沒有回答，或回答得太慢），這次 push 沒有檢查就通過了，看板上也不會記錄。請確認這次上傳的改動有沒有驗收。',
   'push.notChecked': 'Project PM 這次沒辦法完整檢查（{reason}），先讓 push 通過。',
   // After it: whether the board's list of these pushes could take it in (T-120).
@@ -151,6 +155,7 @@ const zhTW = {
   'guidelines.fix.historyPlain': '要看它在 git 裡的歷史，請用 git log -p 查看這個檔（檔名有特殊字元，這裡不附可以直接執行的指令）。',
   'guidelines.fix.settingCopy': '原本的準則檔 {file} 在你上一次說話時（或之後你同意修改時）的內容，有一份唯讀備份在 {copy}。',
   'guidelines.fix.settingCopyLater': '原本的準則檔 {file} 是這一輪中途才開始被監看的，那時的內容有一份唯讀備份在 {copy}，但不一定是你同意過的內容。',
+  'skip.noAnswer': '{reason}這次沒有記錄略過。請等一下再執行一次。',
   'skip.recorded': '已記錄：{code} 在 {sha} 略過驗收，理由「{reason}」。現在可以 push 了，看板上會顯示這筆略過。',
   'skip.recordedNew': '已記錄：新增 {code}（未登記的 push），在 {sha} 略過驗收，理由「{reason}」。現在可以 push 了，看板上會顯示這筆略過。',
   'claude.section': `## Project PM
@@ -432,6 +437,9 @@ type CoreKey = keyof typeof zhTW
 
 const en: Record<CoreKey, string> = {
   'error.notGit': 'This folder ({path}) is not in a git repository, so it has no ledger. Use the project\'s folder; if it does not keep its changes with Git yet, ask the user whether to turn it on.',
+  'error.gitNoAnswer': '{reason} So which project {path} is in cannot be told right now (that is not the same as none). Nothing was read or recorded. Try again in a moment.',
+  'git.silent': 'Git gave no answer, perhaps because this computer is busy.',
+  'git.said': 'Git could not read a file it needs. It said "{reason}".',
   'error.noGit': 'No working git was found on this computer, and Project PM needs it. Get it from https://git-scm.com and install it (if your Mac shows a window that offers to, just press Install), then open a new terminal window and run this again.',
   'error.remotePath': 'This path ({path}) is not a plain path on this computer\'s own disks (it may be a network location, a device path, a drive-relative path, a stream, a reserved name, or a link to one of these). Project PM does not open such a path: opening a network location makes Windows connect to that host and send the user\'s sign-in credentials. Use the project\'s folder on this computer (a full path starting with a drive letter, such as C:\\…).',
   'error.cannotWrite': 'Project PM could not write its data file ({reason}); nothing from this call was saved.',
@@ -536,6 +544,7 @@ What you can do:
   'push.unregistered': 'Unregistered push: {branch} ({sha})',
   'push.checkFailed': 'Project PM could not check this push ({reason}), so it goes through. The board will name any commit nobody checked.',
   'push.gitFailed': 'git could not list the commits {ref} would push',
+  'push.held': 'This push was stopped. Nothing was uploaded. {reason} So Project PM cannot tell yet whether this work was checked. Wait a moment, then push again. If it keeps happening, restart the computer, then push again.',
   'push.noProject': 'Project PM could not tell which project this is (git did not answer, or not in time), so this push went through unchecked, and the board will not show it. Make sure what was pushed got checked.',
   'push.notChecked': 'Project PM could not fully check this push ({reason}), so it goes through.',
   'push.listed': ' The board lists it under Needs attention: make sure what was pushed got checked.',
@@ -570,6 +579,7 @@ What you can do:
   'guidelines.fix.historyPlain': ' To see its history in git, look at this file with git log -p (its name has special characters, so no command to run is given here).',
   'guidelines.fix.settingCopy': ' A read-only copy of what the old guidelines file {file} held when you last spoke (or later agreed to a change) is at {copy}.',
   'guidelines.fix.settingCopyLater': ' The old guidelines file {file} was only watched from partway through this turn; a read-only copy of what it held then is at {copy}, but that is not necessarily something you agreed to.',
+  'skip.noAnswer': '{reason} Nothing was recorded. Run it again in a moment.',
   'skip.recorded': 'Recorded: {code} skips QA at {sha}, because "{reason}". You can push now; the board shows the skip.',
   'skip.recordedNew': 'Recorded: added {code} (an unregistered push), skipping QA at {sha}, because "{reason}". You can push now; the board shows the skip.',
   'claude.section': `## Project PM

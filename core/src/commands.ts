@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import type { Answer } from './asked'
-import { gitSays } from './asked'
+import { gitSays, whyNoAnswer } from './asked'
 import { COMMANDS, DOUBLE_CLICK } from './cli'
 import type { Run } from './host'
 import { run, systemProgram } from './host'
@@ -17,7 +17,7 @@ import { BusyInstallError, UnreadFileError, describe, init, isSetUp, readLog, un
 import { ct } from './messages'
 import { prePushHook, skipPush } from './prepush'
 import type { ProjectRef } from './project'
-import { askProject, configAbove, resolveProject } from './project'
+import { askProject, configAbove, likelyProject } from './project'
 import { NoAnswerError, loadProject, paths } from './store'
 import type { UpdateResult } from './update'
 import { update } from './update'
@@ -41,7 +41,7 @@ export async function openBrowser(url: string): Promise<boolean> {
 COMMANDS.serve = async args => {
   const port = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : undefined
   const served = await serve({ port, onIdle: () => process.exit(0) })
-  const ref = await resolveProject(process.cwd())
+  const ref = await likelyProject(process.cwd())
   process.stdout.write(`${boardAddress(served.info, ref?.key)}\n`)
   const stop = () => void served.close().then(() => process.exit(0))
   process.on('SIGINT', stop)
@@ -67,7 +67,7 @@ COMMANDS.open = async () => {
 
     return 1
   }
-  const ref = await resolveProject(process.cwd())
+  const ref = await likelyProject(process.cwd())
   const url = boardAddress(info, ref?.key)
   process.stdout.write(`${url}\n`)
   await openBrowser(url)
@@ -328,31 +328,50 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+/** What `check pre-push` does with git's `input` in `cwd`: the exit code for git, and what to tell the person. */
+export async function checkPush(cwd: string, input: string, host: Run = run, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number; stderr: string }> {
+  const asked = await askProject(cwd, host)
+  if (asked.is === 'value') return prePushHook(asked.value, input, host, env)
+  // git gave no answer, which the next try may well get: the push waits for that (T-287).
+  if (asked.is === 'unknown' && !asked.isMissing) return { code: 1, stderr: ct('push.held', { reason: await whyNoAnswer(asked, await configAbove(cwd)) }) }
+
+  // Nowhere to keep it for the board, but never in silence.
+  return { code: 0, stderr: ct('push.noProject') }
+}
+
 COMMANDS.check = async args => {
   if (args[0] !== 'pre-push') {
     process.stderr.write(`${ct('cli.unknown', { command: `check ${args[0] ?? ''}`.trim() })}\n`)
 
     return 2
   }
-  const input = await readStdin()
-  const ref = await resolveProject(process.cwd())
-  if (!ref) {
-    // Nowhere to keep it for the board, but never in silence.
-    process.stderr.write(`${ct('push.noProject')}\n`)
-
-    return 0
-  }
   // A push the PM cannot check goes through, said here and kept for the board (prePushHook).
-  const out = await prePushHook(ref, input, run)
+  const out = await checkPush(process.cwd(), await readStdin())
   if (out.stderr) process.stderr.write(`${out.stderr}\n`)
 
   return out.code
 }
 
+/** What `skip` does with `reason` in `cwd`: the exit code, and what to tell the person. */
+export async function skipAt(cwd: string, reason: string, host: Run = run, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number; said: string }> {
+  const asked = await askProject(cwd, host)
+  if (asked.is === 'unknown' && !asked.isMissing) return { code: 1, said: ct('skip.noAnswer', { reason: await whyNoAnswer(asked, await configAbove(cwd)) }) }
+  if (asked.is !== 'value') return { code: 1, said: await whyNoProject(host, cwd) }
+  try {
+    const done = await skipPush(asked.value, reason, host, env)
+
+    return { code: 0, said: ct(done.isNew ? 'skip.recordedNew' : 'skip.recorded', { code: done.code, sha: done.sha.slice(0, 7), reason }) }
+  } catch (err) {
+    if (!(err instanceof NoAnswerError)) throw err
+
+    return { code: 1, said: ct('skip.noAnswer', { reason: err.message }) }
+  }
+}
+
 COMMANDS.skip = async args => {
   // It is recorded as the person's own word, so a session may not give it (T-108).
   if (isSessionShell()) {
-    const where = await resolveProject(process.cwd())
+    const where = await likelyProject(process.cwd())
     const project = where && (await loadProject(where).catch(() => null))
     process.stderr.write(`${ct(project && !project.pmId ? 'cli.skipInSessionNoPm' : 'cli.skipInSession')}\n`)
 
@@ -364,14 +383,9 @@ COMMANDS.skip = async args => {
 
     return 2
   }
-  const ref = await resolveProject(process.cwd())
-  if (!ref) {
-    process.stderr.write(`${await whyNoProject(run, process.cwd())}\n`)
+  const { code, said } = await skipAt(process.cwd(), reason)
+  if (code) process.stderr.write(`${said}\n`)
+  else say(said)
 
-    return 1
-  }
-  const done = await skipPush(ref, reason, run)
-  say(ct(done.isNew ? 'skip.recordedNew' : 'skip.recorded', { code: done.code, sha: done.sha.slice(0, 7), reason }))
-
-  return 0
+  return code
 }

@@ -1,5 +1,5 @@
 /** One of the processes of the concurrent-write test: adds `count` items to the project at `repo`, one write each. */
-import { resolveProject } from '../../src/project'
+import { resolveProject } from '../helpers'
 import { changeProject } from '../../src/store'
 
 const [repo, name, count] = process.argv.slice(2)

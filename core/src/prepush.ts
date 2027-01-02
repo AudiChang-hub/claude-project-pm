@@ -16,13 +16,15 @@ import { itemCode } from '../../hooks/sessions'
 import { isTryBranch, notPushed, remoteRefs } from '../../hooks/trybranch'
 import type { Git } from '../../hooks/sessions'
 import type { LostCheck } from '../../types'
+import type { NoAnswer } from './asked'
+import { surely } from './asked'
 import type { Run } from './host'
 import { GIT_TIMEOUT_MS } from './host'
 import { localRealpath } from './localpath'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
 import { gitFolder } from './project'
-import { changeProject, listIn, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
+import { NoAnswerError, changeProject, listIn, loadProject, paths, readJsonFile, readToAdd, withLock, writeAtomic } from './store'
 import type { NoteUnread } from './store'
 import type { CoreItem, CoreProject } from './types'
 import { uuidv7 } from './identity'
@@ -62,7 +64,7 @@ export function itemOfCommit(items: CoreItem[], sha: string): CoreItem | undefin
 
 export type PushCheck = { ok: true; problems?: string[] } | { ok: false; message: string; commits: string[]; problems?: string[] }
 
-/** Checks git's pre-push input (`<local ref> <local sha> <remote ref> <remote sha>` per line) against the ledger. */
+/** Checks git's pre-push input (`<local ref> <local sha> <remote ref> <remote sha>` per line) against the ledger. Throws NoAnswerError where git does not answer. */
 export async function checkPrePush(ref: ProjectRef, stdin: string, run: Run, env: NodeJS.ProcessEnv = process.env): Promise<PushCheck> {
   // One whose setup was removed, while the hook stays for the others that share it (T-140), is not stopped. A record that
   // cannot be read says nothing of that.
@@ -72,7 +74,8 @@ export async function checkPrePush(ref: ProjectRef, stdin: string, run: Run, env
   if (project.ledger.length === 0) return { ok: true }
   const left: string[] = []
   const problems: string[] = []
-  const git: Git = args => run(['git', ...args], ref.cwd, GIT_TIMEOUT_MS)
+  const sure = surely(run)
+  const git: Git = args => sure(['git', ...args], ref.cwd, GIT_TIMEOUT_MS)
   for (const line of stdin.split('\n')) {
     // From its end: git writes what was pushed as it was typed (HEAD^{/Add the coupon}), spaces and all.
     const words = line.trim().split(/\s+/)
@@ -81,9 +84,9 @@ export async function checkPrePush(ref: ProjectRef, stdin: string, run: Run, env
     const localRef = words.length > 4 ? words.slice(0, -3).join(' ') : words[0]!
     // The remote's tip, when this repository holds it (someone else may have pushed since the last fetch). One that came
     // there from a branch for testing hides nothing: the work on top of it needs a record, which covers it too.
-    const isKnown = !!remote && !ZERO.test(remote) && (await run(['git', 'cat-file', '-e', `${remote}^{commit}`], ref.cwd, GIT_TIMEOUT_MS)) !== null
+    const isKnown = !!remote && !ZERO.test(remote) && (await sure(['git', 'cat-file', '-e', `${remote}^{commit}`], ref.cwd, GIT_TIMEOUT_MS)) !== null
     const range = isKnown ? [local, `^${remote}`] : [local, ...(await notPushed(git))]
-    const commits = await uncovered(project, ref.cwd, run, range)
+    const commits = await uncovered(project, ref.cwd, sure, range)
     // git cannot answer (a shallow clone, a missing object): no guess blocks the push, but it is said and kept.
     if (commits === null) {
       problems.push(ct('push.gitFailed', { ref: localRef }))
@@ -125,7 +128,8 @@ export async function pushProblems(ref: ProjectRef, env: NodeJS.ProcessEnv = pro
 
 /**
  * `project-pm check pre-push`: the exit code for git and what to tell the person. A push the check cannot check goes
- * through (a broken PM must not stop work) but is said here and kept for the board; one it holds gets the reasons.
+ * through (a broken PM must not stop work) but is said here and kept for the board; one it holds gets the reasons. One git gave no
+ * answer about is held, in seconds: the next try may well get one (T-287).
  */
 export async function prePushHook(ref: ProjectRef, stdin: string, run: Run, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ code: number; stderr: string }> {
   try {
@@ -139,6 +143,7 @@ export async function prePushHook(ref: ProjectRef, stdin: string, run: Run, env:
     return { code: checked.ok ? 0 : 1, stderr: said.join('\n') }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
+    if (err instanceof NoAnswerError) return { code: 1, stderr: ct('push.held', { reason }) }
     await recordPushProblem(ref, reason, env, now).catch(() => {})
 
     return { code: 0, stderr: ct('push.checkFailed', { reason }) }
@@ -164,8 +169,9 @@ function blockMessage(items: CoreItem[], commits: string[]): string {
   return ct('push.blocked', { lines: lines.join('\n'), ask: first ? ct('push.askItem', { code: itemCode(first.id) }) : ct('push.askNone') })
 }
 
-/** `skip "<reason>"`: records a skipped QA at HEAD on the item the unpushed commits belong to, or on a new item. */
-export async function skipPush(ref: ProjectRef, reason: string, run: Run, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ code: string; sha: string; isNew: boolean }> {
+/** `skip "<reason>"`: records a skipped QA at HEAD on the item the unpushed commits belong to, or on a new item. Throws NoAnswerError, with nothing recorded, where git does not answer. */
+export async function skipPush(ref: ProjectRef, reason: string, host: Run, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<{ code: string; sha: string; isNew: boolean }> {
+  const run = surely(host)
   const head = await run(['git', 'rev-parse', 'HEAD'], ref.cwd, GIT_TIMEOUT_MS)
   if (!head) throw new Error('git rev-parse HEAD failed')
   const branch = (await run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], ref.cwd, GIT_TIMEOUT_MS)) || 'HEAD'
@@ -236,8 +242,9 @@ export async function pushedUnchecked(project: CoreProject, cwd: string, run: Ru
   return { branch: remote, commits }
 }
 
-/** The remote branches' tips now, without those for testing: the pre-push hook's baseline (what was pushed before it is not its business). */
-export async function remoteTips(cwd: string, run: Run): Promise<string[]> {
+/** The remote branches' tips now, without those for testing: the pre-push hook's baseline (what was pushed before it is not its business). Throws NoAnswerError where git does not say. */
+export async function remoteTips(cwd: string, host: Run): Promise<string[]> {
+  const run = surely(host)
   const lines = ((await run(['git', 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes'], cwd, GIT_TIMEOUT_MS)) ?? '').split('\n').filter(Boolean)
   const { isLeftOut } = await remoteRefs(args => run(['git', ...args], cwd, GIT_TIMEOUT_MS))
 
@@ -270,15 +277,15 @@ async function hookText(file: string): Promise<string | null> {
 }
 
 /**
- * Whether git still runs the push check init put in (T-107): null when it does, or when git does not say where its
- * hooks are; `missing` when the folder git takes its hooks from (core.hooksPath may have been set since) has no
+ * Whether git still runs the push check init put in (T-107): null when it does; no answer when git does not say where its
+ * hooks are (T-287); `missing` when the folder git takes its hooks from (core.hooksPath may have been set since) has no
  * pre-push hook it would run; `unsure` when the hook there is another program's and nothing shows it runs ours. One git
  * call, in the repository's main folder, so a linked worktree reads as the repository does. `installed`: where init
  * wrote the hook.
  */
-export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<LostCheck | null> {
+export async function pushCheckGone(ref: ProjectRef, run: Run, installed: string | null): Promise<LostCheck | NoAnswer | null> {
   const said = await gitFolder(run, ['--git-path', 'hooks'], ref.path, GIT_TIMEOUT_MS)
-  if (!said) return null
+  if (!said) return { is: 'unknown', said: '', code: null }
   const folder = resolve(said)
   const above = basename(folder) === '_' ? join(dirname(folder), 'pre-push') : null
 

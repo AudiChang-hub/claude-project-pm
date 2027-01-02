@@ -77,6 +77,8 @@ import { keptReleases } from './releases'
 import type { Cosmos } from '../../types'
 import { coreThresholds } from './quota'
 import type { Ctx, ToolResult } from './context'
+import type { NoAnswer } from './asked'
+import { whyNoAnswer } from './asked'
 import { projectOf } from './context'
 import { ASKED_ONCE, REFRESH, boardFacts, checkCi, checkPush, commitsOf, lookRun, newLook, orLast, quietRun } from './facts'
 import { alertText, guidelinesAlerts } from './guard'
@@ -86,7 +88,7 @@ import { prePushInstalled, pushCheckGone, pushProblems, pushedUnchecked, withAtt
 import { authorOf, uuidv7 } from './identity'
 import { ct } from './messages'
 import type { ProjectRef } from './project'
-import { projectRefOf } from './project'
+import { configAbove, projectRefOf } from './project'
 import { PmKeptError, RecordShutError, StoreError, agentsKept, allProjects, changeActor, changeProject, damagedFiles, formerAgent, keptProjects, listIn, loadProject, paths, readJsonFile, writeAtomic } from './store'
 import type { NoteUnread } from './store'
 import { VERSION } from './version'
@@ -99,10 +101,16 @@ export const PM_TOOL = 'mcp__project-pm__pm'
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
-function notGit(ctx: Ctx, input: Record<string, unknown>): ToolResult {
+/** That git gave no answer about the project in `path`, which is not that there is none (T-287). */
+export const gitNoAnswer = async (why: NoAnswer, path: string) => ct('error.gitNoAnswer', { reason: await whyNoAnswer(why, await configAbove(path)), path })
+
+/** Why there is no project to work on: none there, or git gave no answer about it (T-287). */
+async function noProject(ctx: Ctx, input: Record<string, unknown>, asked: { is: 'none' } | NoAnswer): Promise<ToolResult> {
   const path = str(input.project)?.trim() || ctx.cwd
   // A network folder was never asked about (projectOf): say why, not that it has no git.
   if (plainLocalPath(path, ctx.cwd) === null) return { text: ct('error.remotePath', { path }), structured: { error: 'remote_path', path }, isError: true }
+
+  if (asked.is === 'unknown' && !asked.isMissing) return { text: await gitNoAnswer(asked, path), structured: { error: 'git_no_answer', path }, isError: true }
 
   return { text: ct('error.notGit', { path }), structured: { error: 'not_git', path }, isError: true }
 }
@@ -266,8 +274,9 @@ export async function ownerBlocker(ctx: Ctx, ref: ProjectRef, owner: string, pmI
 // ── ledger ──
 
 export async function ledgerTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
-  const ref = await projectOf(ctx, input)
-  if (!ref) return notGit(ctx, input)
+  const asked = await projectOf(ctx, input)
+  if (asked.is !== 'value') return noProject(ctx, input, asked)
+  const ref = asked.value
   try {
     return await ledgerOn(ctx, ref, input)
   } catch (err) {
@@ -492,8 +501,9 @@ export function itemJson(item: CoreItem) {
 export async function reportTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
   const made = reportOf(input)
   if (!made) return { text: t('report.badStatus'), structured: { error: 'bad_status' } }
-  const ref = await projectOf(ctx, input)
-  if (!ref) return notGit(ctx, input)
+  const asked = await projectOf(ctx, input)
+  if (asked.is !== 'value') return noProject(ctx, input, asked)
+  const ref = asked.value
   const now = ctx.now()
   const actorId = str(input.actor)?.trim() || ctx.actor
   try {
@@ -610,8 +620,9 @@ const seatIn = (ctx: Ctx, ref: ProjectRef) => `${ctx.actor}\n${ref.key}`
 export async function pmTool(ctx: Ctx, input: Record<string, unknown>): Promise<ToolResult> {
   const action = str(input.action)
   if (action !== 'claim' && action !== 'release' && action !== 'status') return { text: ct('pm.badAction'), structured: { error: 'bad_action' } }
-  const ref = await projectOf(ctx, input)
-  if (!ref) return notGit(ctx, input)
+  const asked = await projectOf(ctx, input)
+  if (asked.is !== 'value') return noProject(ctx, input, asked)
+  const ref = asked.value
   const isMod = input.by_mod === true && ctx.tool === 'claude-code'
   try {
     if (action === 'claim') {
@@ -792,8 +803,9 @@ const QA_LOOK: Record<QaShown, string | null> = { pass: 'success', fail: 'error'
  */
 export async function boardTool(ctx: Ctx, input: Record<string, unknown>, isForPeople = false): Promise<ToolResult> {
   if (input.scope === 'all') return boardOfAll(ctx, input.include_done === true, input.full !== true, isForPeople)
-  const ref = await projectOf(ctx, input)
-  if (!ref) return notGit(ctx, input)
+  const asked = await projectOf(ctx, input)
+  if (asked.is !== 'value') return noProject(ctx, input, asked)
+  const ref = asked.value
   try {
     const { text, peopleText, json } = await boardOf(ctx, ref, input.include_done === true, ASKED_ONCE, input.full !== true)
 
@@ -943,7 +955,8 @@ export async function boardOf(ctx: Ctx, ref: ProjectRef, isIncludingDone: boolea
   const [pushed, lostCheck] = await hookAsks
   if (pushed?.commits.length) attend(ct('board.noPush', { branch: pushed.branch, n: pushed.commits.length, sha: pushed.commits[0]!.slice(0, 7) }))
   // The push check init put in, when git no longer runs it, or that cannot be told (T-107).
-  if (lostCheck) attend(lostCheck.state === 'missing' ? ct('board.pushCheckMissing', { folder: lostCheck.folder }) : ct('board.pushCheckUnsure', { file: lostCheck.file }))
+  // Where git does not say, no line is made of it (T-107): the board's last found one stands, and it asks again.
+  if (lostCheck && !('is' in lostCheck)) attend(lostCheck.state === 'missing' ? ct('board.pushCheckMissing', { folder: lostCheck.folder }) : ct('board.pushCheckUnsure', { file: lostCheck.file }))
   // Pushes the check let through because it could not check them (6.2), for a week.
   const problems = await pushProblems(ref, ctx.env, now, unreadAs('board.pushProblemsUnread'))
   for (const problem of problems) attend(ct('board.pushNotChecked', { when: localMinute(problem.at), reason: problem.reason }))
