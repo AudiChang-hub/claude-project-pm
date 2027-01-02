@@ -41,6 +41,7 @@ export type Answer = { state: string; lines?: string[]; notes?: string[] } | nul
 export type World = {
   files: Map<string, string>
   store: Map<string, unknown>
+  /** The chats there are. One of `local_pm` says whether this chat is in a turn (inTurn); the app never lists it, as it is the one that asks (T-293). */
   sessions: Row[]
   isAppAway: boolean
   isPaneAway: boolean
@@ -75,12 +76,10 @@ export type World = {
   links: string[]
   /** Off Windows: whether a file may be executed, as the shell says it (T-150). */
   isExecutable?: boolean
-  /** This chat's own record is read as it is, whatever the list says of it (T-293): no turn without end is put into it. */
-  isTrackAsIs?: boolean
 }
 
 export const OWN_TRACK = `${DIR}/sessions/local_pm.json`
-/** This chat in a turn that goes on for as long as the list has it so: what an update waits for (T-257). */
+/** This chat in a turn that goes on for as long as `World.sessions` has it so, by its record alone: what an update waits for (T-257). */
 export const inTurn = () => [row('local_pm', { isRunning: true })]
 export const GOES_ON = NOW + 365 * 24 * HOUR
 /** This chat's own record, with such a turn in it or taken out again; one the mod noted itself stays. */
@@ -150,7 +149,7 @@ export function world(on: On, given: Partial<World> = {}): World {
   on('fs.read', ($, e) => {
     w.looks.push(e.path)
     if (/\.claude-plugin\/plugin\.json$/.test(e.path.replace(/\\/g, '/'))) return { value: '{"name":"project-pm","version":"1.2.0"}' }
-    const text = norm(e.path) === OWN_TRACK && !w.isTrackAsIs ? ownTrack(w) : files.get(norm(e.path))
+    const text = norm(e.path) === OWN_TRACK ? ownTrack(w) : files.get(norm(e.path))
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     const { as, offset = 0, length = text.length } = e as { as?: string; offset?: number; length?: number }
     if (as === 'bytes') w.reads++
@@ -230,7 +229,7 @@ export function world(on: On, given: Partial<World> = {}): World {
     if (e.server === 'project-pm') return text('not connected', true)
     if (e.tool === 'get_session') return text(JSON.stringify({ sessionId: 'local_pm', title: 'PM', cwd: PROJECT }))
     if (e.tool === 'list_sessions') w.onList?.()
-    if (e.tool === 'list_sessions') return w.isAppAway ? text('not connected', true) : text(JSON.stringify(w.sessions))
+    if (e.tool === 'list_sessions') return w.isAppAway ? text('not connected', true) : text(JSON.stringify(w.sessions.filter(one => one.sessionId !== 'local_pm')))
     if (e.tool === 'list_events') return text('[assistant] Done.\n[result] done (success), 1 turns')
 
     return text('unknown', true)
