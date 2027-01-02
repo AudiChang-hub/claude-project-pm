@@ -239,8 +239,9 @@ export function shortNotices(text: string, known: Readonly<Record<string, AgentR
     const record = id ? known[id] : undefined
     const result = field(block, 'result')
     if (!record || result === undefined) return whole
-    // What it left that its report does not say (T-114), under its first line.
-    const line = [...markersOf(result), firstLine(result), leftText(record)].filter(Boolean).join('\n')
+    // Under its first line: what it left that its report does not say (T-114), and who asks the person what it asks (T-256).
+    const asks = record.state !== 'decide' || /^\[\s*blocked/i.test(firstLine(result)) ? '' : t(isAskingPerson(record) ? 'agent.onCard' : 'agent.toWords')
+    const line = [...markersOf(result), firstLine(result), leftText(record), asks].filter(Boolean).join('\n')
     const kept = record.detail ? `${line}\n${t('agent.detailLine', { path: record.detail })}` : line
 
     return whole.replace(/<result>[\s\S]*?<\/result>/, `<result>${kept}</result>`)

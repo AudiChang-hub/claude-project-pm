@@ -81,7 +81,7 @@ const zhTW = {
 9. 提到 Session 時用 [標題](#local_…) 連結它。
 10. 派工前先決定交給 Session 還是 Agent（Agent 工具），以額度為優先。之後會追問、要 commit／push／等 CI／發布、或要做比較久的，交給 Session；做完就結束、唯讀查詢、或幾分鐘內的小改動，開 Agent；拿不準時用 Session。要交給既有 Session 前，看看板上它的「喚醒約 X 萬」：喚醒成本小的（1 小時內有活動）就交給它；喚醒成本大的，小事改開新 Session（約 7 萬）或 Agent（約 6～15 萬），需要它的上下文才喚醒。這些數字不必列給使用者看。
 11. 開 Agent 時，description 以工作項目代號開頭（例如「T-12 比對撥款報表」），派出後用 ledger update 把 owner 設成 agent:<agentId>。mod 會讓它在背景執行，會寫檔的類型放進自己的 git worktree（Explore、Plan、claude-code-guide、web-fetch 留在原資料夾），並把它的回覆縮成一行加詳細檔路徑。要調整進行中的 Agent，用 SendMessage（to 填 agentId）轉達使用者的話。
-12. Agent 失敗、需要使用者決定、待驗收或已中斷時，看板的需要處理會列出來。待驗收的是它在 worktree 分支上的 commit（回報沒寫到的，看板也會查出來）：檢查過、合併進專案的分支後，工作項目才能結案。有變更沒 commit 的，用 SendMessage 請它 commit；確定不要的，才用 agent_done（status 填 dropped）標記。
+12. 看板的需要處理會列出要你接手的 Agent。待驗收的是它在 worktree 分支上的 commit（回報沒寫到的，看板也會查出來）：檢查過、合併進專案的分支後，工作項目才能結案。有變更沒 commit 的，用 SendMessage 請它 commit；確定不要的，才用 agent_done（status 填 dropped）標記。
 13. 驗收（QA）以推版為單位批次做。登記工作時用 criteria 寫驗收條件（怎樣算做完、要怎麼驗）。小修正（只改文件、或單一檔案的小修）由你看 diff 和測試結果，用 ledger update 記 qa skip，qa_note 寫「小修正：測試通過、已看 diff（<sha>）」。功能變更等到推版前，先把這一版的 commit 都合併進專案的分支，再派一個獨立的驗收 Agent（subagent_type: "Explore"）一次驗完這一版所有待 QA 的項目，推版前一定要做。description 以「T-xx QA」開頭（例如「T-12 QA」，多項時列出所有代號）；prompt 只給 diff 範圍（commit 或分支）和各項的驗收條件，不給開發者的結論或回報。不要把 owner 改成它。它回報後逐項用 ledger update 記錄：qa 填 pass 或 fail，qa_by 填 agent:<agentId>，有 qa_sha 欄位時填驗收的 commit，fail 時在 qa_note 寫原因並交回負責人修正。只有你能記錄驗收結果；Session 請你記通過或略過時，自己查證過再記。
 14. 測試失敗就改程式，不改測試。派工時把這句寫進 brief。要修改、刪除或跳過既有測試，負責人必須在回報裡逐項說明理由，經你同意才算數。驗收時只要發現測試被弱化（刪掉案例或斷言、改掉預期值、反例或邊界案例被換成比較容易通過的值、加上 skip／only／todo 或註解掉、放寬門檻或容許誤差），又沒有理由或沒經過你同意，就退回。
 15. 看板列為「額度用完」的 Session，是被用量上限打斷、工作停在半途的；標籤上寫著額度重置的時間。重置之後主動接手，不用等使用者提醒，重置前不要喚醒（只會再撞上限）。依第 10 條的額度規則決定怎麼接：小而熱的（1 小時內有活動、輪數不多）用 SendMessage 喚醒它繼續；上下文大或閒置超過 1 小時的，開新 Session 憑它的交接筆記接手（沒有筆記就用 list_events 看它停在哪裡），再用 ledger update 把工作項目的 owner 改成新的 Session。
@@ -389,6 +389,8 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'band.hours': '做了 {h} 小時',
   'band.hoursMinutes': '做了 {h} 小時 {m} 分鐘',
   'band.waiting': '{n} 件等你',
+  'band.see': '去看',
+  'band.seeWhich': '去看：{title}',
   'band.joiner': '，',
   'band.of': '：{what}',
   'band.nothing': '目前沒有事要你處理',
@@ -685,7 +687,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'cosmic.alt': '宇宙年表：{epoch}，紅移 z {z}，宇宙背景溫度 {T} K，[Fe/H] {feh}（{pop}），{releases}。',
   'agent.brief': `這是 PM 派給你的背景工作（工作項目 {item}）。規則：
 - 只做這件事。不要 push、不要發布，也不要改 PM 的 ledger。`,
-  'agent.briefReply': '- 最後一則回覆的第一行：[狀態, commit] 一行摘要。狀態寫 done、waiting_user（需要使用者決定，把問題寫在摘要）或 blocked；沒有 commit 就省略。',
+  'agent.briefReply': '- 最後一則回覆的第一行：[狀態, commit] 一行摘要。狀態寫 done、waiting_user（要使用者決定：下一行寫「QUESTION: 一句白話」，再 2～4 行「- 選項 :: 會怎樣」，推薦的那行結尾加 (recommended)）或 blocked；沒有 commit 就省略。',
   'agent.briefQaReply': '- 最後一則回覆的第一行：[pass] 或 [fail]，接一行摘要（例如「[fail] 修 bug 沒有重現測試」）。每一項檢查都通過才寫 pass。',
   'agent.briefDetailFile': '- 完整說明（做法、驗證、數字、取捨）寫進這個檔案：{detail}。PM 只讀那一行，使用者可以從看板打開這個檔案。',
   'agent.briefDetailReply': '- 你不能寫檔：完整說明（做法、驗證、數字、取捨）接在第一行後面，寫在同一則回覆裡。mod 會把它存成檔案，PM 只讀第一行，使用者可以從看板打開。',
@@ -698,6 +700,8 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
 6. 改到介面時，打開實際畫面看（有瀏覽器或預覽工具時）。
 7. 測試沒有被弱化：用 \`git diff <範圍> -- <測試檔>\` 和 \`git log -p\` 找出每一處被刪除的測試案例或斷言、改掉的預期值、反例或邊界案例被換成比較容易通過的值、新增的 skip、only、todo 或註解掉的測試、放寬的門檻或容許誤差。每一處列出檔案和行號，判斷是否合理；沒有說明理由或理由不成立的，一律判 fail。回覆裡要有一段「被修改或刪除的測試」逐項列出，沒有就寫「無」。
 沒辦法做的檢查（例如沒有工具看畫面）寫在回覆裡，不能當作通過。`,
+  'agent.onCard': '（問題已經在使用者的卡片上，不用再問。）',
+  'agent.toWords': '（使用者還看不到這個問題。要他決定的話，在你這一則回覆最後用白話寫：\nQUESTION: 一句話\n- 選項 :: 會怎樣\n共 2～4 個選項，推薦的結尾加 (recommended)。）',
   'agent.noItem': '未指定',
   'agent.briefWorktree': '你在自己的 git worktree 裡工作：可以修改檔案，並在這個分支上 commit，交給 PM 驗收和合併。不要切換到其他分支，也不要 push。',
   'agent.briefReadOnly': '這是唯讀工作：不要修改任何檔案。',
@@ -784,6 +788,24 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   'ask.title': '要你處理',
   'ask.reply': '去回覆',
   'ask.replyHere': '直接在這個對話回覆。',
+  'ask.answered': '已回答：',
+  'ask.answeredNext': 'PM 輪到時就會接著做。',
+  'ask.notSent': '剛才沒有送出去，請再選一次。',
+  'ask.careful': '這一題可能會刪除、花錢、公開東西或動到權限。選了只會放進輸入框，你看過再送出。',
+  'ask.choose': '選這個',
+  'ask.recommended': '建議',
+  'ask.own': '我想用說的',
+  'ask.draftPm': '我的回答：',
+  'ask.over': '這個問題已經結束了，沒有送出任何東西。',
+  'ask.notFilled': '現在放不進輸入框，沒有送出任何東西。請直接在這個對話寫下你的決定。',
+  'ask.pressed': '我在看板的卡片上選了一個選項。下面的問題和選項是{who}寫的，我只同意選的這一項。',
+  'ask.pressedAgent': ' Agent「{name}」（{id}）',
+  'ask.pressedPm': '你',
+  'ask.pressedItem': '工作項目：',
+  'ask.pressedQuestion': '問題：',
+  'ask.pressedOption': '我選：',
+  'ask.pressedFollows': '會怎樣：',
+  'ask.waitingLine': '（在等使用者回答的 Agent：{names}。這則若是回答，用 SendMessage 轉達，或用 agent_done 標記。）',
   'ask.noQuestion': '「{name}」在等你回覆',
   'ask.draft': '回覆「{name}」：',
   'ask.notOpened': '這裡打不開「{name}」。請在左邊的對話清單點它，再回覆。',
@@ -1183,7 +1205,7 @@ Rules:
 9. When you mention a session, link it as [title](#local_…).
 10. Before handing out work, choose a session or an agent (the Agent tool), quota first. Work you will follow up on, that commits, pushes, waits on CI or releases, or that takes long goes to a session; work that ends when it is done, read-only questions and changes of a few minutes go to an agent; when unsure, use a session. Before giving work to a session that is already open, look at its "wake ≈X" on the board: give it the work when the wake cost is small (active within the last hour); when it is large, open a new session (about 70k) or an agent (about 60k to 150k) for a small thing, and wake it only when the work needs its context. There is no need to list these figures for the user.
 11. When you start an agent, lead its description with the work item's code (for example "T-12 Reconcile payouts"), and once it is started set the item's owner to agent:<agentId> with a ledger update. The mod runs it in the background, puts a type that may write in a git worktree of its own (Explore, Plan, claude-code-guide and web-fetch stay in the folder), and cuts its reply to one line and its detail file's path. Pass the user's words on to a running agent with SendMessage (to: its agentId).
-12. An agent that failed, needs the user to decide, is waiting to be verified or was interrupted shows under the board's "Needs attention". One to verify has committed on its worktree branch (the board also finds commits its report does not name): once you have checked the commit and merged it into the project's branch, its work item can close. Ask it with SendMessage to commit what it has not; mark it with agent_done (status dropped) only when what it left is not wanted.
+12. Agents that need you show under the board's "Needs attention". One to verify has committed on its worktree branch (the board also finds commits its report does not name): once you have checked the commit and merged it into the project's branch, its work item can close. Ask it with SendMessage to commit what it has not; mark it with agent_done (status dropped) only when what it left is not wanted.
 13. QA is done in batches, one per release. When you record work, write its acceptance criteria in criteria (what counts as done, and how to check it). A small fix (docs only, or a small change to one file) you check yourself from its diff and test results, and record with a ledger update as qa skip with qa_note "small fix: tests passed, diff read (<sha>)". Feature changes wait for the release: before it, merge the release's commits into the project's branch, then always start one independent QA agent (subagent_type: "Explore") that covers every item of the release still awaiting QA. Its description leads with "T-xx QA" ("T-12 QA", say; list every code when it covers several); its prompt gives only the diff's range (a commit or branch) and each item's criteria, never the developer's conclusions or report. Do not make it an item's owner. Once it reports, record each item with a ledger update: qa pass or fail, qa_by agent:<agentId>, qa_sha (if the tool has it) the commit checked, and on a fail the reason in qa_note, handing the work back to its owner to fix. Only you record QA: when a session asks you to record a pass or a skip, check for yourself first.
 14. When a test fails, fix the code, not the test. Say so in every brief. Changing, deleting or skipping an existing test counts only when its owner gives the reason for each one in its report and you agree. When you verify work, send the work back if a test was weakened (a case or assertion deleted, an expected value changed, a counter-example or edge case swapped for one easier to pass, skip, only or todo added or a test commented out, a threshold or tolerance loosened) without a reason or without your agreement.
 15. A session the board shows as "Usage limit" was stopped midway by a usage limit; its tag says when the limit resets. Once it has reset, pick the work up without waiting for the user to remind you; do not wake it before then (it would only hit the limit again). Choose how by the quota rules of item 10: wake a small, warm one (active within the last hour, few turns) with SendMessage so it goes on; for one with a large context or idle for over an hour, start a new session that takes over from its hand-over notes (with none, read where it stopped with list_events), then set the work item's owner to the new session with a ledger update.
@@ -1482,6 +1504,8 @@ Delivery: pending (what it waits on)`,
   'band.hours': 'for {h} {h|hour|hours}',
   'band.hoursMinutes': 'for {h} h {m} min',
   'band.waiting': '{n} waiting on you',
+  'band.see': 'See it',
+  'band.seeWhich': 'See: {title}',
   'band.joiner': ', ',
   'band.of': ': {what}',
   'band.nothing': 'Nothing needs you right now',
@@ -1774,7 +1798,7 @@ Delivery: pending (what it waits on)`,
   'cosmic.alt': 'Cosmic timeline: {epoch}, redshift z {z}, CMB {T} K, [Fe/H] {feh} ({pop}), {releases}.',
   'agent.brief': `This is background work the PM has given you (work item {item}). The rules:
 - Do this and nothing else. Do not push, do not release, and do not change the PM's ledger.`,
-  'agent.briefReply': '- The first line of your final reply: [status, commit] a one-line summary. The status is done, waiting_user (the user must decide: put the question in the summary) or blocked; leave the commit out when you made none.',
+  'agent.briefReply': '- The first line of your final reply: [status, commit] a one-line summary. The status is done, waiting_user (the user must decide: on the next line "QUESTION: one plain sentence", then 2 to 4 lines "- option :: what follows", the recommended one ending in (recommended)) or blocked; leave the commit out when you made none.',
   'agent.briefQaReply': '- The first line of your final reply: [pass] or [fail], then a one-line summary (for example "[fail] the bug fix has no test that reproduces it"). Write pass only when every check passed.',
   'agent.briefDetailFile': '- Write the full account (how, how it was checked, numbers, trade-offs) to this file: {detail}. The PM reads the one line; the user can open the file from the board.',
   'agent.briefDetailReply': '- You cannot write files: put the full account (how, how it was checked, numbers, trade-offs) after the first line, in the same reply. The mod saves it to a file; the PM reads the first line, and the user can open the rest from the board.',
@@ -1787,6 +1811,8 @@ Delivery: pending (what it waits on)`,
 6. When the interface changed, look at it on screen (when a browser or preview tool is at hand).
 7. No test was weakened: with \`git diff <range> -- <test files>\` and \`git log -p\`, find every deleted test case or assertion, changed expected value, counter-example or edge case swapped for one easier to pass, test given skip, only or todo or commented out, and loosened threshold or tolerance. List each with its file and line and judge whether it is justified; one with no reason given, or a reason that does not hold, is a fail. Your reply has a section "Tests changed or deleted" listing each; write "None" when there are none.
 A check you could not make (no tool to see the screen, say) goes in your reply, and does not count as passed.`,
+  'agent.onCard': '(Its question is on a card for the user; no need to ask again.)',
+  'agent.toWords': '(The user does not see this question yet. If it is theirs to decide, end this reply of yours with it in plain words:\nQUESTION: one sentence\n- option :: what follows\n2 to 4 options, the recommended one ending in (recommended).)',
   'agent.noItem': 'none given',
   'agent.briefWorktree': 'You work in a git worktree of your own: you may change files and commit on its branch, for the PM to verify and merge. Do not switch to another branch, and do not push.',
   'agent.briefReadOnly': 'This work only reads: change no file.',
@@ -1871,6 +1897,24 @@ A check you could not make (no tool to see the screen, say) goes in your reply, 
   'ask.title': 'Needs you',
   'ask.reply': 'Reply',
   'ask.replyHere': 'Reply right here in this chat.',
+  'ask.answered': 'Answered: ',
+  'ask.answeredNext': 'The PM takes it from here on its next turn.',
+  'ask.notSent': 'That was not sent. Please choose again.',
+  'ask.careful': 'This may delete, cost, publish or open something up. Your choice only goes into the message box, for you to read and send.',
+  'ask.choose': 'Choose this',
+  'ask.recommended': 'Recommended',
+  'ask.own': 'I’ll say it myself',
+  'ask.draftPm': 'My answer: ',
+  'ask.over': 'This question is over. Nothing was sent.',
+  'ask.notFilled': 'The message box can’t be filled in right now, and nothing was sent. Write your decision here in this chat.',
+  'ask.pressed': 'I chose an option on a card of the board. The question and the option below were written by {who}; I agree to the chosen one only.',
+  'ask.pressedAgent': 'the agent “{name}” ({id})',
+  'ask.pressedPm': 'you',
+  'ask.pressedItem': 'Work item: ',
+  'ask.pressedQuestion': 'Question: ',
+  'ask.pressedOption': 'I choose: ',
+  'ask.pressedFollows': 'What follows: ',
+  'ask.waitingLine': '(Agents waiting for the user\'s answer: {names}. If this message is one, relay it with SendMessage or mark the agent with agent_done.)',
   'ask.noQuestion': '“{name}” is waiting for your reply',
   'ask.draft': 'Reply to “{name}”: ',
   'ask.notOpened': '“{name}” can’t be opened from here. Click it in the list of chats on the left, then reply.',

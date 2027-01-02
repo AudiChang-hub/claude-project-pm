@@ -224,7 +224,7 @@ test('a waiting chat is there with its question, its work and the way to answer 
 test('an agent that waits is answered through the PM: its first words are put in the message box (T-179)', async () => {
   setLang('zh-TW')
   const state = acmeState()
-  state.agents = [agent('a11', 'T-11 補上圖片替代文字', 11, { state: 'decide', result: '裝飾用的圖片也要寫嗎？' })]
+  state.agents = [agent('a11', 'T-11 補上圖片替代文字', 11, { state: 'decide', result: '[waiting_user] 圖片\nQUESTION: 裝飾用的圖片也要寫嗎？\n- 要 :: 每張都寫\n- 不用 :: 留空白' })]
   const p = pretend(state)
   const pane = await p.pane()
   expect(pane.words('ask:agent:a11')).toContain('裝飾用的圖片也要寫嗎？')
@@ -278,7 +278,9 @@ test('held power, a lost push check, a damaged file and a newer version each hav
   const p = pretend(state)
   const pane = await p.pane()
   for (const key of ['ask:s_ask', 'power:held', 'power:pass', `trouble:${KEY}:push-check`, 'trouble:acme.json.damaged', 'new-version', 'version:hide']) expect(`${key} ${pane.has(key)}`).toBe(`${key} true`)
-  expect(pane.words('h:asks')).toContain('5')
+  // Held power and the damaged file are notices under it, not counted (T-237).
+  expect(pane.words('h:asks')).toContain('3')
+  expect(pane.words('asks')).not.toContain(t('power.heldTitle'))
   // The steps are read only once asked for.
   expect(pane.has('version:copy-ask')).toBe(false)
   await pane.press('version:how')
@@ -287,7 +289,7 @@ test('held power, a lost push check, a damaged file and a newer version each hav
   // The other pages say how many there are, and the usage page why work is held.
   await steps.press('tab:usage')
   const usage = await p.pane()
-  expect(usage.words('tab:work')).toContain('5')
+  expect(usage.words('tab:work')).toContain('3')
   expect(usage.words('usage:held')).toContain(t('power.heldTitle'))
 })
 

@@ -32,6 +32,8 @@ import { isOffLedger, minutesText } from './whodoes'
 import type { Work } from './whodoes'
 import { STEP_LOOK } from './paneparts'
 import type { Parts } from './paneparts'
+import { cardBody, openOfAgent, openOfPm, readPresses } from './askcard'
+import type { Open, Press } from './askcard'
 
 // The engine reads each module's state refs from its own source: these name the same values as the other modules'.
 const confirm = atom({ plugin: 'project-pm', key: 'confirm' } as const, null as string | null)
@@ -75,10 +77,10 @@ export async function pressAutoCompact($: EngineInterface, isUndo: boolean) {
 }
 
 /** 去回覆 for an agent: it is the PM that answers it, so the message box gets the first words of what to tell the PM. */
-async function draftReply($: EngineInterface, id: string, name: string) {
-  const isFilled = await $.prompt.fill({ text: t('ask.draft', { name }), mode: 'insert' }).then(out => out.isFilled, () => false)
+async function draftReply($: EngineInterface, id: string, name: string | null) {
+  const isFilled = await $.prompt.fill({ text: name === null ? t('ask.draftPm') : t('ask.draft', { name }), mode: 'insert' }).then(out => out.isFilled, () => false)
   if (isFilled) await unsay($, `reply:${id}`)
-  else await say($, `reply:${id}`, 'bad', t('ask.notDrafted', { name }))
+  else await say($, `reply:${id}`, 'bad', name === null ? t('ask.notFilled') : t('ask.notDrafted', { name }))
 }
 
 /** A work item's QA by its theme color: passed green, failed red, awaiting amber; skipped dimmed (none). */
@@ -99,13 +101,15 @@ export type WorkFacts = {
   usage: Meter
   news: NewVersion | null
   steps: UpdateSteps | null
+  presses: Record<string, Press>
 }
 
 /**
  * One thing that needs the person: what it is, what it is about, what more there is to it, and what to press. `key`
- * names its row. Another kind of thing is one more function that gives a list of these (asksOf).
+ * names its row. Another kind of thing is one more function that gives a list of these (asksOf). `isQuiet`: it asks
+ * nothing any more, as its card says, and is not counted.
  */
-export type Ask = { key: string; title: string; sub?: string; body?: unknown; actions?: unknown[] }
+export type Ask = { key: string; title: string; sub?: string; body?: unknown; actions?: unknown[]; isQuiet?: boolean }
 
 /** Reads what the person opened and what the plugin itself says, for the board and for the band. */
 export async function readWorkFacts($: EngineInterface, now: number): Promise<WorkFacts> {
@@ -122,6 +126,7 @@ export async function readWorkFacts($: EngineInterface, now: number): Promise<Wo
     usage: meterNow(await read($, meter), now),
     news: await read($, newVersion),
     steps: await read($, updateSteps),
+    presses: await readPresses($),
   }
 }
 
@@ -496,9 +501,18 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
 
       return isAll && own ? `${own.project.name}${t('items.joiner')}${about}` : about
     }
+    const card = (one: Open, key: string, about: string, name: string | null): Ask => {
+      const press = facts.presses[one.drawn]
+      const id = one.agent?.id ?? 'pm'
+      const own = <Button key={`reply:${key}`} plain label={t('ask.own')} onPress={() => draftReply($, id, name)} />
+
+      return { key: `ask:${key}`, title: one.question.text, sub: about, body: cardBody($, parts, one, press, own), isQuiet: one.answered !== null || (!!press && !press.isFailed) }
+    }
     const fromSessions = everyone.filter(one => statusOfOne(one) === 'asking').map((one): Ask => {
       const name = sessionName(one, all[one.id])
       const isHere = one.id === self?.id
+      const own = isHere && self?.isPm ? openOfPm(getMine() ?? all[one.id]) : null
+      if (own) return card(own, one.id, '', null)
 
       return {
         key: `ask:${one.id}`,
@@ -507,14 +521,12 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
         actions: isHere ? [] : [<Button key={`reply:${one.id}`} variant="primary" label={t('ask.reply')} onPress={() => openChat($, one.id, name)} />],
       }
     })
-    const fromAgents = listedAgents.filter(one => one.state === 'decide').map(
-      (one): Ask => ({
-        key: `ask:agent:${one.id}`,
-        title: one.result ? clip(one.result, QUESTION_SHOWN) : t('ask.noQuestion', { name: agentName(one) }),
-        sub: aboutOf(`agent:${one.id}`, agentName(one)),
-        actions: [<Button key={`reply:agent:${one.id}`} variant="primary" label={t('ask.reply')} onPress={() => draftReply($, one.id, agentName(one))} />],
-      }),
-    )
+    // One that waits with no question a card can show is the PM's to handle (agents.ts isPmsToHandle).
+    const fromAgents = listedAgents.flatMap(one => {
+      const open = openOfAgent(one)
+
+      return open ? [card(open, `agent:${one.id}`, aboutOf(`agent:${one.id}`, agentName(one)), agentName(one))] : []
+    })
 
     return [...fromSessions, ...fromAgents]
   }
@@ -560,12 +572,10 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     return isAutoUpdateAtWork() ? [] : row(t('ask.update', { to }))
   }
 
-  /** Where git no longer runs the push check (T-150), and the damaged data files a sound copy stood in for (T-113). */
-  const warnings = (): Ask[] =>
-    shown.flatMap(p => [
-      ...(lost[p.key] ? [{ key: `trouble:${p.key}:push-check`, title: lostCheckText(lost[p.key]!) }] : []),
-      ...(wrong[p.key]?.damaged ?? []).map(one => ({ key: `trouble:${one.kept ?? one.file}`, title: damagedText(one) })),
-    ])
+  /** Where git no longer runs the push check (T-150): its text asks the person to put it back. */
+  const warnings = (): Ask[] => shown.flatMap(p => (lost[p.key] ? [{ key: `trouble:${p.key}:push-check`, title: lostCheckText(lost[p.key]!) }] : []))
+  /** The damaged data files a sound copy stood in for (T-113): said, and nothing to do. */
+  const damagedFiles = (): Ask[] => shown.flatMap(p => (wrong[p.key]?.damaged ?? []).map(one => ({ key: `trouble:${one.kept ?? one.file}`, title: damagedText(one) })))
 
   /** The last resort of the PM's context (T-48): one sentence and one button. Once pressed it asks nothing more: its undo is on the Settings page (T-285). */
   const compacting = (): Ask[] => {
@@ -641,17 +651,21 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
     ]
   }
 
-  /** All that needs the person, the most pressing first. */
-  const asksOf = (): Ask[] => [...replies(), ...setupAsk(), ...heldPower(), ...warnings(), ...compacting(), ...newVersionAsk()]
-  const asks = asksOf()
+  /** All that the person has to decide or do, the most pressing first. */
+  const asksOf = (): Ask[] => [...replies(), ...setupAsk(), ...warnings(), ...compacting(), ...newVersionAsk()]
+  const rows = asksOf()
+  /** Those counted, here and in the strip above the prompt: a question just answered is none (T-237). */
+  const asks = rows.filter(one => !one.isQuiet)
+  /** What is only to know, with what may be done about it: under the rest, and never counted (T-237). */
+  const notices = [...heldPower(), ...damagedFiles()]
 
-  const askBox = () =>
-    asks.length > 0 && (
-      <Box key="asks" flexDirection="column" rowGap="xs">
-        {heading('h:asks', t('ask.title'), String(asks.length), 'warning')}
-        <Box key="asks:rows" flexDirection="column" rowGap="sm" borderStyle="round" borderColor="warning" paddingX="sm" paddingY="sm">
-          {asks.flatMap((one, i) => [
-            i > 0 && line(`asks:line:${i}`, columns - 4),
+  const rowsBox = (key: string, list: Ask[], hasHeading: boolean) =>
+    list.length > 0 && (
+      <Box key={key} flexDirection="column" rowGap="xs">
+        {hasHeading && heading('h:asks', t('ask.title'), String(asks.length), 'warning')}
+        <Box key={`${key}:rows`} flexDirection="column" rowGap="sm" borderStyle="round" borderColor={hasHeading ? 'warning' : undefined} borderDimColor={!hasHeading} paddingX="sm" paddingY="sm">
+          {list.flatMap((one, i) => [
+            i > 0 && line(`${key}:line:${i}`, columns - 4),
             <Box key={one.key} flexDirection="column" rowGap="xs">
               <Text wrap="wrap">{one.title}</Text>
               {one.sub && (
@@ -693,5 +707,5 @@ export function workPage($: EngineInterface, parts: Parts, inputs: PaneInputs, m
       </Text>
     )
 
-  return { asks, draw: (hasWork: boolean) => [claimRow(), askBox(), preparing(), ...(hasWork ? shown.map(section) : [])] }
+  return { asks, draw: (hasWork: boolean) => [claimRow(), rowsBox('asks', rows, asks.length > 0), rowsBox('notices', notices, false), preparing(), ...(hasWork ? shown.map(section) : [])] }
 }

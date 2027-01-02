@@ -536,6 +536,8 @@ declare module 'claude-code' {
       newVersion: NewVersion | null
       /** How to update to it, open on that card; null while closed. */
       updateSteps: UpdateSteps | null
+      /** What was pressed on a question's card, by the question as it was drawn (hooks/askcard.tsx). */
+      presses: Record<string, { label: string; isFailed: boolean }>
     }
   }
 }

@@ -81,6 +81,7 @@ export function leadOf(items: CosmosInput['items'], asks: readonly { key: string
 
 /** The lines. `asks` is what the board's 要你處理 holds, by its rows' keys and titles; `hands` who is at work now (whodoes.ts). */
 export function bandLines(items: CosmosInput['items'], asks: readonly { key: string; title: string }[], condition: Condition | null, usage: Meter, now: number, hands: Hands | null = null): BandLines {
+  // Held work is a notice, whoever hands it over: nothing waits for the person (T-237).
   const waits = asks.filter(one => one.key !== 'power:held')
   const waiting: Said[] = waits.length ? [{ text: t('band.joiner') }, { text: t('band.waiting', { n: waits.length }), color: 'warning' }] : []
   const { battery, trend } = meterNow(usage, now)

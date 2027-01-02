@@ -75,6 +75,7 @@ import { pushCheckRound } from './pushcheck'
 import { clearLeftPrograms, notReadyRound } from './setup'
 import { getThresholds, handoverFromOf, parseThresholds, setThresholds, thresholdsWords } from './context'
 import { afterStartSession, afterTurn, claimHandover, compactedSizes, heldSendReason, isUnstarted, noteSubmit, quotaRound, quotaSections, recordCompaction } from './quota'
+import { waitingLine } from './askcard'
 import { changePower, dropHoldWhenOff, givePassBack, giveReminderBack, heldDispatch, isPowerSavingOn, meterAfterTurn, meterRound, modeNow, powerRowChanged, powerWhy, setPowerSaving, takeReminder } from './meter'
 import { noteProcess, noteTurn, readLeft } from './turns'
 import { renderBand } from './band'
@@ -410,7 +411,8 @@ export const register: Register = (on, options) => {
     const input = text === e.text ? e : { ...e, text }
     // The charge falls: said once, beside the prompt (meter.ts). What the engine writes itself, or a command, takes none.
     const reminder = e.isMeta || e.command ? null : await takeReminder($).catch(() => null)
-    const added = [claimed, reminder].filter(one => typeof one === 'string')
+    const waiting = e.isMeta || e.command ? null : (await waitingLine($).catch(() => '')) || null
+    const added = [claimed, reminder, waiting].filter(one => typeof one === 'string')
     if (!added.length) return next(input)
     const result = await next({ ...input, context: [...(e.context ?? []), ...added] })
     if (reminder && result.drop !== undefined) await giveReminderBack($).catch(() => undefined)

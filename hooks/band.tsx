@@ -5,7 +5,7 @@ import type { ElementConstructor, EngineInterface, RenderInputOf, RenderSurface,
 
 import type { Me, ProjectFile, ProjectTrouble } from '../types'
 import { itemCode, keyFile } from './sessions'
-import { claimOffered, dataDir, dismissBand, hideBand, readJson, startPmSession } from './actions'
+import { claimOffered, dataDir, dismissBand, hideBand, openBoard, readJson, rememberBoard, startPmSession } from './actions'
 import { continuePm } from './continue'
 import { t } from './messages'
 import { blockedText } from './projectfile'
@@ -30,6 +30,7 @@ const me = atom({ plugin: 'project-pm', key: 'me' } as const, null as Me | null)
 const projects = atom({ plugin: 'project-pm', key: 'projects' } as const, {} as Record<string, ProjectFile>)
 const troubles = atom({ plugin: 'project-pm', key: 'troubles' } as const, {} as Record<string, ProjectTrouble>)
 const busy = atom({ plugin: 'project-pm', key: 'busy' } as const, null as string | null)
+const paneTab = atom({ plugin: 'project-pm', key: 'paneTab' } as const, 'work')
 const isBandOpen = atom({ plugin: 'project-pm', key: 'isBandOpen' } as const, false)
 const isBandHidden = atom({ plugin: 'project-pm', key: 'isBandHidden' } as const, false)
 const meter = atom({ plugin: 'project-pm', key: 'meter' } as const, NO_METER)
@@ -66,6 +67,13 @@ async function onceOf($: EngineInterface, key: string, growth: Growth, now: numb
 }
 
 // ── The band ──
+
+/** A press of what waits: the board's first page, where it stands first. */
+async function showWaiting($: EngineInterface) {
+  await update($, paneTab, () => 'work')
+  await rememberBoard($, true)
+  await openBoard($, await read($, me))
+}
 
 /** The percent's bar, drawn at its own size. */
 const BAR_CELLS = 10
@@ -181,6 +189,11 @@ async function renderSkyBand<R>($: EngineInterface, e: RenderInputOf<'AbovePromp
       </Box>
       {doing && line('band:doing', doing.title, doing.what)}
       {(title || what.text) && line('band:what', title, what)}
+      {asks.length > 0 && (
+        <Box key="band:see" flexDirection="row">
+          <Button key="band:waiting" plain label={asks.some(one => one.title === title) ? t('band.see') : t('band.seeWhich', { title: clipCells(asks[0]!.title, TITLE_CELLS) })} onPress={() => showWaiting($)} />
+        </Box>
+      )}
       {more === 'continue' ? (
         <Box key="band:more" flexDirection="row" marginTop="xs">
           <Button key="band:continue" variant="primary" label={t('band.continue')} onPress={() => continuePm($, inputs.pmTrack?.turnStartedAt)} />

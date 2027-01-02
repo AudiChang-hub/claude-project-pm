@@ -96,6 +96,7 @@ import type { Copy } from './projectfile'
 import { checkSetup } from './setup'
 import type { CoreActor } from './core'
 import type { CiRun, GoneOwner, Project, Status } from './sessions'
+import { withAnswer } from '../core/src/question'
 import { t } from './messages'
 import { say, unsay } from './notice'
 import { getThresholds } from './context'
@@ -1775,6 +1776,12 @@ export async function mirrorAgents($: EngineInterface) {
 async function changeAgents($: EngineInterface, change: (list: AgentRecord[]) => AgentRecord[]) {
   await changeMine($, track => ({ ...track, agents: keptAgents(change(track.agents ?? [])) }))
   await mirrorAgents($)
+}
+
+/** Keeps the option the person pressed, behind the question it answers (T-256): an agent's, or the PM's own (null). */
+export async function noteAnswered($: EngineInterface, agentId: string | null, label: string) {
+  if (agentId !== null) return changeAgents($, list => list.map(one => (one.id === agentId && one.result ? { ...one, result: withAnswer(one.result, label) } : one)))
+  await changeMine($, track => ({ ...track, lastAnswer: withAnswer(track.lastAnswer, label), ...(track.report ? { report: { ...track.report, summary: withAnswer(track.report.summary, label) } } : {}) }))
 }
 
 /** Whether a call is the PM's own (its main loop, not one of its agents). */
