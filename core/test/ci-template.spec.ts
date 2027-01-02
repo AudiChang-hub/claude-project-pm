@@ -197,7 +197,8 @@ for (const lang of LANGS) {
     let root: string
     beforeEach(() => {
       setLang(lang)
-      root = realpathSync(mkdtempSync(join(tmpdir(), 'pm-osv-')))
+      // In full: git's bash on Windows says it without the short names (RUNNER~1) the temp folder may have.
+      root = realpathSync.native(mkdtempSync(join(tmpdir(), 'pm-osv-')))
     })
     afterEach(() => rmSync(root, { recursive: true, force: true }))
 

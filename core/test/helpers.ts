@@ -101,7 +101,8 @@ export function world(lang: Lang, { legacy = false } = {}): World {
         if (value === undefined) delete process.env[key]
         else process.env[key] = value
       }
-      rmSync(root, { recursive: true, force: true })
+      // Again for a while: a program the board started in the background may still be in the folder on Windows.
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     },
   }
 }
