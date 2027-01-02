@@ -166,6 +166,22 @@ test('a picture that cannot be drawn leaves all the words of the row, and the re
   expect(fault.reason.length).toBeGreaterThan(5)
 })
 
+test('two faults that take turns are each written once, not at every drawing (T-309)', async () => {
+  setLang('zh-TW')
+  const broken = [5, undefined].map(id => pretend({ ...acmeState(), agents: [agent('a11', 'T-11 alt text', 11, { id: id as never })] }))
+  const written: string[] = []
+  for (let i = 0; i < 20; i += 1) {
+    const p = broken[i % 2]!
+    await p.band()
+    for (const [path, text] of p.w.files)
+      if (path.endsWith('/band-fault.json')) {
+        written.push((JSON.parse(text) as { reason: string }).reason)
+        p.w.files.delete(path)
+      }
+  }
+  expect([written.length, new Set(written).size]).toEqual([2, 2])
+})
+
 for (const lang of LANGS)
   test(`a row that cannot be drawn at all is words and a button, the board too, and says why on the disk (T-309, ${lang})`, { options: { language: lang } }, async ($, on) => {
     // An owner that is no text: nothing that goes by owners can read this project.
