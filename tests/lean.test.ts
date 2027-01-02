@@ -465,4 +465,14 @@ test('a model that turned out not to be there is not asked for again; an agent t
   const { context } = await send({ input: { model: 'haiku' } })
   expect(records().map(one => one.model)).toEqual(['haiku', 'opus'])
   expect(context).toContain(t('lean.model', { model: 'opus', asked: 'haiku' }))
+  expect(context).toContain(t('lean.missing', { asked: 'haiku' }))
+  expect(context).not.toContain(t('lean.bounds'))
+})
+
+test('a level this account does not have is named as that on a main chat of no known level too', EN, async ($, on) => {
+  const { send, say } = await made($, on, { main: 'acme-large' })
+  await say("<task-notification><task-id>zz</task-id><status>failed</status><summary>There's an issue with the selected model (claude-haiku-5-5).</summary></task-notification>", NOTICE)
+  const { context } = await send({ input: { model: 'haiku' } })
+  expect(context).toContain(t('lean.missing', { asked: 'haiku' }))
+  expect(context).not.toContain(t('lean.unknown', { asked: 'haiku' }))
 })

@@ -738,6 +738,7 @@ PM 請你交接時，照交接範本寫筆記（{template}），回報第一行 
   // The model an agent runs on (T-182).
   'lean.model': '（這個 Agent 用 {model}，不是 {asked}。）',
   'lean.bounds': '（派工最高到你這個對話的模型或使用者設定的上限，驗收不低於做這項工作的模型。使用者最近的訊息、卡片或提問視窗裡點名的才可以更高。）',
+  'lean.missing': '（這個帳號用不了 {asked}，所以沒有指定它。）',
   'lean.unknown': '（沒有指定 {asked}：判斷不出這個對話的模型是哪一級，所以用它。只有 haiku 或使用者點名的模型可以指定。）',
   'lean.unknownQa': '（沒有指定 {asked}：判斷不出這個對話的模型是哪一級，驗收一律用它。）',
   'lean.qaBelow': '（這項工作是 {writer} 做的，這個驗收用的 {model} 比較弱。要補上，請使用者點名用 {writer} 驗收。）',
@@ -1891,6 +1892,7 @@ You have no browser, connector or skill. When a check cannot be done without one
   // The model an agent runs on (T-182).
   'lean.model': '(This agent runs on {model}, not {asked}.)',
   'lean.bounds': "(The PM's own choice goes up to this chat's model or the limit the user set, and QA is never below the model the work was done on. Only a model the user names in their latest message, card or question window may be higher.)",
+  'lean.missing': '(This account does not have {asked}, so it was left out.)',
   'lean.unknown': "(Left out {asked}: the level of this chat's model is not known, so the agent runs on it. Only haiku, or a model the user names, can be chosen.)",
   'lean.unknownQa': "(Left out {asked}: the level of this chat's model is not known, so QA always runs on it.)",
   'lean.qaBelow': '(This work was done on {writer}, and this QA runs on {model}, which is weaker. To make up for it, ask the user to name {writer} for the QA.)',

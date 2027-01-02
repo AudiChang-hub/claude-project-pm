@@ -46,8 +46,8 @@ export function ordinaryCall(input: Record<string, unknown>): Record<string, unk
  * once that was, and what held it; and for QA the level of the work it checks.
  */
 type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: string; held?: Held; writer?: Level }
-/** The limits of the PM's own choice; a main chat of no known level, for QA or not. */
-type Held = 'bounds' | 'unknown' | 'unknownQa'
+/** The limits of the PM's own choice; a level the account does not have; a main chat of no known level, for QA or not. */
+type Held = 'bounds' | 'missing' | 'unknown' | 'unknownQa'
 const calls = new Map<string, Call>()
 
 /** The PM's Agent call goes out. One that runs elsewhere (`isolation: "remote"`) keeps its type: the mod's are not there. */
@@ -220,7 +220,7 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   const wrote = isQa ? await writer().catch(err => (void $.ui.log(`project-pm: the model of the work: ${String(err)}`), null)) : null
   const isNamed = !!asked && isNamedIn(words, asked)
   const level = levelFor({ asked, main, set, isNamed, isQa, writer: wrote })
-  if (asked && asked !== level) Object.assign(call, { asked, held: main || set ? 'bounds' : 'unknown' })
+  if (asked && asked !== level) Object.assign(call, { asked, held: missing.has(asked) ? 'missing' : main || set ? 'bounds' : 'unknown' })
   if (wrote) call.writer = wrote
   if (level && level === asked) return {}
   // Claude Code starts its own Explore below a main chat on the highest level: there, that one is given by its id.
