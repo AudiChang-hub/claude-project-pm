@@ -65,7 +65,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.systems) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Room for a whole group at once, which the gate before QA can ask for (T-305): core.yml takes 40 on Windows.
+    timeout-minutes: 60
     env:
       CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
       SPECS: ${{ needs.plan.outputs.core }}
@@ -148,7 +149,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.systems) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Room for a whole group at once, which the gate before QA can ask for (T-305): core.yml takes 40 on Windows.
+    timeout-minutes: 60
     env:
       CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || '2.1.328' }}
       MOD_TESTS: ${{ needs.plan.outputs.mod }}
