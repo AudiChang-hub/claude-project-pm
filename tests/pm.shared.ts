@@ -47,7 +47,7 @@ export const track = (id: string, extra: object) => ({
 export type Files = Map<string, string>
 export type Pane = { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }
 /** What the mod asked of the disk and the app: files read and written, the app's tools called; `isAppAway` while a resumed session has no app tools yet. */
-export type Counts = { reads: number; calls: string[]; writes?: string[]; isAppAway?: boolean; isSelfListed?: boolean; env?: Record<string, string>; core?: (tool: string, args: Record<string, unknown>) => { text: string; isError: boolean }; sessions?: typeof SESSIONS; read?: (e: { path: string; as?: string; offset?: number; length?: number }) => unknown }
+export type Counts = { reads: number; calls: string[]; writes?: string[]; isAppAway?: boolean; isSelfListed?: boolean; env?: Record<string, string>; liveEnv?: Record<string, string>; core?: (tool: string, args: Record<string, unknown>) => { text: string; isError: boolean }; sessions?: typeof SESSIONS; read?: (e: { path: string; as?: string; offset?: number; length?: number }) => unknown }
 
 /** The test host spells paths its own way: compare them by what follows the data folder. */
 // On Linux a Windows path is not absolute, so the host puts the working folder before it: the drive starts the path.
@@ -69,7 +69,9 @@ export function world(on: On, self: string, files: Files, archived: string[] = [
 
     return { value: { ...out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  mock.env(on, { USERPROFILE: 'C:\\home', ...counts.env })
+  // `liveEnv`: read at each call, for a test that changes a variable while it runs.
+  if (counts.liveEnv) on('env.get', (_$, e) => ({ value: ({ USERPROFILE: 'C:\\home', ...counts.liveEnv } as Record<string, string>)[e.name] }))
+  else mock.env(on, { USERPROFILE: 'C:\\home', ...counts.env })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: PROJECT }))
   on('session.id', () => ({ value: `transcript-${self}` }))

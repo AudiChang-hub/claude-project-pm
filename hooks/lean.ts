@@ -3,8 +3,8 @@
 // a shell and the file tools alone: `worker` for the PM's ordinary agent, `qa` for the QA agent that only reads. The PM
 // goes on naming the ordinary types. The change is made as the agent starts (`agent.spawn`), after the engine has held
 // the call to the person's rules for the type it names, and never by what the task says: by the call's fields alone.
-// The model an agent runs on is held to its bounds at the same place (T-182): the main chat's level and the person's
-// setting, never what any text says.
+// At the same place the level the PM writes in its call is held to its bounds (T-182): the main chat's level and the
+// person's setting, never what any text says. A type with a model of its own runs on that, as it does in Claude Code.
 
 import type { EngineInterface } from 'claude-code'
 import type { AgentRecord, LedgerItem } from '../types'
@@ -44,9 +44,10 @@ export function ordinaryCall(input: Record<string, unknown>): Record<string, unk
 
 /**
  * One Agent call of the PM while it is under way: what its agent runs as, once that was changed; the level it asked for,
- * once that was, and what held it; and for QA the level of the work it checks.
+ * once that was, and what held it; for QA the level of the work it checks; and what was known as the agent started: the
+ * main chat's level, the person's setting and the level given to the engine.
  */
-type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: string; held?: Held; writer?: Level }
+type Call = { isPlain: boolean; lean?: Lean; type?: string; asked?: string; held?: Held; writer?: Level; isQa?: boolean; main?: Level | null; set?: Level | null; given?: Level | null }
 /** The limits of the PM's own choice; a level the account does not have; a main chat of no known level, for QA or not. */
 type Held = 'bounds' | 'missing' | 'unknown' | 'unknownQa'
 const calls = new Map<string, Call>()
@@ -98,22 +99,37 @@ export function isLeanRefused(id: string, result: { isError?: boolean; result?: 
 /**
  * The call is over: the type its agent runs as, where that is another than the call's, and what the PM is told of one that
  * was changed: what the agent lacks and the way to one that has it, the model it runs on in place of the one asked for
- * (`result` names it), and QA on a weaker one than the work was done on.
+ * (`result` names it) and why, and QA on a weaker one than the work was done on.
  */
 export function callEnded(id: string, result?: unknown): { ran: { subagent_type?: string }; line: string | null } {
-  const { type, lean, asked, held, writer } = calls.get(id) ?? {}
+  const { type, lean, asked, held, writer, isQa, main, set, given } = calls.get(id) ?? {}
   calls.delete(id)
   const model = modelOfResult(result)
   const lines = [
     lean ? t(lean === 'qa' ? 'lean.sentQa' : 'lean.sent') : '',
     model && asked && asked !== model ? t('lean.model', { model, asked }) : '',
-    // A main chat of no known level has no name to give: the reason says that its model runs.
-    // A level the account lacks may still be the main chat's own, which the agent then runs on: nothing is lacking there.
-    held === 'bounds' ? (model && asked !== model ? t('lean.bounds') : '') : held && !(held === 'missing' && asked === model) ? t(`lean.${held}`, { asked: asked! }) : '',
-    model && writer && isBelow(model, writer) ? t('lean.qaBelow', { model, writer }) : '',
+    held ? whyLine() : '',
+    // Only a type's own model leaves QA below the work where the main chat is not below it itself.
+    model && writer && isBelow(model, writer) ? t(!main || isBelow(main, writer) ? 'lean.qaBelow' : 'lean.qaBelowType', { model, writer }) : '',
   ].filter(Boolean)
 
   return { ran: type ? { subagent_type: type } : {}, line: lines.length ? lines.join('\n') : null }
+
+  /** Why the level asked for was left out, by what runs; none where that very level runs all the same. */
+  function whyLine(): string {
+    // Of no level known here only for a main chat of none: its reason says that the chat's model runs.
+    if (model === asked) return ''
+    // Neither the level given nor what leaving it out gives: the type's own model, which no bound here moved.
+    const isOwn = !!model && model !== (given ?? set ?? main)
+    if (held === 'unknownQa' || held === 'missing') return t(`lean.${held}`, { asked: asked! })
+    if (isOwn) return t('lean.ownModel')
+    if (held === 'unknown') return t('lean.unknown', { asked: asked! })
+    if (!model) return ''
+    // QA raised to the work it checks: nothing the person switches gives the lower level asked for.
+    if (isQa && isBelow(asked as Level, model)) return t('lean.qaFloor')
+
+    return t(set ? 'lean.boundsSet' : 'lean.bounds')
+  }
 }
 
 // ── The model (T-182): the PM names a level in its call, and what it may not choose by itself is held here ──
@@ -201,7 +217,7 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   const set = await personsLevel($)
   // No level to hold QA to: it runs on the main chat's own model, whatever was asked.
   if (isQa && !main && !set) {
-    if (e.model) Object.assign(call, { asked: asked ?? e.model, held: 'unknownQa' })
+    if (e.model) Object.assign(call, { asked: asked ?? e.model, held: 'unknownQa', main, set })
 
     return { model: e.parentModel }
   }
@@ -211,9 +227,11 @@ export async function modelChange($: EngineInterface, e: Spawn & { model?: strin
   const level = levelFor({ asked, main, set, isQa, writer: wrote })
   if (asked && asked !== level) Object.assign(call, { asked, held: missing.has(asked) ? 'missing' : main || set ? 'bounds' : 'unknown' })
   if (wrote) call.writer = wrote
-  if (level && level === asked) return {}
   // Claude Code starts its own Explore below a main chat on the highest level: there, that one is given by its id.
-  if ((level && level === main) || (!level && !set && e.subagentType === 'Explore' && main === 'fable')) return { model: e.parentModel }
+  const isExploreCapped = !level && !set && e.subagentType === 'Explore' && main === 'fable'
+  Object.assign(call, { isQa, main, set, given: isExploreCapped ? main : level })
+  if (level && level === asked) return {}
+  if ((level && level === main) || isExploreCapped) return { model: e.parentModel }
 
   return level ? { model: level } : asked ? { model: undefined } : {}
 }
@@ -230,5 +248,8 @@ export async function nextRoundLine($: EngineInterface, item: LedgerItem, agents
   const next = LEVELS.find(one => isBelow(was, one) && !missing.has(one)) ?? top
   const fields = { code: codeOf(item.id), model: was }
 
-  return isBelow(next, top) ? t('lean.nextRound', { ...fields, next }) : t('lean.nextRoundMain', fields)
+  if (isBelow(next, top)) return t('lean.nextRound', { ...fields, next })
+
+  // Without a model the agent runs on the person's setting where there is one, not on the chat's.
+  return (await personsLevel($)) ? t('lean.nextRoundSet', { ...fields, next: top }) : t('lean.nextRoundMain', fields)
 }
