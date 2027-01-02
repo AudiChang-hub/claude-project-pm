@@ -19,7 +19,7 @@ Versions match `version` in `.claude-plugin/plugin.json`.
 - Setting up, updating or removing Project PM no longer fails because another program, such as an antivirus or another git, has the project's git settings open for a moment: it waits a few seconds. If that does not help, an update is undone as a whole, a first setup or a removal keeps what it did get done, and you see what git said and what to do next (T-278)
 - If the check before a push is in use while it is being set up or updated, you are told so within seconds in plain words, and the next try works: no spare copies stay in the hooks folder, and a file that was only in use is no longer called "another hook" (T-273, T-271)
 - In Codex, an AI can no longer become the PM in place of another chat without being refused first and told to ask you (T-271)
-- Work that is on GitHub only in a `try/` branch is held for QA also where your Git settings fetch only branches with a certain ending, such as `*/x` (T-271)
+- Work that is on GitHub only in a `try/` branch is held for QA whatever branches your Git is set to fetch, and a Try run started by hand no longer counts as CI (T-271)
 
 ## [1.17.0] - 2027-01-02
 
